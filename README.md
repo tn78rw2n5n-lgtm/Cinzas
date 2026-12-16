@@ -207,8 +207,8 @@ encontrar **Kaick**.
 2. Interior do Mercado Ultra e caminho até o Kaick na quadra
    (Kaick já montado no modelo real, esperando o encontro).
 3. Puzzles do caminho (beco, canal, portão) usando a escalada.
-4. Sombra de personagem com malha leve + cache de texturas em disco
-   (montagem mais rápida).
+4. Cache de texturas do menu em disco (build mais rápido; sombra de
+   personagem leve e cache de montagem já entregues no polimento).
 5. Dublagem pt-BR (síntese por personagem ou gravação do próprio autor).
 
 ## Fontes da planta da Farolândia (pesquisa desta rodada)

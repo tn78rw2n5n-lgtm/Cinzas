@@ -48,6 +48,11 @@ static func aplicar_qualidade(nivel_novo: int) -> void:
 	for m: StandardMaterial3D in _materiais_parallax:
 		m.heightmap_enabled = nivel_novo > 0
 		m.heightmap_deep_parallax = nivel_novo >= 2
+		# Deep parallax amostra a altura por camada: 12 -> 7 na Alta
+		# (perto continua com relevo; o piso e visto de cima, rasante
+		# so nas bordas) e 4 na Media (sem deep).
+		m.heightmap_max_layers = 7 if nivel_novo >= 2 else 4
+		m.heightmap_min_layers = 2
 
 
 ## Lista auditavel dos materiais criados (nome, cull_mode, parallax).
@@ -119,9 +124,12 @@ static func _textura_de_dados(dados: PackedByteArray, tamanho: int, formato: int
 ## (R=AO assado, G=roughness, B=metallic) e altura (parallax, opcional).
 ## Retorna Dictionary com as texturas (cacheado por tipo+tamanho).
 static func conjunto(tipo: String) -> Dictionary:
-	var tamanho: int = 160 if tipo in ["asfalto", "reboco", "concreto", "ceramica"] else 112
+	# Potencia de dois (128/96) em vez de 160/112: mipmap+repeat em
+	# NPOT custa banda/cache no TBDR do A15 e a textura e ruido com
+	# tiling — 128 vs 160 nao se percebe a 1 repeticao/1,4m. Baixa: 64.
+	var tamanho: int = 128 if tipo in ["asfalto", "reboco", "concreto", "ceramica"] else 96
 	if nivel() == 0:
-		tamanho = 96
+		tamanho = 64
 	var chave: String = tipo + "|" + str(tamanho)
 	if _cache_texturas.has(chave):
 		return _cache_texturas[chave]
@@ -337,8 +345,9 @@ static func conjunto(tipo: String) -> Dictionary:
 ## locais (superficies grandes sem esticar); `parallax`: heightmap
 ## (so superficies proximas planas; desligado na Baixa).
 static func material_superficie(tipo: String, cor: Color, escala_uv: float = 2.0,
-		triplanar: bool = false, parallax: bool = false, rugosidade_base: float = 1.0) -> StandardMaterial3D:
-	var chave: String = "sup|%s|%s|%.2f|%s|%s|%.2f" % [tipo, cor.to_html(), escala_uv, triplanar, parallax, rugosidade_base]
+		triplanar: bool = false, parallax: bool = false, rugosidade_base: float = 1.0,
+		escala_uv_y: float = -1.0) -> StandardMaterial3D:
+	var chave: String = "sup|%s|%s|%.2f|%s|%s|%.2f|%.2f" % [tipo, cor.to_html(), escala_uv, triplanar, parallax, rugosidade_base, escala_uv_y]
 	if _cache_materiais.has(chave):
 		return _cache_materiais[chave]
 	var conj: Dictionary = conjunto(tipo)
@@ -364,14 +373,16 @@ static func material_superficie(tipo: String, cor: Color, escala_uv: float = 2.0
 		m.uv1_world_triplanar = false
 		m.uv1_scale = Vector3.ONE * escala_uv
 	else:
-		m.uv1_scale = Vector3(escala_uv, escala_uv, 1.0)
+		# escala_uv_y separado: chao/asfalto planar com densidade igual
+		# nos dois eixos sem pagar triplanar (3x amostras) na tela toda.
+		m.uv1_scale = Vector3(escala_uv, escala_uv_y if escala_uv_y > 0.0 else escala_uv, 1.0)
 	if parallax and conj.has("altura"):
 		m.heightmap_enabled = nivel() > 0
 		m.heightmap_texture = conj["altura"]
-		m.heightmap_scale = 0.02
+		m.heightmap_scale = 0.015
 		m.heightmap_deep_parallax = nivel() >= 2
-		m.heightmap_min_layers = 4
-		m.heightmap_max_layers = 12
+		m.heightmap_min_layers = 2
+		m.heightmap_max_layers = 7 if nivel() >= 2 else 4
 		_materiais_parallax.append(m)
 	if cor.a < 0.99:
 		m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
@@ -413,7 +424,7 @@ static func textura_decal(tipo: String) -> ImageTexture:
 	var chave: String = "decal|" + tipo
 	if _cache_texturas.has(chave):
 		return _cache_texturas[chave]
-	var tamanho: int = 112
+	var tamanho: int = 96
 	var semente: int = 31000 + tipo.hash() % 9000
 	var b: PackedFloat32Array = _campo(tamanho, 0.03, semente)
 	var md: PackedFloat32Array = _campo(tamanho, 0.1, semente + 7)
@@ -626,6 +637,7 @@ static func feixe(pai: Node, origem: Vector3, direcao: Vector3, comprimento: flo
 
 # ============================================================ VENTO
 const _SHADER_VENTO: String = """
+#define COM_NORMAL 1
 shader_type spatial;
 render_mode cull_disabled;
 uniform sampler2D tex_albedo : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
@@ -645,7 +657,9 @@ void vertex() {
 	float peso = clamp(VERTEX.y / altura_ref, 0.0, 1.0);
 	peso = peso * peso;
 	float t = TIME * 1.6 + fase;
-	float rajada = 0.6 + 0.4 * sin(TIME * 0.37 + fase * 0.23);
+	// Rajada viajante: a onda atravessa o bairro (fase espacial), nao
+	// so dessincroniza por instancia.
+	float rajada = 0.55 + 0.45 * sin(TIME * 0.5 - (origem_mundo.x + origem_mundo.z) * 0.09 + fase * 0.12);
 	vec2 balanco = vec2(sin(t) + 0.5 * sin(t * 2.7), cos(t * 0.83)) * forca_vento * rajada * peso;
 	VERTEX.xz += balanco;
 	pos_mundo = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
@@ -653,10 +667,15 @@ void vertex() {
 void fragment() {
 	vec4 tex = texture(tex_albedo, UV * escala_uv);
 	ALBEDO = tex.rgb * tint.rgb * COLOR.rgb;
+	// Translucidez fake de folha contra o sol (sem SSS no Mobile):
+	// copa nao vira silhueta preta quando o sol esta atras dela.
+	BACKLIGHT = ALBEDO * 0.45;
 	ROUGHNESS = 0.97;
 	SPECULAR = 0.18;
+#if COM_NORMAL
 	NORMAL_MAP = texture(tex_normal, UV * escala_uv).rgb;
 	NORMAL_MAP_DEPTH = 0.55;
+#endif
 	if (alpha_corte > 0.0) {
 		ALPHA = tex.a;
 		ALPHA_SCISSOR_THRESHOLD = alpha_corte;
@@ -665,22 +684,27 @@ void fragment() {
 """
 
 static var _shader_vento: Shader
+static var _shader_vento_sem_normal: Shader
 
 
 ## Material de vegetacao com vento dessincronizado por instancia.
 ## alpha_corte > 0 = alpha scissor (grama/folhas cruzadas).
 static func material_vento(tipo: String, tint: Color, forca: float = 0.06,
 		altura_ref: float = 0.5, escala_uv: float = 1.0, alpha_corte: float = 0.0,
-		textura_albedo: Texture2D = null) -> ShaderMaterial:
-	var chave_v: String = "vento|%s|%s|%.3f|%.2f|%.2f|%.2f|%s" % [tipo, tint.to_html(), forca, altura_ref, escala_uv, alpha_corte, textura_albedo != null]
+		textura_albedo: Texture2D = null, com_normal: bool = true) -> ShaderMaterial:
+	var chave_v: String = "vento|%s|%s|%.3f|%.2f|%.2f|%.2f|%s|%s" % [tipo, tint.to_html(), forca, altura_ref, escala_uv, alpha_corte, textura_albedo != null, com_normal]
 	if _cache_materiais.has(chave_v):
 		return _cache_materiais[chave_v]
 	if _shader_vento == null:
 		_shader_vento = Shader.new()
 		_shader_vento.code = _SHADER_VENTO
+		# Variante sem normal map: grama alpha-scissor e folha seca no
+		# chao pagavam 1 amostra/pixel a toa (fill alto, relevo invisivel).
+		_shader_vento_sem_normal = Shader.new()
+		_shader_vento_sem_normal.code = _SHADER_VENTO.replace("#define COM_NORMAL 1", "#define COM_NORMAL 0")
 	var conj: Dictionary = conjunto(tipo)
 	var mat := ShaderMaterial.new()
-	mat.shader = _shader_vento
+	mat.shader = _shader_vento if com_normal else _shader_vento_sem_normal
 	mat.set_shader_parameter("tex_albedo", textura_albedo if textura_albedo != null else conj["albedo"])
 	mat.set_shader_parameter("tex_normal", conj["normal"])
 	mat.set_shader_parameter("tint", tint)
@@ -699,7 +723,7 @@ static func textura_grama() -> ImageTexture:
 	var chave: String = "grama_alpha"
 	if _cache_texturas.has(chave):
 		return _cache_texturas[chave]
-	var tamanho: int = 160
+	var tamanho: int = 128
 	var md: PackedFloat32Array = _campo(tamanho, 0.14, 9911)
 	var dados := PackedByteArray()
 	dados.resize(tamanho * tamanho * 4)  # nasce transparente
@@ -810,6 +834,76 @@ static func malha_rocha(raio: float = 0.32, semente: int = 4242) -> ArrayMesh:
 	arr[Mesh.ARRAY_TEX_UV] = uvs
 	var mesh := ArrayMesh.new()
 	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr)
+	return mesh
+
+
+static var _cache_copas: Dictionary = {}
+
+
+## Copa irregular barata: esfera deslocada por ruido (silhueta nao e
+## bola de sinuca), ~150 tris contra ~470 da SphereMesh 18x12, com cor
+## de vertice (base escura -> topo claro + manchas) que o shader de
+## vento multiplica — profundidade sem custo por pixel. Raio unitario;
+## quem chama escala. 4 variantes cacheadas p/ fundir em MultiMesh.
+static func malha_copa(variante: int) -> ArrayMesh:
+	var v: int = absi(variante) % 4
+	if _cache_copas.has(v):
+		return _cache_copas[v]
+	var seg: int = 11
+	var aneis: int = 7
+	var ruido := FastNoiseLite.new()
+	ruido.frequency = 1.35
+	ruido.fractal_octaves = 3
+	ruido.seed = 5100 + v * 733
+	var pontos: Array = []
+	var cores_p: Array = []
+	for a: int in aneis + 1:
+		var phi: float = PI * float(a) / float(aneis)
+		var linha: Array = []
+		var linha_c: Array = []
+		for s2: int in seg:
+			var theta: float = TAU * float(s2) / float(seg)
+			var dir := Vector3(sin(phi) * cos(theta), cos(phi), sin(phi) * sin(theta))
+			var n1: float = ruido.get_noise_3dv(dir * 1.9)
+			var n2: float = ruido.get_noise_3dv(dir * 4.2 + Vector3(9, 0, 0))
+			var desloc: float = 1.0 + n1 * 0.24 + n2 * 0.09
+			# Achata o polo inferior: copa apoia nos galhos, nao flutua.
+			if dir.y < -0.55:
+				desloc *= 0.82
+			linha.append(dir * desloc)
+			var altura_t: float = clampf(dir.y * 0.5 + 0.5, 0.0, 1.0)
+			var brilho: float = lerpf(0.85, 1.38, altura_t) * (0.9 + n2 * 0.24)
+			linha_c.append(Color(brilho * 0.94, brilho, brilho * 0.88))
+		pontos.append(linha)
+		cores_p.append(linha_c)
+	var verts := PackedVector3Array()
+	var normais := PackedVector3Array()
+	var uvs := PackedVector2Array()
+	var cores := PackedColorArray()
+	for a: int in aneis:
+		for s2: int in seg:
+			var s3: int = (s2 + 1) % seg
+			var quad: Array = [pontos[a][s2], pontos[a][s3], pontos[a + 1][s3], pontos[a + 1][s2]]
+			var quad_c: Array = [cores_p[a][s2], cores_p[a][s3], cores_p[a + 1][s3], cores_p[a + 1][s2]]
+			var uv_quad: Array = [Vector2(float(s2) / seg, float(a) / aneis),
+				Vector2(float(s3) / seg, float(a) / aneis),
+				Vector2(float(s3) / seg, float(a + 1) / aneis),
+				Vector2(float(s2) / seg, float(a + 1) / aneis)]
+			for idx: int in [0, 1, 2, 0, 2, 3]:
+				verts.append(quad[idx])
+				# Normal suave aproximada: radial puxada pro centro.
+				normais.append((quad[idx] as Vector3).normalized())
+				uvs.append(uv_quad[idx])
+				cores.append(quad_c[idx])
+	var arr: Array = []
+	arr.resize(Mesh.ARRAY_MAX)
+	arr[Mesh.ARRAY_VERTEX] = verts
+	arr[Mesh.ARRAY_NORMAL] = normais
+	arr[Mesh.ARRAY_TEX_UV] = uvs
+	arr[Mesh.ARRAY_COLOR] = cores
+	var mesh := ArrayMesh.new()
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr)
+	_cache_copas[v] = mesh
 	return mesh
 
 

@@ -46,8 +46,6 @@ var _contaminado: Node3D
 var _contaminado_ativo: bool = false
 var _contaminado_t: float = 0.0
 var _chiado: AudioStreamPlayer
-var _passo: AudioStreamPlayer
-var _passo_t: float = 0.0
 var _pausa: PanelContainer
 var _interacao_atual: String = ""
 # Diretor do prólogo
@@ -147,10 +145,8 @@ func _ready() -> void:
 	_montar_contaminado()
 	_montar_familia()
 	Config.aplicar_qualidade()
-	if _marley.has_signal("escalada_evento"):
-		_marley.escalada_evento.connect(_som_escalada)
-	if _marley.has_signal("pousou"):
-		_marley.pousou.connect(_som_pouso)
+	# Sons de movimento (passo/escalada/pouso) são do player (pool próprio,
+	# superfície e fase sincronizadas) — não duplicar aqui.
 	Config.qualidade_mudou.connect(_ao_mudar_qualidade)
 	# Otimização: culling/LOD/setores/orçamento (frente E). Personagens
 	# registrados com prioridade — perto (>100k) só pra quem está perto
@@ -184,25 +180,6 @@ func _ao_mudar_qualidade(nivel: int) -> void:
 		corpo.call("definir_lod", "perto" if nivel >= 1 else "medio")
 
 
-func _som_escalada(evento: String) -> void:
-	# Mãos/pé/pouso da escalada com sons sintetizados existentes.
-	match evento:
-		"maos":
-			_tocar_extra(Audio.clique(), -14.0)
-		"pe":
-			_passo.volume_db = -13.0
-			_passo.play()
-		"pouso":
-			_passo.volume_db = -8.0
-			_passo.play()
-
-
-func _som_pouso(forca: float) -> void:
-	if forca > 2.5:
-		_passo.volume_db = clampf(-14.0 + forca, -12.0, -5.0)
-		_passo.play()
-
-
 func _montar_audio() -> void:
 	_som_ambiente = AudioStreamPlayer.new()
 	add_child(_som_ambiente)
@@ -214,10 +191,6 @@ func _montar_audio() -> void:
 	_chiado.stream = Audio.chiado_radio()
 	_chiado.volume_db = -16.0
 	add_child(_chiado)
-	_passo = AudioStreamPlayer.new()
-	_passo.stream = Audio.passo()
-	_passo.volume_db = -10.0
-	add_child(_passo)
 
 
 func _montar_marta() -> void:
@@ -1174,14 +1147,6 @@ func _process(delta: float) -> void:
 		frente = frente.normalized()
 		_mundo.porta.global_position = _marley.global_position + frente * 0.62 + Vector3(0, -0.12, 0)
 		_mundo.porta.rotation = Vector3(-0.12, _marley.rotation.y, 0.0)
-	# Passos conforme a velocidade real.
-	var vel: float = Vector2(_marley.velocity.x, _marley.velocity.z).length()
-	if vel > 0.25 and _marley.is_on_floor():
-		_passo_t -= delta * vel
-		if _passo_t <= 0.0:
-			_passo_t = 0.85
-			_passo.pitch_scale = randf_range(0.85, 1.1)
-			_passo.play()
 	# Gatilhos da sequência.
 	var pos: Vector3 = _marley.global_position
 	if _etapa == Etapa.RADIO and not _em_cutscene and _mundo.radio != null and _distancia_de(_mundo.radio.global_position) < 1.9:

@@ -71,7 +71,9 @@ func montar() -> void:
 	_decals_e_contato()
 	_feixes_e_poeira()
 	_probes_reflexo()
+	_chao_planar()
 	_aplicar_lod()
+	_fundir_estaticos()
 	# Qualidade (frente E) manda nos niveis; aqui so reagimos ao sinal
 	# p/ parallax/feixes sem tocar em configuracoes.gd.
 	var cfg: Node = get_node_or_null("/root/Config")
@@ -153,29 +155,31 @@ func _ambiente() -> void:
 	env.sky = ceu
 	env.background_energy_multiplier = 1.0
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
-	env.ambient_light_energy = 0.62
+	env.ambient_light_energy = 0.58
 	env.ambient_light_sky_contribution = 0.85
 	env.reflected_light_source = Environment.REFLECTION_SOURCE_SKY
 	env.fog_enabled = true
 	env.fog_light_color = Color(0.72, 0.63, 0.52)
 	env.fog_light_energy = 0.95
 	env.fog_sun_scatter = 0.32
-	env.fog_density = 0.0075
+	env.fog_density = 0.0068
 	env.fog_sky_affect = 0.55
 	env.fog_height = 7.0
 	env.fog_height_density = 0.01
 	env.tonemap_mode = Environment.TONE_MAPPER_ACES
 	env.tonemap_exposure = 1.0
-	env.tonemap_white = 1.1
+	# Branco mais alto = rolloff de highlight mais suave (pele/ceu nao
+	# estouram no ACES); glow contido p/ nao lavar rosto em close.
+	env.tonemap_white = 1.25
 	env.glow_enabled = true
-	env.glow_intensity = 0.3
-	env.glow_strength = 0.8
-	env.glow_bloom = 0.05
+	env.glow_intensity = 0.25
+	env.glow_strength = 0.65
+	env.glow_bloom = 0.03
 	env.glow_blend_mode = Environment.GLOW_BLEND_MODE_SOFTLIGHT
 	env.adjustment_enabled = true
 	env.adjustment_brightness = 1.0
-	env.adjustment_contrast = 1.08
-	env.adjustment_saturation = 0.84
+	env.adjustment_contrast = 1.06
+	env.adjustment_saturation = 0.80
 	var ambiente := WorldEnvironment.new()
 	ambiente.name = "Ambiente"
 	ambiente.environment = env
@@ -186,7 +190,7 @@ func _ambiente() -> void:
 	sol.name = "Sol"
 	sol.rotation_degrees = Vector3(-38.0, -30.0, 0.0)
 	sol.light_color = Color(1.0, 0.84, 0.64)
-	sol.light_energy = 1.3
+	sol.light_energy = 1.25
 	sol.shadow_enabled = true
 	sol.directional_shadow_max_distance = 70.0
 	sol.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS
@@ -987,13 +991,27 @@ func _vegetacao() -> void:
 
 func _copa(pai: Node3D, pos: Vector3, raio: float, cor: Color, escala: Vector3 = Vector3.ONE) -> void:
 	var copa := Node3D.new()
+	copa.name = "CopaRaiz"
+	copa.set_meta("rotulo", "Copa")
 	copa.position = pos
 	pai.add_child(copa)
-	var esfera_copa: Node3D = C.esfera(copa, "Copa", Vector3.ZERO, raio, cor, escala, false, 0.98)
-	# Vento dessincronizado por instancia/posicao + folhagem com normal.
-	(esfera_copa.get_child(0) as MeshInstance3D).material_override = Visual.material_vento(
-		"folhagem", cor.lerp(Color.WHITE, 0.3), 0.045, raio, 3.4)
-	esfera_copa.add_to_group("visual_vento")
+	# Malha irregular deslocada (~150 tris, cor de vertice base->topo)
+	# em vez da esfera 18x12 (~470 tris, silhueta de bola). Unitária e
+	# escalada aqui: _fundir_estaticos junta as copas em MultiMesh com
+	# cor por instancia e o vento do shader (fase por posicao) assume
+	# o balanco que era rotacao no _process.
+	var mi := MeshInstance3D.new()
+	mi.name = "Copa"
+	mi.set_meta("rotulo", "Copa")
+	mi.mesh = Visual.malha_copa(_rng.randi())
+	mi.scale = escala * raio
+	mi.rotation.y = _rng.randf_range(0.0, TAU)
+	# Sem normal map: a malha procedural nao tem tangentes (normal
+	# map escurecia a copa inteira) e o relevo vem da cor de vertice.
+	mi.material_override = Visual.material_vento(
+		"folhagem", cor.lerp(Color.WHITE, 0.25), 0.03, 1.0, 3.4, 0.0, null, false)
+	mi.add_to_group("visual_vento")
+	copa.add_child(mi)
 	_copas.append(copa)
 
 
@@ -1010,6 +1028,11 @@ func _mangueira(pos: Vector3, viva: bool) -> void:
 		for i: int in 4:
 			_copa(arvore, Vector3(_rng.randf_range(-1.3, 1.3), 4.3 + _rng.randf_range(0, 0.9), _rng.randf_range(-1.3, 1.3)),
 				_rng.randf_range(1.5, 2.1), Color(0.16, 0.34, 0.13).darkened(_rng.randf_range(0, 0.25)), Vector3(1.15, 0.72, 1.15))
+	else:
+		# Queimada perto do epicentro: galhos finos carbonizados, sem copa.
+		for i: int in 4:
+			C.cilindro(arvore, "Galho", Vector3(_rng.randf_range(-0.9, 0.9), 3.9, _rng.randf_range(-0.9, 0.9)), 0.02, 0.06, 1.6, cor_tronco, false,
+				Vector3(_rng.randf_range(-55, 55), 0, _rng.randf_range(-55, 55)), 6)
 
 
 func _coqueiro(pos: Vector3, vivo: bool) -> void:
@@ -1035,6 +1058,16 @@ func _coqueiro(pos: Vector3, vivo: bool) -> void:
 			_copas.append(folha)
 		for i: int in 3:
 			C.esfera(arvore, "Coco", topo + Vector3(_rng.randf_range(-0.25, 0.25), -0.3, _rng.randf_range(-0.25, 0.25)), 0.13, Color(0.35, 0.42, 0.18))
+	else:
+		# Coqueiro queimado: palhas secas penduradas, marrons.
+		var topo_morto := Vector3(curva, 8.1, 0)
+		for i: int in 5:
+			var folha_morta := Node3D.new()
+			folha_morta.position = topo_morto
+			folha_morta.rotation = Vector3(0, TAU * float(i) / 5.0 + 0.4, 0)
+			arvore.add_child(folha_morta)
+			C.caixa(folha_morta, "FolhaCoqueiro", Vector3(0.85, -0.75, 0), Vector3(1.9, 0.04, 0.3),
+				Color(0.32, 0.24, 0.14).darkened(_rng.randf_range(0, 0.3)), false, Vector3(0, 0, -52))
 
 
 func _flamboyant(pos: Vector3, vivo: bool) -> void:
@@ -1046,6 +1079,10 @@ func _flamboyant(pos: Vector3, vivo: bool) -> void:
 		for i: int in 5:
 			_copa(arvore, Vector3(_rng.randf_range(-1.9, 1.9), 3.6 + _rng.randf_range(0, 0.5), _rng.randf_range(-1.4, 1.4)),
 				_rng.randf_range(1.2, 1.7), Color(0.55, 0.2, 0.1) if i % 2 == 0 else Color(0.22, 0.38, 0.15), Vector3(1.25, 0.5, 1.1))
+	else:
+		for i: int in 4:
+			C.cilindro(arvore, "Galho", Vector3(_rng.randf_range(-1.2, 1.2), 3.4, _rng.randf_range(-0.8, 0.8)), 0.02, 0.07, 1.9, Color(0.14, 0.11, 0.09), false,
+				Vector3(_rng.randf_range(-60, 60), 0, _rng.randf_range(-60, 60)), 6)
 
 
 func _amendoeira(pos: Vector3, viva: bool) -> void:
@@ -1058,6 +1095,13 @@ func _amendoeira(pos: Vector3, viva: bool) -> void:
 		for i: int in 3:
 			_copa(arvore, Vector3(0, 3.6 + float(i) * 0.85, 0), 1.7 - float(i) * 0.32,
 				Color(0.24, 0.4, 0.16).darkened(float(i) * 0.06), Vector3(1.15, 0.42, 1.15))
+	else:
+		# Amendoeira queimada: andares de galhos nus carbonizados.
+		for i: int in 3:
+			for j: int in 3:
+				C.cilindro(arvore, "Galho", Vector3(_rng.randf_range(-0.7, 0.7), 3.5 + float(i) * 0.8, _rng.randf_range(-0.7, 0.7)),
+					0.015, 0.05, 1.5 - float(i) * 0.25, cor_tronco, false,
+					Vector3(_rng.randf_range(-65, 65), 0, _rng.randf_range(-65, 65)), 6)
 
 
 func _mato_multimesh() -> void:
@@ -1106,7 +1150,7 @@ func _grama_multimesh() -> void:
 		cores_grama.append(Color(1, 1, 1).lerp(Color(1.15, 1.02, 0.72), _rng.randf()))
 	var mmi_grama: MultiMeshInstance3D = C.multimesh(self, "Grama", malha, Color.WHITE, pontos, 42.0,
 		"vegetacao_densa", cores_grama,
-		Visual.material_vento("folhagem", Color.WHITE, 0.055, 0.44, 1.0, 0.42, Visual.textura_grama()))
+		Visual.material_vento("folhagem", Color.WHITE, 0.055, 0.44, 1.0, 0.42, Visual.textura_grama(), false))
 	mmi_grama.add_to_group("visual_vento")
 
 
@@ -1390,9 +1434,11 @@ func aplicar_era(antes: bool) -> void:
 		_luz_casa.light_energy = 0.35 if antes else 0.85
 	if _env != null:
 		_env.fog_enabled = not antes
-		_env.ambient_light_energy = 0.8 if antes else 0.62
-		_env.adjustment_saturation = 1.0 if antes else 0.84
-		_env.adjustment_contrast = 1.04 if antes else 1.08
+		_env.ambient_light_energy = 0.78 if antes else 0.58
+		# Antes: noite viva mas ja cinematografica (nao saturada de
+		# jogo mobile); depois: dessaturado pos-apocaliptico.
+		_env.adjustment_saturation = 0.96 if antes else 0.80
+		_env.adjustment_contrast = 1.03 if antes else 1.06
 	_exposicao_atual = 1.0
 	if _luz_fria != null:
 		_luz_fria.light_energy = 0.3 if antes else 0.22  # luar frio no prologo
@@ -1404,11 +1450,11 @@ func aplicar_era(antes: bool) -> void:
 		_probe_mercado.intensity = 0.25 if antes else 0.5
 	if _ceu_mat != null:
 		# Prólogo é uma noite qualquer: céu azul-escuro, luz quente de casa.
-		_ceu_mat.sky_top_color = Color(0.04, 0.07, 0.16) if antes else Color(0.32, 0.4, 0.52)
-		_ceu_mat.sky_horizon_color = Color(0.16, 0.2, 0.34) if antes else Color(0.78, 0.66, 0.52)
+		_ceu_mat.sky_top_color = Color(0.04, 0.07, 0.16) if antes else Color(0.3, 0.4, 0.54)
+		_ceu_mat.sky_horizon_color = Color(0.16, 0.2, 0.34) if antes else Color(0.8, 0.67, 0.5)
 	if _sol != null:
 		_sol.light_energy = 0.42 if antes else 1.25
-		_sol.light_color = Color(0.65, 0.75, 1.0) if antes else Color(1.0, 0.85, 0.66)
+		_sol.light_color = Color(0.65, 0.75, 1.0) if antes else Color(1.0, 0.84, 0.64)
 		_sol.rotation_degrees = Vector3(-52.0, -25.0, 0.0) if antes else Vector3(-38.0, -30.0, 0.0)
 
 
@@ -1980,7 +2026,7 @@ func _vegetacao_extra() -> void:
 		var esc_f: float = rng.randf_range(0.45, 1.05)
 		folhas.append(Transform3D(Basis(Vector3.UP, rng.randf_range(0, TAU)).scaled(Vector3.ONE * esc_f), pos_f))
 	var mmi_folhas: MultiMeshInstance3D = C.multimesh(self, "FolhasSecas", malha_folha, Color(0.47, 0.37, 0.21), folhas, 40.0,
-		"vegetacao_densa", [], Visual.material_vento("tecido", Color(0.62, 0.48, 0.27), 0.012, 0.03, 1.0))
+		"vegetacao_densa", [], Visual.material_vento("tecido", Color(0.62, 0.48, 0.27), 0.012, 0.03, 1.0, 0.0, null, false))
 	mmi_folhas.add_to_group("visual_vento")
 	# Flores caídas dos flamboyants (tapete vermelho no chão).
 	var flores: Array = []
@@ -2052,6 +2098,12 @@ func _ao_mudar_qualidade_visual(nivel: int) -> void:
 		var n3 := no as Node3D
 		if n3 != null and not era_antes:
 			n3.visible = nivel > 0
+	# Probe custa amostra de cubemap por pixel nos objetos dentro do
+	# alcance: na Baixa o ambiente do ceu segura sozinho.
+	if _probe_casa != null:
+		_probe_casa.visible = nivel > 0
+	if _probe_mercado != null:
+		_probe_mercado.visible = nivel > 0
 
 
 ## Exposicao adaptativa interno/externo (GI fake): entrar na casa ou no
@@ -2068,7 +2120,7 @@ func _atualizar_exposicao(delta: float) -> void:
 			var na_casa: bool = p.x > -4.7 and p.x < 4.7 and p.z > -15.3 and p.z < -6.6 and p.y < 3.6
 			var no_mercado: bool = p.x > 33.8 and p.x < 44.2 and p.z > -16.3 and p.z < -5.6 and p.y < 5.2
 			if na_casa or no_mercado:
-				alvo = 1.16
+				alvo = 1.12
 	_exposicao_atual = lerpf(_exposicao_atual, alvo, clampf(delta * 1.8, 0.0, 1.0))
 	_env.tonemap_exposure = _exposicao_atual
 
@@ -2246,7 +2298,7 @@ func _probes_reflexo() -> void:
 	_probe_casa.origin_offset = Vector3.ZERO
 	_probe_casa.box_projection = true
 	_probe_casa.intensity = 0.55
-	_probe_casa.max_distance = 26.0
+	_probe_casa.max_distance = 14.0
 	_probe_casa.update_mode = ReflectionProbe.UPDATE_ONCE
 	_probe_casa.ambient_mode = ReflectionProbe.AMBIENT_COLOR
 	_probe_casa.ambient_color = Color(0.42, 0.36, 0.3)
@@ -2257,8 +2309,289 @@ func _probes_reflexo() -> void:
 	_probe_mercado.size = Vector3(10.2, 4.8, 10.2)
 	_probe_mercado.box_projection = true
 	_probe_mercado.intensity = 0.5
-	_probe_mercado.max_distance = 30.0
+	_probe_mercado.max_distance = 16.0
 	_probe_mercado.update_mode = ReflectionProbe.UPDATE_ONCE
 	_probe_mercado.ambient_mode = ReflectionProbe.AMBIENT_COLOR
 	_probe_mercado.ambient_color = Color(0.36, 0.38, 0.4)
 	add_child(_probe_mercado)
+
+
+# ================================================================ FUSÃO B
+## Chão/asfalto/calçada/base são as maiores superfícies da tela e
+## pagavam triplanar (albedo+normal+ORM x 3 planos = 9 amostras/pixel).
+## Caixa alinhada aos eixos não precisa: UV planar com densidade igual
+## nos dois eixos (escala pela dimensão real) dá o mesmo desenho no
+## topo por 1/3 das amostras. Parede/prédio continuam triplanar (perto
+## do jogador, silhueta importa). Lados finos (meio-fio) esticam um
+## pouco na vertical — 18cm rente ao chão, não se percebe.
+func _chao_planar() -> void:
+	var tipos: Dictionary = {
+		"ChaoDistante": "terra", "Base": "terra", "CanteiroMurilo": "terra",
+		"AsfaltoJosino": "asfalto", "AsfaltoMurilo": "asfalto",
+		"AvCaculaBarreto": "asfalto", "AvAdelNunes": "asfalto",
+		"AvJoseTomaz": "asfalto", "CalcadaSul": "calcada",
+		"CalcadaNorte": "calcada", "MeioFioSul": "concreto",
+		"MeioFioNorte": "concreto", "LajeCaida": "concreto",
+	}
+	for no: Node in find_children("*", "MeshInstance3D", true, false):
+		var mi := no as MeshInstance3D
+		var rotulo: String = _rotulo(mi.get_parent())
+		if not tipos.has(rotulo) or not (mi.mesh is BoxMesh):
+			continue
+		var mat := mi.material_override as StandardMaterial3D
+		if mat == null or not mat.uv1_triplanar:
+			continue
+		var tam: Vector3 = (mi.mesh as BoxMesh).size
+		# 0,72 repetições/m = mesma densidade do triplanar anterior.
+		mi.material_override = Visual.material_superficie(
+			String(tipos[rotulo]), mat.albedo_color,
+			snappedf(maxf(tam.x * 0.72, 0.5), 0.5), false, false, 1.0,
+			snappedf(maxf(tam.z * 0.72, 0.5), 0.5))
+
+
+## Funde MeshInstances estáticos repetidos em MultiMesh (1 draw call
+## por grupo/célula de 24m em vez de 1 por peça): copas, galhos,
+## troncos de coqueiro, folhas, decals, livros, rodas, placas etc.
+## Seguro por construção:
+## - colisão não é tocada (shape é irmão da malha; só o desenho funde);
+## - era: só funde dentro do mesmo pai de era (era_antes/era_depois);
+##   descendente de nome de destruição sem pai de era não funde;
+## - animado/referenciado fora: copas balançam pelo shader de vento
+##   (fase por posição), o resto animado (varal, pombos, bandeira,
+##   ventilador, pássaros, porta-ponte, rádio, itens, casas/farol que
+##   mudam de transform entre eras, janelas que trocam de material,
+##   TV do prólogo) é excluído por ancestral;
+## - otim_isento respeitado; grupos visual_detalhe/visual_vento/
+##   decor_distante, faixa de visibilidade e cast_shadow preservados
+##   (entram na chave do grupo) p/ otimizacao.gd auditar igual;
+## - célula de 24m + origem no centroide: frustum, visibility_range e
+##   setor/interior do otimizacao continuam locais (lote do bairro
+##   inteiro nunca sairia de tela nem do modo interior).
+var _fundidos_total: int = 0
+var _fundidos_grupos: int = 0
+
+
+func _fundir_estaticos() -> void:
+	var excluidos: Dictionary = {}
+	for lista: Array in [_roupas_varal, _pombos, _passaros]:
+		for n: Variant in lista:
+			if n is Node:
+				excluidos[n] = true
+	for n2: Node in [_bandeira, _ventilador, porta, radio]:
+		if n2 != null:
+			excluidos[n2] = true
+	for id: String in itens.keys():
+		if itens[id] is Node:
+			excluidos[itens[id]] = true
+	for entrada: Dictionary in _casas_era:
+		excluidos[entrada["no"]] = true
+	for entrada_j: Dictionary in _janelas_era:
+		excluidos[entrada_j["no"]] = true
+	var copas_set: Dictionary = {}
+	for n3: Variant in _copas:
+		if n3 is Node:
+			copas_set[n3] = true
+
+	var grupos: Dictionary = {}
+	for no: Node in find_children("*", "MeshInstance3D", true, false):
+		var mi := no as MeshInstance3D
+		if mi.mesh == null or mi.material_override == null:
+			continue
+		if mi.mesh.get_surface_count() != 1 or mi.visibility_range_begin > 0.0:
+			continue
+		var rotulo: String = _rotulo(mi.get_parent())
+		if rotulo == "":
+			rotulo = _rotulo(mi)
+		# Ancestrais: exclusões, era, isento, feixe.
+		var pai_fusao: Node = self
+		var topo_era: Node = null
+		var fora: bool = mi.is_in_group("visual_feixe")
+		var ancestral: Node = mi
+		while ancestral != null and ancestral != self and not fora:
+			if excluidos.has(ancestral):
+				fora = true
+			elif copas_set.has(ancestral) and rotulo not in ["Copa", "FolhaCoqueiro"]:
+				fora = true
+			elif ancestral.has_meta("otim_isento") and bool(ancestral.get_meta("otim_isento")):
+				fora = true
+			elif _rotulo(ancestral) in ["TVLigada", "TelaTV"]:
+				fora = true
+			if ancestral.is_in_group("era_antes") or ancestral.is_in_group("era_depois") \
+					or _rotulo(ancestral) in NOMES_DESTRUICAO:
+				topo_era = ancestral  # o mais alto abaixo do mundo manda
+			ancestral = ancestral.get_parent()
+		if fora:
+			continue
+		if topo_era != null:
+			if topo_era.is_in_group("era_antes") or topo_era.is_in_group("era_depois"):
+				pai_fusao = topo_era
+			else:
+				continue  # destruição sem pai de era: não atravessa eras
+		var dados: Dictionary = _assinatura_fusao(mi, rotulo)
+		if dados.is_empty():
+			continue
+		var pos_g: Vector3 = mi.global_position
+		var celula: String = "%d,%d" % [floori(pos_g.x / 24.0), floori(pos_g.z / 24.0)]
+		var grupos_mi: String = ""
+		for g: String in ["visual_detalhe", "visual_vento", "decor_distante"]:
+			if mi.is_in_group(g):
+				grupos_mi += g + ";"
+		var chave: String = "%d|%s|%s|%s|%.0f|%d|%s" % [
+			pai_fusao.get_instance_id(), celula, dados["malha"],
+			dados["material"], mi.visibility_range_end,
+			int(mi.cast_shadow), grupos_mi]
+		if not grupos.has(chave):
+			grupos[chave] = {"pai": pai_fusao, "itens": [], "dados": dados,
+				"faixa": mi.visibility_range_end, "sombra": mi.cast_shadow,
+				"grupos": grupos_mi, "rotulo": rotulo}
+		(grupos[chave]["itens"] as Array).append(
+			{"mi": mi, "transform": dados["transform"], "cor": dados["cor"]})
+
+	for chave: String in grupos.keys():
+		var grupo: Dictionary = grupos[chave]
+		var itens_g: Array = grupo["itens"]
+		var minimo: int = 2 if String(grupo["rotulo"]) in ["Copa"] \
+			or String(grupo["dados"]["malha"]).begins_with("quad") else 3
+		if itens_g.size() < minimo:
+			continue
+		var pai: Node = grupo["pai"]
+		var pai_inv: Transform3D = (pai as Node3D).global_transform.affine_inverse() \
+			if pai is Node3D else Transform3D.IDENTITY
+		var centroide := Vector3.ZERO
+		var locais: Array = []
+		for item: Dictionary in itens_g:
+			var t_local: Transform3D = pai_inv * (item["transform"] as Transform3D)
+			locais.append(t_local)
+			centroide += t_local.origin
+		centroide /= float(itens_g.size())
+		var mm := MultiMesh.new()
+		mm.transform_format = MultiMesh.TRANSFORM_3D
+		var usa_cor: bool = String(grupo["dados"]["categoria"]) == "cor"
+		mm.use_colors = usa_cor
+		mm.mesh = grupo["dados"]["mesh_unidade"]
+		mm.instance_count = itens_g.size()
+		var minimo_aabb := Vector3(1e9, 1e9, 1e9)
+		var maximo_aabb := Vector3(-1e9, -1e9, -1e9)
+		for i: int in itens_g.size():
+			var t2: Transform3D = locais[i]
+			var rel := Transform3D(t2.basis, t2.origin - centroide)
+			mm.set_instance_transform(i, rel)
+			if usa_cor:
+				mm.set_instance_color(i, itens_g[i]["cor"])
+			var margem: float = rel.basis.get_scale().length()
+			minimo_aabb = minimo_aabb.min(rel.origin - Vector3.ONE * margem)
+			maximo_aabb = maximo_aabb.max(rel.origin + Vector3.ONE * margem)
+		var mmi := MultiMeshInstance3D.new()
+		mmi.name = "Fundido_" + String(grupo["rotulo"])
+		mmi.set_meta("rotulo", mmi.name)
+		mmi.multimesh = mm
+		mmi.material_override = grupo["dados"]["material_fusao"]
+		mmi.position = centroide
+		mmi.custom_aabb = AABB(minimo_aabb, maximo_aabb - minimo_aabb)
+		mmi.visibility_range_end = float(grupo["faixa"])
+		if mmi.visibility_range_end > 0.0:
+			mmi.visibility_range_end_margin = 6.0
+		mmi.cast_shadow = int(grupo["sombra"]) as GeometryInstance3D.ShadowCastingSetting
+		for g2: String in String(grupo["grupos"]).split(";", false):
+			mmi.add_to_group(g2)
+		pai.add_child(mmi)
+		for item2: Dictionary in itens_g:
+			var mi2 := item2["mi"] as MeshInstance3D
+			mi2.get_parent().remove_child(mi2)
+			mi2.free()
+		_fundidos_total += itens_g.size()
+		_fundidos_grupos += 1
+
+
+## Assinatura de fusão de uma malha: {} = não funde. Malha unitária +
+## escala no transform só onde a textura não depende do tamanho
+## (material liso, decal, copa); material texturizado exige a mesma
+## caixa/cilindro exatos (UV/triplanar locais não mudam).
+func _assinatura_fusao(mi: MeshInstance3D, rotulo: String) -> Dictionary:
+	var mat: Material = mi.material_override
+	var categoria: String = ""
+	var cor := Color.WHITE
+	var mat_sig: String = ""
+	var mat_fusao: Material = mat
+	if mat is StandardMaterial3D:
+		var sm := mat as StandardMaterial3D
+		if sm.emission_enabled or sm.heightmap_enabled:
+			return {}
+		var eh_decal: bool = mi.is_in_group("visual_detalhe") and mi.mesh is QuadMesh
+		if sm.transparency != BaseMaterial3D.TRANSPARENCY_DISABLED and not eh_decal:
+			return {}
+		var liso: bool = sm.albedo_texture == null and not sm.normal_enabled \
+			and sm.roughness_texture == null and sm.metallic_texture == null \
+			and not sm.ao_enabled and sm.albedo_color.a >= 0.99
+		if liso:
+			categoria = "cor"
+			cor = sm.albedo_color
+			mat_sig = "plano|%.2f|%.2f|%d|%d|%.2f" % [sm.roughness, sm.metallic,
+				int(sm.cull_mode), int(sm.shading_mode), sm.metallic_specular]
+			var dup := sm.duplicate() as StandardMaterial3D
+			dup.albedo_color = Color.WHITE
+			dup.vertex_color_use_as_albedo = true
+			mat_fusao = dup
+		else:
+			categoria = "fixo"
+			mat_sig = "mat|%d" % mat.get_instance_id()
+	elif mat is ShaderMaterial and rotulo == "Copa":
+		var sh := mat as ShaderMaterial
+		categoria = "cor"
+		cor = sh.get_shader_parameter("tint")
+		mat_sig = "vento|%.3f|%.2f|%.2f|%.2f" % [
+			float(sh.get_shader_parameter("forca_vento")),
+			float(sh.get_shader_parameter("altura_ref")),
+			float(sh.get_shader_parameter("escala_uv")),
+			float(sh.get_shader_parameter("alpha_corte"))]
+		var dup2 := sh.duplicate() as ShaderMaterial
+		dup2.set_shader_parameter("tint", Color.WHITE)
+		mat_fusao = dup2
+	else:
+		return {}
+
+	var transform: Transform3D = mi.global_transform
+	var mesh_unidade: Mesh
+	var malha_sig: String
+	if mi.mesh is BoxMesh:
+		var tam: Vector3 = (mi.mesh as BoxMesh).size
+		if categoria == "cor":
+			var caixa := BoxMesh.new()
+			caixa.size = Vector3.ONE
+			mesh_unidade = caixa
+			malha_sig = "box_unit"
+			transform.basis = transform.basis * Basis.from_scale(tam)
+		else:
+			mesh_unidade = mi.mesh
+			malha_sig = "box|%.2f,%.2f,%.2f" % [tam.x, tam.y, tam.z]
+	elif mi.mesh is QuadMesh:
+		var tam_q: Vector2 = (mi.mesh as QuadMesh).size
+		var quad := QuadMesh.new()
+		quad.size = Vector2.ONE
+		mesh_unidade = quad
+		malha_sig = "quad_unit"
+		transform.basis = transform.basis * Basis.from_scale(Vector3(tam_q.x, tam_q.y, 1.0))
+	elif mi.mesh is CylinderMesh:
+		var cil := mi.mesh as CylinderMesh
+		mesh_unidade = mi.mesh
+		malha_sig = "cil|%.3f|%.3f|%.2f|%d" % [cil.top_radius, cil.bottom_radius,
+			cil.height, cil.radial_segments]
+	elif mi.mesh is SphereMesh and categoria == "cor":
+		var esf := mi.mesh as SphereMesh
+		var esfera := SphereMesh.new()
+		esfera.radius = 0.5
+		esfera.height = 1.0
+		esfera.radial_segments = 16
+		esfera.rings = 10
+		mesh_unidade = esfera
+		malha_sig = "esf_unit"
+		transform.basis = transform.basis * Basis.from_scale(
+			Vector3(esf.radius * 2.0, esf.height, esf.radius * 2.0))
+	elif mi.mesh is ArrayMesh and rotulo == "Copa":
+		mesh_unidade = mi.mesh
+		malha_sig = "copa|%d" % mi.mesh.get_instance_id()
+	else:
+		return {}
+	return {"malha": malha_sig, "material": mat_sig, "categoria": categoria,
+		"cor": cor, "transform": transform, "mesh_unidade": mesh_unidade,
+		"material_fusao": mat_fusao}

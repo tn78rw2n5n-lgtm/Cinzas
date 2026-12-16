@@ -228,3 +228,44 @@ Baixa, tempo de build do menu no aparelho, e se o spawn/prólogo com o
 enquadramento real (FOV 46) fica abaixo do teto de draw calls que o
 harness estima. Rodar com `mostrar_fps` ligado e anotar FPS/escala em
 menu, spawn, rua e mercado, em cada nível manual e na Automática.
+
+## Polimento contínuo (2026-12-16, noite) — sombra leve, cache, fusão, escalada
+
+Medição integrada (mesmo harness, Xvfb/opengl3, FOV 62, `otimizar`),
+comparando com o smoke da árvore anterior:
+
+| ponto (Alta) | draw antes→depois | tris sombra antes→depois |
+|---|---|---|
+| spawn | 514→328 | —→30.166 |
+| prólogo interior | 437→271 | 265.613→24.526 (−91%) |
+| rua | —→184 | —→12.910 |
+| mercado | —→128 | —→10.012 |
+| menu | 450→450 | 20.316 (inalterado) |
+
+- **Sombra de personagem com malha leve**: proxy `SHADOWS_ONLY` com a
+  malha far (~3,2k tris) + silhueta de cabelo; Marley perto
+  140.924→4.152 tris de sombra (−97%), médio −88%. Silhueta
+  equivalente em captura, um tico mais fina (sem volume de roupa).
+- **Cache de montagem** por identidade+LOD (LRU, teto 1,1M tris):
+  ciclo de 24 trocas de LOD 2.940ms→18ms; montar quente ~0-1ms.
+- **Fusão de estáticos repetidos** em MultiMesh por célula de 24m:
+  MeshInstance 1.152→769, colisões idênticas (645 shapes); draw Alta
+  spawn −15%, rua −18%, mercado −22%, prólogo −30% na medição
+  isolada da frente. Triplanar saiu das superfícies planares grandes
+  (9 amostras/pixel a menos), parallax 12→7 camadas na Alta, probes
+  mais curtos e fora na Baixa, texturas procedurais menores
+  (3,71→2,69MB no gameplay).
+- **Cabelo/rosto**: mechas com deslocamento por estilo, linha do
+  cabelo irregular com pluma, fios soltos baratos, cor por mechas;
+  pele com variação em 2 escalas e micro-relevo no perto, olhos
+  recuados com anel limbal, sobrancelha em arco, lábios em 2 peças.
+  Visível +2,4% perto / +5,3% médio, trocado pela sombra leve.
+- **Escalada/física**: root motion em fases com micro-pausa e
+  transferência de peso (pico 8,2→1,6-2,1 m/s), som por fase e
+  superfície, pisada por distância real; step-up não sobe mais
+  bloco de 0,38m andando; meio analógico proporcional; tecido com
+  mola de impulso e clamps anti-explosão. Harness físico 84/84.
+- Integração: sons de movimento agora são só do player (duplicidade
+  removida do gameplay); harness de integração 12/12, medição sem
+  erro de script. Build do menu segue ~9,5s nesta VM (texturas por
+  pixel) — frente seguinte é cachear em `user://`/gerar menor.

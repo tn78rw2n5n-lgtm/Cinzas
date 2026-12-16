@@ -52,6 +52,11 @@ extends RefCounted
 ## encostando/atravessando levemente, e a barra não "dobra" ao bater
 ## numa perna ao correr. Verlet completo faria falta pra capa/saia
 ## longa ou tecido agarrável — camisa/calça/cabelo curto, não.
+## Reação a movimento brusco: atualizar() deriva a aceleração do
+## corpo e alimenta uma mola amortecida (uniform "impulso", teto
+## 4cm, sempre sob o clamp de amplitude e o da normal) — arrancada
+## e pouso da escalada, virada e parada fazem a borda atrasar e
+## balançar uma vez antes de assentar, sem evento manual.
 ##
 ## Qualidade (uniform "nivel" 0/1/2 = Baixa/Média/Alta do Config):
 ## 0: trama de 1 par de senos, sem normal procedural, sem costura,
@@ -87,6 +92,9 @@ uniform vec3 vento_direcao = vec3(0.94, 0.0, 0.33);
 uniform float semente = 0.0;
 uniform float amplitude = 0.05;
 uniform float gap = 0.012;
+// Deslocamento extra de mola (mundo, metros): reação a aceleração/
+// pouso/virada calculada em atualizar(). Já vem limitado a ~4cm.
+uniform vec3 impulso = vec3(0.0);
 
 varying vec4 v_cor;
 varying float v_peso;
@@ -107,11 +115,16 @@ void vertex() {
 		vec3 baixo_m = inv_modelo * vec3(0.0, -1.0, 0.0);
 		float fase = semente * 6.2831 + v_zona * 1.71 + VERTEX.y * 2.3;
 		float rapidez = length(velocidade.xz);
+		// Clamps no shader também: uniform absurdo (teleporte, bug de
+		// quem chama) vira tecido no teto, nunca explosão de vértice.
+		float vento_c = clamp(vento, 0.0, 2.0);
+		float amplitude_c = clamp(amplitude, 0.0, 0.08);
+		float gap_c = clamp(gap, 0.002, 0.04);
 
 		// Vento: rajada lenta dessincronizada + flutter rápido pequeno.
 		float rajada = 0.55 + 0.45 * sin(t * 1.7 + fase)
 			* (0.7 + 0.3 * sin(t * 4.3 + fase * 1.3));
-		vec3 disp = vento_m * (vento * rajada * 0.030);
+		vec3 disp = vento_m * (vento_c * rajada * 0.030);
 		if (nivel > 0) {
 			float flutter = sin(t * 9.0 + fase * 2.0 + VERTEX.x * 14.0);
 			disp += NORMAL * (flutter * 0.004 * clamp(vento, 0.0, 1.5));
@@ -137,14 +150,18 @@ void vertex() {
 			disp += NORMAL * (onda * 0.010 * clamp(rapidez / 5.0, 0.0, 1.0));
 		}
 
+		// Mola de impulso: barra/manga/ponta atrasam na arrancada da
+		// escalada, continuam no pouso e balançam até assentar.
+		disp += inv_modelo * impulso;
+
 		disp *= w;
 		float disp_len = length(disp);
-		if (disp_len > amplitude) {
-			disp *= amplitude / disp_len;
+		if (disp_len > amplitude_c) {
+			disp *= amplitude_c / disp_len;
 		}
 		// Colisão aproximada: pra dentro, no máximo 60% do gap.
 		float ao_longo = dot(disp, NORMAL);
-		float limite_dentro = -gap * 0.6;
+		float limite_dentro = -gap_c * 0.6;
 		if (ao_longo < limite_dentro) {
 			disp -= NORMAL * (ao_longo - limite_dentro);
 		}
@@ -322,7 +339,19 @@ static func _aplicar_opcoes(mat: ShaderMaterial, opcoes: Dictionary) -> void:
 				mat.set_shader_parameter(nome, dir.normalized())
 		elif nome == "fio_no_u":
 			mat.set_shader_parameter(nome, 1.0 if bool(opcoes[chave]) else 0.0)
-		elif conhecidos.has(nome):
+		elif nome in ["amplitude", "gap", "sujeira", "desgaste", "rugosidade", "brilho"]:
+			# Opção fora da faixa é erro de quem chama; limitar aqui
+			# evita tecido atravessando o corpo ou material quebrado.
+			var limites: Dictionary = {"amplitude": [0.0, 0.08],
+				"gap": [0.002, 0.04], "sujeira": [0.0, 1.0],
+				"desgaste": [0.0, 1.0], "rugosidade": [0.05, 1.0],
+				"brilho": [0.0, 1.0]}
+			var faixa: Array = limites[nome]
+			mat.set_shader_parameter(nome,
+				clampf(float(opcoes[chave]), float(faixa[0]), float(faixa[1])))
+		elif nome == "nivel":
+			mat.set_shader_parameter(nome, clampi(int(opcoes[chave]), 0, 2))
+		elif conhecidos.has(nome) and nome != "impulso":
 			mat.set_shader_parameter(nome, opcoes[chave])
 		# Chave desconhecida é ignorada de propósito: opção velha de uma
 		# rodada anterior não pode quebrar o material.
@@ -352,27 +381,81 @@ static func material_cabelo(opcoes: Dictionary = {}) -> ShaderMaterial:
 	return mat
 
 
+static func _vetor_seguro(v: Vector3, maximo: float) -> Vector3:
+	if is_nan(v.x) or is_nan(v.y) or is_nan(v.z) \
+			or is_inf(v.x) or is_inf(v.y) or is_inf(v.z):
+		return Vector3.ZERO
+	return v.limit_length(maximo)
+
+
 ## Alimenta o material a cada frame: velocidade do corpo em espaço do
 ## mundo (m/s), intensidade do vento (0 calmo, ~1 brisa forte, 2 rajada
 ## de tempestade de cinzas) e delta. Suaviza velocidade/vento pra troca
-## brusca de direção não dar tranco no tecido, e acumula o tempo
-## próprio do material (pausa junto com o jogo, ao contrário do TIME).
+## brusca de direção não dar tranco no tecido, acumula o tempo próprio
+## do material (pausa junto com o jogo, ao contrário do TIME) e roda
+## uma molinha de impulso: a aceleração do corpo (arrancada da
+## escalada, transferência de peso, pouso, virada correndo) desloca
+## barra/manga/pontas com atraso e balanço amortecido, sem precisar
+## de quem chama avisar evento nenhum. Entradas absurdas (teleporte:
+## velocidade de centenas de m/s, vento 99) são limitadas — o tecido
+## satura no teto em vez de explodir. Custo medido no harness:
+## poucos µs por material (meta + 4 uniforms + mola).
 static func atualizar(material: ShaderMaterial, velocidade: Vector3, vento: float, delta: float) -> void:
 	if material == null:
 		return
-	var tempo: float = float(material.get_meta("tecido_tempo", 0.0)) + delta
+	var dt: float = clampf(delta, 0.0, 0.05)
+	if is_nan(dt):
+		dt = 0.0
+	var vel_alvo: Vector3 = _vetor_seguro(velocidade, 6.0)
+	var vento_alvo: float = 0.0 if is_nan(vento) else clampf(vento, 0.0, 2.0)
+	var tempo: float = float(material.get_meta("tecido_tempo", 0.0)) + dt
 	material.set_meta("tecido_tempo", tempo)
-	var vel_suave: Vector3 = material.get_meta("tecido_velocidade", velocidade) as Vector3
-	var k_vel: float = 1.0 - exp(-delta * 5.0)
-	vel_suave = vel_suave.lerp(velocidade, k_vel)
+	var vel_suave: Vector3 = material.get_meta("tecido_velocidade", vel_alvo) as Vector3
+	var vel_anterior: Vector3 = vel_suave
+	if dt > 0.0:
+		vel_suave = vel_suave.lerp(vel_alvo, 1.0 - exp(-dt * 5.0))
 	material.set_meta("tecido_velocidade", vel_suave)
-	var vento_suave: float = float(material.get_meta("tecido_vento", vento))
-	var k_vento: float = 1.0 - exp(-delta * 2.5)
-	vento_suave = lerpf(vento_suave, vento, k_vento)
+	var vento_suave: float = float(material.get_meta("tecido_vento", vento_alvo))
+	if dt > 0.0:
+		vento_suave = lerpf(vento_suave, vento_alvo, 1.0 - exp(-dt * 2.5))
 	material.set_meta("tecido_vento", vento_suave)
+
+	# Mola do impulso (semi-implícita, subdividida em frame longo:
+	# estável a 20fps sem oscilar pra sempre; zeta ~0,35 = balança
+	# uma vez e assenta, como pano de verdade).
+	var imp: Vector3 = material.get_meta("tecido_impulso", Vector3.ZERO) as Vector3
+	var imp_vel: Vector3 = material.get_meta("tecido_impulso_vel", Vector3.ZERO) as Vector3
+	if dt > 0.0001:
+		var aceleracao: Vector3 = _vetor_seguro(
+			(vel_suave - vel_anterior) / dt, 18.0)
+		var alvo: Vector3 = (-aceleracao * 0.0016).limit_length(0.03)
+		var passos: int = 2 if dt > 1.0 / 30.0 else 1
+		var sub: float = dt / float(passos)
+		for i: int in passos:
+			var forca: Vector3 = (alvo - imp) * 90.0 - imp_vel * 6.6
+			imp_vel = (imp_vel + forca * sub).limit_length(0.6)
+			imp = (imp + imp_vel * sub).limit_length(0.04)
+		if imp.length() < 0.00005 and imp_vel.length() < 0.0005:
+			imp = Vector3.ZERO
+			imp_vel = Vector3.ZERO
+	material.set_meta("tecido_impulso", imp)
+	material.set_meta("tecido_impulso_vel", imp_vel)
 	material.set_shader_parameter("tempo", tempo)
 	material.set_shader_parameter("velocidade", vel_suave)
 	material.set_shader_parameter("vento", vento_suave)
+	material.set_shader_parameter("impulso", imp)
+
+
+## Empurrão direto na mola (ex.: pouso de escalada, esbarrão) pra quem
+## quiser reforçar um evento específico. Vetor em espaço do mundo,
+## metros/segundo de velocidade da borda; limitado por segurança.
+## Opcional: atualizar() já reage à aceleração sozinho.
+static func impulso(material: ShaderMaterial, empurrao_mundo: Vector3) -> void:
+	if material == null:
+		return
+	var imp_vel: Vector3 = material.get_meta("tecido_impulso_vel", Vector3.ZERO) as Vector3
+	imp_vel = (imp_vel + _vetor_seguro(empurrao_mundo, 0.6)).limit_length(0.6)
+	material.set_meta("tecido_impulso_vel", imp_vel)
 
 
 ## Troca o nível de qualidade (0/1/2) sem recriar o material.

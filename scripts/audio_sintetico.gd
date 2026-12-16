@@ -20,8 +20,39 @@ static func _cacheado(chave: String, fabrica: Callable) -> AudioStreamWAV:
 	if _cache.has(chave):
 		return _cache[chave] as AudioStreamWAV
 	var stream: AudioStreamWAV = fabrica.call()
+	# Teto de cache: sons de movimento (passo_/esc_) são curtos e podem
+	# ser ressintetizados; os longos (violino, ambientes) nunca saem,
+	# ressintetizar 37s de violino no meio do jogo seria um engasgo.
+	if _cache.size() >= 160:
+		for antiga: String in _cache.keys():
+			if antiga.begins_with("passo_") or antiga.begins_with("esc_"):
+				_cache.erase(antiga)
+				break
 	_cache[chave] = stream
 	return stream
+
+
+## Anti-estalo + limitador pros sons curtos de movimento: ataque de
+## 3ms, cauda de 25ms até zero e pico limitado a 0,92 (sem clip duro
+## do _wav). Todo som de passo/escalada passa por aqui.
+static func _finalizar(amostras: PackedFloat32Array) -> AudioStreamWAV:
+	var n: int = amostras.size()
+	var ataque_n: int = mini(n, int(0.003 * float(TAXA)))
+	var cauda_n: int = mini(n, int(0.025 * float(TAXA)))
+	var pico: float = 0.0
+	for i: int in n:
+		var ganho: float = 1.0
+		if i < ataque_n:
+			ganho = float(i) / float(maxi(ataque_n, 1))
+		if i >= n - cauda_n:
+			ganho *= float(n - 1 - i) / float(maxi(cauda_n, 1))
+		amostras[i] *= ganho
+		pico = maxf(pico, absf(amostras[i]))
+	if pico > 0.92:
+		var escala: float = 0.92 / pico
+		for i: int in n:
+			amostras[i] *= escala
+	return _wav(amostras, false)
 
 
 static func _wav(amostras: PackedFloat32Array, loop: bool) -> AudioStreamWAV:
@@ -675,21 +706,271 @@ static func _radio_fragmento_impl() -> AudioStreamWAV:
 
 
 static func passo() -> AudioStreamWAV:
-	return _cacheado("passo", _passo_impl)
+	# Legado (gameplay antigo): agora é o passo de concreto sem o
+	# estalo inicial que a versão anterior tinha (primeira amostra
+	# já nascia em ~0,09).
+	return passo_superficie("concreto", 0)
 
 
-static func _passo_impl() -> AudioStreamWAV:
-	var total: int = int(float(TAXA) * 0.16)
-	var amostras := PackedFloat32Array()
-	amostras.resize(total)
-	var rng := RandomNumberGenerator.new()
-	rng.seed = 99
+# ------------------------------------------------- movimento: passo/escalada
+## Superfícies reconhecidas pelo player (scripts/player.gd classifica
+## pelo rótulo do colisor): asfalto, concreto, entulho, terra, madeira,
+## metal, piso (cerâmica/tapete de casa) e vegetacao. Qualquer outra
+## cai em concreto. `variacao` 0..2 alterna o grão pra não repetir o
+## mesmo passo em loop; tudo cacheado (repetir não ressintetiza).
+const SUPERFICIES: Array[String] = ["asfalto", "concreto", "entulho",
+	"terra", "madeira", "metal", "piso", "vegetacao"]
+
+
+static func _normalizar_superficie(superficie: String) -> String:
+	return superficie if superficie in SUPERFICIES else "concreto"
+
+
+## Grupo acústico da escalada: mão/pé em concreto/asfalto/piso soam
+## parecido; agrupar limita o cache (3 tipos x 5 eventos x 4 grupos
+## x 2 variações no pior caso, e só o que for usado é sintetizado).
+static func _grupo_superficie(superficie: String) -> String:
+	match _normalizar_superficie(superficie):
+		"madeira":
+			return "madeira"
+		"metal":
+			return "metal"
+		"entulho", "terra", "vegetacao":
+			return "solto"
+		_:
+			return "duro"
+
+
+static func _semente(texto: String, variacao: int) -> int:
+	var h: int = 2166136261 % 1000003
+	for i: int in texto.length():
+		h = (h * 16777619 + texto.unicode_at(i)) % 1000003
+	return h + variacao * 7919
+
+
+## Impacto curto somado às amostras: baque grave (seno que cai de tom)
+## + ruído filtrado com decay. `alfa` baixo = abafado (terra/tecido),
+## alto = seco/áspero (concreto/asfalto). Envelope nasce em zero.
+static func _somar_impacto(amostras: PackedFloat32Array, inicio_s: float,
+		ganho: float, freq: float, decay: float, alfa: float,
+		rng: RandomNumberGenerator, dur_max_s: float = 0.45) -> void:
+	var inicio: int = int(inicio_s * float(TAXA))
+	var dur_n: int = int(float(TAXA) * minf(dur_max_s, 5.0 / decay))
 	var suave: float = 0.0
-	for i: int in total:
-		var t: float = float(i) / float(TAXA)
-		suave = lerpf(suave, (rng.randf() * 2.0 - 1.0), 0.25)
-		amostras[i] = suave * 0.35 * exp(-t * 26.0)
-	return _wav(amostras, false)
+	var fase: float = 0.0
+	var ataque_n: float = 0.004 * float(TAXA)
+	# Envelope exponencial iterativo (sem exp() por amostra: síntese
+	# fria de um passo caía pra ~10ms no entulho, medido).
+	var env: float = 1.0
+	var env_passo: float = exp(-decay / float(TAXA))
+	var passo_fase: float = TAU * freq / float(TAXA)
+	for j: int in dur_n:
+		var i: int = inicio + j
+		env *= env_passo
+		if i < 0 or i >= amostras.size():
+			continue
+		var ataque: float = clampf(float(j) / ataque_n, 0.0, 1.0)
+		suave = lerpf(suave, rng.randf() * 2.0 - 1.0, alfa)
+		fase += passo_fase * (1.0 - 0.35 * clampf(float(j) * decay * 0.4 / float(TAXA), 0.0, 1.0))
+		amostras[i] += ganho * ataque * env * (suave * 0.85 + sin(fase) * 0.6)
+
+
+## Arrasto/roupa: ruído sem o grave (passa-alta de um polo) com
+## envelope que incha e murcha — tecido roçando, sola raspando, grama.
+static func _somar_arrasto(amostras: PackedFloat32Array, inicio_s: float,
+		dur_s: float, ganho: float, alfa: float,
+		rng: RandomNumberGenerator) -> void:
+	var inicio: int = int(inicio_s * float(TAXA))
+	var dur_n: int = int(dur_s * float(TAXA))
+	var suave: float = 0.0
+	var env: float = 0.0
+	for j: int in dur_n:
+		var i: int = inicio + j
+		if i < 0 or i >= amostras.size():
+			continue
+		if j % 16 == 0:  # envelope lento: recalcula a cada 16 amostras
+			var u: float = float(j) / float(maxi(dur_n, 1))
+			var seno_env: float = sin(PI * clampf(u, 0.0, 1.0))
+			env = seno_env * seno_env
+		var ruido: float = rng.randf() * 2.0 - 1.0
+		suave = lerpf(suave, ruido, alfa)
+		amostras[i] += ganho * env * (ruido - suave)
+
+
+## Grãos soltos (entulho/terra/areia sob a sola): micro-impactos
+## aleatórios espaçados, mais densos no começo do apoio.
+static func _somar_graos(amostras: PackedFloat32Array, inicio_s: float,
+		dur_s: float, ganho: float, quantidade: int,
+		rng: RandomNumberGenerator) -> void:
+	for k: int in quantidade:
+		var quando: float = inicio_s + dur_s * pow(rng.randf(), 1.6)
+		_somar_impacto(amostras, quando, ganho * rng.randf_range(0.4, 1.0),
+			rng.randf_range(300.0, 900.0), rng.randf_range(60.0, 120.0),
+			rng.randf_range(0.35, 0.7), rng, 0.07)
+
+
+## Respiração de esforço: ar filtrado que entra/sai sem voz — só o
+## fôlego. `esforco` 0..1 alonga e aprofunda (grande > pequeno).
+static func _somar_respiracao(amostras: PackedFloat32Array, inicio_s: float,
+		esforco: float, rng: RandomNumberGenerator) -> void:
+	var dur_s: float = lerpf(0.34, 0.72, esforco)
+	var inicio: int = int(inicio_s * float(TAXA))
+	var dur_n: int = int(dur_s * float(TAXA))
+	var suave: float = 0.0
+	var env: float = 0.0
+	var ganho_resp: float = lerpf(0.05, 0.11, esforco)
+	for j: int in dur_n:
+		var i: int = inicio + j
+		if i < 0 or i >= amostras.size():
+			continue
+		if j % 32 == 0:  # envelope do fôlego é lento: bloco de 32
+			var u: float = float(j) / float(maxi(dur_n, 1))
+			# Expira forte no primeiro terço, inspira curto no fim.
+			env = pow(sin(PI * clampf(u * 1.35, 0.0, 1.0)), 1.5) \
+				+ 0.45 * pow(sin(PI * clampf((u - 0.68) / 0.32, 0.0, 1.0)), 2.0)
+		suave = lerpf(suave, rng.randf() * 2.0 - 1.0, 0.16)
+		amostras[i] += ganho_resp * env * suave
+
+
+## Passo de uma sola na superfície dada. Pico ~0,2-0,35: quem chama
+## dosa volume por velocidade (player usa -17..-10 dB).
+static func passo_superficie(superficie: String, variacao: int = 0) -> AudioStreamWAV:
+	var sup: String = _normalizar_superficie(superficie)
+	var var_n: int = clampi(variacao, 0, 2)
+	return _cacheado("passo_%s_%d" % [sup, var_n],
+		func() -> AudioStreamWAV: return _passo_superficie_impl(sup, var_n))
+
+
+static func _passo_superficie_impl(sup: String, variacao: int) -> AudioStreamWAV:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = _semente(sup, variacao)
+	var dur: float = 0.24
+	var amostras := PackedFloat32Array()
+	amostras.resize(int(dur * float(TAXA)))
+	match sup:
+		"asfalto":  # áspero e curto, grão fino
+			_somar_impacto(amostras, 0.0, 0.30, 95.0, 34.0, 0.5, rng)
+			_somar_graos(amostras, 0.0, 0.1, 0.05, 7, rng)
+		"entulho":  # pedra/concreto quebrado mexendo sob o pé
+			_somar_impacto(amostras, 0.0, 0.26, 80.0, 26.0, 0.4, rng)
+			_somar_graos(amostras, 0.0, 0.17, 0.11, 16, rng)
+		"terra":  # macio, abafado, sem agudo
+			_somar_impacto(amostras, 0.0, 0.30, 68.0, 22.0, 0.12, rng)
+			_somar_graos(amostras, 0.0, 0.12, 0.035, 8, rng)
+		"madeira":  # batida oca de tábua/porta
+			_somar_impacto(amostras, 0.0, 0.24, 165.0, 30.0, 0.22, rng)
+			_somar_impacto(amostras, 0.012, 0.10, 330.0, 42.0, 0.3, rng)
+		"metal":  # chapa/caçamba: ping grave + baque
+			_somar_impacto(amostras, 0.0, 0.22, 110.0, 28.0, 0.45, rng)
+			_ping(amostras, 0.0, rng.randf_range(620.0, 780.0), 0.05, 34.0)
+		"piso":  # cerâmica de casa/mercado: toque claro e curto
+			_somar_impacto(amostras, 0.0, 0.22, 130.0, 44.0, 0.55, rng)
+			_ping(amostras, 0.0, rng.randf_range(1500.0, 1900.0), 0.018, 60.0)
+		"vegetacao":  # grama/mato: quase só arrasto
+			_somar_impacto(amostras, 0.0, 0.13, 60.0, 18.0, 0.1, rng)
+			_somar_arrasto(amostras, 0.0, 0.2, 0.10, 0.08, rng)
+		_:  # concreto/calçada: seco, definido
+			_somar_impacto(amostras, 0.0, 0.30, 105.0, 38.0, 0.42, rng)
+			_somar_graos(amostras, 0.0, 0.07, 0.04, 5, rng)
+	return _finalizar(amostras)
+
+
+## Som de um evento da escalada, sincronizado pelo player:
+## evento = "maos" (palma apoia), "pe" (sola planta/raspa), "roupa"
+## (tecido + mochila reagindo), "respiracao" (esforço) ou "pouso"
+## (dois pés + absorção). tipo = pequeno|medio|grande escala ganho,
+## duração e fôlego; superficie é a do obstáculo/topo.
+static func escalada_som(tipo: String, evento: String,
+		superficie: String = "concreto", variacao: int = 0) -> AudioStreamWAV:
+	var tipo_n: String = tipo if tipo in ["pequeno", "medio", "grande"] else "medio"
+	var evento_n: String = evento if evento in ["maos", "pe", "roupa", "respiracao", "pouso"] else "maos"
+	var grupo: String = _grupo_superficie(superficie)
+	var var_n: int = clampi(variacao, 0, 1)
+	return _cacheado("esc_%s_%s_%s_%d" % [tipo_n, evento_n, grupo, var_n],
+		func() -> AudioStreamWAV:
+			return _escalada_som_impl(tipo_n, evento_n, grupo, var_n))
+
+
+static func _escalada_som_impl(tipo: String, evento: String,
+		grupo: String, variacao: int) -> AudioStreamWAV:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = _semente(tipo + evento + grupo, variacao)
+	var esforco: float = {"pequeno": 0.25, "medio": 0.55, "grande": 1.0}[tipo]
+	var dur: float = 0.5
+	match evento:
+		"respiracao":
+			dur = lerpf(0.42, 0.85, esforco)
+		"pouso":
+			dur = 0.55
+		"roupa":
+			dur = 0.45
+		"pe":
+			dur = lerpf(0.3, 0.5, esforco)
+	var amostras := PackedFloat32Array()
+	amostras.resize(int(dur * float(TAXA)))
+	# Parâmetros do material do obstáculo: [freq baque, alfa ruído]
+	var mat: Array = {"duro": [100.0, 0.42], "solto": [75.0, 0.3],
+		"madeira": [160.0, 0.22], "metal": [115.0, 0.5]}[grupo]
+	match evento:
+		"maos":
+			# Palma espalmada: baque macio + dedos arrastando ao fechar.
+			_somar_impacto(amostras, 0.0, lerpf(0.16, 0.30, esforco),
+				float(mat[0]), 30.0, float(mat[1]) * 0.7, rng)
+			_somar_arrasto(amostras, 0.02, 0.16, 0.05, 0.1, rng)
+			if grupo == "solto":
+				_somar_graos(amostras, 0.0, 0.14, 0.07, 10, rng)
+			elif grupo == "metal":
+				_ping(amostras, 0.0, 540.0, 0.035, 30.0)
+		"pe":
+			# Sola raspa procurando apoio e planta com peso.
+			_somar_arrasto(amostras, 0.0, lerpf(0.12, 0.26, esforco),
+				0.07, 0.12, rng)
+			_somar_impacto(amostras, lerpf(0.08, 0.18, esforco),
+				lerpf(0.20, 0.32, esforco), float(mat[0]), 30.0,
+				float(mat[1]), rng)
+			if grupo == "solto":
+				_somar_graos(amostras, 0.05, 0.2, 0.08, 12, rng)
+		"roupa":
+			# Camisa/calça roçando + mochila batendo nas costas.
+			_somar_arrasto(amostras, 0.0, 0.34, lerpf(0.06, 0.11, esforco), 0.07, rng)
+			_somar_impacto(amostras, 0.14, lerpf(0.05, 0.12, esforco),
+				82.0, 20.0, 0.08, rng)
+		"respiracao":
+			_somar_respiracao(amostras, 0.0, esforco, rng)
+			_somar_arrasto(amostras, 0.05, 0.3, 0.03, 0.07, rng)
+		"pouso":
+			# Dois pés quase juntos (o segundo absorve), roupa e fôlego.
+			_somar_impacto(amostras, 0.0, lerpf(0.26, 0.44, esforco),
+				float(mat[0]), 26.0, float(mat[1]), rng)
+			_somar_impacto(amostras, 0.055, lerpf(0.18, 0.32, esforco),
+				float(mat[0]) * 0.9, 24.0, float(mat[1]) * 0.85, rng)
+			_somar_arrasto(amostras, 0.03, 0.3, 0.06, 0.07, rng)
+			if grupo == "solto":
+				_somar_graos(amostras, 0.0, 0.22, 0.09, 14, rng)
+			elif grupo == "metal":
+				_ping(amostras, 0.0, 480.0, 0.04, 26.0)
+	return _finalizar(amostras)
+
+
+## Pré-sintetiza os sons de movimento (chamar num momento calmo,
+## ex.: deferred no _ready do player, atrás do fade de abertura)
+## pra primeira pisada/escalada não pagar a síntese no meio do
+## frame — síntese fria custa 3-11ms por som nesta VM (medido),
+## o bastante pra engasgar um frame a 60fps no meio do jogo.
+## Todas as superfícies (variações 0/1) + escalada médio completa
+## + pouso/respiração do grande. Retorna quantos ficaram prontos.
+static func preaquecer_movimento() -> int:
+	var prontos: int = 0
+	for sup: String in SUPERFICIES:
+		passo_superficie(sup, 0)
+		passo_superficie(sup, 1)
+		prontos += 2
+	for evento: String in ["maos", "pe", "roupa", "respiracao", "pouso"]:
+		escalada_som("medio", evento, "concreto", 0)
+		prontos += 1
+	escalada_som("grande", "pouso", "concreto", 0)
+	escalada_som("grande", "respiracao", "concreto", 0)
+	return prontos + 2
 
 
 static func contaminado() -> AudioStreamWAV:

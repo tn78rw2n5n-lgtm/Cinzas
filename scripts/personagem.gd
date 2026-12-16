@@ -14,8 +14,10 @@ extends Node3D
 ## LOD: perto = subdivisão >100 mil tris (close/cutscene), medio =
 ## malha completa ~37 mil, longe = ~4,4 mil pintado. Quem escolhe é o
 ## gameplay pela qualidade/distância — 100k em todo mundo ao mesmo
-## tempo mata o iPhone 13 (sombra dobra o custo); perto é pra quem
-## está perto da câmera.
+## tempo mata o iPhone 13; perto é pra quem está perto da câmera.
+## Sombra não dobra mais o custo: perto/medio projetam por proxy
+## SHADOWS_ONLY de ~4-5 mil tris (ver corpo_humano.gd), e a troca de
+## LOD reusa malhas cacheadas por identidade depois da 1ª montagem.
 ##
 ## Roupa/cabelo: camada deslocada da superfície real com shader de
 ## tecido (scripts/tecido.gd): trama, costura, sujeira e movimento de
@@ -37,6 +39,7 @@ var gesticulando: bool = false
 var gestos_idle: bool = true
 var olhar_desvio: Vector2 = Vector2.ZERO
 var triangulos: Dictionary = {}
+var triangulos_sombra: int = 0
 var lod_atual: String = "medio"
 
 var gesto_pedido: String = "":
@@ -110,8 +113,30 @@ func montar(opcoes: Dictionary) -> void:
 	_mat_roupa = Tecido.material_roupa({
 		"nivel": nivel, "semente": semente,
 		"sujeira": float(opcoes.get("sujeira", 0.38)), "gap": 0.014})
+	# Cabelo sem capacete: o padrão do tecido (rugosidade 0,42, brilho
+	# 0,6, fio grosso) lia como calota de plástico no close. Fio mais
+	# fino, rugosidade maior e sheen contido por estilo.
+	var estilo_cab: String = str(opcoes.get("estilo_cabelo", "social"))
+	var fio_escala: float = 620.0
+	var cab_rugosidade: float = 0.58
+	match estilo_cab:
+		"cacheado":
+			fio_escala = 380.0
+			cab_rugosidade = 0.66
+		"comprido":
+			fio_escala = 760.0
+			cab_rugosidade = 0.52
+		"curto", "coque":
+			fio_escala = 500.0
+			cab_rugosidade = 0.62
+		"grisalho":
+			fio_escala = 560.0
+			cab_rugosidade = 0.68
 	_mat_cabelo = Tecido.material_cabelo({
-		"nivel": nivel, "semente": semente + 3.1})
+		"nivel": nivel, "semente": semente + 3.1,
+		"rugosidade": cab_rugosidade, "brilho": 0.32,
+		"escala_fio": fio_escala, "sujeira": 0.18, "amplitude": 0.03,
+		"fio_no_u": true})
 	_reconstruir()
 
 
@@ -144,6 +169,7 @@ func _reconstruir() -> void:
 	_olhos = r["olhos"]
 	_juntas = r["juntas"]
 	triangulos = r["triangulos"]
+	triangulos_sombra = int(r.get("triangulos_sombra", 0))
 	add_child(_raiz)
 	if tinha_mochila:
 		anexar_mochila()

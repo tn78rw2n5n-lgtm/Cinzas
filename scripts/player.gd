@@ -12,11 +12,24 @@ extends CharacterBody3D
 ## via detectar_escalada()/iniciar_escalada() (o gameplay mostra o
 ## "Interagir" quando possivel=true e chama iniciar_escalada() no toque).
 ## Teto baixo que cabe agachado: agacha sozinho (agachado_forcado).
+##
+## Som de movimento é do player (pool próprio, sem cortar um passo no
+## outro): pisada a cada passada real percorrida, timbre pela
+## superfície sob o pé (rótulo do colisor), e escalada com mão/pé/
+## roupa+mochila/respiração/pouso sincronizados às fases do root
+## motion. ATENÇÃO integração: se o gameplay também tocar passo/
+## escalada/pouso (handlers antigos), o som dobra — remover os de lá
+## ou pôr sons_proprios=false aqui.
+
+const Audio := preload("res://scripts/audio_sintetico.gd")
 
 signal escalada_iniciada(tipo: String)
 signal escalada_terminada(tipo: String)
-signal escalada_evento(nome: String)  # "maos", "pe", "pouso" — pro áudio
+## "maos", "pe", "roupa", "respiracao", "pouso" nas fases da subida.
+signal escalada_evento(nome: String)
 signal pousou(forca: float)  # queda aterrissada (m/s), pro áudio/pose
+## Pisada plantada: superfície, velocidade (m/s) e lado (0 esq, 1 dir).
+signal passo_dado(superficie: String, velocidade: float, lado: int)
 
 const VELOCIDADE_ANDAR: float = 1.45
 const VELOCIDADE_CORRER: float = 3.15
@@ -31,9 +44,17 @@ const DESLOCAMENTO_MAX_SUBSTEP: float = 0.055  # m por substep de física
 const ESCALADA_PEQUENO_MAX: float = 0.65
 const ESCALADA_MEDIO_MAX: float = 1.15
 const ESCALADA_GRANDE_MAX: float = 1.78
-const DURACAO_ESCALADA: Dictionary = {"pequeno": 0.55, "medio": 0.95, "grande": 1.45}
-# Quanto os pés ficam abaixo do topo na fase de apoio (mãos segurando).
-const APOIO_ABAIXO_DO_TOPO: Dictionary = {"pequeno": 0.18, "medio": 0.5, "grande": 0.9}
+# Durações com peso: vault rápido mas legível, grande com esforço.
+# (Antes 0,55/0,95/1,45 com pico de root motion de 8,2 m/s no vault —
+# medido no harness; agora o pico fica ~2 m/s, ver _montar_chaves.)
+const DURACAO_ESCALADA: Dictionary = {"pequeno": 0.78, "medio": 1.2, "grande": 1.8}
+# Quando cada som/pose acontece na subida (fração da duração),
+# alinhado aos quadros-chave de personagem._pose_escalada.
+const EVENTOS_ESCALADA: Dictionary = {
+	"pequeno": {"maos": 0.26, "roupa": 0.42, "pe": 0.54, "respiracao": 0.8, "pouso": 0.9},
+	"medio": {"maos": 0.26, "pe": 0.48, "roupa": 0.62, "respiracao": 0.82, "pouso": 0.9},
+	"grande": {"maos": 0.24, "pe": 0.46, "roupa": 0.6, "respiracao": 0.78, "pouso": 0.9},
+}
 
 var direcao_analogico: Vector2 = Vector2.ZERO  # preenchido pelo HUD touch
 var controle_ativo: bool = true
@@ -43,6 +64,9 @@ var personagem: Node3D  # scripts/personagem.gd (animação procedural)
 var escalando: bool = false  # somente leitura (root motion em andamento)
 var agachado_forcado: bool = false  # somente leitura (teto baixo)
 var correndo: bool = false  # somente leitura
+var sons_proprios: bool = true  # pool interno de passo/escalada/pouso
+var volume_sons_db: float = 0.0  # ajuste fino sobre os volumes daqui
+var superficie_atual: String = "concreto"  # somente leitura (sob o pé)
 
 var _tempo_segurando: float = 0.0
 var _gravidade: float = 9.8
@@ -64,10 +88,30 @@ var _nos_definimos_agachado: bool = false
 var _esc_tipo: String = ""
 var _esc_tempo: float = 0.0
 var _esc_duracao: float = 1.0
-var _esc_chaves: Array = []  # [[t01, Vector3], ...] root motion
+var _esc_altura: float = 0.0
+var _esc_superficie: String = "concreto"
+var _esc_chaves: Array = []  # [[t01, Vector3, easing], ...] root motion
+var _esc_tempos_canonicos: Array = []  # fases da pose/eventos
 var _esc_destino: Vector3 = Vector3.ZERO
 var _esc_yaw_alvo: float = 0.0
 var _esc_eventos: Dictionary = {}
+
+# Som de movimento: pool pra passo não cortar pouso/roupa e vice-versa.
+var _pool_sons: Array[AudioStreamPlayer] = []
+var _pool_i: int = 0
+var _variacao_som: int = 0
+# Pisada por distância real percorrida (mesma passada da animação em
+# personagem.gd: 0,72m andando -> 1,18m correndo), lado alternado e,
+# ferido, passada curta do lado machucado (mancar audível).
+var _distancia_passo: float = 0.0
+var _lado_passo: int = 0
+var _pos_passo_anterior: Vector3 = Vector3.INF
+var _cache_superficie: Dictionary = {}  # instance_id do colisor -> superfície
+# Cache curto do teto baixo (3 shape queries/frame andando era caro).
+var _cache_teto_ms: int = -1000
+var _cache_teto_pos: Vector3 = Vector3.INF
+var _cache_teto_dir: Vector3 = Vector3.ZERO
+var _cache_teto_resultado: bool = false
 
 # Cache curto da detecção (gameplay pode chamar todo frame pro prompt).
 var _cache_escalada: Dictionary = {}
@@ -86,6 +130,18 @@ func _ready() -> void:
 	wall_min_slide_angle = deg_to_rad(10.0)
 	max_slides = 6  # canto com duas paredes resolve sem prender
 	_y_anterior = global_position.y
+	for i: int in 6:
+		var tocador := AudioStreamPlayer.new()
+		tocador.name = "SomMovimento%d" % i
+		add_child(tocador)
+		_pool_sons.append(tocador)
+	# Pré-sintetiza o comum fora do caminho crítico (primeiro frame
+	# calmo), pra primeira pisada não engasgar sintetizando.
+	_preaquecer_sons.call_deferred()
+
+
+func _preaquecer_sons() -> void:
+	Audio.preaquecer_movimento()
 
 
 # ------------------------------------------------------------------ frente
@@ -135,10 +191,104 @@ func _capsula_livre(pes: Vector3, altura: float) -> bool:
 	return get_world_3d().direct_space_state.intersect_shape(params, 1).is_empty()
 
 
+# ------------------------------------------------------------------ som
+func _tocar_som(stream: AudioStreamWAV, volume_db: float, pitch: float = 1.0) -> void:
+	if not sons_proprios or stream == null or _pool_sons.is_empty():
+		return
+	# Prefere tocador livre; se todos ocupados, rouba o próximo da fila
+	# (o mais antigo tende a ser o da vez).
+	var escolhido: AudioStreamPlayer = null
+	for i: int in _pool_sons.size():
+		var candidato: AudioStreamPlayer = _pool_sons[(_pool_i + i) % _pool_sons.size()]
+		if not candidato.playing:
+			escolhido = candidato
+			_pool_i = (_pool_i + i + 1) % _pool_sons.size()
+			break
+	if escolhido == null:
+		escolhido = _pool_sons[_pool_i]
+		_pool_i = (_pool_i + 1) % _pool_sons.size()
+	escolhido.stream = stream
+	escolhido.volume_db = volume_db + volume_sons_db
+	escolhido.pitch_scale = pitch
+	escolhido.play()
+
+
+## Superfície acústica de um colisor pelo meta "superficie" (se o
+## mundo um dia gravar), senão pelo meta "rotulo"/nome — o construtor
+## já grava o nome original em "rotulo" (MuroFrente, Entulho,
+## PisoCasa...), então classificar por palavra-chave cobre o mapa
+## atual sem tocar em mundo.gd/construtor.gd. Cache por instância.
+func _superficie_do_colisor(colisor: Object) -> String:
+	if colisor == null:
+		return "concreto"
+	var id: int = colisor.get_instance_id()
+	if _cache_superficie.has(id):
+		return String(_cache_superficie[id])
+	var rotulo: String = ""
+	var no: Node = colisor as Node
+	while no != null and rotulo == "":
+		if no.has_meta("superficie"):
+			rotulo = String(no.get_meta("superficie"))
+		elif no.has_meta("rotulo"):
+			rotulo = String(no.get_meta("rotulo"))
+		elif no.name != "" and not String(no.name).begins_with("@"):
+			rotulo = String(no.name)
+		no = no.get_parent()
+	var r: String = rotulo.to_lower()
+	var superficie: String = "concreto"
+	if r in Audio.SUPERFICIES:
+		superficie = r
+	elif "entulho" in r or "escombro" in r or "pedra" in r or "caco" in r \
+			or "telha" in r or "laje" in r or "pedaco" in r:
+		superficie = "entulho"
+	elif "asfalto" in r or "rua" in r or "ciclovia" in r or "lombada" in r \
+			or "faixa" in r or "rachadura" in r or "mancha" in r:
+		superficie = "asfalto"
+	elif "piso" in r or "tapete" in r or "ceramica" in r or "soleira" in r:
+		superficie = "piso"
+	elif "grama" in r or "mato" in r or "arbusto" in r or "canteiro" in r \
+			or "planta" in r or "folha" in r or "copa" in r:
+		superficie = "vegetacao"
+	elif "terra" in r or "talude" in r or "aterro" in r or "chao" in r \
+			or "fundo" in r or "vala" in r or "areia" in r or "lote" in r:
+		superficie = "terra"
+	elif "carro" in r or "cacamba" in r or "freezer" in r or "balcao" in r \
+			or "metal" in r or "enrolar" in r or "tampa" in r \
+			or "grade" in r or "geladeira" in r or "fogao" in r \
+			or "carrinho" in r or "alambrado" in r or "portao" in r:
+		superficie = "metal"
+	elif "mesa" in r or "banco" in r or "porta" in r and "enrolar" not in r \
+			or "madeira" in r or "tronco" in r or "cadeira" in r \
+			or "armario" in r or "guarda" in r or "cama" in r or "sofa" in r:
+		superficie = "madeira"
+	if _cache_superficie.size() > 256:
+		_cache_superficie.clear()
+	_cache_superficie[id] = superficie
+	return superficie
+
+
+## Superfície sob o pé agora: colisão de chão do último move_and_slide
+## ou, se o snap assentou sem colisão registrada, raio curto pra baixo.
+func _superficie_sob_pe() -> String:
+	for i: int in get_slide_collision_count():
+		var colisao: KinematicCollision3D = get_slide_collision(i)
+		if colisao.get_normal().y > 0.5:
+			return _superficie_do_colisor(colisao.get_collider())
+	var de: Vector3 = global_position + Vector3.UP * 0.25
+	var query := PhysicsRayQueryParameters3D.create(de, de + Vector3.DOWN * 0.85)
+	query.collision_mask = collision_mask
+	query.exclude = [get_rid()]
+	var hit: Dictionary = get_world_3d().direct_space_state.intersect_ray(query)
+	if not hit.is_empty():
+		return _superficie_do_colisor(hit.get("collider"))
+	return superficie_atual
+
+
 # ---------------------------------------------------------------- escalada
 ## Detecta obstáculo escalável à frente. Retorna sempre o mesmo formato:
 ## {possivel, tipo: "pequeno|medio|grande", altura, topo, destino,
-##  profundidade}. Chamar a cada ~0,1s (ou todo frame: há cache de 90ms).
+##  profundidade, superficie, sobre_topo}. Chamar a cada ~0,1s (ou
+##  todo frame: há cache de 90ms).
 func detectar_escalada() -> Dictionary:
 	var agora: int = Time.get_ticks_msec()
 	if agora - _cache_ms < 90 and global_position.distance_to(_cache_pos) < 0.03 \
@@ -155,7 +305,8 @@ func detectar_escalada() -> Dictionary:
 
 func _detectar_escalada() -> Dictionary:
 	var vazio: Dictionary = {"possivel": false, "tipo": "", "altura": 0.0,
-		"topo": Vector3.ZERO, "destino": Vector3.ZERO, "profundidade": 0.0}
+		"topo": Vector3.ZERO, "destino": Vector3.ZERO, "profundidade": 0.0,
+		"superficie": "concreto", "sobre_topo": true}
 	if escalando or carregando_porta or agachado_forcado or not is_on_floor():
 		return vazio
 	_forma_colisao()
@@ -167,6 +318,7 @@ func _detectar_escalada() -> Dictionary:
 	#    altos primeiro (parede atrás de meio-fio não é confundida); o
 	#    raio baixo só entra se nada mais alto bater (obstáculo pequeno).
 	var face_dist: float = INF
+	var face_colisor: Object = null
 	for altura_raio: float in [0.55, 0.9, 1.25, 1.6, 0.32]:
 		var de: Vector3 = pes + Vector3.UP * altura_raio
 		var query := PhysicsRayQueryParameters3D.create(de, de + frente * 0.95)
@@ -180,9 +332,12 @@ func _detectar_escalada() -> Dictionary:
 			continue  # rampa/chão ou face de lado: não é obstáculo de frente
 		var dist: float = de.distance_to(hit["position"])
 		if altura_raio > 0.4:
-			face_dist = minf(face_dist, dist)
+			if dist < face_dist:
+				face_dist = dist
+				face_colisor = hit.get("collider")
 		elif face_dist == INF:
 			face_dist = dist
+			face_colisor = hit.get("collider")
 	if face_dist == INF:
 		return vazio
 
@@ -220,6 +375,7 @@ func _detectar_escalada() -> Dictionary:
 	var altura: float = topo_y - pes.y
 	vazio["altura"] = altura
 	vazio["profundidade"] = profundidade
+	vazio["superficie"] = _superficie_do_colisor(face_colisor)
 	var topo: Vector3 = pes + frente * (face_dist + 0.05)
 	topo.y = topo_y
 	vazio["topo"] = topo
@@ -241,7 +397,7 @@ func _detectar_escalada() -> Dictionary:
 	var candidatos: Array[Vector3] = []
 	var sobre_topo: bool = true
 	if profundidade >= 0.52:
-		for avanco: float in [clampf(profundidade * 0.5, 0.34, 0.62), 0.36, 0.3]:
+		for avanco: float in [0.42, clampf(profundidade * 0.5, 0.34, 0.58), 0.36, 0.3]:
 			var c: Vector3 = pes + frente * (face_dist + avanco)
 			c.y = topo_y
 			candidatos.append(c)
@@ -269,12 +425,12 @@ func _detectar_escalada() -> Dictionary:
 		if _capsula_livre(destino, _altura_em_pe):
 			return {"possivel": true, "tipo": tipo, "altura": altura,
 				"topo": topo, "destino": destino, "profundidade": profundidade,
-				"sobre_topo": sobre_topo}
+				"superficie": vazio["superficie"], "sobre_topo": sobre_topo}
 	return vazio
 
 
 ## Começa a escalada detectada. false se não houver (ou carregando porta).
-## Ferido escala, só mais devagar (duração x1,35).
+## Ferido escala, só mais devagar (duração x1,3).
 func iniciar_escalada() -> bool:
 	if escalando or carregando_porta:
 		return false
@@ -282,62 +438,175 @@ func iniciar_escalada() -> bool:
 	if not bool(det["possivel"]):
 		return false
 	var tipo: String = det["tipo"]
-	var topo: Vector3 = det["topo"]
-	var destino: Vector3 = det["destino"]
-	var frente: Vector3 = _frente()
-	var pos0: Vector3 = global_position
-	var antecipacao: Vector3 = pos0 + frente * 0.07 + Vector3.DOWN * 0.045
-	# Apoio: mãos no topo, corpo encostado na face, pés abaixo do topo.
-	var recuo_apoio: float = {"pequeno": -0.05, "medio": 0.22, "grande": 0.3}[tipo]
-	var apoio: Vector3 = topo - frente * recuo_apoio
-	apoio.y = maxf(topo.y - float(APOIO_ABAIXO_DO_TOPO[tipo]), pos0.y + 0.04)
-	# Sobre: já transferiu o peso pra cima do obstáculo.
-	var sobre: Vector3
-	if bool(det.get("sobre_topo", true)):
-		sobre = destino + Vector3.UP * 0.04
-	else:
-		sobre = topo + frente * (float(det["profundidade"]) * 0.5)
-		sobre.y = topo.y + 0.05
-	var pouso: Vector3 = destino + Vector3.DOWN * 0.025  # absorção
-	_esc_chaves = [[0.0, pos0], [0.16, antecipacao], [0.46, apoio],
-		[0.72, sobre], [0.9, pouso], [1.0, destino]]
 	_esc_tipo = tipo
-	_esc_destino = destino
+	_esc_destino = det["destino"]
+	_esc_altura = float(det["altura"])
+	_esc_superficie = String(det.get("superficie", "concreto"))
+	_esc_chaves = _montar_chaves_escalada(tipo, det)
 	_esc_tempo = 0.0
-	_esc_duracao = float(DURACAO_ESCALADA[tipo]) * (1.35 if ferido else 1.0)
-	_esc_yaw_alvo = atan2(frente.x, frente.z)
-	_esc_eventos = {"maos": false, "pe": false, "pouso": false}
+	# _esc_duracao é calculada em _montar_chaves_escalada (distância
+	# real das fases); ferido alonga tudo proporcionalmente.
+	if ferido:
+		_esc_duracao *= 1.3
+	_esc_yaw_alvo = atan2(_frente().x, _frente().z)
+	_esc_eventos = {}
+	for nome: String in EVENTOS_ESCALADA[tipo]:
+		_esc_eventos[nome] = false
 	escalando = true
 	velocity = Vector3.ZERO
 	_tempo_segurando = 0.0  # não sai correndo ao pousar
+	_distancia_passo = 0.0
 	_suave_y = 0.0
 	_cache_ms = -1000
 	escalada_iniciada.emit(tipo)
 	return true
 
 
-func _processar_escalada(delta: float) -> void:
-	_esc_tempo += delta
-	var t01: float = clampf(_esc_tempo / _esc_duracao, 0.0, 1.0)
-	# Root motion suave entre chaves (antecipação→apoio→transferência→pouso).
+## Root motion em fases com peso, por tipo. Chaves [t01, posição,
+## easing do trecho que CHEGA nela]:
+## carga (antecipação: passo pra dentro + abaixa) -> mãos plantam ->
+## micro-pausa (peso firma nas mãos, quase parado) -> pé/joelho
+## impulsiona -> transferência (peso passa por cima do topo) ->
+## pouso (pés plantam, corpo absorve) -> assenta no destino.
+## Deslocamento lateral pequeno acompanha a troca de apoio. O easing
+## "fluxo" mistura linear+smoothstep: velocidade não zera em cada
+## chave (sem robô para-arranca) e o pico fica ~1,2x a média do
+## trecho, não 1,5-1,9x do smoothstep puro.
+func _montar_chaves_escalada(tipo: String, det: Dictionary) -> Array:
+	var topo: Vector3 = det["topo"]
+	var destino: Vector3 = det["destino"]
+	var frente: Vector3 = _frente()
+	var direita: Vector3 = Vector3(frente.z, 0.0, -frente.x)
+	var pos0: Vector3 = global_position
+	var sobre_topo: bool = bool(det.get("sobre_topo", true))
+
+	var carga_avanco: float = {"pequeno": 0.14, "medio": 0.09, "grande": 0.06}[tipo]
+	var carga_dip: float = {"pequeno": 0.055, "medio": 0.06, "grande": 0.035}[tipo]
+	var carga: Vector3 = pos0 + frente * carga_avanco + Vector3.DOWN * carga_dip
+
+	# Mãos no topo, corpo ainda do lado de cá, peso indo pras mãos.
+	var maos_recuo: float = {"pequeno": 0.2, "medio": 0.3, "grande": 0.34}[tipo]
+	var maos_subida: float = {"pequeno": 0.1, "medio": 0.06, "grande": 0.15}[tipo]
+	var maos: Vector3 = topo - frente * maos_recuo + direita * 0.03
+	maos.y = pos0.y + maos_subida
+	# Micro-pausa: firma a pegada, sobe só 1,5cm (respiro do esforço).
+	var pausa: Vector3 = maos + Vector3.UP * 0.015
+
+	# Pé/joelho impulsiona: quadril sobe em direção ao topo.
+	var pe_recuo: float = {"pequeno": -0.02, "medio": 0.14, "grande": 0.18}[tipo]
+	var pe_abaixo: float = {"pequeno": 0.18, "medio": 0.38, "grande": 0.55}[tipo]
+	var pe: Vector3 = topo - frente * pe_recuo - direita * 0.035
+	pe.y = maxf(topo.y - pe_abaixo, pos0.y + 0.08)
+
+	# Transferência: peso já do outro lado do eixo do topo.
+	var transf: Vector3
+	if sobre_topo:
+		transf = destino - frente * 0.16 + direita * 0.02
+		transf.y = destino.y + 0.07
+	else:
+		transf = topo + frente * (float(det["profundidade"]) * 0.55) + direita * 0.02
+		transf.y = topo.y + 0.1
+
+	# Pouso: pés plantam um tico à frente do destino; a absorção é do
+	# corpo (pose + _suave_y), a raiz não afunda no chão/topo.
+	var pouso: Vector3 = destino + frente * 0.035
+	pouso.y = destino.y + 0.012
+
+	# Tempos canônicos das fases (pose/eventos pensados neles) e
+	# posições na mesma ordem.
+	var canonicos: Dictionary = {
+		"pequeno": [0.0, 0.15, 0.28, 0.35, 0.56, 0.75, 0.9, 1.0],
+		"medio": [0.0, 0.15, 0.28, 0.37, 0.56, 0.76, 0.9, 1.0],
+		"grande": [0.0, 0.13, 0.26, 0.36, 0.55, 0.75, 0.9, 1.0],
+	}
+	_esc_tempos_canonicos = canonicos[tipo]
+	var posicoes: Array = [pos0, carga, maos, pausa, pe, transf, pouso, destino]
+	var easings: Array = ["suave", "carga", "fluxo", "linear", "fluxo",
+		"fluxo", "queda", "suave"]
+	# Duração de cada trecho pela distância real / velocidade da fase:
+	# começar longe do obstáculo vira passo de aproximação andando,
+	# não teleporte pras mãos (pico antigo: 6,2 m/s no vault longe).
+	# Micro-pausa e assentamento têm tempo fixo (são respiro, não
+	# deslocamento). Pose/eventos seguem os tempos canônicos via
+	# _tempo_pose_escalada, então a sincronia não quebra.
+	var fator: float = {"pequeno": 1.3, "medio": 1.15, "grande": 1.0}[tipo]
+	var velocidades: Array = [0.65, 1.35, 0.0, 1.05, 1.15, 1.05, 0.0]
+	var pausa_s: float = {"pequeno": 0.055, "medio": 0.085, "grande": 0.12}[tipo]
+	var assenta_s: float = {"pequeno": 0.085, "medio": 0.1, "grande": 0.12}[tipo]
+	var duracoes: Array[float] = []
+	var total: float = 0.0
+	for i: int in range(posicoes.size() - 1):
+		var dur: float
+		if i == 2:
+			dur = pausa_s
+		elif i == 6:
+			dur = assenta_s
+		else:
+			var dist: float = (posicoes[i + 1] as Vector3).distance_to(posicoes[i])
+			dur = maxf(dist / (float(velocidades[i]) * fator), 0.07)
+		duracoes.append(dur)
+		total += dur
+	_esc_duracao = clampf(total, float(DURACAO_ESCALADA[tipo]),
+		float(DURACAO_ESCALADA[tipo]) * 2.1)
+	var chaves: Array = []
+	var acumulado: float = 0.0
+	for i: int in posicoes.size():
+		if i > 0:
+			acumulado += duracoes[i - 1]
+		chaves.append([acumulado / total, posicoes[i], easings[i]])
+	return chaves
+
+
+## Converte o progresso real (tempos por distância) pro tempo
+## canônico das fases, que é onde pose e eventos foram coreografados.
+func _tempo_pose_escalada(t01: float) -> float:
 	for i: int in range(_esc_chaves.size() - 1):
 		var t0: float = _esc_chaves[i][0]
 		var t1: float = _esc_chaves[i + 1][0]
 		if t01 <= t1 or i == _esc_chaves.size() - 2:
 			var s: float = clampf((t01 - t0) / maxf(t1 - t0, 0.001), 0.0, 1.0)
-			s = s * s * (3.0 - 2.0 * s)  # smoothstep
+			return lerpf(float(_esc_tempos_canonicos[i]),
+				float(_esc_tempos_canonicos[i + 1]), s)
+	return 1.0
+
+
+static func _easing_escalada(s: float, tipo: String) -> float:
+	match tipo:
+		"carga":  # smootherstep: sai do repouso sem tranco
+			return s * s * s * (s * (s * 6.0 - 15.0) + 10.0)
+		"fluxo":  # linear+smoothstep: mantém embalo entre fases
+			return 0.6 * s + 0.4 * s * s * (3.0 - 2.0 * s)
+		"queda":  # acelera pra baixo como gravidade, para no pouso
+			return pow(s, 1.55)
+		"linear":
+			return s
+		_:  # "suave" smoothstep (assentamento final)
+			return s * s * (3.0 - 2.0 * s)
+
+
+func _processar_escalada(delta: float) -> void:
+	_esc_tempo += delta
+	var t01: float = clampf(_esc_tempo / _esc_duracao, 0.0, 1.0)
+	for i: int in range(_esc_chaves.size() - 1):
+		var t0: float = _esc_chaves[i][0]
+		var t1: float = _esc_chaves[i + 1][0]
+		if t01 <= t1 or i == _esc_chaves.size() - 2:
+			var s: float = clampf((t01 - t0) / maxf(t1 - t0, 0.001), 0.0, 1.0)
+			s = _easing_escalada(s, String(_esc_chaves[i + 1][2]))
 			var de: Vector3 = _esc_chaves[i][1]
 			var para: Vector3 = _esc_chaves[i + 1][1]
 			global_position = de.lerp(para, s)
 			break
 	rotation.y = lerp_angle(rotation.y, _esc_yaw_alvo, clampf(delta * 10.0, 0.0, 1.0))
 	velocity = Vector3.ZERO
+	var t_pose: float = _tempo_pose_escalada(t01)
 	if personagem != null and personagem.has_method("definir_escalada"):
-		personagem.call("definir_escalada", _esc_tipo, t01)
+		personagem.call("definir_escalada", _esc_tipo, t_pose)
+	var limiares: Dictionary = EVENTOS_ESCALADA[_esc_tipo]
 	for nome: String in _esc_eventos:
-		var limiar: float = {"maos": 0.2, "pe": 0.6, "pouso": 0.9}[nome]
-		if t01 >= limiar and not bool(_esc_eventos[nome]):
+		if t_pose >= float(limiares[nome]) and not bool(_esc_eventos[nome]):
 			_esc_eventos[nome] = true
+			_som_evento_escalada(nome)
 			escalada_evento.emit(nome)
 	if t01 >= 1.0:
 		global_position = _esc_destino
@@ -345,8 +614,30 @@ func _processar_escalada(delta: float) -> void:
 		escalando = false
 		_estava_no_chao = true
 		_y_anterior = global_position.y
+		_pos_passo_anterior = global_position
 		_cache_ms = -1000
 		escalada_terminada.emit(_esc_tipo)
+
+
+## Som sincronizado da fase: timbre pela superfície do obstáculo,
+## volume pelo esforço (tipo/altura/ferido). Pouso também dispara a
+## absorção visual (_suave_y) — corpo desce um tico e volta.
+func _som_evento_escalada(nome: String) -> void:
+	if nome == "pouso":
+		_suave_y = clampf(_suave_y - lerpf(0.025, 0.05,
+			clampf(_esc_altura / 1.6, 0.0, 1.0)), -0.45, 0.45)
+	_variacao_som = (_variacao_som + 1) % 2
+	var volume: float = {"maos": -13.0, "pe": -12.0, "roupa": -17.0,
+		"respiracao": -15.0, "pouso": -9.0}.get(nome, -14.0)
+	if _esc_tipo == "grande":
+		volume += 1.5
+	elif _esc_tipo == "pequeno":
+		volume -= 1.5
+	if ferido:
+		volume += 0.5  # esforço de quem já está machucado
+	var pitch: float = 0.96 if _variacao_som == 0 else 1.04
+	_tocar_som(Audio.escalada_som(_esc_tipo, nome, _esc_superficie,
+		_variacao_som), volume, pitch)
 
 
 # ---------------------------------------------------------------- agachar
@@ -380,11 +671,23 @@ func _atualizar_agachamento(delta: float, desejo: Vector3) -> void:
 
 func _teto_baixo_a_frente(dir: Vector3) -> bool:
 	# À frente: em pé bate, agachado cabe = teto baixo (não parede/móvel,
-	# onde agachado também bateria).
+	# onde agachado também bateria). Cache de 60ms/4cm: são 3 shape
+	# queries e isto roda todo frame de física andando; a sonda fica
+	# 0,48m à frente, então 60ms de atraso não chega no teto.
+	var agora: int = Time.get_ticks_msec()
+	if agora - _cache_teto_ms < 60 \
+			and global_position.distance_to(_cache_teto_pos) < 0.04 \
+			and dir.dot(_cache_teto_dir) > 0.98:
+		return _cache_teto_resultado
 	var a_frente: Vector3 = global_position + dir * 0.48
-	return not _capsula_livre(a_frente, _altura_em_pe) \
+	var resultado: bool = not _capsula_livre(a_frente, _altura_em_pe) \
 		and _capsula_livre(a_frente, ALTURA_AGACHADO) \
 		and _capsula_livre(global_position, ALTURA_AGACHADO)
+	_cache_teto_ms = agora
+	_cache_teto_pos = global_position
+	_cache_teto_dir = dir
+	_cache_teto_resultado = resultado
+	return resultado
 
 
 # ------------------------------------------------------------------- degrau
@@ -403,22 +706,53 @@ func _tentar_degrau(delta: float) -> void:
 		return  # caminho livre, move_and_slide resolve
 	if col.get_normal().y > 0.65:
 		return  # rampa/chão: deslize sobe sozinho
-	var t_elevado: Transform3D = global_transform.translated(Vector3.UP * ALTURA_DEGRAU_MAX)
-	if test_move(t_elevado, Vector3.ZERO):
-		return  # teto/móvel acima: nunca subir pra dentro
+	# Sonda 4cm ACIMA do teto do degrau: medir a altura real do topo.
+	# (Antes a sonda era exatamente ALTURA_DEGRAU_MAX e um bloco de
+	# 0,40m já nascia penetrado nela — travel ~0 fingia altura 0,36
+	# e o step-up subia obstáculo de escalada andando. Medido.)
+	var sonda_y: float = ALTURA_DEGRAU_MAX + 0.04
+	var t_elevado: Transform3D = global_transform.translated(Vector3.UP * sonda_y)
 	if test_move(t_elevado, dir * 0.16, col) and col.get_normal().y < 0.65:
 		return  # continua bloqueado acima (mesa/muro/parede: é escalada)
-	var t_sobre: Transform3D = t_elevado.translated(dir * 0.16)
-	if not test_move(t_sobre, Vector3.DOWN * (ALTURA_DEGRAU_MAX + 0.08), col):
-		return  # sem chão em cima (vão): não sobe pro nada
-	if col.get_normal().y < 0.65:
-		return  # topo inclinado demais pra pisar
-	var altura_degrau: float = ALTURA_DEGRAU_MAX + col.get_travel().y
-	if altura_degrau < 0.03 or altura_degrau > ALTURA_DEGRAU_MAX:
+	# Mede o topo com raio vertical em três avanços e fica com o
+	# MAIOR: sonda de cápsula encosta no canto e a altura aparente
+	# sai menor que a real (era assim que bloco de 0,38-0,40m subia
+	# em prestações, medido no harness). Raio no ponto à frente lê
+	# a altura exata do topo; avanço maior alcança além da borda.
+	var altura_degrau: float = -INF
+	var espaco: PhysicsDirectSpaceState3D = get_world_3d().direct_space_state
+	for avanco: float in [0.16, 0.3, 0.44]:
+		var ponto: Vector3 = global_position + dir * avanco
+		var query := PhysicsRayQueryParameters3D.create(
+			Vector3(ponto.x, global_position.y + sonda_y + 0.3, ponto.z),
+			Vector3(ponto.x, global_position.y - 0.1, ponto.z))
+		query.collision_mask = collision_mask
+		query.exclude = [get_rid()]
+		var hit: Dictionary = espaco.intersect_ray(query)
+		if hit.is_empty():
+			continue
+		var normal_topo: Vector3 = hit["normal"]
+		if normal_topo.y < 0.65:
+			continue
+		var pos_hit: Vector3 = hit["position"]
+		altura_degrau = maxf(altura_degrau, pos_hit.y - global_position.y)
+	if altura_degrau == -INF:
+		return  # sem chão pisável em cima (vão/inclinado): não sobe
+	# Tolerância de ~1cm: a leitura varia com o repouso da cápsula
+	# (0,36m lê 0,347-0,360; 0,38m lê 0,367-0,380 e fica fora).
+	if altura_degrau < 0.03 or altura_degrau > ALTURA_DEGRAU_MAX + 0.002:
 		return
-	# Sobe só o necessário; o avanço horizontal fica pro move_and_slide
-	# (sem velocidade extra) e o snap assenta no topo. O visual suaviza.
-	global_position.y += altura_degrau + 0.035
+	# Destino final livre (teto baixo sobre o degrau não vira subida
+	# pra dentro do teto; encostar no topo com 2cm de folga não conta).
+	var t_destino: Transform3D = global_transform.translated(
+		dir * 0.16 + Vector3.UP * (altura_degrau + 0.02))
+	if test_move(t_destino, Vector3.ZERO):
+		return
+	# Sobe com folga e já avança um pé sobre o degrau: só levantar
+	# fazia o corpo cair de volta antes de o centro passar da borda
+	# no degrau máximo. O visual suaviza a subida (_suave_y).
+	global_position += dir * 0.04 + Vector3.UP * (altura_degrau + 0.055)
+	velocity.y = maxf(velocity.y, 0.0)
 	_suave_y = clampf(_suave_y - altura_degrau, -0.45, 0.45)
 
 
@@ -475,12 +809,15 @@ func _physics_process(delta: float) -> void:
 	if not controle_ativo:
 		entrada = Vector2.ZERO
 	correndo = Input.is_key_pressed(KEY_SHIFT) and controle_ativo
-	if entrada.length() > 0.5:
+	# Correr segurando: conta com analógico bem empurrado, mantém com
+	# folga (histerese) e só zera soltando de verdade — aliviar o
+	# polegar um instante não derruba a corrida nem reinicia a conta.
+	if entrada.length() > 0.72:
 		_tempo_segurando += delta
-		if _tempo_segurando >= TEMPO_PARA_CORRER:
-			correndo = true
-	else:
+	elif entrada.length() < 0.35:
 		_tempo_segurando = 0.0
+	if _tempo_segurando >= TEMPO_PARA_CORRER and entrada.length() > 0.45:
+		correndo = true
 	if ferido or carregando_porta or agachado_forcado:
 		correndo = false
 
@@ -507,12 +844,28 @@ func _physics_process(delta: float) -> void:
 		velocidade *= 0.78
 	if agachado_forcado:
 		velocidade *= 0.55
-	var alvo_xz: Vector3 = desejo * velocidade * clampf(entrada.length(), 0.0, 1.0)
-	# Acelera no ritmo de antes; freia um pouco mais rápido pra não patinar.
-	var taxa_x: float = 7.0 if absf(alvo_xz.x) > absf(velocity.x) else 11.0
-	var taxa_z: float = 7.0 if absf(alvo_xz.z) > absf(velocity.z) else 11.0
-	velocity.x = move_toward(velocity.x, alvo_xz.x, delta * taxa_x)
-	velocity.z = move_toward(velocity.z, alvo_xz.z, delta * taxa_z)
+	# Magnitude do analógico uma vez só (antes desejo já vinha com a
+	# magnitude e multiplicava de novo: meio analógico = 1/4 da
+	# velocidade). Curva suave: empurrão leve anda devagar de verdade.
+	var magnitude: float = clampf(entrada.length(), 0.0, 1.0)
+	var alvo_xz: Vector3 = Vector3.ZERO
+	if desejo.length() > 0.01:
+		alvo_xz = desejo.normalized() * velocidade * pow(magnitude, 1.15)
+	# Aceleração vetorial (não por eixo: virar não vira diagonal
+	# escorregando). Arranca com peso, freia firme sem patinar longe
+	# (parada da corrida ~0,3m, medido) e vira em arco.
+	var atual_xz := Vector3(velocity.x, 0.0, velocity.z)
+	var taxa: float
+	if alvo_xz.length() < 0.05:
+		taxa = 15.0  # soltou: para onde o pé está
+	elif atual_xz.length() < alvo_xz.length() \
+			and atual_xz.normalized().dot(alvo_xz.normalized()) > 0.7:
+		taxa = 6.5  # arrancada/embalo na mesma direção
+	else:
+		taxa = 12.0  # virada ou redução: responde sem deslizar
+	atual_xz = atual_xz.move_toward(alvo_xz, delta * taxa)
+	velocity.x = atual_xz.x
+	velocity.z = atual_xz.z
 	var vel_xz: Vector2 = Vector2(velocity.x, velocity.z)
 	if vel_xz.length() > VELOCIDADE_CORRER:
 		vel_xz = vel_xz.normalized() * VELOCIDADE_CORRER
@@ -542,9 +895,18 @@ func _physics_process(delta: float) -> void:
 
 	# Pouso e suavização visual de descida de degrau.
 	var no_chao: bool = is_on_floor()
+	if no_chao:
+		superficie_atual = _superficie_sob_pe()
 	if no_chao and not _estava_no_chao and _velocidade_queda < -2.5:
-		pousou.emit(-_velocidade_queda)
-		_suave_y = clampf(_suave_y - minf(0.06, -_velocidade_queda * 0.008), -0.45, 0.45)
+		var forca_pouso: float = -_velocidade_queda
+		pousou.emit(forca_pouso)
+		_suave_y = clampf(_suave_y - minf(0.06, forca_pouso * 0.008), -0.45, 0.45)
+		_variacao_som = (_variacao_som + 1) % 2
+		_tocar_som(Audio.escalada_som(
+			"grande" if forca_pouso > 6.5 else "medio", "pouso",
+			superficie_atual, _variacao_som),
+			clampf(-13.0 + forca_pouso * 0.7, -11.0, -5.0))
+		_distancia_passo = 0.0
 	if no_chao and _estava_no_chao:
 		var dy: float = global_position.y - _y_anterior
 		if dy < -0.045 and dy > -0.5:
@@ -554,7 +916,57 @@ func _physics_process(delta: float) -> void:
 	_y_anterior = global_position.y
 
 	var real_xz: float = Vector2(get_real_velocity().x, get_real_velocity().z).length()
+	_atualizar_pisada(real_xz, no_chao)
 	_atualizar_personagem(real_xz, delta)
+
+
+## Pisada quando o corpo percorreu uma passada de verdade (distância
+## real no chão, não tempo nem velocidade pedida): encostado na
+## parede não pisa no ar, e o som cai junto com o pé da animação
+## (mesma passada de personagem.gd). Ferido: passada curta de um
+## lado, longa do outro — mancar também se ouve. Volume/pitch por
+## velocidade e lado; timbre pela superfície sob o pé.
+func _atualizar_pisada(velocidade_real: float, no_chao: bool) -> void:
+	if _pos_passo_anterior == Vector3.INF:
+		_pos_passo_anterior = global_position
+		return
+	var deslocamento: Vector3 = global_position - _pos_passo_anterior
+	_pos_passo_anterior = global_position
+	deslocamento.y = 0.0
+	if not controle_ativo or not no_chao or escalando:
+		_distancia_passo = 0.0
+		return
+	if deslocamento.length() > 0.6:
+		_distancia_passo = 0.0  # teleporte/corte: não inventa pisada
+		return
+	if velocidade_real < 0.22:
+		# Parando: guarda só um resto pra primeira pisada da próxima
+		# arrancada não sair atrasada nem imediata demais.
+		_distancia_passo = minf(_distancia_passo, 0.25)
+		return
+	_distancia_passo += deslocamento.length()
+	var corrida: float = clampf((velocidade_real - 1.9) / 1.7, 0.0, 1.0)
+	var passada: float = lerpf(0.72, 1.18, corrida)
+	if ferido:
+		passada *= 0.8 if _lado_passo == 0 else 1.14
+	if agachado_forcado:
+		passada *= 0.72
+	if _distancia_passo < passada:
+		return
+	_distancia_passo -= passada
+	_variacao_som = (_variacao_som + 1) % 3
+	var volume: float = lerpf(-17.0, -10.5,
+		clampf(velocidade_real / VELOCIDADE_CORRER, 0.0, 1.0))
+	if agachado_forcado:
+		volume -= 3.0
+	if carregando_porta:
+		volume += 1.0  # peso extra na sola
+	var pitch: float = (0.94 if _lado_passo == 0 else 1.03) \
+		* randf_range(0.97, 1.03)
+	_tocar_som(Audio.passo_superficie(superficie_atual, _variacao_som),
+		volume, pitch)
+	passo_dado.emit(superficie_atual, velocidade_real, _lado_passo)
+	_lado_passo = 1 - _lado_passo
 
 
 func _atualizar_personagem(velocidade_visual: float, delta: float) -> void:
