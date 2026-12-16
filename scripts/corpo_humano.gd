@@ -253,8 +253,12 @@ static func _carregar() -> Dictionary:
 			if arestas_vistas.has(k9):
 				continue
 			arestas_vistas[k9] = true
-			(adj_corpo[a9] as PackedInt32Array).append(b9)
-			(adj_corpo[b9] as PackedInt32Array).append(a9)
+			var _tmp_adj_corpo_1: PackedInt32Array = adj_corpo[a9] as PackedInt32Array
+			_tmp_adj_corpo_1.append(b9)
+			adj_corpo[a9] = _tmp_adj_corpo_1
+			var _tmp_adj_corpo_2: PackedInt32Array = adj_corpo[b9] as PackedInt32Array
+			_tmp_adj_corpo_2.append(a9)
+			adj_corpo[b9] = _tmp_adj_corpo_2
 	for nome9: String in camadas:
 		var lay9: Dictionary = camadas[nome9] as Dictionary
 		var membros9: PackedByteArray = lay9["membros"] as PackedByteArray
@@ -293,7 +297,9 @@ static func _grupos_solda(ids: PackedInt32Array, pos: PackedFloat32Array) -> Arr
 	for li: int in ids.size():
 		var k: int = _chave_pos(pos, ids[li])
 		if mapa.has(k):
-			(mapa[k] as PackedInt32Array).append(li)
+			var _tmp_mapa_1: PackedInt32Array = mapa[k] as PackedInt32Array
+			_tmp_mapa_1.append(li)
+			mapa[k] = _tmp_mapa_1
 		else:
 			var g := PackedInt32Array([li])
 			mapa[k] = g
@@ -320,8 +326,12 @@ static func _adjacencia(n: int, idx: PackedInt32Array, ids: PackedInt32Array,
 			if vistas.has(k):
 				continue
 			vistas[k] = true
-			(adj[a] as PackedInt32Array).append(b)
-			(adj[b] as PackedInt32Array).append(a)
+			var _tmp_adj_1: PackedInt32Array = adj[a] as PackedInt32Array
+			_tmp_adj_1.append(b)
+			adj[a] = _tmp_adj_1
+			var _tmp_adj_2: PackedInt32Array = adj[b] as PackedInt32Array
+			_tmp_adj_2.append(a)
+			adj[b] = _tmp_adj_2
 	# Costura UV: duplicados na mesma posição suavizam juntos, senão a
 	# camada abre fenda nas costas (mesma correção da versão web).
 	for grupo_v: Variant in _grupos_solda(ids, pos):
@@ -329,7 +339,9 @@ static func _adjacencia(n: int, idx: PackedInt32Array, ids: PackedInt32Array,
 		for a: int in grupo:
 			for b: int in grupo:
 				if a != b and not (adj[a] as PackedInt32Array).has(b):
-					(adj[a] as PackedInt32Array).append(b)
+					var _tmp_adj_3: PackedInt32Array = adj[a] as PackedInt32Array
+					_tmp_adj_3.append(b)
+					adj[a] = _tmp_adj_3
 	return adj
 
 
@@ -363,8 +375,12 @@ static func _peso_tecido(n: int, idx: PackedInt32Array) -> PackedFloat32Array:
 	for k2: int in contagem:
 		var a: int = k2 >> 32
 		var b: int = k2 & 0xFFFFFFFF
-		(adj[a] as PackedInt32Array).append(b)
-		(adj[b] as PackedInt32Array).append(a)
+		var _tmp_adj_4: PackedInt32Array = adj[a] as PackedInt32Array
+		_tmp_adj_4.append(b)
+		adj[a] = _tmp_adj_4
+		var _tmp_adj_5: PackedInt32Array = adj[b] as PackedInt32Array
+		_tmp_adj_5.append(a)
+		adj[b] = _tmp_adj_5
 	# Gradiente curto de propósito: longo vira banda larga de costura
 	# no shader de tecido (recado da frente C).
 	var valores: Array[float] = [0.55, 0.22, 0.07]
@@ -581,7 +597,9 @@ static func _topologia_subdiv(chave_bruta: String, n: int,
 		var p: Vector3 = pos_base[i]
 		var k2: int = _chave_vec(p)
 		if mapa_pos.has(k2):
-			(mapa_pos[k2] as PackedInt32Array).append(i)
+			var _tmp_mapa_pos_1: PackedInt32Array = mapa_pos[k2] as PackedInt32Array
+			_tmp_mapa_pos_1.append(i)
+			mapa_pos[k2] = _tmp_mapa_pos_1
 		else:
 			mapa_pos[k2] = PackedInt32Array([i])
 	for m: int in arestas.size() / 5:
@@ -589,7 +607,9 @@ static func _topologia_subdiv(chave_bruta: String, n: int,
 			pos_base[arestas[m * 5 + 1]]) * 0.5
 		var k3: int = _chave_vec(meio)
 		if mapa_pos.has(k3):
-			(mapa_pos[k3] as PackedInt32Array).append(n + m)
+			var _tmp_mapa_pos_2: PackedInt32Array = mapa_pos[k3] as PackedInt32Array
+			_tmp_mapa_pos_2.append(n + m)
+			mapa_pos[k3] = _tmp_mapa_pos_2
 		else:
 			mapa_pos[k3] = PackedInt32Array([n + m])
 	var solda: Array = []
@@ -666,7 +686,7 @@ static func _offset_fino(p: Vector3, nrm: Vector3, tipo: String,
 			var peito: float = exp(-pow((absf(p.x) - 0.085 * k)
 				/ (0.055 * k), 2.0)) * exp(-pow((p.y / altura - 0.72)
 				/ 0.055, 2.0)) * clampf(p.z / (0.08 * k), 0.0, 1.0)
-			disp = 0.0038 * k * peito
+			disp = 0.0062 * k * peito
 			# Dobras verticais no tronco + vinco sob o peito/axila.
 			var frente: float = clampf(absf(p.z) / (0.10 * k), 0.0, 1.0)
 			disp += 0.0016 * k * frente * sin(p.x * 55.0 / k
@@ -921,6 +941,8 @@ static func _mesclar_pesos(ossos: PackedInt32Array, pesos: PackedFloat32Array,
 
 
 # ----------------------------------------------------------------- camadas
+## NOTA: PackedInt32Array dentro de Array/Dictionary é copiado na
+## leitura em GDScript — append pelo cast se perde; sempre assign-back.
 ## Roupa/cabelo/barba = camada deslocada da superfície real (folga da
 ## camada + suavização de tecido), como na versão web. ctx traz pos/nor do
 ## corpo já com morphs e escala, cores e opções resolvidas.
@@ -946,7 +968,7 @@ static func _camada(ctx: Dictionary, nome: String, zona: float,
 		var g: float = float(gap[v]) / 1000.0 * s * gap_k
 		if nome == "hair":
 			if estilo == "social":  # topo com volume, lateral curta
-				g *= 0.36 + 0.65 * clampf(nor_corpo[v].y, 0.0, 1.0)
+				g *= 0.78 + 0.22 * clampf(nor_corpo[v].y, 0.0, 1.0)
 			elif estilo == "cacheado":
 				var ruido: float = sin(pos_corpo[v].x * 211.0 +
 					pos_corpo[v].y * 167.0) * sin(pos_corpo[v].z * 197.0)
@@ -1007,7 +1029,7 @@ static func _camada(ctx: Dictionary, nome: String, zona: float,
 	for li4: int in n:
 		var v5: int = ids[li4]
 		var proj: float = (pos[li4] - pos_corpo[v5]).dot(nor_corpo[v5])
-		var minimo: float = gaps[li4] * 0.85
+		var minimo: float = gaps[li4] * (0.95 if nome == "shirt" or nome == "pants" else 0.85)
 		if proj < minimo:
 			pos[li4] += nor_corpo[v5] * (minimo - proj)
 	if nome == "shirt" or nome == "pants":
@@ -1031,26 +1053,57 @@ static func _camada(ctx: Dictionary, nome: String, zona: float,
 		var media2: Vector3 = soma3 / float(grupo2.size())
 		for v7: int in grupo2:
 			pos[v7] = media2
-	if nome == "shirt" or nome == "pants":
+	if nome in ["shirt", "pants"]:
 		# Contorno sem serrilha: a borda da camada segue triângulos do
-		# corpo e nasce em escada; difusão só ao longo do contorno +
-		# leve encolhimento p/ dentro apaga os dentes da barra/manga.
-		for passe_borda: int in 8:
-			var novo_borda := PackedVector3Array()
-			novo_borda.resize(n)
-			for li8: int in n:
-				if tecido[li8] <= 0.88:
-					novo_borda[li8] = pos[li8]
-					continue
+		# corpo e nasce em escada (dentes na barra/manga/gola). A
+		# difusão antiga pela adjacência geral preservava o zigue-zague
+		# (vizinho diagonal); suavizar só pelos vizinhos da aresta de
+		# fronteira endireita a polilinha do contorno.
+		var idx_b: PackedInt32Array = lay["idx"] as PackedInt32Array
+		var cont_b: Dictionary = {}
+		for t_b: int in range(0, idx_b.size(), 3):
+			for e_b: int in 3:
+				var a_b: int = idx_b[t_b + e_b]
+				var b_b: int = idx_b[t_b + (e_b + 1) % 3]
+				var k_b: int = (mini(a_b, b_b) << 32) | maxi(a_b, b_b)
+				cont_b[k_b] = int(cont_b.get(k_b, 0)) + 1
+		var viz_borda: Dictionary = {}
+		for k_b2: int in cont_b:
+			if int(cont_b[k_b2]) == 1:
+				var a2: int = k_b2 >> 32
+				var b2: int = k_b2 & 0xFFFFFFFF
+				if not viz_borda.has(a2):
+					viz_borda[a2] = PackedInt32Array()
+				if not viz_borda.has(b2):
+					viz_borda[b2] = PackedInt32Array()
+				var _tmp_viz_borda_1: PackedInt32Array = viz_borda[a2] as PackedInt32Array
+				_tmp_viz_borda_1.append(b2)
+				viz_borda[a2] = _tmp_viz_borda_1
+				var _tmp_viz_borda_2: PackedInt32Array = viz_borda[b2] as PackedInt32Array
+				_tmp_viz_borda_2.append(a2)
+				viz_borda[b2] = _tmp_viz_borda_2
+		var passes_b: int = 22
+		var lam_b: float = 0.5
+		for passe_borda: int in passes_b:
+			var novo_borda := pos.duplicate()
+			for li8: int in viz_borda:
 				var soma_b := Vector3.ZERO
-				var qtd_b: int = 0
-				for nb2: int in adj[li8] as PackedInt32Array:
-					if tecido[nb2] > 0.88:
-						soma_b += pos[nb2]
-						qtd_b += 1
-				novo_borda[li8] = pos[li8].lerp(
-					soma_b / float(qtd_b), 0.55) if qtd_b > 0 else pos[li8]
+				var viz8: PackedInt32Array = viz_borda[li8] as PackedInt32Array
+				for nb2: int in viz8:
+					soma_b += pos[nb2]
+				if viz8.size() > 0:
+					novo_borda[li8] = pos[li8].lerp(
+						soma_b / float(viz8.size()), lam_b)
 			pos = novo_borda
+		for grupo_b_v: Variant in lay["solda"] as Array:
+			var grupo_b: PackedInt32Array = grupo_b_v as PackedInt32Array
+			var soma_b2 := Vector3.ZERO
+			for v_b: int in grupo_b:
+				soma_b2 += pos[v_b]
+			var media_b: Vector3 = soma_b2 / float(grupo_b.size())
+			for v_b2: int in grupo_b:
+				pos[v_b2] = media_b
+	if nome == "shirt" or nome == "pants":
 		# Barra/punho/gola enrolados: a borda ganha volume próprio em
 		# vez de terminar em serrilha de triângulo rasgado.
 		for li7: int in n:
@@ -1086,7 +1139,7 @@ static func _camada(ctx: Dictionary, nome: String, zona: float,
 				var ang6: float = atan2(p6.x, p6.z)
 				var onda_borda: float = 0.5 + 0.5 * sin(ang6 * 31.0
 					+ p6.y * 47.0 + sin(ang6 * 13.0) * 2.0)
-				var forca: float = 0.5 if nome == "hair" else 0.38
+				var forca: float = 0.26 if nome == "hair" else 0.20
 				p6 -= nor_corpo[v8] * gaps[li6] * forca * borda * onda_borda
 				if nome == "hair" and p6.z > 0.035 * k_cab \
 						and p6.y > altura * 0.855:
@@ -1105,8 +1158,8 @@ static func _camada(ctx: Dictionary, nome: String, zona: float,
 			if nome == "hair" and estilo == "social":
 				# Topete penteado p/ trás + risca lateral suave.
 				var topo: float = clampf(nor_corpo[v8].y, 0.0, 1.0)
-				p6.z -= 0.007 * k_cab * topo * topo
-				p6.y += 0.002 * k_cab * topo \
+				p6.z -= 0.004 * k_cab * topo * topo
+				p6.y += 0.0006 * k_cab * topo \
 					* clampf(p6.z / (0.08 * k_cab), 0.0, 1.0)
 				var risca: float = exp(-pow((p6.x - 0.030 * k_cab)
 					/ (0.009 * k_cab), 2.0)) * topo
@@ -1129,10 +1182,10 @@ static func _camada(ctx: Dictionary, nome: String, zona: float,
 					Vector3(0, altura * 0.93, 0.1))
 				var boca_y: float = olho_ctx.y - 0.064 * k_cab
 				var perto_boca: float = exp(-pow((p6.y - boca_y)
-					/ (0.011 * k_cab), 2.0)) \
+					/ (0.0085 * k_cab), 2.0)) \
 					* clampf(1.0 - absf(p6.x) / (0.042 * k_cab), 0.0, 1.0)
 				if perto_boca > 0.02:
-					p6 = p6.lerp(pos_corpo[v8], 0.72 * perto_boca)
+					p6 = p6.lerp(pos_corpo[v8], 0.55 * perto_boca)
 			pos[li6] = p6
 		# Re-solda depois do deslocamento (duplicados já deslocam igual
 		# por ser função da posição, mas a risca/borda usa normal do
@@ -1172,6 +1225,45 @@ static func _camada(ctx: Dictionary, nome: String, zona: float,
 		if nome == "long":
 			# Cabelo comprido segue a cabeça em parte e atrasa no tronco.
 			_peso_cabeca(ossos, pesos, li3, 0.55)
+	# Suaviza os pesos de skinning ao longo da camada: na borda
+	# (barra/manga/gola/linha do cabelo/cavanhaque) vertices vizinhos
+	# com ossos dominantes diferentes alternavam na pose e a borda
+	# virava serrilha de dentes. Mistura com a vizinhanca e renormaliza.
+	for passe_peso: int in 3:
+		var ossos_n := PackedInt32Array()
+		ossos_n.resize(n * 4)
+		var pesos_n := PackedFloat32Array()
+		pesos_n.resize(n * 4)
+		for li9: int in n:
+			var acc: Dictionary = {}
+			for j9: int in 4:
+				var o9: int = ossos[li9 * 4 + j9]
+				acc[o9] = float(acc.get(o9, 0.0)) + pesos[li9 * 4 + j9] \
+					* lerpf(2.2, 0.7, tecido[li9])
+			var viz9: PackedInt32Array = adj[li9] as PackedInt32Array
+			var fatia: float = 1.0 / maxf(float(viz9.size()), 1.0)
+			for nb9: int in viz9:
+				for j10: int in 4:
+					var o10: int = ossos[nb9 * 4 + j10]
+					acc[o10] = float(acc.get(o10, 0.0)) \
+						+ pesos[nb9 * 4 + j10] * fatia
+			var pares: Array = []
+			for o11: int in acc:
+				pares.append([float(acc[o11]), o11])
+			pares.sort_custom(func(a: Array, b: Array) -> bool: \
+				return float(a[0]) > float(b[0]))
+			var soma_p: float = 0.0
+			for j11: int in mini(4, pares.size()):
+				soma_p += float(pares[j11][0])
+			for j12: int in 4:
+				if j12 < pares.size() and soma_p > 0.0001:
+					ossos_n[li9 * 4 + j12] = int(pares[j12][1])
+					pesos_n[li9 * 4 + j12] = float(pares[j12][0]) / soma_p
+				else:
+					ossos_n[li9 * 4 + j12] = ossos[li9 * 4]
+					pesos_n[li9 * 4 + j12] = 0.0
+		ossos = ossos_n
+		pesos = pesos_n
 	var idx: PackedInt32Array = lay["idx"] as PackedInt32Array
 	# Fios soltos baratos (3 tris cada) na borda/topo do cabelo: quebram
 	# a silhueta de capacete e o vento do shader de tecido move as
@@ -1203,9 +1295,9 @@ static func _fios_soltos(ctx: Dictionary, nome: String,
 	var altura: float = float(ctx["altura"])
 	var k: float = altura / 1.8
 	var base_cor: Color = ctx["cabelo"] as Color
-	var teto: int = 44
-	var comp_min: float = 0.011
-	var comp_max: float = 0.024
+	var teto: int = 26
+	var comp_min: float = 0.007
+	var comp_max: float = 0.015
 	match estilo:
 		"cacheado":
 			teto = 64
@@ -1796,7 +1888,7 @@ static func montar(opcoes: Dictionary) -> Dictionary:
 			(partes["roupa"] as Array).append(
 				[_camada(ctx, "shirt", 1.0, 2.05, 8), "shirt", "camisa"])
 			(partes["roupa"] as Array).append(
-				[_camada(ctx, "pants", 2.0, 1.45, 3), "pants", "calca"])
+				[_camada(ctx, "pants", 2.0, 1.62, 3), "pants", "calca"])
 			if cinto:
 				(partes["roupa"] as Array).append(
 					[_camada(ctx, "belt", 3.0, 1.05, 1), "belt", ""])
@@ -1807,6 +1899,8 @@ static func montar(opcoes: Dictionary) -> Dictionary:
 			if estilo != "careca":
 				var gap_cabelo: float = 1.22
 				match estilo:
+					"social":
+						gap_cabelo = 1.08
 					"cacheado":
 						gap_cabelo = 1.16
 					"comprido":
@@ -1830,7 +1924,7 @@ static func montar(opcoes: Dictionary) -> Dictionary:
 				var nome_barba: String = "beard" if barba else "goatee"
 				(partes["cabelo"] as Array).append(
 					[_camada(ctx, nome_barba, 4.0,
-					0.98 if barba else 0.88, 1), nome_barba, "barba"])
+					1.10 if barba else 1.18, 1), nome_barba, "barba"])
 		for categoria: String in partes:
 			var lista: Array = partes[categoria] as Array
 			if lista.is_empty():

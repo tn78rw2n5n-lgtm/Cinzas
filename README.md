@@ -80,11 +80,33 @@ encontrar **Kaick**.
   peso sem chapéu, Marquise loira baixinha olhos verdes, Josias idoso
   magro, Kaick 1,75m cacheado/óculos/cavanhaque (pronto, entra no
   encontro), Dona Marta e contaminado com variação. **Polígonos
-  medidos por personagem**: perto (subdivisão) **143–147 mil tris**,
-  médio (malha completa) **~37 mil**, longe **~4,4 mil**. 100k em
+  medidos por personagem**: perto (subdivisão) **149–151 mil tris**,
+  médio (malha completa) **~40 mil**, longe **~4,4 mil**. 100k em
   todo mundo ao mesmo tempo mataria o iPhone 13 (a sombra dobra o
   custo): perto é pra quem está perto da câmera, com orçamento por
   qualidade (Baixa 0, Média 1, Alta 2) — o Marley é sempre o primeiro.
+- **Detalhe onde o olho vai** (passada final de polimento, a pedido do
+  autor: usar bem os ~146 mil polígonos pra parecer gente de verdade,
+  não bloco mais liso): rosto com íris natural (sem neon), anel
+  limbal, pupila, brilho de vida, pálpebra + **cílios**, sobrancelha
+  no lugar, asa do nariz/sulco sombreados, lábios contidos, cavanhaque
+  com volume e boca livre; **óculos do Kaick virados pra frente**
+  (estavam deitados atravessando os olhos); cabelo com volume no topo,
+  lateral curta, franja ondulada irregular, costeletas e mais fios
+  soltos; **pele com shader próprio** (poro/micro-relevo, oleosidade
+  na zona T, veia/tendão do antebraço, sujeira de cinza nas
+  extremidades, fresnel quente aproximando SSS sem fingir SSS);
+  **unhas** nos dedos (malha única com skinning); roupa mais solta
+  (não imprime mais o peito) com **gola canelada, punho, barra
+  enrolada, bolso de peito, costura da cava e pala das costas** na
+  camisa, **braguilha, bolsos frontais/traseiros, joelho gasto** na
+  calça, **cadarços, sola e calcanhar** no calçado, furos do cinto,
+  dobras com vinco e trama sem moiré — tudo por zona no shader de
+  tecido, seguindo o corpo, com o movimento de barra/manga preservado.
+  Medido depois: perto **148,9–151,4 mil tris** (Marley 148.912),
+  médio **~39,5–40,2 mil**, longe **4.462** (inalterado); sombra por
+  proxy ~4,2 mil. O custo novo é detalhe de superfície, não polígono
+  inflado: +~1,5 mil tris de cílios/unhas/fios no perto.
 - **Animação**: andar/correr naturais (braços com atraso, ombros
   contra-rotando o quadril, transferência de peso, pé rolando),
   idle vivo sem atravessar o corpo, sentado/falando/rindo no prólogo,
@@ -232,3 +254,24 @@ encontrar **Kaick**.
   Machado de Freitas, Cezartina Régis, conjuntos Santa Lúcia/J.K./Sol
   Nascente): Prefeitura de Aracaju (Emsurb/SMTT) e listagens de endereços
   da Farolândia consultadas na pesquisa.
+
+## Polimento final (21:30) — bug de borda dos personagens
+
+- Causa raiz dos dentes na barra/manga/gola e dos fragmentos no
+  cabelo/cavanhaque: em GDScript, `PackedInt32Array` dentro de
+  Array/Dictionary é copiado na leitura, então
+  `(adj[a] as PackedInt32Array).append(b)` perdia o append —
+  adjacência, grupos de solda e anéis do peso de tecido nasciam
+  vazios e nenhuma suavização de camada rodava. Corrigidos os 12
+  pontos com assign-back em `scripts/corpo_humano.gd`.
+- Com a suavização real: gola redonda, manga/barra lisas, camisa com
+  caimento; contorno suavizado só pelos vizinhos da aresta de
+  fronteira; pesos de skinning suavizados na borda; cabelo social
+  com menos volume no topo e linha sem buracos; cavanhaque com mais
+  folga; calça sem pontos de pele furando; camisa sem imprimir o
+  mamilo; fios soltos menos numerosos e mais curtos.
+- Medido: Marley perto 140.285 tris (corpo 101.839 + roupa 27.442 +
+  cabelo ~11 mil), médio 40.353, longe 4.462; Amaric/Marquise/
+  Josias/Kaick perto 142,9–146,6 mil. Harness 5 identidades × 3
+  LODs sem falha; menu e gameplay headless sem erro de script.
+  FPS/calor/visual final só o iPhone 13 confirma.
