@@ -17,7 +17,12 @@ extends RefCounted
 ## Cada passo: [duração_s, legenda, câmera_pos, câmera_alvo, ação,
 ## movimentos, opções]. Duração 0 = proporcional à legenda
 ## (duracao_legenda): falas curtas rápidas, TV longa legível, WhatsApp
-## ágil; durações explícitas são pausas dramáticas/entradas. Opções:
+## ágil; durações explícitas são pausas dramáticas/entradas. Entre um
+## passo e o próximo há SEMPRE um intervalo sem legenda (a fala atual
+## sai com fade antes da próxima entrar): intervalo_entre() define
+## 0,35s WhatsApp, 0,40s mesmo falante, 0,55s troca de personagem,
+## 0,65s rubrica/troca de cena e 0,80s momento emocional/rádio/
+## explosão. Nenhuma fala fica em cima da outra. Opções:
 ## {"corte": true} corte seco (senão o diretor desliza), {"deriva":
 ## Vector3} deslocamento lento da câmera durante o plano, {"fov": float}
 ## sobrescreve o FOV do plano. Movimento: [ator, destino, rot_y] ou
@@ -68,11 +73,100 @@ static func duracao_legenda(legenda: String) -> float:
 	return clampf(0.7 + float(fala.length()) / 20.0, 1.1, 3.8)
 
 
+# Intervalos entre falas (s): a legenda atual sai (fade rápido no HUD)
+# e só depois desse respiro a próxima entra. Faixa 0,35–0,80 conforme
+# o contexto — nunca zero, nunca uma fala em cima da outra.
+const INTERVALO_WHATSAPP: float = 0.35
+const INTERVALO_MESMO_FALANTE: float = 0.40
+const INTERVALO_TROCA_PERSONAGEM: float = 0.55
+const INTERVALO_CENA: float = 0.65
+const INTERVALO_EMOCIONAL: float = 0.80
+
+# Trechos que pedem o respiro maior (0,80s): despedidas, última
+# conversa com o Amaric, explosão, escombros, rádio e resgate.
+const _MARCADORES_EMOCIONAIS: Array[String] = [
+	"[beijo rápido", "Te amo, viu?", "Também te amo",
+	"intervenção militar direta", "interferência na imagem",
+	"Ô, Marley!", "E fecha a porta quando sair!", "som grave de avião",
+	"antes de enviar", "QUE PORRA É ESSA", "estrondo gigantesco",
+	"zumbido agudo", "Pai…?", "[sem resposta]", "Mãe?!", "PAI!",
+	"MÃE! MÃE!", "CORTE PARA PRETO", "dois dias assim", "fresta de luz",
+	"[rádio", "rádio morre", "Pai? ...Pai!", "uma voz fraca",
+	"chorando e rindo", "tu tá vivo", "Não são de gente",
+	"Isso não era uma pessoa", "respiração áspera",
+	"A gente vai se ver de novo", "foto da família no bolso",
+]
+
+
+static func eh_whatsapp(legenda: String) -> bool:
+	return "· WhatsApp" in legenda or "· digitando" in legenda \
+		or legenda.begins_with("[WhatsApp]")
+
+
+static func _falante(legenda: String) -> String:
+	# Quem fala, pelo prefixo do roteiro; "" = rubrica de cena.
+	if legenda.begins_with("["):
+		# "[rádio] AMARIC: ..." tem falante depois da rubrica.
+		var fecha: int = legenda.find("] ")
+		if fecha > 0:
+			var resto: String = legenda.substr(fecha + 2)
+			if ":" in resto:
+				return resto.split(":", true, 1)[0].strip_edges()
+		return ""
+	if "·" in legenda:
+		return legenda.split("·", true, 1)[0].strip_edges()
+	if ":" in legenda:
+		return legenda.split(":", true, 1)[0].strip_edges()
+	return ""
+
+
+static func _eh_emocional(legenda: String) -> bool:
+	for marcador: String in _MARCADORES_EMOCIONAIS:
+		if marcador in legenda:
+			return true
+	return false
+
+
+## Respiro sem legenda entre a fala atual e a próxima. Também usado
+## pela fila de falas do gameplay (rádio, Marta etc.), pra regra ser
+## uma só no jogo inteiro. proxima vazia = fim da sequência.
+static func intervalo_entre(atual: String, proxima: String) -> float:
+	if atual == "":
+		return INTERVALO_WHATSAPP
+	if proxima == "":
+		return INTERVALO_EMOCIONAL if _eh_emocional(atual) else INTERVALO_CENA
+	if _eh_emocional(atual) or _eh_emocional(proxima):
+		return INTERVALO_EMOCIONAL
+	var whats_atual: bool = eh_whatsapp(atual)
+	var whats_proxima: bool = eh_whatsapp(proxima)
+	if whats_atual and whats_proxima:
+		return INTERVALO_WHATSAPP
+	if whats_atual != whats_proxima:
+		return INTERVALO_CENA  # entra/sai do celular: troca de cena
+	var falante_atual: String = _falante(atual)
+	var falante_proxima: String = _falante(proxima)
+	if falante_atual == "" or falante_proxima == "":
+		return INTERVALO_CENA  # rubrica envolvida: respiro de cena
+	if falante_atual == falante_proxima:
+		return INTERVALO_MESMO_FALANTE
+	return INTERVALO_TROCA_PERSONAGEM
+
+
+## Tempo em que a legenda do passo fica na tela (sem o intervalo).
+static func duracao_exibicao(passo: Array) -> float:
+	var d: float = float(passo[0])
+	return d if d > 0.0 else duracao_legenda(String(passo[1]))
+
+
 static func duracao_total() -> float:
+	# Exibição de cada passo + intervalo sem legenda depois dele
+	# (inclusive o respiro final antes do gameplay assumir).
+	var lista: Array = passos()
 	var total: float = 0.0
-	for passo: Array in passos():
-		var d: float = float(passo[0])
-		total += d if d > 0.0 else duracao_legenda(String(passo[1]))
+	for i: int in range(lista.size()):
+		var passo: Array = lista[i]
+		var proxima: String = String(lista[i + 1][1]) if i + 1 < lista.size() else ""
+		total += duracao_exibicao(passo) + intervalo_entre(String(passo[1]), proxima)
 	return total
 
 

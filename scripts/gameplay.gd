@@ -1,6 +1,6 @@
 extends Node3D
 ## Capítulo 1 — prólogo + sequência obrigatória do início, jogável:
-## 0) PRÓLOGO (~4 min, pulável): cidade normal, café com a família,
+## 0) PRÓLOGO (~6min37 sem pular, pulável; falas com intervalo entre elas): cidade normal, café com a família,
 ##    jornais/TV da guerra, mensagem do Kaick, explosão, apagão de 2 dias
 ## 1) acordar e sair dos escombros ferido, mancando
 ## 2) pertences na casa destruída, sem marcador
@@ -29,6 +29,13 @@ var _hud: CanvasLayer
 var _etapa: int = Etapa.PROLOGO
 var _falas: Array = []
 var _fala_tempo: float = 0.0
+# Intervalo entre falas: a legenda atual sai e só depois do respiro
+# (Prologo.intervalo_entre) a próxima entra — nunca uma em cima da
+# outra, nem quando a fila recebe fala nova no meio.
+var _fala_ativa: bool = false
+var _em_intervalo_fala: bool = false
+var _intervalo_fala_restante: float = 0.0
+var _ultima_fala_texto: String = ""
 var _em_cutscene: bool = false
 var _pertences: Dictionary = {}
 var _carregando_porta: bool = false
@@ -64,6 +71,12 @@ var _som_extra: AudioStreamPlayer
 # o silêncio), velocidade de fade por cena e flicker da tela da TV.
 var _som_camada: AudioStreamPlayer
 var _duracao_atual: float = 1.0
+# Respiro sem legenda depois do passo atual do prólogo (ver
+# Prologo.intervalo_entre): câmera/atores terminam o plano no
+# silêncio e só então a próxima fala entra.
+var _intervalo_atual: float = 0.0
+var _intervalo_prologo_restante: float = 0.0
+var _em_intervalo_prologo: bool = false
 var _deriva_atual: Vector3 = Vector3.ZERO
 var _alvo_deriva_atual: Vector3 = Vector3.ZERO
 var _fov_de: float = 46.0
@@ -264,12 +277,16 @@ func _proximo_passo() -> void:
 		return
 	var passo: Array = _passos[_passo_i]
 	_prologo_t = 0.0
+	_em_intervalo_prologo = false
 	_hud.mostrar_legenda(String(passo[1]))
 	_atualizar_falante(String(passo[1]))
-	# Duração 0 = proporcional à legenda (ver prologo.gd).
-	_duracao_atual = float(passo[0])
-	if _duracao_atual <= 0.0:
-		_duracao_atual = Prologo.duracao_legenda(String(passo[1]))
+	# Duração 0 = proporcional à legenda (ver prologo.gd). Depois da
+	# exibição vem o intervalo sem legenda até a próxima fala.
+	_duracao_atual = Prologo.duracao_exibicao(passo)
+	var proxima_legenda: String = ""
+	if _passo_i + 1 < _passos.size():
+		proxima_legenda = String(_passos[_passo_i + 1][1])
+	_intervalo_atual = Prologo.intervalo_entre(String(passo[1]), proxima_legenda)
 	var opcoes: Dictionary = passo[6] if passo.size() > 6 else {}
 	var corte: bool = bool(opcoes.get("corte", false)) or _passo_i == 0
 	_cam_de = passo[2] if corte else _cam_para + _deriva_atual
@@ -679,13 +696,41 @@ func _processar_prologo(delta: float) -> void:
 		if k >= 1.0:
 			ator.set("velocidade_visual", 0.0)
 	_gestos_aplicar(delta)
-	if _prologo_t >= duracao:
-		_proximo_passo()
+	# Fim da exibição: a legenda sai (fade no HUD), a boca para e o
+	# plano respira no silêncio pelo intervalo antes da próxima fala.
+	if not _em_intervalo_prologo and _prologo_t >= duracao:
+		_em_intervalo_prologo = true
+		# Conta a partir do frame em que a legenda realmente sai,
+		# pra o respiro nunca encolher num frame lento.
+		_intervalo_prologo_restante = _intervalo_atual
+		_hud.mostrar_legenda("")
+		_atualizar_falante("")
+		var legenda_atual: String = String(_passos[_passo_i][1])
+		var legenda_proxima: String = ""
+		if _passo_i + 1 < _passos.size():
+			legenda_proxima = String(_passos[_passo_i + 1][1])
+		# Saindo do celular: o painel desliza pra fora durante o
+		# intervalo, não junto com a próxima fala.
+		if Prologo.eh_whatsapp(legenda_atual) and not Prologo.eh_whatsapp(legenda_proxima):
+			_hud.fechar_whatsapp()
+	elif _em_intervalo_prologo:
+		_intervalo_prologo_restante -= delta
+		if _intervalo_prologo_restante <= 0.0:
+			_proximo_passo()
 
 
 func _terminar_prologo() -> void:
 	_passos = []
 	_passo_i = -1
+	_em_intervalo_prologo = false
+	_intervalo_atual = 0.0
+	# A fila do gameplay começa limpa (o respiro final do prólogo já
+	# passou; no Pular, a troca imediata é a intenção do jogador).
+	_falas.clear()
+	_fala_ativa = false
+	_em_intervalo_fala = false
+	_intervalo_fala_restante = 0.0
+	_ultima_fala_texto = ""
 	_gestos_remover()
 	_gestos.clear()
 	_agendadas.clear()
@@ -730,33 +775,55 @@ func _terminar_prologo() -> void:
 
 # ---------------------------------------------------------------- diálogos
 func _dizer(falas: Array, cutscene: bool = false) -> void:
-	# Fala de gameplay entra na fila (não apaga a anterior); cutscene assume.
-	if cutscene or _falas.is_empty():
-		_falas = falas.duplicate()
-	else:
-		_falas.append_array(falas)
-	_fala_tempo = 0.0
-	_em_cutscene = cutscene
+	# Toda fala entra no fim da fila: nada apaga nem encurta a fala
+	# que está na tela (nem cutscene nova, nem fala enfileirada no
+	# meio). O relógio da fala atual não é resetado aqui.
+	_falas.append_array(falas)
 	if cutscene:
+		_em_cutscene = true
 		_marley.set("controle_ativo", false)
 		_hud.mostrar_interagir("Pular ▸")
 
 
 func _processar_falas(delta: float) -> void:
-	if _falas.is_empty():
-		return
-	var atual: Array = _falas[0]
-	_hud.mostrar_legenda(String(atual[0]))
-	_fala_tempo += delta
-	if _fala_tempo >= float(atual[1]):
-		_falas.pop_front()
-		_fala_tempo = 0.0
+	# Fase de intervalo: tela sem legenda pelo respiro definido em
+	# Prologo.intervalo_entre antes da próxima fala (ou do fim).
+	if _em_intervalo_fala:
+		_intervalo_fala_restante -= delta
+		if _intervalo_fala_restante > 0.0:
+			return
+		_em_intervalo_fala = false
 		if _falas.is_empty():
-			_hud.mostrar_legenda("")
 			_hud.mostrar_interagir("")
 			if _em_cutscene:
 				_em_cutscene = false
 				_ao_terminar_cutscene()
+			return
+	if _falas.is_empty():
+		return
+	var atual: Array = _falas[0]
+	if not _fala_ativa:
+		_fala_ativa = true
+		_fala_tempo = 0.0
+		_hud.mostrar_legenda(String(atual[0]))
+	_fala_tempo += delta
+	# Exibição: o tempo do roteiro, nunca menos que o tempo de
+	# leitura proporcional ao tamanho da fala.
+	var exibicao: float = maxf(float(atual[1]), Prologo.duracao_legenda(String(atual[0])))
+	if _fala_tempo >= exibicao:
+		_ultima_fala_texto = String(atual[0])
+		_falas.pop_front()
+		_fala_ativa = false
+		_fala_tempo = 0.0
+		_hud.mostrar_legenda("")
+		var proxima_texto: String = String(_falas[0][0]) if not _falas.is_empty() else ""
+		if Prologo.eh_whatsapp(_ultima_fala_texto) and not Prologo.eh_whatsapp(proxima_texto):
+			_hud.fechar_whatsapp()
+		# Intervalo mesmo com a fila vazia: se outra fala chegar logo
+		# em seguida, ela espera o respiro restante em vez de entrar
+		# em cima da anterior; o fim da cutscene também respira.
+		_em_intervalo_fala = true
+		_intervalo_fala_restante = Prologo.intervalo_entre(_ultima_fala_texto, proxima_texto)
 
 
 func _ao_terminar_cutscene() -> void:
@@ -863,7 +930,11 @@ func _interagir() -> void:
 		_terminar_prologo()
 		return
 	if _em_cutscene:
+		# Pular: limpa fila e intervalo pendente de uma vez.
 		_falas.clear()
+		_fala_ativa = false
+		_em_intervalo_fala = false
+		_intervalo_fala_restante = 0.0
 		_hud.mostrar_legenda("")
 		_hud.mostrar_interagir("")
 		_em_cutscene = false

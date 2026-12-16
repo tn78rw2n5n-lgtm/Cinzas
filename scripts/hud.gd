@@ -6,7 +6,9 @@ extends CanvasLayer
 ## brilhantes — o cenário guia.
 ##
 ## API usada pelo gameplay (inalterada):
-##   definir_objetivo(texto), mostrar_legenda(texto),
+##   definir_objetivo(texto), mostrar_legenda(texto) — "" esmaece a
+##   legenda pra fora (fade ~0,15s) antes da próxima entrar; repetir
+##   o mesmo texto não reinicia o fade,
 ##   mostrar_interagir(texto), definir_letterbox(ligado),
 ##   definir_fade(alfa), definir_flash(alfa)
 ##   sinais: interagir_pressionado, pausa_pressionado
@@ -46,6 +48,11 @@ var _objetivo_alfa: float = 0.0
 var _legenda_painel: PanelContainer
 var _legenda: RichTextLabel
 var _legenda_alfa: float = 0.0
+# Fade da legenda: mostrar_legenda("") só baixa o alvo — o painel
+# esmaece rápido e some ANTES da próxima fala entrar (o intervalo
+# entre falas é do diretor/fila; aqui é só a saída/entrada suave).
+var _legenda_alvo: float = 0.0
+var _legenda_texto: String = ""
 var _botao_interagir: Button
 var _interagir_alfa: float = 0.0
 var _pausa: Button
@@ -358,8 +365,13 @@ func _process(delta: float) -> void:
 	var objetivo_alvo: float = 1.0 if (_objetivo_texto != "" and _letterbox_alvo < 0.5) else 0.0
 	_objetivo_alfa = move_toward(_objetivo_alfa, objetivo_alvo, delta * 3.0)
 	_objetivo_painel.modulate.a = _objetivo_alfa
-	_legenda_alfa = move_toward(_legenda_alfa, 1.0 if _legenda_painel.visible else 0.0, delta * 6.0)
+	# Entra em ~0,2s, sai em ~0,15s; só esconde de vez no fim do fade.
+	var velocidade_legenda: float = 5.0 if _legenda_alvo > _legenda_alfa else 7.0
+	_legenda_alfa = move_toward(_legenda_alfa, _legenda_alvo, delta * velocidade_legenda)
 	_legenda_painel.modulate.a = _legenda_alfa
+	if _legenda_alvo <= 0.0 and _legenda_alfa <= 0.01 and _legenda_painel.visible:
+		_legenda_painel.visible = false
+		_posicionar()
 	_interagir_alfa = move_toward(_interagir_alfa, 1.0 if _botao_interagir.visible else 0.0, delta * 6.0)
 	_botao_interagir.modulate.a = _interagir_alfa
 	if sujo:
@@ -398,7 +410,18 @@ func _escapar_bbcode(texto: String) -> String:
 	return texto.replace("[", "[lb]")
 
 
+func _esconder_legenda() -> void:
+	# Saída com fade rápido: o painel continua visível esmaecendo e
+	# some no _process; a próxima fala só entra depois do intervalo.
+	_legenda_texto = ""
+	_legenda_alvo = 0.0
+
+
 func mostrar_legenda(texto: String) -> void:
+	# Mesma legenda de novo (ex.: chamada por frame) não reinicia o
+	# fade nem troca o texto por baixo do jogador.
+	if texto != "" and texto == _legenda_texto:
+		return
 	# Formato atual do prólogo: "KAICK · WhatsApp\nmensagem" (e a variante
 	# "MARLEY · digitando…\nmensagem").
 	var quebra: int = texto.find("\n")
@@ -412,7 +435,8 @@ func mostrar_legenda(texto: String) -> void:
 				adicionar_mensagem_whatsapp(nome_w, msg_w, nome_w == "MARLEY")
 			_whats_status.text = "digitando…" if cabecalho.contains("digitando") else "online"
 			_whats_fechar_em = 6.0
-			_legenda_painel.visible = false
+			_esconder_legenda()
+			_legenda_texto = texto
 			_posicionar()
 			return
 	if texto.begins_with("[WhatsApp]"):
@@ -425,7 +449,8 @@ func mostrar_legenda(texto: String) -> void:
 				_ultima_msg_whats = nome + "|" + msg
 				adicionar_mensagem_whatsapp(nome, msg, nome == "MARLEY")
 			_whats_fechar_em = 6.0  # some sozinho se a cena seguir sem fala
-			_legenda_painel.visible = false
+			_esconder_legenda()
+			_legenda_texto = texto
 			_posicionar()
 			return
 	if texto.begins_with("[notificação]") or texto.begins_with("[notificacao]"):
@@ -433,13 +458,15 @@ func mostrar_legenda(texto: String) -> void:
 		var mn: RegExMatch = _regex_fala.search(resto_n)
 		if mn != null:
 			mostrar_notificacao(mn.get_string(1), mn.get_string(2))
-			_legenda_painel.visible = false
+			_esconder_legenda()
+			_legenda_texto = texto
 			_posicionar()
 			return
 	if texto != "" and _whats_alvo > 0.5:
 		fechar_whatsapp()
 	if texto == "":
-		_legenda_painel.visible = false
+		_esconder_legenda()
+		_legenda_texto = texto
 		_posicionar()
 		return
 	var m2: RegExMatch = _regex_fala.search(texto)
@@ -452,7 +479,10 @@ func mostrar_legenda(texto: String) -> void:
 		_legenda.text = "[center][i][color=#d8d0be]%s[/color][/i][/center]" % _escapar_bbcode(texto)
 	else:
 		_legenda.text = "[center]%s[/center]" % _escapar_bbcode(texto)
-	_legenda_alfa = 0.25
+	_legenda_texto = texto
+	_legenda_alvo = 1.0
+	_legenda_alfa = minf(_legenda_alfa, 0.15)  # entra esmaecendo, sem salto
+	_legenda_painel.modulate.a = _legenda_alfa
 	_legenda_painel.visible = true
 	_posicionar()
 
