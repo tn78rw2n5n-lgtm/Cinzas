@@ -203,10 +203,13 @@ func _process(delta: float) -> void:
 	# Automática: avalia a cada 0,5s pelo delta real (Engine FPS é
 	# suavizado demais pra reagir). Ignora os primeiros segundos de cena
 	# (build/spawn) pra não despencar a escala por hitch de carregamento.
-	_tempo_avaliacao += delta
+	# Delta desscalado: FPS é tempo de parede — com time_scale != 1 o
+	# delta do _process vem multiplicado e derrubaria a escala à toa.
+	var delta_real: float = delta / maxf(Engine.time_scale, 0.001)
+	_tempo_avaliacao += delta_real
 	if _tempo_avaliacao < 3.0:
 		return
-	_soma_delta += delta
+	_soma_delta += delta_real
 	_amostras += 1
 	if _soma_delta < 0.5:
 		return

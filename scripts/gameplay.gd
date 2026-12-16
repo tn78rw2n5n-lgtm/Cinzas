@@ -114,8 +114,8 @@ func _ready() -> void:
 	# Marley é quem a câmera vê de perto: LOD subdividido (>100k tris)
 	# na Média/Alta; na Baixa cai pra malha completa (~37k).
 	corpo.montar({
-		"altura": 1.9, "pele": Color(0.72, 0.52, 0.4),
-		"camisa": Color(0.23, 0.27, 0.31), "calca": Color(0.16, 0.19, 0.27),
+		"altura": 1.9, "pele": Color(0.70, 0.54, 0.44),
+		"camisa": Color(0.31, 0.36, 0.41), "calca": Color(0.24, 0.27, 0.36),
 		"cabelo": Color(0.09, 0.06, 0.04), "olhos": Color(0.12, 0.32, 0.16),
 		"cavanhaque": true, "volume": 1.05, "estilo_cabelo": "social",
 		"idade": 0.12, "etnia_afr": 0.35, "etnia_asi": 0.1,
@@ -237,7 +237,7 @@ func _ator(nome: String, pos: Vector3, rot_y: float, opcoes: Dictionary) -> Node
 
 func _montar_familia() -> void:
 	_ator("Amaric", Vector3(3.15, 0, -12.75), 3.14, {
-		"altura": 1.88, "pele": Color(0.4, 0.26, 0.18), "largura": 1.28,
+		"altura": 1.88, "pele": Color(0.47, 0.32, 0.23), "largura": 1.28,
 		"barriga": 0.09, "barba": true, "volume": 1.3, "estilo_cabelo": "curto", "calcado": "bota",
 		"camisa": Color(0.42, 0.36, 0.26), "calca": Color(0.3, 0.28, 0.24),
 		"cabelo": Color(0.05, 0.04, 0.03), "olhos": Color(0.1, 0.07, 0.05), "idade": 0.55, "etnia_afr": 0.9, "etnia_asi": 0.0,
@@ -246,7 +246,7 @@ func _montar_familia() -> void:
 		"altura": 1.58, "pele": Color(0.82, 0.64, 0.52), "feminino": true,
 		"largura": 1.14, "barriga": 0.015, "volume": 1.16, "estilo_cabelo": "comprido",
 		"camisa": Color(0.72, 0.5, 0.42), "calca": Color(0.4, 0.36, 0.44),
-		"cabelo": Color(0.85, 0.7, 0.38), "olhos": Color(0.14, 0.36, 0.18), "idade": 0.5, "etnia_afr": 0.15,
+		"cabelo": Color(0.76, 0.60, 0.33), "olhos": Color(0.14, 0.36, 0.18), "idade": 0.5, "etnia_afr": 0.15,
 	})
 	var josias: Node3D = _ator("Josias", Vector3(1.7, 0, -12.9), 1.35, {
 		"altura": 1.7, "pele": Color(0.5, 0.34, 0.24), "largura": 0.82,
@@ -1129,8 +1129,14 @@ func _alternar_pausa() -> void:
 
 # ---------------------------------------------------------------- loop
 func _process(delta: float) -> void:
+	# Relógio de cena (prólogo + falas) com teto por frame: um hitch
+	# (rebuild de LOD num corte, síntese de som) não pode comer o
+	# tempo de exibição da fala que acabou de entrar nem esticar o
+	# respiro anterior — a legenda fica o tempo do roteiro na tela.
+	# 0,05s = piso de 20fps; acima disso o delta passa intacto.
+	var delta_cena: float = minf(delta, 0.05 * Engine.time_scale)
 	if _etapa == Etapa.PROLOGO:
-		_processar_prologo(delta)
+		_processar_prologo(delta_cena)
 	_fade_atual = move_toward(_fade_atual, _fade_alvo, delta * _fade_vel)
 	_hud.definir_fade(_fade_atual)
 	if _flash_espera > 0.0:
@@ -1138,7 +1144,7 @@ func _process(delta: float) -> void:
 	else:
 		_flash_atual = maxf(0.0, _flash_atual - delta * 1.4)
 	_hud.definir_flash(_flash_atual)
-	_processar_falas(delta)
+	_processar_falas(delta_cena)
 	_atualizar_interacao()
 	# Porta carregada acompanha a frente do Marley.
 	if _carregando_porta:
