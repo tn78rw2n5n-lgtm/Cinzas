@@ -1,51 +1,97 @@
 # Cinzas de Aracaju — Godot/Xogot
 
-Fundação do jogo 3D de sobrevivência/drama em terceira pessoa, ambientado em
-Aracaju destruída. Protagonista: **Marley** (1,90m, olhos verdes, cavanhaque,
-cabelo ondulado médio no corte social). Capítulo 1: até encontrar **Kaick**.
+Jogo 3D de sobrevivência/drama em terceira pessoa, ambientado em Aracaju
+destruída. Protagonista: **Marley** (18 anos, 1,90m, olhos verdes,
+cavanhaque, cabelo ondulado médio no corte social). Capítulo 1: até
+encontrar **Kaick**.
 
-> **Estado atual: esqueleto funcional.** Menu do farol, cena de gameplay com
-> chão, Marley placeholder (cápsula marcada — modelo real entra depois),
-> câmera próxima do quadril pra cima, controles touch + teclado/mouse,
-> movimento com colisão e HUD mínima. Não é o jogo completo.
+> **Estado atual: primeira rodada real do Capítulo 1 (fundação jogável).**
+> Menu do farol destruído com violino melancólico, quarteirão da Farolândia
+> e a sequência obrigatória do início jogável até a porta do Mercado Ultra.
+> Cenário, personagens e áudio são construídos **em código** nesta rodada
+> (sem assets binários no repositório): o Marley é um personagem articulado
+> procedural — placeholder honesto até o modelo 3D real entrar.
 
-## Como abrir no Xogot (iPhone)
+## Como testar no Xogot (iPhone)
 
-1. Abra o **Xogot** no iPhone.
-2. Na tela inicial, use a opção de **Git / clonar repositório**.
-3. Conecte sua conta do GitHub se o Xogot pedir.
-4. Clone o repositório privado **`tn78rw2n5n-lgtm/Cinzas`** (branch `main`).
-5. Abra o projeto clonado e toque em **Play** — abre no menu do farol.
-6. Para atualizar depois de novas entregas: no Xogot, faça **pull** do
-   repositório antes de rodar.
+1. Abra o **Xogot** e o projeto **Cinzas de Aracaju**.
+2. Faça **pull** do repositório (ícone de Git/ramificação → Pull) pra pegar
+   esta versão.
+3. Toque em **Play/Jogar** — abre no menu do farol.
+4. **Iniciar campanha** entra direto no rádio com o Amaric (dá pra pular
+   com o botão "Pular ▸").
+
+## O que tem nesta rodada
+
+- **Menu limpo**: farol da Farolândia destruído (torre octogonal em faixas
+  preto/branco, inclinada e quebrada), feixe de luz girando, neblina,
+  folhas voando, **violino melancólico suave** sintetizado em código
+  (melodia original) + vento. Só "Iniciar campanha" e "Opções".
+- **Opções persistidas**: sensibilidade da câmera, volume, dificuldade
+  (Fácil/Normal/Difícil) e qualidade gráfica
+  (Baixa/Média/Alta/**Automática** — ajusta por FPS com tetos pro iPhone 13,
+  sem crashar).
+- **Quarteirão da Farolândia**: casa do Marley no meio do quarteirão
+  (interior explorável: sofá, TV quebrada, cozinha, quarto), vizinhas,
+  rua com escombros, carros queimados, árvores caídas, placas da
+  **Av. Josino José de Almeida** e da **Av. Murilo Dantas**, fachada do
+  **Mercado Ultra**. Limites só físicos (prédio desabado, carros
+  empilhados, muros) — **zero parede invisível**.
+- **Marley articulado** (1,90m): andar/correr com balanço de braços e
+  pernas, idle vivo (respira, olha em volta, coça o cabelo e limpa o ombro
+  sem atravessar o corpo), manca ferido no começo. Câmera próxima do
+  quadril pra cima, atrás das costas, sem zoom, com colisão.
+- **Sequência obrigatória do início**, na ordem: rádio com Amaric no caos
+  (corte definitivo — sem contato recorrente depois) → sair dos escombros
+  ferido → pertences na casa **sem marcador** (mochila, faca, garrafa;
+  foto da família opcional) → porta de madeira carregada e apoiada como
+  ponte sobre o vão da rua → voz entre os escombros → resgate da
+  **Dona Marta** com diálogo → Mercado Ultra como destino nascendo da
+  conversa → primeiro contato com contaminado em suspense (som e vulto).
+- **Áudio sintetizado**: violino do menu, vento, chiado do rádio, passos,
+  som do contaminado. Nenhum arquivo de áudio binário.
 
 ## Controles
 
 - **Analógico esquerdo** (toque e arraste na metade esquerda): andar.
   Segurar a direção por **1,5s** ativa corrida (sem sistema de fôlego).
 - **Arraste na metade direita**: câmera (sem zoom manual).
-- Teclado/mouse (teste): WASD anda, arrastar com botão direito gira a câmera,
-  Shift corre.
+- **Botão "Interagir"** aparece perto do que dá pra usar.
+- Teclado/mouse (teste): WASD/setas anda, arrastar com botão direito gira
+  a câmera, Shift corre.
 
 ## Estrutura
 
-- `scenes/` — `main.tscn` (menu do farol), `gameplay.tscn` (mundo inicial)
-- `scripts/` — `main_menu.gd`, `player.gd`, `camera_rig.gd`, `hud.gd`
-- `assets/` — modelos/texturas (placeholder por enquanto)
-- `audio/` — trilha e efeitos (violino melancólico do menu entra aqui)
+- `scenes/` — `main.tscn` (menu), `gameplay.tscn` (Capítulo 1); as cenas
+  são mínimas e o mundo é montado pelos scripts.
+- `scripts/` — `main_menu.gd`, `gameplay.gd` (sequência/diálogos),
+  `mundo.gd` (quarteirão), `personagem.gd` (corpo articulado + animação
+  procedural), `player.gd`, `camera_rig.gd`, `hud.gd`,
+  `configuracoes.gd` (opções + qualidade adaptativa),
+  `audio_sintetico.gd` (violino/vento/efeitos), `construtor.gd`
+  (primitivas com colisão).
+- `assets/` — modelos/texturas reais entram aqui depois (binários vão pelo
+  Git LFS do Xogot, não pelo snapshot de texto).
+- `audio/` — gravações reais futuras (dublagem/trilha); hoje é síntese.
 
-## Direção do jogo (resumo)
+## Limites honestos desta rodada
 
-Câmera próxima (quadril pra cima), mapa linear denso sem parede invisível,
-sequência obrigatória do início (rádio com Amaric só no começo → sair dos
-escombros → pertences sem marcador → porta-ponte → voz → resgate da vizinha
-→ Mercado Ultra → contaminados em suspense), qualidade gráfica
-Baixa/Média/Alta/Automática pensando no iPhone 13.
+- Personagens e cenário são **procedurais por código** (primitivas com
+  materiais simples), não modelos/texturas AAA. O salto visual vem com
+  assets reais (ex.: corpo MakeHuman CC0 já usado na versão web) importados
+  pelo Xogot/Git LFS.
+- A cutscene de abertura completa (guerra → casa normal → bomba, 5+ min)
+  ainda não entrou: esta rodada começa no rádio/escombros.
+- Diálogos são legendas (sem dublagem ainda); violino é síntese, não
+  gravação de estúdio.
+- Validado com Godot 4.3 headless + harness que joga a sequência inteira
+  (12/12) e capturas renderizadas. **FPS, calor, enquadramento na mão e
+  sensação dos controles só o iPhone 13 confirma.**
 
 ## Próximos passos
 
-1. Modelo 3D real do Marley e dos personagens (substituir placeholder).
-2. Farolândia: quarteirão inicial, casa destruída, escombros.
-3. Cutscene de abertura + rádio com Amaric.
-4. Trilha do menu (violino melancólico) e áudio espacial.
-5. Puzzles ambientais e IA dos contaminados.
+1. Modelo 3D real dos personagens (MakeHuman CC0 via LFS) + animações.
+2. Cutscene de abertura completa e interior do Mercado Ultra.
+3. Caminho até o Kaick (puzzles: beco, canal, portão, quadra).
+4. Texturas/materiais reais, vegetação e iluminação refinada.
+5. Dublagem pt-BR (síntese por personagem ou gravação do próprio autor).
