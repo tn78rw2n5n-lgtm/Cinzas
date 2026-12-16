@@ -2,7 +2,11 @@ extends Node
 ## Autoload "Config": opções persistidas (user://) + qualidade adaptativa.
 ## Qualidade: 0=Baixa, 1=Média, 2=Alta, 3=Automática (ajusta por FPS com
 ## histerese, tetos pensados pro iPhone 13, nunca crasha: só reduz escala
-## de renderização 3D, MSAA, sombras e partículas).
+## de renderização 3D, MSAA, sombras, glow e partículas).
+## A UI/legenda NUNCA é reduzida: scaling_3d só afeta o render 3D, o HUD
+## (canvas) continua na resolução cheia em qualquer nível.
+
+signal qualidade_mudou(nivel: int)
 
 const CAMINHO: String = "user://configuracoes.cfg"
 
@@ -56,6 +60,11 @@ func _nivel_efetivo() -> int:
 	return qualidade
 
 
+## Nível realmente em uso (0 Baixa, 1 Média, 2 Alta) — resolve a Automática.
+func nivel_atual() -> int:
+	return _nivel_efetivo()
+
+
 func aplicar_qualidade() -> void:
 	var nivel: int = _nivel_efetivo()
 	var raiz: Viewport = get_tree().root
@@ -73,6 +82,16 @@ func aplicar_qualidade() -> void:
 		var luz := no as DirectionalLight3D
 		if luz != null:
 			luz.shadow_enabled = nivel > 0
+			# Sombra direcional é o custo fixo maior no mobile: distância
+			# menor na Média mantém o miolo da rua sombreado sem pagar o
+			# mapa inteiro do bairro.
+			luz.directional_shadow_max_distance = [40.0, 55.0, 70.0][nivel]
+	# Glow (bloom) é passe de tela cheia: fora na Baixa, dentro no resto.
+	# O WorldEnvironment do mundo entra no grupo "ambiente".
+	for no: Node in get_tree().get_nodes_in_group("ambiente"):
+		var we := no as WorldEnvironment
+		if we != null and we.environment != null:
+			we.environment.glow_enabled = nivel > 0
 	for no: Node in get_tree().get_nodes_in_group("particulas"):
 		var p := no as GPUParticles3D
 		if p != null:
@@ -89,6 +108,7 @@ func aplicar_qualidade() -> void:
 		var n3 := no as Node3D
 		if n3 != null:
 			n3.visible = nivel > 0
+	qualidade_mudou.emit(nivel)
 
 
 func _process(delta: float) -> void:
@@ -105,13 +125,15 @@ func _process(delta: float) -> void:
 	_soma_fps = 0.0
 	_amostras = 0
 	_tempo_avaliacao = 0.0
-	if fps_medio < 28.0 and _nivel_auto > 0:
+	# Desce rápido (protege FPS/calor), sobe só com folga sustentada:
+	# no iPhone 13 subir cedo demais esquenta e o nível fica ioiô.
+	if fps_medio < 27.0 and _nivel_auto > 0:
 		_nivel_auto -= 1
 		_tempo_estavel = 0.0
 		aplicar_qualidade()
-	elif fps_medio > 55.0 and _nivel_auto < 2:
+	elif fps_medio > 57.0 and _nivel_auto < 2:
 		_tempo_estavel += 2.0
-		if _tempo_estavel >= 8.0:
+		if _tempo_estavel >= 10.0:
 			_nivel_auto += 1
 			_tempo_estavel = 0.0
 			aplicar_qualidade()

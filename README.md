@@ -5,7 +5,7 @@ destruída. Protagonista: **Marley** (18 anos, 1,90m, olhos verdes,
 cavanhaque, cabelo ondulado médio no corte social). Capítulo 1: até
 encontrar **Kaick**.
 
-> **Estado atual: rodada do PRÓLOGO + mundo do Capítulo 1.**
+> **Estado atual: PRÓLOGO + mundo do Capítulo 1, com rodada de POLIMENTO.**
 > Cutscene inicial com o roteiro do autor (docs/prologo-roteiro-usuario.md):
 > uma noite qualquer — notícias da guerra, jantar com a família (piada do
 > Amaric), sofá/WhatsApp com o Kaick, último momento com o pai e a
@@ -91,6 +91,15 @@ encontrar **Kaick**.
   primeiro contato com contaminado em suspense (som e vulto).
 - **Áudio sintetizado**: violino do menu, vento, chiado do rádio, passos,
   som do contaminado. Nenhum arquivo de áudio binário.
+- **Polimento (rodada de 2h)**: direção de câmera por cena no prólogo
+  (planos nomeados, cortes entre quem fala, deriva lenta, FOV por plano),
+  tempos de legenda proporcionais à fala (prólogo ~4,6 min sem pular,
+  nenhuma fala cortada), WhatsApp visual com bolhas, família sentada à
+  mesa/sofá com gestos de conversa e risada, personagens com identidades
+  mais próximas (cabelo social do Marley, Amaric sem chapéu, Marquise
+  loira, Josias curvado suave, Kaick pronto: cacheado/óculos/cavanhaque),
+  casa/mapa/HUD refinados e áudio de cena (TV, jantar, tensão, avião,
+  explosão com clarão antes do estrondo, violino da recomposição).
 
 ## Controles
 
@@ -122,15 +131,14 @@ encontrar **Kaick**.
   assets reais (ex.: corpo MakeHuman CC0 já usado na versão web) importados
   pelo Xogot/Git LFS.
 - O prólogo usa os diálogos exatos do roteiro do autor em ritmo ágil de
-  legenda: ~5,7 min sem pular (o roteiro estima 12–15 min em atuação;
+  legenda: ~4,6 min sem pular (o roteiro estima 12–15 min em atuação;
   nenhuma fala foi cortada e dá pra pular). Sem dublagem: legendas com
   som sintetizado (TV, celular, explosão, zumbido, rádio picotado).
 - Diálogos são legendas (sem dublagem ainda); violino é síntese, não
   gravação de estúdio.
 - Validado com Godot 4.3 headless: harness que joga o prólogo inteiro
-  sem pular + sequência até o Mercado Ultra (29/29), testes de canais e
-  capturas renderizadas via Xvfb/OpenGL (notícias, jantar, sofá, último
-  momento, escombros). **FPS, calor, enquadramento na mão e sensação dos
+  sem pular + sequência até o Mercado Ultra (10/10 marcos), testes de
+  personagens/poses e menu sem erros de script. **FPS, calor, enquadramento na mão e sensação dos
   controles só o iPhone 13 confirma.**
 
 ## Próximos passos

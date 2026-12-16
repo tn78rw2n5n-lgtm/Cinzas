@@ -59,6 +59,22 @@ var _flash_atual: float = 0.0
 var _tremor: float = 0.0
 var _som_ambiente: AudioStreamPlayer
 var _som_extra: AudioStreamPlayer
+# Polimento prólogo/áudio: camada (tensão/avião sob o ambiente), deriva e
+# FOV por plano, gestos por passo, ações agendadas (sentar, explosão após
+# o silêncio), velocidade de fade por cena e flicker da tela da TV.
+var _som_camada: AudioStreamPlayer
+var _duracao_atual: float = 1.0
+var _deriva_atual: Vector3 = Vector3.ZERO
+var _alvo_deriva_atual: Vector3 = Vector3.ZERO
+var _fov_de: float = 46.0
+var _fov_para: float = 46.0
+var _gestos: Array = []
+var _agendadas: Array = []
+var _fade_vel: float = 0.55
+var _flash_espera: float = 0.0
+var _tv_flicker_t: float = 0.0
+var _tv_malha: MeshInstance3D
+var _tv_material_original: Material
 
 
 func _ready() -> void:
@@ -86,7 +102,7 @@ func _ready() -> void:
 		"altura": 1.9, "pele": Color(0.72, 0.52, 0.4),
 		"camisa": Color(0.23, 0.27, 0.31), "calca": Color(0.16, 0.19, 0.27),
 		"cabelo": Color(0.09, 0.06, 0.04), "olhos": Color(0.12, 0.32, 0.16),
-		"cavanhaque": true,
+		"cavanhaque": true, "volume": 1.05, "estilo_cabelo": "social",
 	})
 	corpo.set("agachado", true)  # acorda soterrado, se arrastando
 	_marley.set("personagem", corpo)
@@ -120,6 +136,8 @@ func _montar_audio() -> void:
 	add_child(_som_ambiente)
 	_som_extra = AudioStreamPlayer.new()
 	add_child(_som_extra)
+	_som_camada = AudioStreamPlayer.new()
+	add_child(_som_camada)
 	_chiado = AudioStreamPlayer.new()
 	_chiado.stream = Audio.chiado_radio()
 	_chiado.volume_db = -16.0
@@ -175,23 +193,23 @@ func _ator(nome: String, pos: Vector3, rot_y: float, opcoes: Dictionary) -> Node
 func _montar_familia() -> void:
 	_ator("Amaric", Vector3(3.15, 0, -12.75), 3.14, {
 		"altura": 1.88, "pele": Color(0.32, 0.2, 0.14), "largura": 1.28,
-		"barriga": 0.09, "barba": true,
+		"barriga": 0.09, "barba": true, "volume": 1.3, "estilo_cabelo": "curto", "calcado": "bota",
 		"camisa": Color(0.42, 0.36, 0.26), "calca": Color(0.3, 0.28, 0.24),
 		"cabelo": Color(0.05, 0.04, 0.03), "olhos": Color(0.1, 0.07, 0.05),
 	})
 	_ator("Marquise", Vector3(3.7, 0, -12.3), -0.9, {
 		"altura": 1.58, "pele": Color(0.82, 0.64, 0.52), "feminino": true,
-		"largura": 1.14, "barriga": 0.015,
+		"largura": 1.14, "barriga": 0.015, "volume": 1.16, "estilo_cabelo": "comprido",
 		"camisa": Color(0.72, 0.5, 0.42), "calca": Color(0.4, 0.36, 0.44),
 		"cabelo": Color(0.85, 0.7, 0.38), "olhos": Color(0.14, 0.36, 0.18),
 	})
 	var josias: Node3D = _ator("Josias", Vector3(1.7, 0, -12.9), 1.35, {
 		"altura": 1.7, "pele": Color(0.5, 0.34, 0.24), "largura": 0.82,
-		"barba": true,
+		"barba": true, "volume": 0.84, "estilo_cabelo": "grisalho", "postura": 0.55, "botoes": true,
 		"camisa": Color(0.62, 0.6, 0.54), "calca": Color(0.36, 0.34, 0.3),
 		"cabelo": Color(0.78, 0.78, 0.76), "olhos": Color(0.12, 0.09, 0.06),
 	})
-	josias.set("curvado", true)
+	josias.set("gestos_idle", false)  # postura vem da opção; sem curvado exagerado
 	_ator("Vizinho", Vector3(-16.0, 0, 8.8), PI * 0.5, {
 		"altura": 1.76, "pele": Color(0.6, 0.44, 0.32),
 		"camisa": Color(0.3, 0.42, 0.55), "calca": Color(0.25, 0.25, 0.3),
@@ -210,7 +228,7 @@ func _montar_familia() -> void:
 func _iniciar_prologo() -> void:
 	_mundo.aplicar_era(true)
 	_marley.set_physics_process(false)
-	_marley.position = Vector3(-2.6, 0.38, -9.3)
+	_marley.position = Vector3(-2.6, 0, -9.3)
 	_marley.rotation.y = 0.15
 	_fade_atual = 1.0
 	_fade_alvo = 1.0
@@ -224,9 +242,16 @@ func _iniciar_prologo() -> void:
 	_hud.definir_letterbox(true)
 	_hud.definir_objetivo("")
 	_hud.mostrar_interagir("Pular ▸")
-	_som_ambiente.stream = Audio.vento()
-	_som_ambiente.volume_db = -21.0
+	# Tela preta com som de televisão ao fundo (roteiro), não vento.
+	_som_ambiente.stream = Audio.tv_noticias()
+	_som_ambiente.volume_db = -12.0
 	_som_ambiente.play()
+	_som_camada.stop()
+	_gestos.clear()
+	_agendadas.clear()
+	_fade_vel = 0.32
+	_flash_espera = 0.0
+	_tv_flicker_t = 0.0
 	_passos = Prologo.passos()
 	_passo_i = -1
 	_proximo_passo()
@@ -240,73 +265,344 @@ func _proximo_passo() -> void:
 	var passo: Array = _passos[_passo_i]
 	_prologo_t = 0.0
 	_hud.mostrar_legenda(String(passo[1]))
-	_cam_de = _cam_cut.global_position if _passo_i > 0 else passo[2]
+	_atualizar_falante(String(passo[1]))
+	# Duração 0 = proporcional à legenda (ver prologo.gd).
+	_duracao_atual = float(passo[0])
+	if _duracao_atual <= 0.0:
+		_duracao_atual = Prologo.duracao_legenda(String(passo[1]))
+	var opcoes: Dictionary = passo[6] if passo.size() > 6 else {}
+	var corte: bool = bool(opcoes.get("corte", false)) or _passo_i == 0
+	_cam_de = passo[2] if corte else _cam_para + _deriva_atual
 	_cam_para = passo[2]
-	_alvo_de = _alvo_para if _passo_i > 0 else passo[3]
+	_alvo_de = passo[3] if corte else _alvo_para + _alvo_deriva_atual
 	_alvo_para = passo[3]
+	_deriva_atual = opcoes.get("deriva", Vector3.ZERO)
+	_alvo_deriva_atual = opcoes.get("alvo_deriva", Vector3.ZERO)
+	_fov_para = float(opcoes.get("fov", 46.0))
+	_fov_de = _fov_para if corte else _cam_cut.fov
+	if corte:
+		_cam_cut.global_position = _cam_para
+		_cam_cut.fov = _fov_para
 	_movimentos = []
 	for mov: Array in passo[5]:
 		var ator: Node3D = _atores.get(String(mov[0]))
-		if ator != null:
-			_movimentos.append([ator, ator.position, mov[1], ator.rotation.y, float(mov[2])])
-			ator.set("velocidade_visual", 1.1)
-	_acao_prologo(String(passo[4]))
+		if ator == null:
+			continue
+		# Caminho com waypoints opcionais (pelo vão da divisória, nunca
+		# atravessando parede): [ator, destino, rot_y, [via...], modo].
+		var pontos: Array = [ator.position]
+		if mov.size() > 3:
+			for via: Vector3 in mov[3]:
+				pontos.append(via)
+		pontos.append(mov[1])
+		var total: float = 0.0
+		for j: int in range(1, pontos.size()):
+			total += (pontos[j] as Vector3).distance_to(pontos[j - 1])
+		var olhar_caminho: bool = mov.size() > 4 and String(mov[4]) == "olhar_caminho"
+		_movimentos.append([ator, pontos, ator.rotation.y, float(mov[2]), olhar_caminho, total])
+		ator.set("velocidade_visual", clampf(total / maxf(_duracao_atual, 0.1), 0.9, 2.3) if total > 0.3 else 0.0)
+	# Ação pode encadear várias com ";".
+	for acao: String in String(passo[4]).split(";", false):
+		_acao_prologo(acao)
+	# Pré-sintetiza sons futuros em passos calmos (cache em
+	# audio_sintetico.gd): nenhum engasgo de síntese na hora do uso.
+	match _passo_i:
+		8:
+			Audio.risada_suave()
+		30:
+			Audio.ambiente_sala()
+		55:
+			Audio.tensao_baixa()
+			Audio.tv_interferencia()
+		75:
+			Audio.passos_casa()
+			Audio.aviao_distante()
+		95:
+			Audio.apagao_zumbido()
+		110:
+			Audio.radio_fragmento()
+		125:
+			Audio.violino_recomposicao()
 
+
+## Quem fala gesticula/move a boca; risada liga o rindo de quem ri.
+## Texto da legenda intacto — só leitura do prefixo do roteiro.
+func _atualizar_falante(legenda: String) -> void:
+	var falante: String = ""
+	for nome: String in ["marley", "amaric", "marquise", "josias"]:
+		if legenda.begins_with(nome.to_upper() + ":"):
+			falante = nome
+	var todos_riem: bool = "todos riem" in legenda
+	for nome: String in ["marley", "amaric", "marquise", "josias"]:
+		var corpo: Node = _marley.get_node_or_null("CorpoMarley") if nome == "marley" else _atores.get(nome)
+		if corpo == null:
+			continue
+		corpo.set("falando", nome == falante)
+		corpo.set("gesticulando", nome == falante and nome != "marley")
+		corpo.set("rindo", todos_riem or (("ri]" in legenda or "ri da própria" in legenda) and nome == "amaric"))
+		corpo.set("gestos_idle", nome != "josias")
 
 func _acao_prologo(acao: String) -> void:
+	# Gestos e risadas têm sintaxe própria: "gesto:<ator>:<tipo>".
+	if acao.begins_with("gesto:"):
+		var partes: PackedStringArray = acao.split(":")
+		if partes.size() == 3:
+			_gesto(partes[1], partes[2])
+		return
+	if acao.begins_with("risada:"):
+		var quem: String = acao.trim_prefix("risada:")
+		if quem == "todos":
+			for nome: String in ["amaric", "marley", "josias", "marquise"]:
+				_gesto(nome, "risada", 1.9)
+			_tocar_extra(Audio.risada_suave(), -15.0)
+		else:
+			_gesto(quem, "risada", 1.7)
+			_tocar_extra(Audio.risada_suave(), -19.0)
+		return
 	match acao:
-		"sentar_marley":
-			_marley.get_node("CorpoMarley").set("agachado", true)
+		"abertura", "sentar_marley":
+			# Família já posta: Amaric/Josias sentados à mesa (de frente
+			# pra ela), Marquise servindo; Marley no sofá. Fade lento.
+			_marley.get_node("CorpoMarley").set("sentado", true)
+			(_atores["amaric"] as Node3D).set("sentado", true)
+			(_atores["amaric"] as Node3D).rotation.y = 3.14
+			(_atores["josias"] as Node3D).set("sentado", true)
+			(_atores["josias"] as Node3D).rotation.y = 1.95
+			(_atores["marquise"] as Node3D).rotation.y = -2.5
+			_fade_vel = 0.32
 			_fade_alvo = 0.0
-			_som_ambiente.stream = Audio.vento()
-			_som_ambiente.volume_db = -21.0
+			_som_ambiente.stream = Audio.tv_noticias()
+			_som_ambiente.volume_db = -12.0
 			_som_ambiente.play()
+		"tv_baixa":
+			_som_ambiente.volume_db = -17.0
 		"levantar_marley":
-			_marley.get_node("CorpoMarley").set("agachado", false)
+			_marley.get_node("CorpoMarley").set("sentado", false)
 		"sentar_jantar":
 			_som_ambiente.stream = Audio.jantar()
-			_som_ambiente.volume_db = -14.0
+			_som_ambiente.volume_db = -9.0
 			_som_ambiente.play()
-			_marley.get_node("CorpoMarley").set("agachado", true)
-			(_atores["amaric"] as Node3D).set("agachado", true)
-			(_atores["josias"] as Node3D).set("agachado", true)
+			(_atores["amaric"] as Node3D).set("sentado", true)
+			(_atores["josias"] as Node3D).set("sentado", true)
+			# Marley senta ao chegar na cadeira, não andando agachado.
+			_agendar(2.9, "sentar_marley_cadeira")
+		"sentar_marley_cadeira":
+			_marley.get_node("CorpoMarley").set("sentado", true)
+		"cena_sofa":
+			# Corte com fade: Marley já deitado no sofá, TV qualquer +
+			# ventilador + grilos. Família fica na cozinha (fora de quadro).
+			_marley.position = Vector3(-2.6, 0, -9.3)
+			_marley.rotation = Vector3(0.0, 0.15, 0.0)
+			_marley.get_node("CorpoMarley").set("sentado", true)
+			_fade_vel = 0.7
+			_fade_alvo = 0.0
+			_som_ambiente.stream = Audio.ambiente_sala()
+			_som_ambiente.volume_db = -11.0
+			_som_ambiente.play()
+		"fade_meio":
+			_fade_vel = 0.8
+			_fade_alvo = 0.55
+		"whats_recebe":
+			_tocar_extra(Audio.celular_notificacao(), -15.0)
+		"whats_envia":
+			_tocar_extra(Audio.celular_tecla(), -18.0)
+		"celular_vibra":
+			_tocar_extra(Audio.celular_vibra(), -12.0)
+		"celular":
+			_tocar_extra(Audio.celular_notificacao(), -11.0)
+		"tv_tensao":
+			# TV volta ao noticiário, volume baixo; tensão discreta entra.
+			_som_ambiente.stream = Audio.tv_noticias()
+			_som_ambiente.volume_db = -16.0
+			_som_ambiente.play()
+			_tocar_camada(Audio.tensao_baixa(), -25.0)
+		"tv_interferencia":
+			_tocar_extra(Audio.tv_interferencia(), -13.0)
+			_tv_flicker_t = 1.9
+			_som_camada.volume_db = -20.0
+		"amaric_porta":
+			# Amaric vindo da área externa: entra pela porta da frente
+			# enquanto a câmera está no Marley (posiciona fora de quadro).
+			var amaric: Node3D = _atores["amaric"]
+			amaric.position = Vector3(-0.95, 0, -7.55)
+			amaric.rotation.y = PI
+			amaric.set("agachado", false)
+			_som_camada.volume_db = -27.0
+		"passos_casa":
+			_tocar_extra(Audio.passos_casa(), -14.0)
 		"levantar_todos":
-			_marley.get_node("CorpoMarley").set("agachado", false)
-			(_atores["amaric"] as Node3D).set("agachado", false)
-			(_atores["josias"] as Node3D).set("agachado", false)
+			_marley.get_node("CorpoMarley").set("sentado", false)
+			(_atores["amaric"] as Node3D).set("sentado", false)
+			(_atores["josias"] as Node3D).set("sentado", false)
 		"tv":
 			_fade_alvo = 0.0
 		"preto":
+			_fade_vel = 1.5
+			_fade_alvo = 1.0
+		"tempo2":
+			_fade_vel = 0.5
 			_fade_alvo = 1.0
 		"aviao":
-			_tocar_extra(Audio.sirene(), -22.0)
-		"celular":
-			_tocar_extra(Audio.celular_vibra(), -8.0)
+			# Avião grave e longe, crescendo na camada; sala quase some.
+			_som_ambiente.stream = Audio.ambiente_sala()
+			_som_ambiente.volume_db = -21.0
+			_som_ambiente.play()
+			_tocar_camada(Audio.aviao_distante(), -8.0)
 		"sirene":
 			_tocar_extra(Audio.sirene(), -14.0)
+		"pre_explosao":
+			# Antes de enviar: silêncio absoluto por um instante. O
+			# clarão (e só depois o estrondo) vem agendado.
+			_som_ambiente.stop()
+			_som_camada.stop()
+			_som_extra.stop()
+			Audio.explosao()  # pré-sintetiza no silêncio, sem engasgo no clarão
+			_agendar(1.35, "explosao")
 		"explosao":
 			_flash_atual = 1.0
-			_tremor = 0.5
+			_flash_espera = 0.45
+			_tremor = 0.55
 			_som_ambiente.stop()
-			_tocar_extra(Audio.explosao(), -2.0)
+			_som_camada.stop()
+			_tocar_extra(Audio.explosao(), -1.0)
 		"onda":
 			_tremor = 1.0
-			_fade_alvo = 0.85
+			_fade_vel = 1.0
+			_fade_alvo = 0.8
 		"apagao":
+			_fade_vel = 1.1
 			_fade_alvo = 1.0
+			_som_camada.stop()
 			_som_ambiente.stream = Audio.apagao_zumbido()
-			_som_ambiente.volume_db = -10.0
+			_som_ambiente.volume_db = -15.0
 			_som_ambiente.play()
 			# A bomba já caiu: mundo destruído por baixo do preto.
 			_mundo.aplicar_era(false)
 			_esconder_familia()
 			_marley.position = _mundo.pos_spawn
-			_marley.rotation.y = PI * 0.5
+			_marley.rotation = Vector3(0.0, PI * 0.5, 0.0)
 			_marley.get_node("CorpoMarley").set("agachado", true)
+		"zumbido":
+			_som_ambiente.volume_db = -9.0
 		"acordar":
-			_fade_alvo = 0.45
+			_fade_vel = 0.4
+			_fade_alvo = 0.42
 		"acordar2":
-			_fade_alvo = 0.15
+			_fade_vel = 0.3
+			_fade_alvo = 0.12
+
+
+func _tocar_camada(stream: AudioStream, volume_db: float) -> void:
+	_som_camada.stream = stream
+	_som_camada.volume_db = volume_db
+	_som_camada.play()
+
+
+func _agendar(segundos: float, acao: String) -> void:
+	_agendadas.append([segundos, acao])
+
+
+## Gesto corporal por passo, aplicado sobre a raiz do ator pelo diretor
+## (não depende de API nova do personagem; se ele ganhar "gesto_pedido",
+## recebe o pedido via set() e pode assumir a animação fina).
+func _gesto(nome: String, tipo: String, duracao: float = 1.6) -> void:
+	var ator: Node3D = _marley if nome == "marley" else _atores.get(nome)
+	if ator == null:
+		return
+	var corpo: Node = _marley.get_node_or_null("CorpoMarley") if nome == "marley" else ator
+	if corpo != null:
+		corpo.set("gesto_pedido", tipo)
+	for i: int in range(_gestos.size() - 1, -1, -1):
+		if _gestos[i][0] == ator:
+			ator.position -= _gestos[i][4]
+			ator.rotation -= _gestos[i][5]
+			_gestos.remove_at(i)
+	_gestos.append([ator, tipo, 0.0, duracao, Vector3.ZERO, Vector3.ZERO])
+
+
+func _gestos_remover() -> void:
+	for gesto: Array in _gestos:
+		var ator: Node3D = gesto[0]
+		ator.position -= gesto[4]
+		ator.rotation -= gesto[5]
+		gesto[4] = Vector3.ZERO
+		gesto[5] = Vector3.ZERO
+
+
+func _gestos_aplicar(delta: float) -> void:
+	for i: int in range(_gestos.size() - 1, -1, -1):
+		var gesto: Array = _gestos[i]
+		var ator: Node3D = gesto[0]
+		gesto[2] = float(gesto[2]) + delta
+		var t: float = float(gesto[2])
+		var k: float = clampf(t / float(gesto[3]), 0.0, 1.0)
+		var env: float = sin(k * PI)
+		var frente := Vector3(sin(ator.rotation.y), 0.0, cos(ator.rotation.y))
+		var pos := Vector3.ZERO
+		var rot := Vector3.ZERO
+		match String(gesto[1]):
+			"risada":
+				pos.y = 0.028 * absf(sin(t * 17.0)) * env
+				rot.x = 0.07 * sin(t * 17.0) * env
+				rot.z = 0.03 * sin(t * 13.0) * env
+			"enfase":
+				rot.x = 0.08 * sin(t * 9.0) * env
+				pos.y = 0.012 * absf(sin(t * 9.0)) * env
+			"suspiro":
+				rot.x = 0.13 * env
+				pos.y = -0.025 * env
+			"olhar":
+				rot.y = 0.4 * sin(k * TAU)
+			"servir":
+				pos += frente * 0.2 * env
+				rot.x = 0.16 * env
+			"beijo":
+				pos += frente * 0.34 * env
+				pos.y -= 0.13 * env
+				rot.x = 0.22 * env
+			"beber":
+				rot.x = -0.14 * env
+				pos.y = 0.03 * env
+			"celular":
+				var segurar: float = clampf(minf(k / 0.18, (1.0 - k) / 0.18), 0.0, 1.0)
+				rot.x = 0.2 * segurar
+				pos.y = -0.02 * segurar
+		ator.position += pos
+		ator.rotation += rot
+		gesto[4] = pos
+		gesto[5] = rot
+		if k >= 1.0:
+			ator.position -= pos
+			ator.rotation -= rot
+			_gestos.remove_at(i)
+
+
+## Interferência visual na TV: pisca a emissão da tela (material duplicado
+## pra não sujar o cache do construtor) e restaura no fim.
+func _processar_tv_flicker(delta: float) -> void:
+	if _tv_flicker_t <= 0.0:
+		return
+	_tv_flicker_t -= delta
+	if _tv_malha == null:
+		var tela: Node = _mundo.get_node_or_null("TVLigada/TelaTV")
+		if tela != null:
+			for no: Node in tela.find_children("*", "MeshInstance3D", true, false):
+				_tv_malha = no as MeshInstance3D
+				break
+		if _tv_malha != null and _tv_malha.material_override != null:
+			_tv_material_original = _tv_malha.material_override
+			_tv_malha.material_override = _tv_material_original.duplicate()
+	if _tv_malha == null or _tv_malha.material_override == null:
+		_tv_flicker_t = 0.0
+		return
+	if _tv_flicker_t <= 0.0:
+		_tv_malha.material_override = _tv_material_original
+		return
+	var mat := _tv_malha.material_override as StandardMaterial3D
+	if mat != null:
+		mat.emission_enabled = true
+		mat.emission_energy_multiplier = randf_range(0.12, 2.3)
+		mat.albedo_color = Color(0.25, 0.45, 0.7).lerp(Color(0.75, 0.78, 0.8), randf())
 
 
 func _tocar_extra(stream: AudioStream, volume_db: float) -> void:
@@ -332,26 +628,57 @@ func _esconder_familia() -> void:
 func _processar_prologo(delta: float) -> void:
 	if _passo_i < 0 or _passo_i >= _passos.size():
 		return
-	var passo: Array = _passos[_passo_i]
-	var duracao: float = float(passo[0])
+	# Ações agendadas (sentar ao chegar, explosão após o silêncio).
+	for i: int in range(_agendadas.size() - 1, -1, -1):
+		_agendadas[i][0] = float(_agendadas[i][0]) - delta
+		if float(_agendadas[i][0]) <= 0.0:
+			var acao: String = String(_agendadas[i][1])
+			_agendadas.remove_at(i)
+			_acao_prologo(acao)
+	_processar_tv_flicker(delta)
+	var duracao: float = _duracao_atual
 	_prologo_t += delta
 	var k: float = clampf(_prologo_t / duracao, 0.0, 1.0)
 	var suave: float = k * k * (3.0 - 2.0 * k)
-	# Câmera dirigida: desliza devagar, com tremor na explosão.
-	var pos: Vector3 = _cam_de.lerp(_cam_para, suave)
+	# Câmera dirigida: desliza entre planos (ou fica no corte), com deriva
+	# lenta dentro do plano, FOV interpolado e tremor na explosão.
+	var pos: Vector3 = _cam_de.lerp(_cam_para, suave) + _deriva_atual * k
 	if _tremor > 0.0:
 		pos += Vector3(randf_range(-1, 1), randf_range(-1, 1), randf_range(-1, 1)) * 0.05 * _tremor
 		_tremor = maxf(0.0, _tremor - delta * 0.35)
 	_cam_cut.global_position = pos
-	var alvo: Vector3 = _alvo_de.lerp(_alvo_para, suave)
+	_cam_cut.fov = lerpf(_fov_de, _fov_para, suave)
+	var alvo: Vector3 = _alvo_de.lerp(_alvo_para, suave) + _alvo_deriva_atual * k
 	if pos.distance_squared_to(alvo) > 0.01:
 		_cam_cut.look_at(alvo, Vector3.UP)
+	# Gestos saem antes dos movimentos e voltam por cima deles.
+	_gestos_remover()
 	for mov: Array in _movimentos:
 		var ator: Node3D = mov[0]
-		ator.position = (mov[1] as Vector3).lerp(mov[2], suave)
-		ator.rotation.y = lerp_angle(float(mov[3]), float(mov[4]), suave)
+		var pontos: Array = mov[1]
+		var total: float = float(mov[5])
+		if total > 0.001:
+			var resto: float = suave * total
+			var j: int = 1
+			while j < pontos.size() - 1 and resto > (pontos[j] as Vector3).distance_to(pontos[j - 1]):
+				resto -= (pontos[j] as Vector3).distance_to(pontos[j - 1])
+				j += 1
+			var de: Vector3 = pontos[j - 1]
+			var para: Vector3 = pontos[j]
+			var trecho: float = de.distance_to(para)
+			ator.position = de.lerp(para, clampf(resto / trecho, 0.0, 1.0) if trecho > 0.001 else 1.0)
+			if bool(mov[4]) and k < 0.85 and trecho > 0.05:
+				# Anda olhando pra onde vai; no fim assume a rotação final.
+				var dir: Vector3 = para - de
+				ator.rotation.y = lerp_angle(ator.rotation.y, atan2(dir.x, dir.z), clampf(delta * 5.0, 0.0, 1.0))
+			else:
+				ator.rotation.y = lerp_angle(float(mov[2]), float(mov[3]), suave)
+		else:
+			ator.position = pontos[pontos.size() - 1]
+			ator.rotation.y = lerp_angle(float(mov[2]), float(mov[3]), suave)
 		if k >= 1.0:
 			ator.set("velocidade_visual", 0.0)
+	_gestos_aplicar(delta)
 	if _prologo_t >= duracao:
 		_proximo_passo()
 
@@ -359,6 +686,16 @@ func _processar_prologo(delta: float) -> void:
 func _terminar_prologo() -> void:
 	_passos = []
 	_passo_i = -1
+	_gestos_remover()
+	_gestos.clear()
+	_agendadas.clear()
+	_som_camada.stop()
+	_som_extra.stop()
+	_tv_flicker_t = 0.0
+	if _tv_malha != null and _tv_material_original != null:
+		_tv_malha.material_override = _tv_material_original
+	_fade_vel = 0.55
+	_flash_espera = 0.0
 	_mundo.aplicar_era(false)
 	_esconder_familia()
 	_som_ambiente.stop()
@@ -366,7 +703,7 @@ func _terminar_prologo() -> void:
 	_som_ambiente.volume_db = -15.0
 	_som_ambiente.play()
 	_marley.position = _mundo.pos_spawn
-	_marley.rotation.y = PI * 0.5
+	_marley.rotation = Vector3(0.0, PI * 0.5, 0.0)
 	_marley.velocity = Vector3.ZERO
 	_marley.get_node("CorpoMarley").set("agachado", true)
 	_marley.set_physics_process(true)
@@ -384,6 +721,8 @@ func _terminar_prologo() -> void:
 	if _cam_cut != null:
 		_cam_cut.queue_free()
 		_cam_cut = null
+	_atualizar_falante("")
+	_marley.get_node("CorpoMarley").set("sentado", false)
 	_etapa = Etapa.ESCOMBROS
 	_hud.definir_objetivo("Sai dos escombros.")
 	_dizer([["MARLEY: (tossindo) ...Mãe? Pai? ...Alguém?", 4.0]])
@@ -460,7 +799,7 @@ func _iniciar_radio() -> void:
 func _iniciar_recompor() -> void:
 	# Marley associa as peças: senta, respira, monta o plano.
 	_etapa = Etapa.RECOMPOR
-	_tocar_extra(Audio.violino_menu(), -19.0)
+	_tocar_extra(Audio.violino_recomposicao(), -15.0)
 	_marley.get_node("CorpoMarley").set("agachado", true)
 	_dizer([
 		["MARLEY: Tá. Tá bom. Respira, Marley. Pensa.", 3.8],
@@ -501,7 +840,10 @@ func _atualizar_interacao() -> void:
 					texto = "Pegar " + {"mochila": "a mochila", "faca": "a faca", "garrafa": "a garrafa", "foto": "a foto"}[id]
 					break
 		Etapa.RADIO:
-			pass  # cutscene cuidando
+			# Foto opcional continua coletável até o rádio disparar.
+			if not _pertences.has("foto") and _distancia_de((_mundo.itens["foto"] as Node3D).global_position) < 1.7:
+				_interacao_atual = "item:foto"
+				texto = "Pegar a foto"
 		Etapa.PORTA:
 			if not _carregando_porta and _distancia_de(_mundo.porta.global_position) < 2.0:
 				_interacao_atual = "porta"
@@ -669,9 +1011,12 @@ func _alternar_pausa() -> void:
 func _process(delta: float) -> void:
 	if _etapa == Etapa.PROLOGO:
 		_processar_prologo(delta)
-	_fade_atual = move_toward(_fade_atual, _fade_alvo, delta * 0.55)
+	_fade_atual = move_toward(_fade_atual, _fade_alvo, delta * _fade_vel)
 	_hud.definir_fade(_fade_atual)
-	_flash_atual = maxf(0.0, _flash_atual - delta * 0.8)
+	if _flash_espera > 0.0:
+		_flash_espera -= delta
+	else:
+		_flash_atual = maxf(0.0, _flash_atual - delta * 1.4)
 	_hud.definir_flash(_flash_atual)
 	_processar_falas(delta)
 	_atualizar_interacao()

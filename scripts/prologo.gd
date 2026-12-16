@@ -3,158 +3,222 @@ extends RefCounted
 ## EXATOS como escritos: Cena 1 notícias, Cena 2 jantar (piada do Amaric),
 ## Cena 3 sofá/WhatsApp com Kaick, Cena 4 último momento com Amaric,
 ## Cena 5 explosão. Depois do corte pra preto conecta no apagão de 2 dias,
-## escombros jogável, rádio fragmentado e recomposição.
-## Ritmo de legenda ágil (sem cortar falas) + botão Pular. Duração real
-## estimada: ver duracao_total() — o roteiro estima 12–15 min em atuação;
-## em legenda ágil fica bem abaixo disso, reportado na entrega.
-## Direção: normalidade sem música épica; tensão só no fim; explosão sem
-## música — silêncio, zumbido, respiração. Noite quente, luz de casa.
+## escombros jogável, rádio fragmentado e recomposição. Nenhuma fala foi
+## cortada ou alterada; o WhatsApp só ganhou apresentação de mensagem.
 ##
-## Cada passo: [duração_s, legenda, câmera_pos, câmera_alvo, ação, movimentos]
+## Direção de câmera (polimento): planos nomeados por cômodo, cortes secos
+## entre quem fala no jantar/corredor, push-in/pull-back lentos dentro do
+## plano (deriva) e FOV por plano. Nenhum plano atravessa parede/móvel:
+## layout da casa em mundo.gd — sala x<-1,2/z>-11,4 (sofá -2,9/-9,2, TV
+## -2,7/-7,9), divisórias x=-1,2 (z -15..-10,2) e z=-11,4 (x 0..4,4) com
+## vão em x<0, cozinha/mesa 3,1/-13,4, quarto x<-1,2/z<-10,2, porta da
+## frente -0,95/-7. Caminhos de atores passam pelo vão, nunca pela parede.
+##
+## Cada passo: [duração_s, legenda, câmera_pos, câmera_alvo, ação,
+## movimentos, opções]. Duração 0 = proporcional à legenda
+## (duracao_legenda): falas curtas rápidas, TV longa legível, WhatsApp
+## ágil; durações explícitas são pausas dramáticas/entradas. Opções:
+## {"corte": true} corte seco (senão o diretor desliza), {"deriva":
+## Vector3} deslocamento lento da câmera durante o plano, {"fov": float}
+## sobrescreve o FOV do plano. Movimento: [ator, destino, rot_y] ou
+## [ator, destino, rot_y, [via...], "olhar_caminho"] com waypoints.
+## Ação pode encadear com ";": sons/cena nomeados no diretor e
+## "gesto:<ator>:<tipo>" (risada, enfase, suspiro, olhar, servir, beijo,
+## beber, celular) aplicados pelo diretor sem depender de API nova do
+## personagem. Duração total: ver duracao_total().
+
+# Planos: [posição, alvo, fov]. Posições dentro dos cômodos, sem invadir
+# sofá (-2,9/-9,2), mesa (3,1/-13,4), pia/armário (x>3,5) nem divisórias.
+const TV_CLOSE: Array = [Vector3(-1.5, 1.32, -8.8), Vector3(-2.7, 1.03, -7.92), 40.0]
+const SALA_OTS: Array = [Vector3(-1.85, 1.52, -10.2), Vector3(-2.7, 1.0, -7.92), 44.0]
+const SALA_MEDIO: Array = [Vector3(-0.45, 1.42, -9.2), Vector3(-2.75, 0.92, -9.2), 46.0]
+const SALA_GERAL: Array = [Vector3(0.7, 2.05, -11.05), Vector3(-2.8, 0.85, -8.55), 50.0]
+const SALA_CELULAR: Array = [Vector3(-1.7, 1.32, -10.0), Vector3(-2.6, 0.92, -9.28), 38.0]
+const SALA_DOIS: Array = [Vector3(0.3, 1.58, -10.5), Vector3(-1.75, 1.0, -9.4), 46.0]
+const MARQUISE_SALA: Array = [Vector3(0.2, 1.52, -8.85), Vector3(-0.65, 1.32, -9.8), 42.0]
+const MARLEY_SALA: Array = [Vector3(-1.05, 1.3, -10.05), Vector3(-2.6, 0.95, -9.3), 40.0]
+const COZ_GERAL: Array = [Vector3(0.4, 1.95, -12.0), Vector3(3.05, 0.92, -13.4), 48.0]
+const COZ_MARLEY: Array = [Vector3(3.6, 1.48, -11.8), Vector3(2.32, 1.18, -12.58), 42.0]
+const COZ_AMARIC: Array = [Vector3(3.42, 1.36, -14.55), Vector3(3.15, 1.24, -12.78), 42.0]
+const COZ_JOSIAS: Array = [Vector3(4.0, 1.34, -13.6), Vector3(1.78, 1.14, -12.95), 42.0]
+const COZ_MARQUISE: Array = [Vector3(1.95, 1.55, -13.5), Vector3(3.68, 1.32, -12.32), 42.0]
+const COZ_DOIS_AJ: Array = [Vector3(3.62, 1.58, -14.55), Vector3(2.45, 1.08, -12.88), 46.0]
+const COZ_MARQUISE_PIA: Array = [Vector3(1.9, 1.52, -12.65), Vector3(3.58, 1.24, -13.92), 44.0]
+const CORREDOR_DOIS: Array = [Vector3(1.2, 1.62, -9.35), Vector3(-0.62, 1.24, -9.15), 46.0]
+const CORREDOR_AMARIC: Array = [Vector3(-0.02, 1.54, -9.75), Vector3(-0.72, 1.42, -8.38), 40.0]
+const CORREDOR_MARLEY: Array = [Vector3(-0.02, 1.54, -8.5), Vector3(-0.48, 1.46, -10.0), 40.0]
+const QUARTO_GERAL: Array = [Vector3(-1.62, 1.72, -11.35), Vector3(-3.05, 1.05, -13.45), 46.0]
+const QUARTO_CLOSE: Array = [Vector3(-2.05, 1.5, -12.15), Vector3(-2.98, 1.28, -13.2), 40.0]
+const ESCOMBROS_BAIXO: Array = [Vector3(1.35, 0.72, -9.65), Vector3(-0.05, 0.52, -11.0), 48.0]
+const ESCOMBROS_MEDIO: Array = [Vector3(1.85, 1.18, -9.15), Vector3(0.0, 0.68, -11.0), 46.0]
+
+
+static func duracao_legenda(legenda: String) -> float:
+	# Tempo de leitura proporcional: WhatsApp ágil, fala normal, TV longa
+	# legível (teto pra não travar o ritmo), rubrica curta.
+	if "· WhatsApp" in legenda or "· digitando" in legenda:
+		var msg: String = legenda.split("\n", true, 1)[1] if "\n" in legenda else legenda
+		return clampf(0.95 + float(msg.length()) * 0.025, 1.05, 1.7)
+	if "(TV):" in legenda:
+		var fala_tv: String = legenda.split(":", true, 1)[1].strip_edges()
+		return clampf(0.8 + float(fala_tv.length()) / 26.0, 2.6, 7.0)
+	if legenda.begins_with("["):
+		return clampf(1.3 + float(legenda.length()) / 34.0, 1.5, 2.8)
+	var fala: String = legenda.split(":", true, 1)[1].strip_edges() if ":" in legenda else legenda
+	return clampf(0.7 + float(fala.length()) / 20.0, 1.1, 3.8)
+
 
 static func duracao_total() -> float:
 	var total: float = 0.0
 	for passo: Array in passos():
-		total += float(passo[0])
+		var d: float = float(passo[0])
+		total += d if d > 0.0 else duracao_legenda(String(passo[1]))
 	return total
+
+
+static func _p(duracao: float, legenda: String, plano: Array, acao: String = "", movimentos: Array = [], opcoes: Dictionary = {}) -> Array:
+	var opc: Dictionary = opcoes.duplicate()
+	if not opc.has("fov"):
+		opc["fov"] = float(plano[2])
+	return [duracao, legenda, plano[0], plano[1], acao, movimentos, opc]
 
 
 static func passos() -> Array:
 	return [
-		[2.11, "[TELA PRETA. Som de televisão ao fundo.]", Vector3(-0.1, 1.85, -10.5), Vector3(-2.75, 1.0, -8.7), "sentar_marley", []],
-		[5.2, "JORNALISTA (TV): Boa noite. Interrompemos nossa programação para uma atualização sobre o agravamento do conflito entre Brasil e Estados Unidos.", Vector3(-0.9, 1.6, -9.6), Vector3(-2.7, 1.05, -7.9), "", []],
-		[5.2, "JORNALISTA (TV): Nas últimas horas, a situação diplomática entre os dois países atingiu um novo nível de tensão. O governo brasileiro acusa os Estados Unidos de violação territorial, enquanto Washington afirma que novas medidas serão tomadas caso os ataques continuem.", Vector3(-0.9, 1.6, -9.6), Vector3(-2.7, 1.05, -7.9), "", []],
-		[5.2, "JORNALISTA (TV): Organizações internacionais já demonstram preocupação com a possibilidade de uma escalada militar de proporções imprevisíveis. Especialistas alertam para o risco de utilização de armamentos de grande poder destrutivo.", Vector3(-0.9, 1.6, -9.6), Vector3(-2.7, 1.05, -7.9), "", []],
-		[5.2, "JORNALISTA 2 (TV): Moradores de diferentes regiões do país relatam movimentações militares e dificuldades para encontrar combustível. O governo recomenda que a população acompanhe os comunicados oficiais.", Vector3(-0.1, 1.85, -10.5), Vector3(-2.75, 1.0, -8.7), "", []],
-		[3.68, "[a câmera se afasta: Marley no sofá, distraído entre a TV e o celular]", Vector3(-0.1, 1.85, -10.5), Vector3(-2.75, 1.0, -8.7), "", []],
-		[4.58, "JORNALISTA (TV): Até o momento, não há confirmação de ataques em território brasileiro…", Vector3(-0.1, 1.85, -10.5), Vector3(-2.75, 1.0, -8.7), "", []],
-		[2.0, "MARQUISE: Marley! A comida tá na mesa!", Vector3(0.9, 2.0, -12.4), Vector3(3.15, 1.0, -13.4), "", []],
-		[1.9, "MARQUISE: Marley!", Vector3(-0.1, 1.85, -10.5), Vector3(-2.75, 1.0, -8.7), "", []],
-		[1.9, "MARLEY: Já vou!", Vector3(-0.1, 1.85, -10.5), Vector3(-2.75, 1.0, -8.7), "", []],
-		[2.32, "MARQUISE: Você falou isso faz cinco minutos!", Vector3(0.9, 2.0, -12.4), Vector3(3.15, 1.0, -13.4), "", []],
-		[1.9, "MARLEY: Meu Deus…", Vector3(-0.1, 1.85, -10.5), Vector3(-2.75, 1.0, -8.7), "levantar_marley", [["marley", Vector3(0.2, 0, -9.8), -1.2]]],
-		[1.9, "AMARIC: Olha quem resolveu aparecer.", Vector3(0.9, 2.0, -12.4), Vector3(3.15, 1.0, -13.4), "sentar_jantar", [["marley", Vector3(2.3, 0.18, -12.55), 0.9]]],
-		[1.9, "MARLEY: Calma, pô. Tô aqui.", Vector3(0.9, 2.0, -12.4), Vector3(3.15, 1.0, -13.4), "", []],
-		[3.84, "JOSIAS: Esse menino, quando era pequeno, era o primeiro a sentar na mesa.", Vector3(0.9, 2.0, -12.4), Vector3(3.15, 1.0, -13.4), "", []],
-		[2.16, "MARLEY: Vô, eu tava assistindo uma coisa.", Vector3(0.9, 2.0, -12.4), Vector3(3.15, 1.0, -13.4), "", []],
-		[4.32, "MARQUISE: Uma coisa muito importante, pelo visto. Tive que chamar umas três vezes.", Vector3(0.9, 2.0, -12.4), Vector3(3.15, 1.0, -13.4), "", []],
-		[3.53, "AMARIC: Deixa o menino. Deve estar resolvendo os problemas do país.", Vector3(0.9, 2.0, -12.4), Vector3(3.15, 1.0, -13.4), "", []],
-		[3.0, "MARLEY: Exatamente. Tô trabalhando pra melhorar o Brasil.", Vector3(0.9, 2.0, -12.4), Vector3(3.15, 1.0, -13.4), "", []],
-		[2.42, "JOSIAS: Então começa lavando os pratos depois.", Vector3(0.9, 2.0, -12.4), Vector3(3.15, 1.0, -13.4), "", []],
-		[1.9, "[Amaric ri]", Vector3(0.9, 2.0, -12.4), Vector3(3.15, 1.0, -13.4), "", []],
-		[1.9, "MARLEY: Aí já é querer demais.", Vector3(0.9, 2.0, -12.4), Vector3(3.15, 1.0, -13.4), "", []],
-		[1.9, "MARQUISE: Vai querer mais arroz?", Vector3(0.9, 2.0, -12.4), Vector3(3.15, 1.0, -13.4), "", []],
-		[1.9, "MARLEY: Quero.", Vector3(0.9, 2.0, -12.4), Vector3(3.15, 1.0, -13.4), "", []],
-		[1.9, "AMARIC: E aí, como foi o dia?", Vector3(0.9, 2.0, -12.4), Vector3(3.15, 1.0, -13.4), "", []],
-		[1.9, "MARLEY: Foi tranquilo. Nada demais.", Vector3(0.9, 2.0, -12.4), Vector3(3.15, 1.0, -13.4), "", []],
-		[1.9, "AMARIC: Treinou hoje?", Vector3(0.9, 2.0, -12.4), Vector3(3.15, 1.0, -13.4), "", []],
-		[1.9, "MARLEY: Não. Vou mais tarde.", Vector3(0.9, 2.0, -12.4), Vector3(3.15, 1.0, -13.4), "", []],
-		[2.68, "AMARIC: Mais tarde quando? Você fala isso todo dia.", Vector3(0.9, 2.0, -12.4), Vector3(3.15, 1.0, -13.4), "", []],
-		[2.58, "MARLEY: Hoje eu vou, pai. O Kaick tá me chamando.", Vector3(0.9, 2.0, -12.4), Vector3(3.15, 1.0, -13.4), "", []],
-		[2.05, "JOSIAS: Kaick… esse é aquele teu amigo?", Vector3(0.9, 2.0, -12.4), Vector3(3.15, 1.0, -13.4), "", []],
-		[1.9, "MARLEY: É, vô.", Vector3(0.9, 2.0, -12.4), Vector3(3.15, 1.0, -13.4), "", []],
-		[3.47, "JOSIAS: Rapaz, vocês não cansam de ficar correndo pra lá e pra cá?", Vector3(0.9, 2.0, -12.4), Vector3(3.15, 1.0, -13.4), "", []],
-		[1.9, "MARLEY: É treino, vô.", Vector3(0.9, 2.0, -12.4), Vector3(3.15, 1.0, -13.4), "", []],
-		[4.53, "JOSIAS: No meu tempo, treino era carregar saco de cimento. Quero ver vocês aguentarem.", Vector3(0.9, 2.0, -12.4), Vector3(3.15, 1.0, -13.4), "", []],
-		[5.2, "AMARIC: Deixa ele, pai. Daqui a pouco o Marley vai querer carregar cimento também, só pra provar que consegue.", Vector3(0.9, 2.0, -12.4), Vector3(3.15, 1.0, -13.4), "", []],
-		[2.37, "MARLEY: Vocês dois tão muito engraçados hoje.", Vector3(0.9, 2.0, -12.4), Vector3(3.15, 1.0, -13.4), "", []],
-		[4.0, "MARQUISE: Falando nisso, Marley, você viu que a conta de luz veio mais cara?", Vector3(0.9, 2.0, -12.4), Vector3(3.15, 1.0, -13.4), "", []],
-		[1.9, "MARLEY: Não fui eu.", Vector3(0.9, 2.0, -12.4), Vector3(3.15, 1.0, -13.4), "", []],
-		[1.95, "MARQUISE: Ninguém falou que foi você.", Vector3(0.9, 2.0, -12.4), Vector3(3.15, 1.0, -13.4), "", []],
-		[2.58, "AMARIC: Mas ele já se defendeu. Alguma coisa tem.", Vector3(0.9, 2.0, -12.4), Vector3(3.15, 1.0, -13.4), "", []],
-		[1.9, "[todos riem]", Vector3(0.9, 2.0, -12.4), Vector3(3.15, 1.0, -13.4), "", []],
-		[2.47, "MARLEY: É porque nessa casa tudo sobra pra mim.", Vector3(0.9, 2.0, -12.4), Vector3(3.15, 1.0, -13.4), "", []],
-		[2.42, "MARQUISE: Ah, claro. O injustiçado da família.", Vector3(0.9, 2.0, -12.4), Vector3(3.15, 1.0, -13.4), "", []],
-		[4.21, "JOSIAS: Eu queria ver vocês reclamando de alguma coisa lá na roça, no meu tempo.", Vector3(0.9, 2.0, -12.4), Vector3(3.15, 1.0, -13.4), "", []],
-		[2.58, "AMARIC: Pai, lá no seu tempo nem televisão tinha.", Vector3(0.9, 2.0, -12.4), Vector3(3.15, 1.0, -13.4), "", []],
-		[1.9, "JOSIAS: E era muito melhor.", Vector3(0.9, 2.0, -12.4), Vector3(3.15, 1.0, -13.4), "", []],
-		[3.05, "MARLEY: Então por que o senhor assiste televisão todo dia?", Vector3(0.9, 2.0, -12.4), Vector3(3.15, 1.0, -13.4), "", []],
-		[3.47, "JOSIAS: Pra ver se aparece alguém falando alguma coisa que preste.", Vector3(0.9, 2.0, -12.4), Vector3(3.15, 1.0, -13.4), "", []],
-		[1.9, "[Amaric ri]", Vector3(0.9, 2.0, -12.4), Vector3(3.15, 1.0, -13.4), "", []],
-		[2.89, "AMARIC: Vocês sabem por que o computador foi ao médico?", Vector3(0.9, 2.0, -12.4), Vector3(3.15, 1.0, -13.4), "", []],
-		[1.9, "MARLEY: Não, pai. Lá vem.", Vector3(0.9, 2.0, -12.4), Vector3(3.15, 1.0, -13.4), "", []],
-		[1.9, "AMARIC: Porque tava com um vírus.", Vector3(0.9, 2.0, -12.4), Vector3(3.15, 1.0, -13.4), "", []],
-		[2.74, "[Amaric ri da própria piada. Marley, sem expressão.]", Vector3(0.9, 2.0, -12.4), Vector3(3.15, 1.0, -13.4), "", []],
-		[2.21, "MARLEY: Caramba, pai. Essa foi muito ruim.", Vector3(0.9, 2.0, -12.4), Vector3(3.15, 1.0, -13.4), "", []],
-		[1.9, "MARQUISE: Amaric, pelo amor de Deus…", Vector3(0.9, 2.0, -12.4), Vector3(3.15, 1.0, -13.4), "", []],
-		[2.16, "JOSIAS: Eu já ouvi essa umas vinte vezes.", Vector3(0.9, 2.0, -12.4), Vector3(3.15, 1.0, -13.4), "", []],
-		[1.9, "AMARIC: Mas continua boa.", Vector3(0.9, 2.0, -12.4), Vector3(3.15, 1.0, -13.4), "", []],
-		[1.9, "MARLEY: Boa pra quem, velho?", Vector3(0.9, 2.0, -12.4), Vector3(3.15, 1.0, -13.4), "", []],
-		[2.16, "AMARIC: Pra mim, que sou o dono da piada.", Vector3(0.9, 2.0, -12.4), Vector3(3.15, 1.0, -13.4), "", []],
-		[1.9, "[todos riem. Marquise levanta.]", Vector3(0.9, 2.0, -12.4), Vector3(3.15, 1.0, -13.4), "", [["marquise", Vector3(2.6, 0, -12.5), 0.8]]],
-		[3.26, "MARQUISE: Marley, quando terminar, deixa seu prato na pia, tá?", Vector3(0.9, 2.0, -12.4), Vector3(3.15, 1.0, -13.4), "", []],
-		[1.9, "MARLEY: Tá bom.", Vector3(0.9, 2.0, -12.4), Vector3(3.15, 1.0, -13.4), "", []],
-		[2.32, "AMARIC: E não esquece de levar o do seu avô.", Vector3(0.9, 2.0, -12.4), Vector3(3.15, 1.0, -13.4), "", []],
-		[2.63, "JOSIAS: Eu consigo levar meu próprio prato, rapaz.", Vector3(0.9, 2.0, -12.4), Vector3(3.15, 1.0, -13.4), "", []],
-		[2.58, "AMARIC: Eu sei, pai. Tô tentando educar o menino.", Vector3(0.9, 2.0, -12.4), Vector3(3.15, 1.0, -13.4), "", []],
-		[1.9, "MARLEY: Eu tô ouvindo, sabia?", Vector3(0.9, 2.0, -12.4), Vector3(3.15, 1.0, -13.4), "", []],
-		[1.9, "MARQUISE: Então aproveita e obedece.", Vector3(0.9, 2.0, -12.4), Vector3(3.15, 1.0, -13.4), "", []],
-		[3.58, "[todos riem. A conversa baixa ao fundo, a família termina o jantar.]", Vector3(0.9, 2.0, -12.4), Vector3(3.15, 1.0, -13.4), "", []],
-		[3.58, "[Marley deitado no sofá, TV num programa qualquer. O celular vibra.]", Vector3(-0.1, 1.85, -10.5), Vector3(-2.75, 1.0, -8.7), "sentar_marley", [["marley", Vector3(-2.6, 0.38, -9.3), 0.15]]],
-		[1.9, "[WhatsApp] KAICK: tu vai colar hj?", Vector3(-0.1, 1.85, -10.5), Vector3(-2.75, 1.0, -8.7), "", []],
-		[1.9, "[WhatsApp] MARLEY: vou sim", Vector3(-0.1, 1.85, -10.5), Vector3(-2.75, 1.0, -8.7), "", []],
-		[2.0, "[WhatsApp] KAICK: até agora nada kkkkk", Vector3(-0.1, 1.85, -10.5), Vector3(-2.75, 1.0, -8.7), "", []],
-		[1.9, "[WhatsApp] MARLEY: calma doido", Vector3(-0.1, 1.85, -10.5), Vector3(-2.75, 1.0, -8.7), "", []],
-		[2.37, "[WhatsApp] KAICK: já tô esperando faz mó cota", Vector3(-0.1, 1.85, -10.5), Vector3(-2.75, 1.0, -8.7), "", []],
-		[2.53, "[WhatsApp] MARLEY: nem falei que tava indo ainda", Vector3(-0.1, 1.85, -10.5), Vector3(-2.75, 1.0, -8.7), "", []],
-		[1.9, "[WhatsApp] KAICK: então vai logo", Vector3(-0.1, 1.85, -10.5), Vector3(-2.75, 1.0, -8.7), "", []],
-		[2.0, "[WhatsApp] MARLEY: vou me arrumar aqui", Vector3(-0.1, 1.85, -10.5), Vector3(-2.75, 1.0, -8.7), "", []],
-		[1.9, "[WhatsApp] KAICK: traz a luva", Vector3(-0.1, 1.85, -10.5), Vector3(-2.75, 1.0, -8.7), "", []],
-		[1.9, "[WhatsApp] MARLEY: tá comigo", Vector3(-0.1, 1.85, -10.5), Vector3(-2.75, 1.0, -8.7), "", []],
-		[2.79, "[WhatsApp] KAICK: e vê se hoje tu não fica reclamando", Vector3(-0.1, 1.85, -10.5), Vector3(-2.75, 1.0, -8.7), "", []],
-		[1.95, "[WhatsApp] MARLEY: vai sonhando kkkkk", Vector3(-0.1, 1.85, -10.5), Vector3(-2.75, 1.0, -8.7), "", []],
-		[1.9, "[WhatsApp] KAICK: kkkkkkkk", Vector3(-0.1, 1.85, -10.5), Vector3(-2.75, 1.0, -8.7), "", []],
-		[2.74, "[Marley sorri. Marquise aparece na entrada da sala.]", Vector3(-0.1, 1.85, -10.5), Vector3(-2.75, 1.0, -8.7), "", [["marquise", Vector3(-0.6, 0, -9.8), -1.2]]],
-		[1.9, "MARQUISE: Vai sair?", Vector3(-0.1, 1.85, -10.5), Vector3(-2.75, 1.0, -8.7), "", []],
-		[1.9, "MARLEY: Vou ali treinar com o Kaick.", Vector3(-0.1, 1.85, -10.5), Vector3(-2.75, 1.0, -8.7), "", []],
-		[1.9, "MARQUISE: Agora?", Vector3(-0.1, 1.85, -10.5), Vector3(-2.75, 1.0, -8.7), "", []],
-		[1.9, "MARLEY: É rapidinho.", Vector3(-0.1, 1.85, -10.5), Vector3(-2.75, 1.0, -8.7), "", []],
-		[1.9, "MARQUISE: Rapidinho… Sei.", Vector3(-0.1, 1.85, -10.5), Vector3(-2.75, 1.0, -8.7), "", []],
-		[1.95, "MARQUISE: Não vai voltar tarde, hein?", Vector3(-0.1, 1.85, -10.5), Vector3(-2.75, 1.0, -8.7), "", []],
-		[1.9, "MARLEY: Não, mãe.", Vector3(-0.1, 1.85, -10.5), Vector3(-2.75, 1.0, -8.7), "", []],
-		[2.11, "MARQUISE: E leva um casaco. Tá ventando.", Vector3(-0.1, 1.85, -10.5), Vector3(-2.75, 1.0, -8.7), "", []],
-		[1.9, "MARLEY: Mãe, tá calor.", Vector3(-0.1, 1.85, -10.5), Vector3(-2.75, 1.0, -8.7), "", []],
-		[1.9, "MARQUISE: Marley…", Vector3(-0.1, 1.85, -10.5), Vector3(-2.75, 1.0, -8.7), "", []],
-		[1.9, "MARLEY: Tá bom, vou levar.", Vector3(-0.1, 1.85, -10.5), Vector3(-2.75, 1.0, -8.7), "", []],
-		[3.26, "MARQUISE: Seu pai tá lá fora. Vai falar com ele antes de sair.", Vector3(-0.1, 1.85, -10.5), Vector3(-2.75, 1.0, -8.7), "", []],
-		[1.9, "MARLEY: Tá.", Vector3(-0.1, 1.85, -10.5), Vector3(-2.75, 1.0, -8.7), "", []],
-		[1.9, "[beijo rápido na cabeça dele]", Vector3(-0.1, 1.85, -10.5), Vector3(-2.75, 1.0, -8.7), "", []],
-		[1.9, "MARQUISE: Te amo, viu?", Vector3(-0.1, 1.85, -10.5), Vector3(-2.75, 1.0, -8.7), "", []],
-		[1.9, "MARLEY: Também te amo, mãe.", Vector3(-0.1, 1.85, -10.5), Vector3(-2.75, 1.0, -8.7), "", [["marquise", Vector3(1.2, 0, -11.6), 1.4], ["marley", Vector3(-1.8, 0, -9.2), 0.2]]],
-		[5.2, "JORNALISTA (TV): …as autoridades ainda não descartam a possibilidade de uma intervenção militar direta nas próximas horas.", Vector3(-0.9, 1.6, -9.6), Vector3(-2.7, 1.05, -7.9), "levantar_todos", []],
-		[1.9, "[interferência na imagem]", Vector3(-0.9, 1.6, -9.6), Vector3(-2.7, 1.05, -7.9), "", []],
-		[1.9, "MARLEY: Que merda…", Vector3(-0.1, 1.85, -10.5), Vector3(-2.75, 1.0, -8.7), "", [["marley", Vector3(0.4, 0, -8.6), 0.0]]],
-		[1.9, "AMARIC: Vai sair, filho?", Vector3(2.6, 1.85, -2.9), Vector3(-1.3, 1.25, -5.7), "", [["amaric", Vector3(-2.3, 0, -5.0), 1.2], ["marley", Vector3(-0.9, 0, -5.9), -0.4]]],
-		[2.0, "MARLEY: Vou, pai. Treinar com o Kaick.", Vector3(2.6, 1.85, -2.9), Vector3(-1.3, 1.25, -5.7), "", []],
-		[1.9, "AMARIC: Ah, tá. Vai com cuidado.", Vector3(2.6, 1.85, -2.9), Vector3(-1.3, 1.25, -5.7), "", []],
-		[1.9, "MARLEY: Pode deixar.", Vector3(2.6, 1.85, -2.9), Vector3(-1.3, 1.25, -5.7), "", []],
-		[3.0, "AMARIC: E não vai inventar de ficar brigando por aí, não.", Vector3(2.6, 1.85, -2.9), Vector3(-1.3, 1.25, -5.7), "", []],
-		[1.9, "MARLEY: É treino, pai.", Vector3(2.6, 1.85, -2.9), Vector3(-1.3, 1.25, -5.7), "", []],
-		[2.05, "AMARIC: Eu sei. Tô falando mesmo assim.", Vector3(2.6, 1.85, -2.9), Vector3(-1.3, 1.25, -5.7), "", []],
-		[1.9, "MARLEY: Tá bom, pai.", Vector3(2.6, 1.85, -2.9), Vector3(-1.3, 1.25, -5.7), "", [["marley", Vector3(-0.9, 0, -7.6), 3.0]]],
-		[1.9, "AMARIC: Vai lá.", Vector3(2.6, 1.85, -2.9), Vector3(-1.3, 1.25, -5.7), "", []],
-		[1.9, "AMARIC: Ô, Marley!", Vector3(2.6, 1.85, -2.9), Vector3(-1.3, 1.25, -5.7), "", []],
-		[1.9, "MARLEY: Oi?", Vector3(2.6, 1.85, -2.9), Vector3(-1.3, 1.25, -5.7), "", []],
-		[3.16, "AMARIC: Depois vê se me ajuda com aquele negócio lá de fora.", Vector3(2.6, 1.85, -2.9), Vector3(-1.3, 1.25, -5.7), "", []],
-		[1.9, "MARLEY: Que negócio?", Vector3(2.6, 1.85, -2.9), Vector3(-1.3, 1.25, -5.7), "", []],
-		[1.9, "AMARIC: Depois eu te mostro.", Vector3(2.6, 1.85, -2.9), Vector3(-1.3, 1.25, -5.7), "", []],
-		[1.9, "MARLEY: Tá bom.", Vector3(2.6, 1.85, -2.9), Vector3(-1.3, 1.25, -5.7), "", []],
-		[1.9, "AMARIC: E fecha a porta quando sair!", Vector3(2.6, 1.85, -2.9), Vector3(-1.3, 1.25, -5.7), "", [["amaric", Vector3(-1.7, 0, -6.4), 2.6]]],
-		[1.9, "MARLEY: Tá!", Vector3(-1.7, 1.7, -11.2), Vector3(-3.2, 1.1, -13.8), "", [["marley", Vector3(-2.9, 0, -13.2), 0.8]]],
-		[3.79, "[som grave de avião, muito longe. Marley procura suas coisas no quarto.]", Vector3(-1.7, 1.7, -11.2), Vector3(-3.2, 1.1, -13.8), "aviao", []],
-		[1.9, "[notificação] KAICK: cadê tu, porra?", Vector3(-1.7, 1.7, -11.2), Vector3(-3.2, 1.1, -13.8), "celular", []],
-		[1.9, "MARLEY: já tô indo kkkkk", Vector3(-1.7, 1.7, -11.2), Vector3(-3.2, 1.1, -13.8), "", []],
-		[3.2, "[antes de enviar… um som extremamente forte. Luz branca atravessa a janela.]", Vector3(-1.7, 1.7, -11.2), Vector3(-3.2, 1.1, -13.8), "explosao", []],
-		[1.9, "MARLEY: QUE PORRA É ESSA?!", Vector3(-1.7, 1.7, -11.2), Vector3(-3.2, 1.1, -13.8), "onda", []],
-		[5.0, "[estrondo gigantesco. A casa cede. Imagem branca. O som some.]", Vector3(-1.7, 1.7, -11.2), Vector3(-3.2, 1.1, -13.8), "apagao", []],
-		[3.21, "[zumbido agudo. A imagem volta fragmentada, poeira por tudo.]", Vector3(1.8, 1.2, -9.2), Vector3(0.0, 0.7, -11.0), "", []],
-		[1.9, "MARLEY: Ah… ah…", Vector3(1.8, 1.2, -9.2), Vector3(0.0, 0.7, -11.0), "", []],
-		[1.9, "MARLEY: Pai…?", Vector3(1.8, 1.2, -9.2), Vector3(0.0, 0.7, -11.0), "acordar", []],
-		[1.9, "[sem resposta]", Vector3(1.8, 1.2, -9.2), Vector3(0.0, 0.7, -11.0), "", []],
-		[1.9, "MARLEY: Mãe?!", Vector3(1.8, 1.2, -9.2), Vector3(0.0, 0.7, -11.0), "", []],
-		[1.9, "MARLEY: PAI!", Vector3(1.8, 1.2, -9.2), Vector3(0.0, 0.7, -11.0), "", []],
-		[1.9, "MARLEY: MÃE! MÃE!", Vector3(1.8, 1.2, -9.2), Vector3(0.0, 0.7, -11.0), "", []],
-		[5.0, "[a câmera perde o foco. Escurece. CORTE PARA PRETO.]", Vector3(-0.1, 1.85, -10.5), Vector3(-2.75, 1.0, -8.7), "preto", []],
-		[5.0, "[dois dias assim. Sede. Escuro. O cheiro de fumaça entrando pelas frestas.]", Vector3(-0.1, 1.85, -10.5), Vector3(-2.75, 1.0, -8.7), "tempo2", []],
-		[3.47, "[até que uma fresta de luz aparece. E o corpo lembra que tá vivo.]", Vector3(1.8, 1.2, -9.2), Vector3(0.0, 0.7, -11.0), "acordar2", []],
+		_p(2.8, "[TELA PRETA. Som de televisão ao fundo.]", TV_CLOSE, "abertura", [], {"corte": true, "deriva": Vector3(-0.1, -0.02, 0.08)}),
+		_p(0.0, "JORNALISTA (TV): Boa noite. Interrompemos nossa programação para uma atualização sobre o agravamento do conflito entre Brasil e Estados Unidos.", TV_CLOSE, "", [], {"deriva": Vector3(-0.12, -0.02, 0.09)}),
+		_p(0.0, "JORNALISTA (TV): Nas últimas horas, a situação diplomática entre os dois países atingiu um novo nível de tensão. O governo brasileiro acusa os Estados Unidos de violação territorial, enquanto Washington afirma que novas medidas serão tomadas caso os ataques continuem.", TV_CLOSE, "", [], {"deriva": Vector3(-0.06, 0.01, 0.05)}),
+		_p(0.0, "JORNALISTA (TV): Organizações internacionais já demonstram preocupação com a possibilidade de uma escalada militar de proporções imprevisíveis. Especialistas alertam para o risco de utilização de armamentos de grande poder destrutivo.", SALA_OTS, "", [], {"corte": true}),
+		_p(0.0, "JORNALISTA 2 (TV): Moradores de diferentes regiões do país relatam movimentações militares e dificuldades para encontrar combustível. O governo recomenda que a população acompanhe os comunicados oficiais.", SALA_MEDIO, "gesto:marley:celular", [], {"corte": true}),
+		_p(3.0, "[a câmera se afasta: Marley no sofá, distraído entre a TV e o celular]", SALA_GERAL, "", [], {}),
+		_p(0.0, "JORNALISTA (TV): Até o momento, não há confirmação de ataques em território brasileiro…", SALA_OTS, "tv_baixa", [], {"corte": true}),
+		_p(0.0, "MARQUISE: Marley! A comida tá na mesa!", COZ_MARQUISE, "gesto:marquise:enfase", [], {"corte": true}),
+		_p(0.0, "MARQUISE: Marley!", SALA_MEDIO, "", [], {"corte": true}),
+		_p(0.0, "MARLEY: Já vou!", MARLEY_SALA, "", [], {"corte": true}),
+		_p(0.0, "MARQUISE: Você falou isso faz cinco minutos!", COZ_MARQUISE, "gesto:marquise:enfase", [], {"corte": true}),
+		_p(2.2, "MARLEY: Meu Deus…", MARLEY_SALA, "levantar_marley;gesto:marley:suspiro", [["marley", Vector3(0.2, 0, -9.8), -0.5, [], "olhar_caminho"]], {"corte": true}),
+		_p(3.4, "AMARIC: Olha quem resolveu aparecer.", COZ_GERAL, "sentar_jantar", [["marley", Vector3(2.3, 0, -12.55), 2.35, [Vector3(-0.5, 0, -10.9), Vector3(-0.45, 0, -12.3), Vector3(1.15, 0, -12.35)], "olhar_caminho"]], {"corte": true, "deriva": Vector3(0.35, -0.12, -0.25)}),
+		_p(0.0, "MARLEY: Calma, pô. Tô aqui.", COZ_GERAL, "", [], {}),
+		_p(0.0, "JOSIAS: Esse menino, quando era pequeno, era o primeiro a sentar na mesa.", COZ_DOIS_AJ, "", [], {"corte": true}),
+		_p(0.0, "MARLEY: Vô, eu tava assistindo uma coisa.", COZ_MARLEY, "", [], {"corte": true}),
+		_p(0.0, "MARQUISE: Uma coisa muito importante, pelo visto. Tive que chamar umas três vezes.", COZ_MARQUISE, "gesto:marquise:enfase", [], {"corte": true}),
+		_p(0.0, "AMARIC: Deixa o menino. Deve estar resolvendo os problemas do país.", COZ_AMARIC, "", [], {"corte": true}),
+		_p(0.0, "MARLEY: Exatamente. Tô trabalhando pra melhorar o Brasil.", COZ_MARLEY, "", [], {"corte": true}),
+		_p(0.0, "JOSIAS: Então começa lavando os pratos depois.", COZ_JOSIAS, "", [], {"corte": true}),
+		_p(2.0, "[Amaric ri]", COZ_AMARIC, "risada:amaric", [], {"corte": true}),
+		_p(0.0, "MARLEY: Aí já é querer demais.", COZ_MARLEY, "", [], {"corte": true}),
+		_p(0.0, "MARQUISE: Vai querer mais arroz?", COZ_MARQUISE, "", [], {"corte": true}),
+		_p(0.0, "MARLEY: Quero.", COZ_MARLEY, "gesto:marquise:servir", [], {"corte": true}),
+		_p(0.0, "AMARIC: E aí, como foi o dia?", COZ_DOIS_AJ, "", [], {"corte": true}),
+		_p(0.0, "MARLEY: Foi tranquilo. Nada demais.", COZ_MARLEY, "", [], {"corte": true}),
+		_p(0.0, "AMARIC: Treinou hoje?", COZ_AMARIC, "", [], {"corte": true}),
+		_p(0.0, "MARLEY: Não. Vou mais tarde.", COZ_MARLEY, "", [], {"corte": true}),
+		_p(0.0, "AMARIC: Mais tarde quando? Você fala isso todo dia.", COZ_AMARIC, "", [], {"corte": true}),
+		_p(0.0, "MARLEY: Hoje eu vou, pai. O Kaick tá me chamando.", COZ_MARLEY, "", [], {"corte": true}),
+		_p(0.0, "JOSIAS: Kaick… esse é aquele teu amigo?", COZ_JOSIAS, "gesto:josias:olhar", [], {"corte": true}),
+		_p(0.0, "MARLEY: É, vô.", COZ_MARLEY, "", [], {"corte": true}),
+		_p(0.0, "JOSIAS: Rapaz, vocês não cansam de ficar correndo pra lá e pra cá?", COZ_JOSIAS, "", [], {"corte": true}),
+		_p(0.0, "MARLEY: É treino, vô.", COZ_MARLEY, "", [], {"corte": true}),
+		_p(0.0, "JOSIAS: No meu tempo, treino era carregar saco de cimento. Quero ver vocês aguentarem.", COZ_JOSIAS, "gesto:josias:enfase", [], {"corte": true, "deriva": Vector3(0.22, -0.03, 0.05)}),
+		_p(0.0, "AMARIC: Deixa ele, pai. Daqui a pouco o Marley vai querer carregar cimento também, só pra provar que consegue.", COZ_AMARIC, "", [], {"corte": true}),
+		_p(0.0, "MARLEY: Vocês dois tão muito engraçados hoje.", COZ_GERAL, "", [], {"corte": true}),
+		_p(0.0, "MARQUISE: Falando nisso, Marley, você viu que a conta de luz veio mais cara?", COZ_MARQUISE, "gesto:marquise:olhar", [], {"corte": true}),
+		_p(0.0, "MARLEY: Não fui eu.", COZ_MARLEY, "", [], {"corte": true}),
+		_p(0.0, "MARQUISE: Ninguém falou que foi você.", COZ_MARQUISE, "", [], {"corte": true}),
+		_p(0.0, "AMARIC: Mas ele já se defendeu. Alguma coisa tem.", COZ_AMARIC, "", [], {"corte": true}),
+		_p(2.2, "[todos riem]", COZ_GERAL, "risada:todos", [], {"corte": true}),
+		_p(0.0, "MARLEY: É porque nessa casa tudo sobra pra mim.", COZ_MARLEY, "", [], {"corte": true}),
+		_p(0.0, "MARQUISE: Ah, claro. O injustiçado da família.", COZ_MARQUISE, "", [], {"corte": true}),
+		_p(0.0, "JOSIAS: Eu queria ver vocês reclamando de alguma coisa lá na roça, no meu tempo.", COZ_JOSIAS, "gesto:josias:beber", [], {"corte": true}),
+		_p(0.0, "AMARIC: Pai, lá no seu tempo nem televisão tinha.", COZ_AMARIC, "", [], {"corte": true}),
+		_p(0.0, "JOSIAS: E era muito melhor.", COZ_JOSIAS, "", [], {"corte": true}),
+		_p(0.0, "MARLEY: Então por que o senhor assiste televisão todo dia?", COZ_MARLEY, "", [], {"corte": true}),
+		_p(0.0, "JOSIAS: Pra ver se aparece alguém falando alguma coisa que preste.", COZ_JOSIAS, "", [], {"corte": true}),
+		_p(2.0, "[Amaric ri]", COZ_AMARIC, "risada:amaric", [], {"corte": true}),
+		_p(0.0, "AMARIC: Vocês sabem por que o computador foi ao médico?", COZ_AMARIC, "gesto:amaric:enfase", [], {"deriva": Vector3(0.05, -0.02, -0.14)}),
+		_p(0.0, "MARLEY: Não, pai. Lá vem.", COZ_MARLEY, "gesto:marley:suspiro", [], {"corte": true}),
+		_p(0.0, "AMARIC: Porque tava com um vírus.", COZ_AMARIC, "", [], {"corte": true}),
+		_p(2.6, "[Amaric ri da própria piada. Marley, sem expressão.]", COZ_GERAL, "risada:amaric", [], {"corte": true}),
+		_p(0.0, "MARLEY: Caramba, pai. Essa foi muito ruim.", COZ_MARLEY, "", [], {"corte": true}),
+		_p(0.0, "MARQUISE: Amaric, pelo amor de Deus…", COZ_MARQUISE, "gesto:marquise:suspiro", [], {"corte": true}),
+		_p(0.0, "JOSIAS: Eu já ouvi essa umas vinte vezes.", COZ_JOSIAS, "", [], {"corte": true}),
+		_p(0.0, "AMARIC: Mas continua boa.", COZ_AMARIC, "", [], {"corte": true}),
+		_p(0.0, "MARLEY: Boa pra quem, velho?", COZ_MARLEY, "", [], {"corte": true}),
+		_p(0.0, "AMARIC: Pra mim, que sou o dono da piada.", COZ_AMARIC, "", [], {"corte": true}),
+		_p(2.6, "[todos riem. Marquise levanta.]", COZ_GERAL, "risada:todos", [["marquise", Vector3(3.55, 0, -13.9), -0.86, [Vector3(3.85, 0, -13.1)], "olhar_caminho"]], {"corte": true}),
+		_p(0.0, "MARQUISE: Marley, quando terminar, deixa seu prato na pia, tá?", COZ_MARQUISE_PIA, "gesto:marquise:olhar", [], {"corte": true}),
+		_p(0.0, "MARLEY: Tá bom.", COZ_MARLEY, "", [], {"corte": true}),
+		_p(0.0, "AMARIC: E não esquece de levar o do seu avô.", COZ_AMARIC, "", [], {"corte": true}),
+		_p(0.0, "JOSIAS: Eu consigo levar meu próprio prato, rapaz.", COZ_JOSIAS, "gesto:josias:enfase", [], {"corte": true}),
+		_p(0.0, "AMARIC: Eu sei, pai. Tô tentando educar o menino.", COZ_AMARIC, "", [], {"corte": true}),
+		_p(0.0, "MARLEY: Eu tô ouvindo, sabia?", COZ_MARLEY, "", [], {"corte": true}),
+		_p(0.0, "MARQUISE: Então aproveita e obedece.", COZ_MARQUISE_PIA, "", [], {"corte": true}),
+		_p(3.8, "[todos riem. A conversa baixa ao fundo, a família termina o jantar.]", COZ_GERAL, "risada:todos;fade_meio", [], {"corte": true, "deriva": Vector3(-0.55, 0.22, 0.45)}),
+		_p(3.2, "[Marley deitado no sofá, TV num programa qualquer. O celular vibra.]", SALA_GERAL, "cena_sofa;celular_vibra", [], {"corte": true}),
+		_p(0.0, "KAICK · WhatsApp\ntu vai colar hj?", SALA_CELULAR, "whats_recebe;gesto:marley:celular", [], {"corte": true, "deriva": Vector3(0.14, -0.03, 0.1)}),
+		_p(0.0, "MARLEY · WhatsApp\nvou sim", SALA_CELULAR, "whats_envia;gesto:marley:celular", [], {}),
+		_p(0.0, "KAICK · WhatsApp\naté agora nada kkkkk", SALA_MEDIO, "whats_recebe;gesto:marley:celular", [], {"corte": true}),
+		_p(0.0, "MARLEY · WhatsApp\ncalma doido", SALA_MEDIO, "whats_envia;gesto:marley:celular", [], {}),
+		_p(0.0, "KAICK · WhatsApp\njá tô esperando faz mó cota", SALA_CELULAR, "whats_recebe;gesto:marley:celular", [], {"corte": true}),
+		_p(0.0, "MARLEY · WhatsApp\nnem falei que tava indo ainda", SALA_CELULAR, "whats_envia;gesto:marley:celular", [], {}),
+		_p(0.0, "KAICK · WhatsApp\nentão vai logo", SALA_MEDIO, "whats_recebe;gesto:marley:celular", [], {"corte": true}),
+		_p(0.0, "MARLEY · WhatsApp\nvou me arrumar aqui", SALA_MEDIO, "whats_envia;gesto:marley:celular", [], {}),
+		_p(0.0, "KAICK · WhatsApp\ntraz a luva", SALA_CELULAR, "whats_recebe;gesto:marley:celular", [], {"corte": true}),
+		_p(0.0, "MARLEY · WhatsApp\ntá comigo", SALA_CELULAR, "whats_envia;gesto:marley:celular", [], {}),
+		_p(0.0, "KAICK · WhatsApp\ne vê se hoje tu não fica reclamando", SALA_MEDIO, "whats_recebe;gesto:marley:celular", [], {"corte": true}),
+		_p(0.0, "MARLEY · WhatsApp\nvai sonhando kkkkk", SALA_MEDIO, "whats_envia;gesto:marley:celular", [], {}),
+		_p(0.0, "KAICK · WhatsApp\nkkkkkkkk", SALA_CELULAR, "whats_recebe;gesto:marley:celular", [["marquise", Vector3(-0.55, 0, -10.6), -1.33, [Vector3(1.6, 0, -12.55), Vector3(-0.45, 0, -12.3)], "olhar_caminho"]], {"corte": true}),
+		_p(2.6, "[Marley sorri. Marquise aparece na entrada da sala.]", SALA_DOIS, "gesto:marley:enfase", [["marquise", Vector3(-0.6, 0, -9.8), -1.33, [], "olhar_caminho"]], {"corte": true}),
+		_p(0.0, "MARQUISE: Vai sair?", MARQUISE_SALA, "", [], {"corte": true}),
+		_p(0.0, "MARLEY: Vou ali treinar com o Kaick.", MARLEY_SALA, "", [], {"corte": true}),
+		_p(0.0, "MARQUISE: Agora?", MARQUISE_SALA, "", [], {"corte": true}),
+		_p(0.0, "MARLEY: É rapidinho.", MARLEY_SALA, "", [], {"corte": true}),
+		_p(0.0, "MARQUISE: Rapidinho… Sei.", MARQUISE_SALA, "gesto:marquise:suspiro", [], {"corte": true}),
+		_p(0.0, "MARQUISE: Não vai voltar tarde, hein?", SALA_DOIS, "", [], {"corte": true}),
+		_p(0.0, "MARLEY: Não, mãe.", MARLEY_SALA, "", [], {"corte": true}),
+		_p(0.0, "MARQUISE: E leva um casaco. Tá ventando.", MARQUISE_SALA, "gesto:marquise:enfase", [], {"corte": true}),
+		_p(0.0, "MARLEY: Mãe, tá calor.", MARLEY_SALA, "", [], {"corte": true}),
+		_p(0.0, "MARQUISE: Marley…", MARQUISE_SALA, "gesto:marquise:olhar", [], {"corte": true}),
+		_p(0.0, "MARLEY: Tá bom, vou levar.", MARLEY_SALA, "", [], {"corte": true}),
+		_p(0.0, "MARQUISE: Seu pai tá lá fora. Vai falar com ele antes de sair.", SALA_DOIS, "", [], {"corte": true}),
+		_p(0.0, "MARLEY: Tá.", MARLEY_SALA, "", [["marquise", Vector3(-1.55, 0, -9.55), -1.45, [], "olhar_caminho"]], {"corte": true}),
+		_p(2.1, "[beijo rápido na cabeça dele]", SALA_DOIS, "gesto:marquise:beijo", [], {"corte": true}),
+		_p(0.0, "MARQUISE: Te amo, viu?", MARQUISE_SALA, "", [], {"corte": true}),
+		_p(0.0, "MARLEY: Também te amo, mãe.", SALA_DOIS, "levantar_marley", [["marquise", Vector3(2.9, 0, -12.6), -2.5, [Vector3(-0.5, 0, -10.7), Vector3(-0.45, 0, -12.3), Vector3(1.4, 0, -12.5)], "olhar_caminho"], ["marley", Vector3(-1.55, 0, -9.35), 0.35, [], "olhar_caminho"]], {"corte": true}),
+		_p(0.0, "JORNALISTA (TV): …as autoridades ainda não descartam a possibilidade de uma intervenção militar direta nas próximas horas.", TV_CLOSE, "tv_tensao;gesto:marley:olhar", [], {"corte": true}),
+		_p(2.3, "[interferência na imagem]", TV_CLOSE, "tv_interferencia", [], {"deriva": Vector3(-0.08, 0.02, 0.06)}),
+		_p(0.0, "MARLEY: Que merda…", SALA_MEDIO, "passos_casa;amaric_porta", [["marley", Vector3(-0.45, 0, -9.95), 0.05, [Vector3(-0.85, 0, -9.5)], "olhar_caminho"]], {"corte": true}),
+		_p(0.0, "AMARIC: Vai sair, filho?", CORREDOR_DOIS, "", [["amaric", Vector3(-0.7, 0, -8.4), 3.14, [], "olhar_caminho"]], {"corte": true}),
+		_p(0.0, "MARLEY: Vou, pai. Treinar com o Kaick.", CORREDOR_MARLEY, "", [], {"corte": true}),
+		_p(0.0, "AMARIC: Ah, tá. Vai com cuidado.", CORREDOR_AMARIC, "", [], {"corte": true}),
+		_p(0.0, "MARLEY: Pode deixar.", CORREDOR_MARLEY, "", [], {"corte": true}),
+		_p(0.0, "AMARIC: E não vai inventar de ficar brigando por aí, não.", CORREDOR_AMARIC, "gesto:amaric:enfase", [], {"corte": true}),
+		_p(0.0, "MARLEY: É treino, pai.", CORREDOR_MARLEY, "", [], {"corte": true}),
+		_p(0.0, "AMARIC: Eu sei. Tô falando mesmo assim.", CORREDOR_AMARIC, "", [], {"corte": true}),
+		_p(0.0, "MARLEY: Tá bom, pai.", CORREDOR_DOIS, "", [["marley", Vector3(-0.5, 0, -10.55), 3.14, [], "olhar_caminho"]], {"corte": true}),
+		_p(0.0, "AMARIC: Vai lá.", CORREDOR_AMARIC, "", [], {"corte": true}),
+		_p(0.0, "AMARIC: Ô, Marley!", CORREDOR_AMARIC, "gesto:amaric:enfase", [], {}),
+		_p(0.0, "MARLEY: Oi?", CORREDOR_MARLEY, "gesto:marley:olhar", [], {"corte": true}),
+		_p(0.0, "AMARIC: Depois vê se me ajuda com aquele negócio lá de fora.", CORREDOR_AMARIC, "", [], {"corte": true}),
+		_p(0.0, "MARLEY: Que negócio?", CORREDOR_MARLEY, "", [], {"corte": true}),
+		_p(0.0, "AMARIC: Depois eu te mostro.", CORREDOR_AMARIC, "", [], {"corte": true}),
+		_p(0.0, "MARLEY: Tá bom.", CORREDOR_MARLEY, "", [], {"corte": true}),
+		_p(0.0, "AMARIC: E fecha a porta quando sair!", CORREDOR_DOIS, "", [["amaric", Vector3(-1.85, 0, -9.7), 0.15, [Vector3(-1.3, 0, -9.15)], "olhar_caminho"]], {"corte": true}),
+		_p(3.4, "MARLEY: Tá!", CORREDOR_AMARIC, "aviao", [["marley", Vector3(-2.95, 0, -13.15), 0.7, [Vector3(-0.9, 0, -9.9), Vector3(-1.65, 0, -10.0), Vector3(-2.25, 0, -11.9)], "olhar_caminho"]], {"corte": true}),
+		_p(3.4, "[som grave de avião, muito longe. Marley procura suas coisas no quarto.]", QUARTO_GERAL, "gesto:marley:enfase", [["marley", Vector3(-3.25, 0, -13.7), 2.6, [], "olhar_caminho"]], {"corte": true}),
+		_p(0.0, "KAICK · WhatsApp\ncadê tu, porra?", QUARTO_CLOSE, "celular;gesto:marley:celular", [["marley", Vector3(-2.95, 0, -13.15), 0.7, [], "olhar_caminho"]], {"corte": true}),
+		_p(2.4, "MARLEY · digitando…\njá tô indo kkkkk", QUARTO_CLOSE, "whats_envia;gesto:marley:celular", [], {"deriva": Vector3(0.1, -0.02, -0.12)}),
+		_p(3.6, "[antes de enviar… um som extremamente forte. Luz branca atravessa a janela.]", QUARTO_CLOSE, "pre_explosao", [], {"deriva": Vector3(0.05, -0.01, -0.06)}),
+		_p(1.9, "MARLEY: QUE PORRA É ESSA?!", QUARTO_CLOSE, "onda", [], {"deriva": Vector3(0.28, -0.34, 0.3)}),
+		_p(4.6, "[estrondo gigantesco. A casa cede. Imagem branca. O som some.]", QUARTO_CLOSE, "apagao", [], {}),
+		_p(3.6, "[zumbido agudo. A imagem volta fragmentada, poeira por tudo.]", ESCOMBROS_BAIXO, "zumbido", [], {"corte": true}),
+		_p(0.0, "MARLEY: Ah… ah…", ESCOMBROS_BAIXO, "", [], {"deriva": Vector3(0.1, 0.03, -0.12)}),
+		_p(0.0, "MARLEY: Pai…?", ESCOMBROS_BAIXO, "acordar", [], {}),
+		_p(2.5, "[sem resposta]", ESCOMBROS_BAIXO, "", [], {}),
+		_p(0.0, "MARLEY: Mãe?!", ESCOMBROS_BAIXO, "gesto:marley:enfase", [], {}),
+		_p(0.0, "MARLEY: PAI!", ESCOMBROS_BAIXO, "gesto:marley:enfase", [], {}),
+		_p(0.0, "MARLEY: MÃE! MÃE!", ESCOMBROS_BAIXO, "gesto:marley:enfase", [], {}),
+		_p(4.4, "[a câmera perde o foco. Escurece. CORTE PARA PRETO.]", ESCOMBROS_MEDIO, "preto", [], {"corte": true}),
+		_p(5.6, "[dois dias assim. Sede. Escuro. O cheiro de fumaça entrando pelas frestas.]", ESCOMBROS_MEDIO, "tempo2", [], {}),
+		_p(4.2, "[até que uma fresta de luz aparece. E o corpo lembra que tá vivo.]", ESCOMBROS_BAIXO, "acordar2", [], {"corte": true, "deriva": Vector3(0.12, 0.05, -0.14)}),
 	]

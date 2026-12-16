@@ -1,10 +1,27 @@
 extends RefCounted
 ## Áudio 100% sintetizado em código (nenhum arquivo binário no repositório).
 ## Tema do menu: violino melancólico ORIGINAL (melodia própria em ré menor,
-## vibrato + harmônicos + arco suave) sobre colchão de cordas/piano discreto.
-## Também: vento, chiado de rádio, passo, som do contaminado e clique de UI.
+## vibrato + harmônicos + arco suave) sobre colchão de cordas discreto.
+## Prólogo: TV de notícias (voz de jornal ininteligível, abafada), ambiente
+## de sala/cozinha (ventilador, talheres, TV distante, grilos), celular,
+## avião distante crescendo, explosão com atraso clarão→estrondo, zumbido
+## de apagão, rádio picotado e frase curta de violino da recomposição.
+## Custo contido pro iPhone 13: 22050 Hz, durações curtas, render aditivo
+## por evento (sem varrer todos os eventos a cada amostra) e cache de
+## streams (repetir um som não sintetiza de novo). Loops fecham com
+## crossfade de cauda — sem estalo nem buraco de volume na emenda.
 
 const TAXA: int = 22050
+
+static var _cache: Dictionary = {}
+
+
+static func _cacheado(chave: String, fabrica: Callable) -> AudioStreamWAV:
+	if _cache.has(chave):
+		return _cache[chave] as AudioStreamWAV
+	var stream: AudioStreamWAV = fabrica.call()
+	_cache[chave] = stream
+	return stream
 
 
 static func _wav(amostras: PackedFloat32Array, loop: bool) -> AudioStreamWAV:
@@ -25,11 +42,124 @@ static func _wav(amostras: PackedFloat32Array, loop: bool) -> AudioStreamWAV:
 	return stream
 
 
+## Fecha um loop: `amostras` deve ter `fade_s` de sobra no fim; a cauda é
+## misturada sobre o começo e cortada, então a emenda é contínua.
+static func _fechar_loop(amostras: PackedFloat32Array, fade_s: float) -> PackedFloat32Array:
+	var fade_n: int = int(fade_s * float(TAXA))
+	var n: int = amostras.size() - fade_n
+	var saida := PackedFloat32Array()
+	saida.resize(n)
+	for i: int in n:
+		saida[i] = amostras[i]
+	for i: int in fade_n:
+		var peso: float = float(i) / float(fade_n)
+		saida[i] = amostras[i] * peso + amostras[n + i] * (1.0 - peso)
+	return saida
+
+
 static func _freq(semitons_do_la4: float) -> float:
 	return 440.0 * pow(2.0, semitons_do_la4 / 12.0)
 
 
+## Ping metálico (talher, copo, vidro): parciais inarmônicos com decay.
+static func _ping(amostras: PackedFloat32Array, inicio_s: float, freq: float, ganho: float, decay: float) -> void:
+	var inicio: int = int(inicio_s * float(TAXA))
+	var dur_n: int = int(float(TAXA) * minf(0.6, 4.0 / decay))
+	for j: int in dur_n:
+		var i: int = inicio + j
+		if i < 0 or i >= amostras.size():
+			continue
+		var t: float = float(j) / float(TAXA)
+		var env: float = ganho * exp(-t * decay)
+		amostras[i] += env * (sin(TAU * freq * t) + 0.55 * sin(TAU * freq * 2.76 * t) + 0.22 * sin(TAU * freq * 5.4 * t))
+
+
+## "Voz" de TV ininteligível somada às amostras: fundamental grave com
+## prosódia lenta, sílabas recortadas por envelope pseudoaleatório
+## (determinístico) e passa-baixa de um polo — `alfa` menor = mais abafada
+## (TV atrás da parede), maior = TV na mesma sala. Sem fingir dublagem:
+## o ritmo de jornal está lá, as palavras não.
+static func _somar_voz_tv(amostras: PackedFloat32Array, ganho: float, alfa: float, fase: float) -> void:
+	var filtrado: float = 0.0
+	var fase_voz: float = 0.0
+	var envelope: float = 0.0
+	var passo_fase: float = TAU * 112.0 / float(TAXA)
+	for i: int in amostras.size():
+		if i % 64 == 0:
+			# Frases de ~2,6s com respiro; sílabas ~4/s; prosódia lenta.
+			var t: float = float(i) / float(TAXA)
+			var ciclo: float = fmod(t + fase, 3.1)
+			var frase: float = clampf(ciclo / 0.18, 0.0, 1.0) * clampf((2.65 - ciclo) / 0.25, 0.0, 1.0)
+			var silaba: float = 0.55 + 0.45 * sin(TAU * 3.9 * t + fase * 7.0 + 1.3 * sin(TAU * 0.9 * t))
+			envelope = ganho * frase * silaba * (0.75 + 0.25 * sin(TAU * 1.7 * t + fase * 3.0))
+			passo_fase = TAU * (112.0 + 17.0 * sin(TAU * 0.31 * t + fase) + 8.0 * sin(TAU * 1.13 * t)) / float(TAXA)
+		fase_voz += passo_fase
+		var fonte: float = sin(fase_voz) + 0.62 * sin(fase_voz * 2.0) + 0.85 * sin(fase_voz * 4.0)
+		filtrado = lerpf(filtrado, fonte, alfa)
+		amostras[i] += filtrado * envelope
+
+
+## Ventilador de teto: ruído filtrado com batida das pás (~6,5 Hz).
+static func _somar_ventilador(amostras: PackedFloat32Array, ganho: float, rng: RandomNumberGenerator) -> void:
+	var suave: float = 0.0
+	for i: int in amostras.size():
+		var t: float = float(i) / float(TAXA)
+		suave = lerpf(suave, (rng.randf() * 2.0 - 1.0), 0.045)
+		var pas: float = 0.68 + 0.32 * sin(TAU * 6.5 * t)
+		amostras[i] += suave * ganho * pas
+
+
+# ------------------------------------------------------------------ cordas
+static func _render_cordas(notas: Array, acordes: Array, duracao: float, loop: bool, ganho_violino: float, ganho_colchao: float, troca_acorde: float) -> AudioStreamWAV:
+	var total: int = int(duracao * float(TAXA))
+	var amostras := PackedFloat32Array()
+	amostras.resize(total)
+	# Violino nota a nota, só no trecho de cada nota (barato e igual).
+	for nota: Array in notas:
+		var inicio_s: float = float(nota[1])
+		var dur: float = float(nota[2])
+		var inicio: int = int(inicio_s * float(TAXA))
+		var fim: int = mini(total, int((inicio_s + dur) * float(TAXA)))
+		var fase: float = 0.0
+		for i: int in range(inicio, fim):
+			var t: float = float(i) / float(TAXA)
+			var local: float = t - inicio_s
+			var ataque: float = clampf(local / 0.45, 0.0, 1.0)
+			var soltura: float = clampf((dur - local) / 0.7, 0.0, 1.0)
+			var envelope: float = ataque * soltura * float(nota[3])
+			var vibrato: float = 1.0 + 0.006 * clampf((local - 0.5) / 1.2, 0.0, 1.0) * sin(TAU * 5.4 * t)
+			fase += TAU * _freq(float(nota[0])) * vibrato / float(TAXA)
+			var seno: float = sin(fase)
+			var cosseno: float = cos(fase)
+			var seno2: float = 2.0 * seno * cosseno
+			amostras[i] += envelope * ganho_violino * (seno + 0.45 * seno2 + 0.2 * seno * (3.0 - 4.0 * seno * seno) + 0.08 * 2.0 * seno2 * (cosseno * cosseno - seno * seno))
+	# Colchão harmônico discreto com crossfade entre acordes.
+	if ganho_colchao > 0.0 and not acordes.is_empty():
+		for i: int in total:
+			var t: float = float(i) / float(TAXA)
+			var indice: int = int(t / troca_acorde) % acordes.size()
+			var acorde: Array = acordes[indice]
+			var dentro: float = fmod(t, troca_acorde)
+			var fade: float = clampf(dentro / 1.5, 0.0, 1.0) * clampf((troca_acorde - dentro) / 1.5, 0.0, 1.0)
+			for semi: float in acorde:
+				amostras[i] += ganho_colchao * fade * sin(TAU * _freq(semi) * t)
+	# Arco/vento quase inaudível pra dar ar à gravação + fade nas pontas.
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 12345
+	var ruido_suave: float = 0.0
+	for i: int in total:
+		var t: float = float(i) / float(TAXA)
+		ruido_suave = lerpf(ruido_suave, (rng.randf() * 2.0 - 1.0), 0.02)
+		var ponta: float = clampf(minf(t, duracao - t) / 0.8, 0.0, 1.0)
+		amostras[i] = (amostras[i] + ruido_suave * 0.006) * ponta
+	return _wav(amostras, loop)
+
+
 static func violino_menu() -> AudioStreamWAV:
+	return _cacheado("violino_menu", _violino_menu_impl)
+
+
+static func _violino_menu_impl() -> AudioStreamWAV:
 	# Melodia original, lenta, frases com respiro (silêncio também é música).
 	# Cada item: [semitons a partir de Lá4, início s, duração s, intensidade]
 	# Ré menor: D4=-7, F4=-4, A4=0, C5=3, D5=5, E5=7, Bb4=1, G4=-2.
@@ -40,52 +170,38 @@ static func violino_menu() -> AudioStreamWAV:
 		[1.0, 24.1, 2.4, 0.75], [0.0, 26.6, 3.8, 0.85], [-4.0, 30.6, 2.2, 0.65],
 		[-7.0, 32.9, 4.6, 0.8],
 	]
-	# Colchão harmônico discreto: Dm — Bb — F — A (graus graves, troca a cada ~9,4s)
+	# Colchão: Dm — Bb — F — A (graus graves, troca a cada ~9,4s).
 	var acordes: Array = [
 		[-19.0, -12.0, -7.0], [-15.0, -8.0, -4.0],
 		[-16.0, -9.0, -4.0], [-12.0, -5.0, -1.0],
 	]
-	var duracao: float = 37.6
-	var total: int = int(duracao * float(TAXA))
-	var amostras := PackedFloat32Array()
-	amostras.resize(total)
-	var rng := RandomNumberGenerator.new()
-	rng.seed = 12345
-	var ruido_suave: float = 0.0
-	for i: int in total:
-		var t: float = float(i) / float(TAXA)
-		var soma: float = 0.0
-		# Violino: fundamental + harmônicos, vibrato que entra depois do ataque.
-		for nota: Array in notas:
-			var inicio: float = float(nota[1])
-			var dur: float = float(nota[2])
-			if t < inicio or t > inicio + dur:
-				continue
-			var local: float = t - inicio
-			var ataque: float = clampf(local / 0.45, 0.0, 1.0)
-			var soltura: float = clampf((dur - local) / 0.7, 0.0, 1.0)
-			var envelope: float = ataque * soltura * float(nota[3])
-			var vibrato: float = 1.0 + 0.006 * clampf((local - 0.5) / 1.2, 0.0, 1.0) * sin(TAU * 5.4 * t)
-			var f: float = _freq(float(nota[0])) * vibrato
-			var fase: float = TAU * f * local
-			soma += envelope * 0.34 * (sin(fase) + 0.45 * sin(fase * 2.0) + 0.2 * sin(fase * 3.0) + 0.08 * sin(fase * 4.0))
-		# Colchão: senoides graves com crossfade entre acordes.
-		var indice: int = int(t / 9.4) % 4
-		var acorde: Array = acordes[indice]
-		var fade: float = clampf(fmod(t, 9.4) / 1.5, 0.0, 1.0) * clampf((9.4 - fmod(t, 9.4)) / 1.5, 0.0, 1.0)
-		for semi: float in acorde:
-			soma += 0.05 * fade * sin(TAU * _freq(semi) * t)
-		# Arco/vento quase inaudível pra dar ar à gravação.
-		ruido_suave = lerpf(ruido_suave, rng.randf_range(-1.0, 1.0), 0.02)
-		soma += ruido_suave * 0.006
-		# Fade nas pontas pro loop não estalar.
-		var ponta: float = clampf(minf(t, duracao - t) / 0.8, 0.0, 1.0)
-		amostras[i] = soma * ponta
-	return _wav(amostras, true)
+	return _render_cordas(notas, acordes, 37.6, true, 0.34, 0.05, 9.4)
 
 
+static func violino_recomposicao() -> AudioStreamWAV:
+	return _cacheado("violino_recomposicao", _violino_recomposicao_impl)
+
+
+static func _violino_recomposicao_impl() -> AudioStreamWAV:
+	# Frase curta e própria pra recomposição (não é o loop do menu):
+	# sobe com esforço, segura, e pousa — 16s, sem loop, colchão mínimo.
+	var notas: Array = [
+		[0.0, 0.0, 2.9, 0.68], [3.0, 3.1, 2.5, 0.74], [5.0, 5.8, 3.8, 0.86],
+		[3.0, 9.8, 2.3, 0.62], [0.0, 12.3, 3.7, 0.7],
+	]
+	var acordes: Array = [[-19.0, -12.0], [-16.0, -9.0]]
+	return _render_cordas(notas, acordes, 16.0, false, 0.32, 0.028, 8.0)
+
+
+# ---------------------------------------------------------------- ambientes
 static func vento() -> AudioStreamWAV:
-	var total: int = TAXA * 6
+	return _cacheado("vento", _vento_impl)
+
+
+static func _vento_impl() -> AudioStreamWAV:
+	var dur: float = 6.0
+	var fade: float = 0.8
+	var total: int = int((dur + fade) * float(TAXA))
 	var amostras := PackedFloat32Array()
 	amostras.resize(total)
 	var rng := RandomNumberGenerator.new()
@@ -93,27 +209,476 @@ static func vento() -> AudioStreamWAV:
 	var suave: float = 0.0
 	for i: int in total:
 		var t: float = float(i) / float(TAXA)
-		suave = lerpf(suave, rng.randf_range(-1.0, 1.0), 0.015)
+		suave = lerpf(suave, (rng.randf() * 2.0 - 1.0), 0.015)
 		var rajada: float = 0.55 + 0.45 * sin(TAU * 0.11 * t) * sin(TAU * 0.043 * t + 1.7)
-		var ponta: float = clampf(minf(t, 6.0 - t) / 0.6, 0.0, 1.0)
-		amostras[i] = suave * 0.16 * rajada * ponta
-	return _wav(amostras, true)
+		amostras[i] = suave * 0.16 * rajada
+	return _wav(_fechar_loop(amostras, fade), true)
+
+
+static func tv_noticias() -> AudioStreamWAV:
+	return _cacheado("tv_noticias", _tv_noticias_impl)
+
+
+static func _tv_noticias_impl() -> AudioStreamWAV:
+	# Jornal na mesma sala: voz presente mas ininteligível, leve eco de
+	# sala (cópia atrasada) e zumbido de fundo da TV. Loop de 10s.
+	var dur: float = 10.0
+	var fade: float = 0.7
+	var total: int = int((dur + fade) * float(TAXA))
+	var amostras := PackedFloat32Array()
+	amostras.resize(total)
+	_somar_voz_tv(amostras, 0.17, 0.2, 0.4)
+	var atraso: int = int(0.09 * float(TAXA))
+	for i: int in range(total - 1, atraso, -1):
+		amostras[i] += amostras[i - atraso] * 0.16
+	for i: int in total:
+		var t: float = float(i) / float(TAXA)
+		amostras[i] += 0.004 * sin(TAU * 120.0 * t)
+	return _wav(_fechar_loop(amostras, fade), true)
+
+
+static func ambiente_sala() -> AudioStreamWAV:
+	return _cacheado("ambiente_sala", _ambiente_sala_impl)
+
+
+static func _ambiente_sala_impl() -> AudioStreamWAV:
+	# Noite na sala: ventilador, TV num programa qualquer (abafada) e
+	# grilos lá fora. Normalidade — sem música. Loop de 9s.
+	var dur: float = 9.0
+	var fade: float = 0.8
+	var total: int = int((dur + fade) * float(TAXA))
+	var amostras := PackedFloat32Array()
+	amostras.resize(total)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 2027
+	_somar_ventilador(amostras, 0.055, rng)
+	_somar_voz_tv(amostras, 0.05, 0.07, 1.9)
+	for i: int in total:
+		var t: float = float(i) / float(TAXA)
+		# Grilos: tremolo agudo bem baixinho, com pausas.
+		var janela: float = clampf(sin(TAU * 0.14 * t + 1.0) * 2.2, 0.0, 1.0)
+		var pulso: float = maxf(sin(TAU * 13.0 * t), 0.0)
+		amostras[i] += 0.007 * janela * pulso * sin(TAU * 4300.0 * t)
+	return _wav(_fechar_loop(amostras, fade), true)
+
+
+static func jantar() -> AudioStreamWAV:
+	return _cacheado("jantar", _jantar_impl)
+
+
+static func _jantar_impl() -> AudioStreamWAV:
+	## Ambiente do jantar: talheres/pratos espaçados, copo, arrastar de
+	## prato, TV distante atrás da parede, ventilador. Sem música —
+	## normalidade, como pede o roteiro. Loop de 10s.
+	var dur: float = 10.0
+	var fade: float = 0.8
+	var total: int = int((dur + fade) * float(TAXA))
+	var amostras := PackedFloat32Array()
+	amostras.resize(total)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 31415
+	_somar_ventilador(amostras, 0.04, rng)
+	_somar_voz_tv(amostras, 0.042, 0.035, 2.6)  # TV na sala, atrás da parede
+	# Talheres: pings metálicos curtos, espaçados como gente comendo.
+	for k: int in 30:
+		var quando: float = rng.randf() * (dur + fade)
+		_ping(amostras, quando, rng.randf_range(2300.0, 4300.0), rng.randf_range(0.012, 0.045), rng.randf_range(38.0, 70.0))
+	# Copos pousando na mesa: ping mais grave e redondo.
+	for k: int in 3:
+		_ping(amostras, rng.randf() * (dur + fade), rng.randf_range(1150.0, 1450.0), 0.03, 22.0)
+	# Garfo raspando o prato: ruído agudo curto.
+	for k: int in 6:
+		var inicio: int = int(rng.randf() * (dur + fade - 0.3) * float(TAXA))
+		var suave: float = 0.0
+		for j: int in int(0.22 * float(TAXA)):
+			var t: float = float(j) / float(TAXA)
+			suave = lerpf(suave, (rng.randf() * 2.0 - 1.0), 0.55)
+			amostras[inicio + j] += suave * 0.016 * sin(PI * t / 0.22)
+	return _wav(_fechar_loop(amostras, fade), true)
+
+
+static func tensao_baixa() -> AudioStreamWAV:
+	return _cacheado("tensao_baixa", _tensao_baixa_impl)
+
+
+static func _tensao_baixa_impl() -> AudioStreamWAV:
+	# Tensão discreta dos momentos finais: sub grave com batimento lento,
+	# quase mais sentido que ouvido. Loop de 12s.
+	var dur: float = 12.0
+	var fade: float = 1.0
+	var total: int = int((dur + fade) * float(TAXA))
+	var amostras := PackedFloat32Array()
+	amostras.resize(total)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 606
+	var suave: float = 0.0
+	for i: int in total:
+		var t: float = float(i) / float(TAXA)
+		suave = lerpf(suave, (rng.randf() * 2.0 - 1.0), 0.008)
+		var inchaco: float = 0.62 + 0.38 * sin(TAU * 0.07 * t - 1.2)
+		amostras[i] = inchaco * (0.055 * sin(TAU * 41.2 * t) + 0.03 * sin(TAU * 61.7 * t + 0.4) + suave * 0.02)
+	return _wav(_fechar_loop(amostras, fade), true)
+
+
+static func apagao_zumbido() -> AudioStreamWAV:
+	return _cacheado("apagao_zumbido", _apagao_zumbido_impl)
+
+
+static func _apagao_zumbido_impl() -> AudioStreamWAV:
+	# Depois do estrondo: zumbido de ouvido, coração, respiração curta e
+	# estrondos abafados de longe. Loop de 7s.
+	var dur: float = 7.0
+	var fade: float = 0.9
+	var total: int = int((dur + fade) * float(TAXA))
+	var amostras := PackedFloat32Array()
+	amostras.resize(total)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 111
+	var suave: float = 0.0
+	var respiracao: float = 0.0
+	for i: int in total:
+		var t: float = float(i) / float(TAXA)
+		suave = lerpf(suave, (rng.randf() * 2.0 - 1.0), 0.004)
+		respiracao = lerpf(respiracao, (rng.randf() * 2.0 - 1.0), 0.06)
+		var zumbido: float = 0.024 * sin(TAU * 3650.0 * t) * (0.62 + 0.38 * sin(TAU * 0.19 * t))
+		# Coração: tum-tum a cada ~1,05s.
+		var ciclo: float = fmod(t, 1.05)
+		var batida: float = 0.055 * exp(-ciclo * 14.0) * sin(TAU * 54.0 * t)
+		batida += 0.04 * exp(-maxf(ciclo - 0.22, 0.0) * 16.0) * (1.0 if ciclo > 0.22 else 0.0) * sin(TAU * 50.0 * t)
+		# Respiração presa: sobe e desce a cada ~3,4s.
+		var folego: float = pow(maxf(sin(PI * fmod(t, 3.4) / 3.4), 0.0), 2.0)
+		amostras[i] = zumbido + batida + respiracao * 0.02 * folego + suave * 0.035
+	return _wav(_fechar_loop(amostras, fade), true)
+
+
+static func passaros_manha() -> AudioStreamWAV:
+	return _cacheado("passaros_manha", _passaros_manha_impl)
+
+
+static func _passaros_manha_impl() -> AudioStreamWAV:
+	# Pássaros de manhã de bairro: piados curtos espaçados sobre ar limpo.
+	var dur: float = 8.0
+	var fade: float = 0.6
+	var total: int = int((dur + fade) * float(TAXA))
+	var amostras := PackedFloat32Array()
+	amostras.resize(total)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 2026
+	var suave: float = 0.0
+	for i: int in total:
+		var t: float = float(i) / float(TAXA)
+		suave = lerpf(suave, (rng.randf() * 2.0 - 1.0), 0.01)
+		var soma: float = suave * 0.012
+		for piado: int in 15:
+			var inicio: float = float(piado) * 0.57 + 0.13 * sin(float(piado) * 2.7)
+			var local: float = t - inicio
+			if local >= 0.0 and local < 0.16:
+				var f: float = 2900.0 + 700.0 * sin(local * 55.0 + float(piado))
+				soma += 0.045 * sin(TAU * f * local) * sin(PI * local / 0.16)
+		amostras[i] = soma
+	return _wav(_fechar_loop(amostras, fade), true)
+
+
+# ------------------------------------------------------------------ eventos
+static func aviao_distante() -> AudioStreamWAV:
+	return _cacheado("aviao_distante", _aviao_distante_impl)
+
+
+static func _aviao_distante_impl() -> AudioStreamWAV:
+	# Som grave de avião muito longe, crescendo por 7s (quem corta é o
+	# silêncio antes da explosão, não o fim do arquivo).
+	var dur: float = 7.0
+	var total: int = int(dur * float(TAXA))
+	var amostras := PackedFloat32Array()
+	amostras.resize(total)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 747
+	var suave: float = 0.0
+	var fase: float = 0.0
+	for i: int in total:
+		var t: float = float(i) / float(TAXA)
+		var cresce: float = pow(t / dur, 1.55)
+		suave = lerpf(suave, (rng.randf() * 2.0 - 1.0), 0.012)
+		var f: float = lerpf(58.0, 47.0, t / dur)  # doppler discreto
+		fase += TAU * f / float(TAXA)
+		var motor: float = 0.5 * sin(fase) + 0.28 * sin(fase * 2.0) + 0.12 * sin(fase * 3.0)
+		var tremida: float = 0.85 + 0.15 * sin(TAU * 0.6 * t)
+		amostras[i] = cresce * tremida * (motor * 0.16 + suave * 0.13)
+	return _wav(amostras, false)
+
+
+static func explosao() -> AudioStreamWAV:
+	return _cacheado("explosao", _explosao_impl)
+
+
+static func _explosao_impl() -> AudioStreamWAV:
+	# O clarão não tem som: 0,32s de silêncio, depois o estalo, o
+	# estrondo grave que desce de tom, vidro estilhaçando atrasado,
+	# a casa cedendo em baques e a poeira assentando. 5,2s.
+	var dur: float = 5.2
+	var total: int = int(dur * float(TAXA))
+	var amostras := PackedFloat32Array()
+	amostras.resize(total)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 666
+	var inicio_estrondo: float = 0.32
+	# Estrondo: sub que desce 46→27 Hz + rumble filtrado longo.
+	var grave: float = 0.0
+	var fase_sub: float = 0.0
+	for i: int in total:
+		var t: float = float(i) / float(TAXA)
+		if t < inicio_estrondo:
+			continue
+		var u: float = t - inicio_estrondo
+		var ruido: float = (rng.randf() * 2.0 - 1.0)
+		grave = lerpf(grave, ruido, 0.02)
+		fase_sub += TAU * lerpf(46.0, 27.0, clampf(u / 2.2, 0.0, 1.0)) / float(TAXA)
+		var ataque: float = clampf(u / 0.025, 0.0, 1.0)
+		var onda: float = ataque * (0.62 * sin(fase_sub) * exp(-u * 1.05) + grave * 0.8 * exp(-u * 0.8))
+		# Estalo inicial agudo (a onda de choque chegando).
+		onda += (ruido - grave) * 0.42 * exp(-u * 16.0)
+		# Segundo baque: a casa cedendo.
+		if u > 0.55:
+			var v: float = u - 0.55
+			onda += 0.34 * sin(TAU * 34.0 * v) * exp(-v * 2.4) * clampf(v / 0.04, 0.0, 1.0)
+		amostras[i] = onda
+	# Vidro: dezenas de estilhaços atrasados em relação ao clarão.
+	for k: int in 42:
+		var quando: float = inicio_estrondo + 0.12 + pow(rng.randf(), 1.6) * 1.5
+		_ping(amostras, quando, rng.randf_range(2700.0, 6300.0), rng.randf_range(0.012, 0.05), rng.randf_range(26.0, 55.0))
+	# Escombros caindo: baques abafados espaçados na cauda.
+	for k: int in 8:
+		var inicio: int = int((inicio_estrondo + 0.8 + rng.randf() * 2.6) * float(TAXA))
+		var suave: float = 0.0
+		for j: int in int(0.28 * float(TAXA)):
+			if inicio + j >= total:
+				break
+			var t: float = float(j) / float(TAXA)
+			suave = lerpf(suave, (rng.randf() * 2.0 - 1.0), 0.03)
+			amostras[inicio + j] += suave * 0.22 * exp(-t * 9.0)
+	for i: int in total:
+		var t: float = float(i) / float(TAXA)
+		amostras[i] *= clampf((dur - t) / 0.7, 0.0, 1.0)
+	return _wav(amostras, false)
+
+
+static func tv_interferencia() -> AudioStreamWAV:
+	return _cacheado("tv_interferencia", _tv_interferencia_impl)
+
+
+static func _tv_interferencia_impl() -> AudioStreamWAV:
+	# Interferência na transmissão: estática em rajadas, zumbido de rede
+	# e um apito que desce — a imagem falha junto (diretor pisca a tela).
+	var dur: float = 1.9
+	var total: int = int(dur * float(TAXA))
+	var amostras := PackedFloat32Array()
+	amostras.resize(total)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 808
+	var suave: float = 0.0
+	var fase_apito: float = 0.0
+	for i: int in total:
+		var t: float = float(i) / float(TAXA)
+		var ruido: float = (rng.randf() * 2.0 - 1.0)
+		suave = lerpf(suave, ruido, 0.3)
+		# Rajadas com cortes secos (sinal caindo e voltando).
+		var rajada: float = 1.0 if fmod(t * 2.7 + 0.4 * sin(t * 9.0), 1.0) < 0.62 else 0.12
+		fase_apito += TAU * lerpf(1250.0, 320.0, t / dur) / float(TAXA)
+		var ponta: float = clampf(minf(t, dur - t) / 0.12, 0.0, 1.0)
+		amostras[i] = ponta * rajada * ((ruido - suave) * 0.11 + 0.035 * sin(TAU * 60.0 * t) + 0.02 * sin(fase_apito))
+	return _wav(amostras, false)
+
+
+static func risada_suave() -> AudioStreamWAV:
+	return _cacheado("risada_suave", _risada_suave_impl)
+
+
+static func _risada_suave_impl() -> AudioStreamWAV:
+	# Risada de mesa abafada: três vozes em pulsos de "há" fora de fase,
+	# bem filtradas — presença, não caricatura. Tocar baixo.
+	var dur: float = 1.7
+	var total: int = int(dur * float(TAXA))
+	var amostras := PackedFloat32Array()
+	amostras.resize(total)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 555
+	var vozes: Array = [[128.0, 0.0, 5.2], [164.0, 0.09, 5.9], [208.0, 0.17, 6.6]]
+	var filtrado: float = 0.0
+	var fases: Array = [0.0, 0.0, 0.0]
+	for i: int in total:
+		var t: float = float(i) / float(TAXA)
+		var soma: float = 0.0
+		for v: int in vozes.size():
+			var voz: Array = vozes[v]
+			var local: float = t - float(voz[1])
+			if local < 0.0:
+				continue
+			var pulso: float = pow(maxf(sin(PI * fmod(local * float(voz[2]), 1.0)), 0.0), 1.6)
+			var cai: float = exp(-local * 1.5) * clampf(local / 0.06, 0.0, 1.0)
+			fases[v] = float(fases[v]) + TAU * float(voz[0]) * (1.0 - 0.05 * local) / float(TAXA)
+			var f: float = float(fases[v])
+			soma += pulso * cai * (sin(f) + 0.55 * sin(f * 2.0) + 0.8 * sin(f * 4.0))
+		filtrado = lerpf(filtrado, soma + (rng.randf() * 2.0 - 1.0) * 0.12, 0.14)
+		amostras[i] = filtrado * 0.11 * clampf(minf(t, dur - t) / 0.15, 0.0, 1.0)
+	return _wav(amostras, false)
+
+
+static func celular_vibra() -> AudioStreamWAV:
+	return _cacheado("celular_vibra", _celular_vibra_impl)
+
+
+static func _celular_vibra_impl() -> AudioStreamWAV:
+	# Vibração sobre o sofá/mesa: motor grave + chocalho, dois pulsos.
+	var dur: float = 0.95
+	var total: int = int(dur * float(TAXA))
+	var amostras := PackedFloat32Array()
+	amostras.resize(total)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 222
+	for i: int in total:
+		var t: float = float(i) / float(TAXA)
+		var pulso: float = 1.0 if fmod(t, 0.48) < 0.3 else 0.0
+		pulso *= clampf(minf(fmod(t, 0.48), 0.3 - fmod(t, 0.48)) / 0.03, 0.0, 1.0)
+		var chocalho: float = (rng.randf() * 2.0 - 1.0) * (0.5 + 0.5 * sin(TAU * 95.0 * t))
+		amostras[i] = pulso * (0.13 * sin(TAU * 168.0 * t) + chocalho * 0.035)
+	return _wav(amostras, false)
+
+
+static func celular_notificacao() -> AudioStreamWAV:
+	return _cacheado("celular_notificacao", _celular_notificacao_impl)
+
+
+static func _celular_notificacao_impl() -> AudioStreamWAV:
+	# Dois blips curtos e macios (mensagem chegando), sem copiar app nenhum.
+	var dur: float = 0.42
+	var total: int = int(dur * float(TAXA))
+	var amostras := PackedFloat32Array()
+	amostras.resize(total)
+	for i: int in total:
+		var t: float = float(i) / float(TAXA)
+		var soma: float = 0.0
+		if t < 0.16:
+			soma += 0.11 * sin(TAU * 880.0 * t) * exp(-t * 22.0)
+		if t >= 0.13:
+			var u: float = t - 0.13
+			soma += 0.11 * sin(TAU * 1318.0 * u) * exp(-u * 20.0)
+		amostras[i] = soma
+	return _wav(amostras, false)
+
+
+static func celular_tecla() -> AudioStreamWAV:
+	return _cacheado("celular_tecla", _celular_tecla_impl)
+
+
+static func _celular_tecla_impl() -> AudioStreamWAV:
+	# Digitando: três toques secos bem baixinhos.
+	var dur: float = 0.3
+	var total: int = int(dur * float(TAXA))
+	var amostras := PackedFloat32Array()
+	amostras.resize(total)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 333
+	for toque: int in 3:
+		var inicio: int = int((0.02 + float(toque) * 0.09) * float(TAXA))
+		for j: int in int(0.03 * float(TAXA)):
+			var t: float = float(j) / float(TAXA)
+			amostras[inicio + j] += (rng.randf() * 2.0 - 1.0) * 0.05 * exp(-t * 160.0)
+	return _wav(amostras, false)
+
+
+static func passos_casa() -> AudioStreamWAV:
+	return _cacheado("passos_casa", _passos_casa_impl)
+
+
+static func _passos_casa_impl() -> AudioStreamWAV:
+	# Passos descalços/de meia no piso da casa: baque macio alternado.
+	var dur: float = 2.6
+	var total: int = int(dur * float(TAXA))
+	var amostras := PackedFloat32Array()
+	amostras.resize(total)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 444
+	for passo_i: int in 5:
+		var inicio: int = int((0.1 + float(passo_i) * 0.52) * float(TAXA))
+		var ganho: float = 0.16 if passo_i % 2 == 0 else 0.13
+		var suave: float = 0.0
+		for j: int in int(0.18 * float(TAXA)):
+			var t: float = float(j) / float(TAXA)
+			suave = lerpf(suave, (rng.randf() * 2.0 - 1.0), 0.16)
+			amostras[inicio + j] += ganho * exp(-t * 20.0) * (suave + 0.55 * sin(TAU * 88.0 * t))
+	return _wav(amostras, false)
 
 
 static func chiado_radio() -> AudioStreamWAV:
-	var total: int = TAXA * 3
+	return _cacheado("chiado_radio", _chiado_radio_impl)
+
+
+static func _chiado_radio_impl() -> AudioStreamWAV:
+	var dur: float = 3.0
+	var fade: float = 0.4
+	var total: int = int((dur + fade) * float(TAXA))
 	var amostras := PackedFloat32Array()
 	amostras.resize(total)
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 4242
+	var suave: float = 0.0
 	for i: int in total:
 		var t: float = float(i) / float(TAXA)
-		var corte: float = 0.7 + 0.3 * sin(TAU * 13.0 * t)
-		amostras[i] = rng.randf_range(-1.0, 1.0) * 0.05 * corte
-	return _wav(amostras, true)
+		var ruido: float = (rng.randf() * 2.0 - 1.0)
+		suave = lerpf(suave, ruido, 0.12)
+		var corte: float = 0.72 + 0.28 * sin(TAU * 13.0 * t) * sin(TAU * 2.3 * t)
+		amostras[i] = (ruido - suave * 0.7) * 0.05 * corte
+	return _wav(_fechar_loop(amostras, fade), true)
+
+
+static func radio_fragmento() -> AudioStreamWAV:
+	return _cacheado("radio_fragmento", _radio_fragmento_impl)
+
+
+static func _radio_fragmento_impl() -> AudioStreamWAV:
+	# Voz picotada pelo chiado: sílabas sintéticas cortadas, sem fingir
+	# dublagem — a legenda carrega o sentido, o som carrega a falha.
+	# Janelas onde a voz "passa" têm clique de squelch nas bordas.
+	var dur: float = 7.0
+	var total: int = int(dur * float(TAXA))
+	var amostras := PackedFloat32Array()
+	amostras.resize(total)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 9090
+	var suave: float = 0.0
+	var fase_radio: float = 0.0
+	var janelas: Array = [[0.2, 0.78], [1.28, 1.72], [2.52, 3.18], [4.18, 4.62], [5.32, 6.08]]
+	for i: int in total:
+		var t: float = float(i) / float(TAXA)
+		var ruido: float = (rng.randf() * 2.0 - 1.0)
+		suave = lerpf(suave, ruido, 0.3)
+		var passa: float = 0.0
+		for janela: Array in janelas:
+			var abre: float = float(janela[0])
+			var fecha: float = float(janela[1])
+			if t >= abre and t <= fecha:
+				passa = clampf(minf(t - abre, fecha - t) / 0.05, 0.0, 1.0)
+		var f0: float = 118.0 + 24.0 * sin(TAU * 2.6 * t) + 9.0 * sin(TAU * 5.1 * t)
+		fase_radio += TAU * f0 / float(TAXA)
+		var seno_r: float = sin(fase_radio)
+		var voz: float = 0.15 * seno_r + 0.18 * seno_r * cos(fase_radio) + 0.11 * sin(fase_radio * 4.0)
+		voz *= 0.6 + 0.4 * sin(TAU * 9.0 * t)
+		amostras[i] = (ruido - suave * 0.6) * 0.055 * (1.0 - passa * 0.55) + voz * passa
+	for janela: Array in janelas:
+		for borda: float in [float(janela[0]), float(janela[1])]:
+			var inicio: int = int(borda * float(TAXA))
+			for j: int in int(0.025 * float(TAXA)):
+				if inicio + j < total:
+					var t: float = float(j) / float(TAXA)
+					amostras[inicio + j] += (rng.randf() * 2.0 - 1.0) * 0.09 * exp(-t * 180.0)
+	return _wav(amostras, false)
 
 
 static func passo() -> AudioStreamWAV:
+	return _cacheado("passo", _passo_impl)
+
+
+static func _passo_impl() -> AudioStreamWAV:
 	var total: int = int(float(TAXA) * 0.16)
 	var amostras := PackedFloat32Array()
 	amostras.resize(total)
@@ -122,12 +687,16 @@ static func passo() -> AudioStreamWAV:
 	var suave: float = 0.0
 	for i: int in total:
 		var t: float = float(i) / float(TAXA)
-		suave = lerpf(suave, rng.randf_range(-1.0, 1.0), 0.25)
+		suave = lerpf(suave, (rng.randf() * 2.0 - 1.0), 0.25)
 		amostras[i] = suave * 0.35 * exp(-t * 26.0)
 	return _wav(amostras, false)
 
 
 static func contaminado() -> AudioStreamWAV:
+	return _cacheado("contaminado", _contaminado_impl)
+
+
+static func _contaminado_impl() -> AudioStreamWAV:
 	# Respiração áspera + nota grave dissonante: suspense, sem grito genérico.
 	var total: int = int(float(TAXA) * 2.6)
 	var amostras := PackedFloat32Array()
@@ -137,7 +706,7 @@ static func contaminado() -> AudioStreamWAV:
 	var suave: float = 0.0
 	for i: int in total:
 		var t: float = float(i) / float(TAXA)
-		suave = lerpf(suave, rng.randf_range(-1.0, 1.0), 0.08)
+		suave = lerpf(suave, (rng.randf() * 2.0 - 1.0), 0.08)
 		var respira: float = pow(maxf(sin(PI * t / 2.6), 0.0), 2.0)
 		var grave: float = 0.12 * sin(TAU * 55.0 * t) + 0.07 * sin(TAU * 58.3 * t)
 		amostras[i] = (suave * 0.22 + grave) * respira
@@ -145,6 +714,10 @@ static func contaminado() -> AudioStreamWAV:
 
 
 static func clique() -> AudioStreamWAV:
+	return _cacheado("clique", _clique_impl)
+
+
+static func _clique_impl() -> AudioStreamWAV:
 	var total: int = int(float(TAXA) * 0.07)
 	var amostras := PackedFloat32Array()
 	amostras.resize(total)
@@ -154,142 +727,19 @@ static func clique() -> AudioStreamWAV:
 	return _wav(amostras, false)
 
 
-static func passaros_manha() -> AudioStreamWAV:
-	# Pássaros de manhã de bairro: piados curtos espaçados sobre ar limpo.
-	var total: int = TAXA * 8
-	var amostras := PackedFloat32Array()
-	amostras.resize(total)
-	var rng := RandomNumberGenerator.new()
-	rng.seed = 2026
-	var suave: float = 0.0
-	for i: int in total:
-		var t: float = float(i) / float(TAXA)
-		suave = lerpf(suave, rng.randf_range(-1.0, 1.0), 0.01)
-		var soma: float = suave * 0.012
-		for piado: int in 14:
-			var inicio: float = float(piado) * 0.57 + 0.13 * sin(float(piado) * 2.7)
-			var local: float = t - inicio
-			if local >= 0.0 and local < 0.16:
-				var f: float = 2900.0 + 700.0 * sin(local * 55.0 + float(piado))
-				soma += 0.045 * sin(TAU * f * local) * sin(PI * local / 0.16)
-		var ponta: float = clampf(minf(t, 8.0 - t) / 0.5, 0.0, 1.0)
-		amostras[i] = soma * ponta
-	return _wav(amostras, true)
-
-
-static func explosao() -> AudioStreamWAV:
-	# Clarão não tem som; o som chega depois: estrondo grave + vidro + poeira.
-	var total: int = int(float(TAXA) * 4.5)
-	var amostras := PackedFloat32Array()
-	amostras.resize(total)
-	var rng := RandomNumberGenerator.new()
-	rng.seed = 666
-	var grave: float = 0.0
-	for i: int in total:
-		var t: float = float(i) / float(TAXA)
-		var ruido: float = rng.randf_range(-1.0, 1.0)
-		grave = lerpf(grave, ruido, 0.025)
-		var onda: float = 0.0
-		if t > 0.55:
-			var u: float = t - 0.55
-			onda = grave * 0.85 * exp(-u * 1.15) + 0.35 * sin(TAU * 38.0 * u) * exp(-u * 1.7)
-			onda += ruido * 0.12 * exp(-u * 3.2)  # estilhaços
-		amostras[i] = clampf(onda, -0.95, 0.95)
-	return _wav(amostras, false)
-
-
-static func apagao_zumbido() -> AudioStreamWAV:
-	# Zumbido de ouvido + sons abafados de longe (o tempo enterrado).
-	var total: int = TAXA * 6
-	var amostras := PackedFloat32Array()
-	amostras.resize(total)
-	var rng := RandomNumberGenerator.new()
-	rng.seed = 111
-	var suave: float = 0.0
-	for i: int in total:
-		var t: float = float(i) / float(TAXA)
-		suave = lerpf(suave, rng.randf_range(-1.0, 1.0), 0.004)
-		var zumbido: float = 0.028 * sin(TAU * 3400.0 * t) * (0.6 + 0.4 * sin(TAU * 0.23 * t))
-		var batida: float = 0.05 * pow(maxf(sin(PI * fmod(t, 1.15) / 1.15), 0.0), 6.0) * sin(TAU * 52.0 * t)
-		var ponta: float = clampf(minf(t, 6.0 - t) / 0.8, 0.0, 1.0)
-		amostras[i] = (zumbido + batida + suave * 0.03) * ponta
-	return _wav(amostras, true)
-
-
 static func sirene() -> AudioStreamWAV:
-	var total: int = TAXA * 5
+	return _cacheado("sirene", _sirene_impl)
+
+
+static func _sirene_impl() -> AudioStreamWAV:
+	var dur: float = 5.0
+	var fade: float = 0.7
+	var total: int = int((dur + fade) * float(TAXA))
 	var amostras := PackedFloat32Array()
 	amostras.resize(total)
+	var fase: float = 0.0
 	for i: int in total:
 		var t: float = float(i) / float(TAXA)
-		var f: float = 720.0 + 260.0 * sin(TAU * 0.42 * t)
-		var ponta: float = clampf(minf(t, 5.0 - t) / 0.7, 0.0, 1.0)
-		amostras[i] = 0.07 * sin(TAU * f * t) * ponta
-	return _wav(amostras, true)
-
-
-static func radio_fragmento() -> AudioStreamWAV:
-	# Voz picotada pelo chiado: sílabas sintéticas cortadas, sem fingir
-	# dublagem — a legenda carrega o sentido, o som carrega a falha.
-	var total: int = int(float(TAXA) * 7.0)
-	var amostras := PackedFloat32Array()
-	amostras.resize(total)
-	var rng := RandomNumberGenerator.new()
-	rng.seed = 9090
-	var suave: float = 0.0
-	for i: int in total:
-		var t: float = float(i) / float(TAXA)
-		var ruido: float = rng.randf_range(-1.0, 1.0)
-		suave = lerpf(suave, ruido, 0.35)
-		# Janelas onde a voz "passa" — o resto é só chiado.
-		var passa: float = 0.0
-		for janela: Array in [[0.2, 0.75], [1.25, 1.7], [2.5, 3.15], [4.15, 4.6], [5.3, 6.05]]:
-			if t >= float(janela[0]) and t <= float(janela[1]):
-				passa = 1.0
-		var voz: float = 0.16 * sin(TAU * (118.0 + 26.0 * sin(TAU * 3.1 * t)) * t)
-		voz += 0.08 * sin(TAU * (236.0 + 40.0 * sin(TAU * 4.3 * t)) * t)
-		amostras[i] = suave * 0.075 + voz * passa * (0.55 + 0.45 * sin(TAU * 11.0 * t))
-	return _wav(amostras, false)
-
-
-static func celular_vibra() -> AudioStreamWAV:
-	var total: int = int(float(TAXA) * 0.9)
-	var amostras := PackedFloat32Array()
-	amostras.resize(total)
-	for i: int in total:
-		var t: float = float(i) / float(TAXA)
-		var pulso: float = 1.0 if fmod(t, 0.45) < 0.28 else 0.0
-		amostras[i] = 0.14 * sin(TAU * 165.0 * t) * pulso
-	return _wav(amostras, false)
-
-
-static func jantar() -> AudioStreamWAV:
-	## Ambiente do jantar: talheres/pratos espaçados, TV distante abafada,
-	## ventilador. Sem música — normalidade, como pede o roteiro.
-	var dur: float = 9.0
-	var n: int = int(TAXA * dur)
-	var dados := PackedByteArray()
-	dados.resize(n * 2)
-	var rng := RandomNumberGenerator.new()
-	rng.seed = 777
-	var cliques: Array = []
-	for i: int in range(26):
-		cliques.append([rng.randf() * dur, rng.randf_range(2200.0, 4200.0), rng.randf_range(0.02, 0.07)])
-	for i: int in range(n):
-		var t: float = float(i) / TAXA
-		var s: float = 0.012 * sin(TAU * 90.0 * t)  # ventilador/TV grave
-		s += 0.008 * sin(TAU * 180.0 * t + sin(t * 2.0))
-		for c: Array in cliques:
-			var dt: float = t - float(c[0])
-			if dt >= 0.0 and dt < 0.09:
-				s += float(c[2]) * exp(-dt * 55.0) * sin(TAU * float(c[1]) * dt)
-		var v: int = clampi(int(s * 32767.0), -32767, 32767)
-		dados.encode_s16(i * 2, v)
-	var stream := AudioStreamWAV.new()
-	stream.format = AudioStreamWAV.FORMAT_16_BITS
-	stream.mix_rate = TAXA
-	stream.data = dados
-	stream.loop_mode = AudioStreamWAV.LOOP_FORWARD
-	stream.loop_begin = 0
-	stream.loop_end = n
-	return stream
+		fase += TAU * (720.0 + 260.0 * sin(TAU * 0.42 * t)) / float(TAXA)
+		amostras[i] = 0.07 * sin(fase)
+	return _wav(_fechar_loop(amostras, fade), true)
