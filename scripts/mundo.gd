@@ -1307,7 +1307,7 @@ func aplicar_era(antes: bool) -> void:
 		_luz_casa.light_energy = 0.35 if antes else 0.85
 	if _env != null:
 		_env.fog_enabled = not antes
-		_env.ambient_light_energy = 0.62 if antes else 0.7
+		_env.ambient_light_energy = 0.88 if antes else 0.7
 		_env.adjustment_saturation = 1.02 if antes else 0.85
 	if _ceu_mat != null:
 		# Prólogo é uma noite qualquer: céu azul-escuro, luz quente de casa.
@@ -1427,7 +1427,7 @@ func _era_antes_props() -> void:
 		var luz_noite := OmniLight3D.new()
 		luz_noite.position = pos_luz
 		luz_noite.light_color = Color(1.0, 0.82, 0.6)
-		luz_noite.light_energy = 0.66
+		luz_noite.light_energy = 1.2
 		luz_noite.omni_range = 7.5
 		luz_noite.omni_attenuation = 1.15
 		_antes(luz_noite)

@@ -192,7 +192,7 @@ func _ator(nome: String, pos: Vector3, rot_y: float, opcoes: Dictionary) -> Node
 
 func _montar_familia() -> void:
 	_ator("Amaric", Vector3(3.15, 0, -12.75), 3.14, {
-		"altura": 1.88, "pele": Color(0.32, 0.2, 0.14), "largura": 1.28,
+		"altura": 1.88, "pele": Color(0.4, 0.26, 0.18), "largura": 1.28,
 		"barriga": 0.09, "barba": true, "volume": 1.3, "estilo_cabelo": "curto", "calcado": "bota",
 		"camisa": Color(0.42, 0.36, 0.26), "calca": Color(0.3, 0.28, 0.24),
 		"cabelo": Color(0.05, 0.04, 0.03), "olhos": Color(0.1, 0.07, 0.05),
