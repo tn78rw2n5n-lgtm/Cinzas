@@ -99,9 +99,11 @@ uniform vec3 impulso = vec3(0.0);
 varying vec4 v_cor;
 varying float v_peso;
 varying float v_zona;
+varying vec3 v_local;
 
 void vertex() {
 	v_cor = COLOR;
+	v_local = VERTEX;
 	float peso = clamp(UV2.x, 0.0, 1.0);
 	v_peso = peso;
 	v_zona = UV2.y;
@@ -199,18 +201,34 @@ shader_type spatial;
 render_mode cull_disabled;
 """ + _VERTEX_COMUM + """
 uniform float escala_trama = 420.0;
+uniform float altura = 1.8;
 """ + _FRAGMENT_COMUM + """
+// Retângulo com borda costurada em espaço local (bolso): 1 dentro,
+// linha de pontos na borda. xy = plano do retângulo já projetado.
+float bolso(vec2 p, vec2 centro, vec2 meio) {
+	vec2 d = abs(p - centro) - meio;
+	float dentro = 1.0 - smoothstep(-0.002, 0.002, max(d.x, d.y));
+	float borda = (1.0 - smoothstep(0.0015, 0.004, abs(max(d.x, d.y) + 0.006)))
+		* step(0.45, fract((p.x + p.y) * 260.0));
+	return dentro * 0.55 + borda;
+}
+
 void fragment() {
 	vec3 base = v_cor.rgb * cor_tinta.rgb;
+	float k = altura / 1.8;
+	float zona = v_zona;
 
 	// Trama tecida: urdume x trama com passa-por-cima/por-baixo.
 	vec2 uv_t = UV * escala_trama;
-	float fade = clamp(1.0 - fwidth(uv_t.x) * 0.55, 0.0, 1.0)
-		* clamp(1.0 - fwidth(uv_t.y) * 0.55, 0.0, 1.0);
+	// Fade antes do Nyquist (0,5 ciclo/px), como no cabelo: o fator
+	// antigo (0,55) deixava metade do contraste a 1 ciclo/px e a
+	// trama virava moiré cintilante a distância média.
+	float fade = clamp(1.0 - fwidth(uv_t.x) * 0.85, 0.0, 1.0)
+		* clamp(1.0 - fwidth(uv_t.y) * 0.85, 0.0, 1.0);
 	float sx = sin(uv_t.x * 6.28318);
 	float sy = sin(uv_t.y * 6.28318);
 	float tecido = sx * sy;
-	float brilho_trama = 1.0 + tecido * 0.11 * fade;
+	float brilho_trama = 1.0 + tecido * 0.07 * fade;
 	// Rib do fio dominante alternando por célula (xadrez do tecido).
 	vec2 celula = floor(uv_t);
 	float alterna = mod(celula.x + celula.y, 2.0);
@@ -235,6 +253,103 @@ void fragment() {
 		base *= 1.0 - costura * 0.22;
 		if (nivel > 1) {
 			NORMAL_MAP_DEPTH += costura * 0.5;
+		}
+	}
+
+	// ---- detalhe de peça por zona (espaço local, segue o corpo) ----
+	// zona 1 camisa, 2 calça, 3 cinto/calçado. Gola, punho, barra,
+	// bolso, braguilha, cadarço: é o que separa roupa de segunda pele.
+	if (nivel > 0) {
+		vec3 lp = v_local;
+		float by = v_cor.a * altura;  // altura no repouso (alpha)
+		float frente = smoothstep(0.02 * k, 0.07 * k, lp.z);
+		float banda_borda = smoothstep(0.80, 0.96, v_peso);
+		if (zona > 0.5 && zona < 1.5) {
+			// Gola canelada: banda na borda alta (pescoço), rib vertical.
+			float gola = banda_borda
+				* smoothstep(0.76 * altura, 0.83 * altura, by);
+			float rib = 0.92 + 0.08 * sin(atan(lp.x, lp.z) * 90.0);
+			base *= mix(1.0, 0.78 * rib, gola);
+			// Punho da manga e barra: banda mais escura + costura dupla.
+			float punho = banda_borda * smoothstep(0.17 * k, 0.23 * k, abs(lp.x));
+			float barra = banda_borda
+				* (1.0 - smoothstep(0.60 * altura, 0.66 * altura, by))
+				* (1.0 - smoothstep(0.17 * k, 0.23 * k, abs(lp.x)));
+			base *= 1.0 - max(punho, barra) * 0.20;
+			float dupla = smoothstep(0.62, 0.68, v_peso)
+				* (1.0 - smoothstep(0.72, 0.78, v_peso))
+				* step(0.5, fract(UV.x * 200.0 + UV.y * 200.0));
+			base *= 1.0 - dupla * max(punho, barra) * 0.35;
+			// Bolso de peito (lado esquerdo do personagem, -x).
+			float bp = bolso(vec2(lp.x, by), vec2(-0.098 * k, 0.725 * altura),
+				vec2(0.042 * k, 0.048 * k)) * frente;
+			base *= 1.0 - bp * 0.16;
+			// Costura do ombro/manga (cava): arco onde a manga nasce.
+			float cava = (1.0 - smoothstep(0.004, 0.010,
+				abs(abs(lp.x) - 0.205 * k)))
+				* smoothstep(0.68 * altura, 0.76 * altura, by)
+				* step(0.5, fract(by * 300.0));
+			base *= 1.0 - cava * 0.30;
+			// Pala das costas + costura central (o que a câmera vê).
+			float pala = (1.0 - smoothstep(0.003, 0.009,
+				abs(by - 0.775 * altura)))
+				* smoothstep(-0.02 * k, -0.07 * k, lp.z)
+				* step(0.45, fract(lp.x * 320.0));
+			base *= 1.0 - pala * 0.32;
+		} else if (zona > 1.5 && zona < 2.5) {
+			// Braguilha: costura vertical central + curva.
+			float brag = (1.0 - smoothstep(0.003, 0.008, abs(lp.x - 0.012 * k)))
+				* smoothstep(0.44 * altura, 0.48 * altura, by)
+				* (1.0 - smoothstep(0.53 * altura, 0.565 * altura, by))
+				* frente * step(0.45, fract(by * 320.0));
+			base *= 1.0 - brag * 0.38;
+			// Bolsos frontais diagonais.
+			float diag = abs(abs(lp.x) - (0.155 * k
+				- (by - 0.47 * altura) * 0.55));
+			float bolso_f = (1.0 - smoothstep(0.003, 0.009, diag))
+				* smoothstep(0.465 * altura, 0.49 * altura, by)
+				* (1.0 - smoothstep(0.535 * altura, 0.56 * altura, by))
+				* frente * step(0.45, fract((lp.x + by) * 300.0));
+			base *= 1.0 - bolso_f * 0.38;
+			// Bolsos traseiros retangulares.
+			float atras = smoothstep(-0.02 * k, -0.07 * k, lp.z);
+			float bolso_t = bolso(vec2(abs(lp.x), by),
+				vec2(0.088 * k, 0.515 * altura),
+				vec2(0.052 * k, 0.055 * k)) * atras;
+			base *= 1.0 - bolso_t * 0.18;
+			// Barra da calça: banda + desgaste de joelho clareado.
+			base *= 1.0 - banda_borda
+				* (1.0 - smoothstep(0.10 * altura, 0.16 * altura, by)) * 0.18;
+			float joelho = exp(-pow((by - 0.285 * altura)
+				/ (0.045 * altura), 2.0)) * frente;
+			base = mix(base, base * 1.22 + vec3(0.02), joelho * desgaste * 0.55);
+		} else if (zona > 2.5 && zona < 3.5) {
+			// Sola escura + biqueira costurada + cadarços em barras.
+			float sola = 1.0 - smoothstep(0.018 * k, 0.030 * k, by);
+			base *= mix(1.0, 0.45, sola);
+			float pe = smoothstep(0.035 * k, 0.055 * k, by)
+				* (1.0 - smoothstep(0.085 * k, 0.105 * k, by));
+			float cadarco = pe * step(0.55, fract(by * 170.0 / k))
+				* (1.0 - smoothstep(0.028 * k, 0.045 * k,
+					abs(abs(lp.x) - 0.092 * k)));
+			base = mix(base, base * 1.7 + vec3(0.10), cadarco * 0.65);
+			// Furos do cinto na frente.
+			float cinto_y = smoothstep(0.545 * altura, 0.565 * altura, by)
+				* (1.0 - smoothstep(0.585 * altura, 0.605 * altura, by));
+			float furo = cinto_y * frente
+				* (1.0 - smoothstep(0.002, 0.005,
+					abs(fract(lp.x * 55.0 / k) - 0.5) * 0.018 * k))
+				* (1.0 - smoothstep(0.006, 0.012,
+					abs(by - 0.575 * altura)));
+			base *= 1.0 - furo * 0.5;
+		}
+		// Dobras: ruído alongado na vertical escurece o vinco e o
+		// relevo acompanha — tecido amassado, não tubo liso.
+		float dobra = ruido(vec2(UV.x * 26.0, UV.y * 7.0) + zona * 4.7);
+		float vinco = smoothstep(0.58, 0.92, dobra);
+		base *= 1.0 - vinco * 0.13;
+		if (nivel > 1) {
+			NORMAL_MAP_DEPTH += vinco * 0.35;
 		}
 	}
 
@@ -270,49 +385,177 @@ uniform float brilho = 0.6;
 void fragment() {
 	vec3 base = v_cor.rgb * cor_tinta.rgb;
 
-	// Fios direcionais: listras ao longo do comprimento do fio
-	// (padrão: comprimento no V, fios lado a lado no U), com leve
-	// ondulação por ruído pra não virar régua.
+	// Fios direcionais ao longo do comprimento (padrão: comprimento
+	// no V, fios lado a lado no U). O desenho antigo lia como massa
+	// com listras em luz rasante: seno de albedo + normal periódico
+	// forte + roughness pela fase do seno, tudo coerente fio a fio,
+	// e fade por fwidth permissivo demais (a 1 ciclo/px ainda
+	// entregava metade do contraste: moiré a distância média).
+	// Agora: amplitude baixa, sorte por fio, mechas com luz própria
+	// e fade que some antes de aliasar — de longe sobra a mecha,
+	// no close sobra fio irregular, nunca grade de veludo cotelê.
 	float ao_longo = mix(UV.y, UV.x, fio_no_u);
 	float atraves = mix(UV.x, UV.y, fio_no_u);
-	float onda = (ruido(vec2(ao_longo * 9.0, v_zona * 2.0)) - 0.5) * 0.012;
+	// Mechas: ruído alongado ao longo do fio (varia rápido através,
+	// devagar ao longo). Escala presa à escala_fio: mecha ~36 fios.
+	float mecha = ruido(vec2(atraves * escala_fio * 0.028 + v_zona * 5.0,
+		ao_longo * escala_fio * 0.006));
+	// Ondulação da direção dependendo de ao_longo E atraves: mechas
+	// vizinhas derivam diferente (antes era função só de ao_longo e
+	// todas as listras ondulavam juntas, régua torta).
+	float onda = (ruido(vec2(ao_longo * 7.0, atraves * 3.0 + v_zona))
+		- 0.5) * 0.010;
 	vec2 uv_f = vec2((atraves + onda) * escala_fio, ao_longo * escala_fio);
-	float fade = clamp(1.0 - fwidth(uv_f.x) * 0.5, 0.0, 1.0);
-	float fio = sin(uv_f.x * 6.28318);
-	float fio2 = sin(uv_f.x * 18.8495 + 1.7);
-	float luz_fio = 1.0 + (fio * 0.10 + fio2 * 0.045) * fade;
-	// Raiz mais escura, ponta levemente mais clara (peso alto = ponta).
-	luz_fio *= 0.88 + 0.20 * v_peso;
+	// 0,5 ciclo/px já é Nyquist (fio de 2px): contraste ali cintila.
+	float fade = clamp(1.15 - fwidth(uv_f.x) * 1.7, 0.0, 1.0);
+	// Sorte por fio suavizada entre vizinhos modula a AMPLITUDE do
+	// perfil (zeros do seno alinhados = sem descontinuidade na
+	// borda do fio): picos de brilho dessincronizados, sem grade.
+	float id_fio = floor(uv_f.x);
+	float sorte = mix(hash21(vec2(id_fio, v_zona * 17.0)),
+		hash21(vec2(id_fio + 1.0, v_zona * 17.0)),
+		smoothstep(0.2, 0.8, fract(uv_f.x)));
+	float perfil = sin(uv_f.x * 6.28318) * (0.30 + 0.70 * sorte);
+	float luz_fio = 1.0 + perfil * 0.10 * fade;
+	// Mecha com luz própria + raiz mais escura, ponta mais clara.
+	luz_fio *= (0.76 + 0.46 * mecha) * (0.86 + 0.22 * v_peso);
 	base *= luz_fio;
 
 	if (nivel > 0) {
-		vec3 nmap = vec3(0.5 + cos(uv_f.x * 6.28318) * 0.22 * fade,
-			0.5, 1.0);
+		// Relevo contido (amplitude 0,22->0,13, profundidade
+		// 0,8->0,55) e modulado por sorte/mecha: em luz rasante o
+		// normal periódico era o maior gerador de listra especular.
+		// O y pela mecha inclina cada mecha um tico, quebrando a
+		// banda especular contínua ao longo do comprimento.
+		vec3 nmap = vec3(0.5 + cos(uv_f.x * 6.28318) * 0.13 * fade
+				* (0.35 + 0.65 * sorte),
+			0.5 + (mecha - 0.5) * 0.12 * fade, 1.0);
 		NORMAL_MAP = normalize(nmap);
-		NORMAL_MAP_DEPTH = 0.8;
+		NORMAL_MAP_DEPTH = 0.55;
 	}
 
-	// Sujeira/poeira sutil (cinzas de Aracaju) nas pontas.
-	float n1 = ruido(UV * 8.0 + v_zona * 2.3);
-	float poeira = sujeira * 0.5 * smoothstep(0.5, 0.9, n1)
+	// Poeira sutil (cinzas de Aracaju) nas pontas, reaproveitando a
+	// mecha em vez de um terceiro ruído (custo igual ou menor).
+	float poeira = sujeira * 0.5 * smoothstep(0.45, 0.9, mecha)
 		* (0.3 + 0.7 * v_peso);
 	base = mix(base, vec3(0.42, 0.39, 0.35), clamp(poeira, 0.0, 0.45));
 
 	ALBEDO = base;
-	ROUGHNESS = clamp(rugosidade + fio * 0.08 * fade + poeira * 0.2,
-		0.25, 0.9);
+	// Rugosidade varia por fio/mecha, nunca pela fase do seno (fase
+	// na roughness = listra especular garantida em luz rasante).
+	ROUGHNESS = clamp(rugosidade + (sorte - 0.5) * 0.10 * fade
+		+ (mecha - 0.5) * 0.08 + poeira * 0.2, 0.25, 0.9);
 	METALLIC = 0.0;
-	SPECULAR = 0.55;
+	SPECULAR = 0.36;
 	// Brilho anisotrópico aproximado e barato: sheen de fresnel na cor
-	// do cabelo (o especular PBR faz o resto). Não é Kajiya-Kay: sem
-	// light() próprio, pra não perder ambiente/fog/sombra do projeto.
+	// do cabelo, modulado pela mecha pra não virar rim de plástico
+	// uniforme. Não é Kajiya-Kay: sem light() próprio, pra não
+	// perder ambiente/fog/sombra do projeto.
 	float fresnel = pow(1.0 - clamp(dot(NORMAL, VIEW), 0.0, 1.0), 3.0);
-	EMISSION = base * fresnel * brilho * 0.16;
+	EMISSION = base * fresnel * brilho * 0.20 * (0.5 + 0.5 * mecha);
+}
+"""
+
+## Pele: poro/micro-relevo procedural, oleosidade na zona T, veia e
+## tendão sutis no antebraço/mão, sujeira de cinza nas extremidades e
+## um fresnel quente que aproxima o SSS sem fingir SSS de verdade.
+## Alpha da cor do vértice = altura no repouso/altura (0..1), gravado
+## pelo corpo_humano.gd; sem isso (alpha 1) os efeitos por faixa
+## somem e sobra só o poro — degrada sem quebrar.
+const _SHADER_PELE: String = """
+shader_type spatial;
+render_mode cull_back;
+uniform int nivel = 1;
+uniform float sujeira = 0.3;
+uniform float rugosidade = 0.66;
+uniform float altura = 1.8;
+uniform float semente = 0.0;
+
+varying vec4 v_cor;
+varying vec3 v_local;
+
+void vertex() {
+	v_cor = COLOR;
+	v_local = VERTEX;
+}
+
+float hash21(vec2 p) {
+	p = fract(p * vec2(234.34, 435.345));
+	p += dot(p, p + 34.23);
+	return fract(p.x * p.y);
+}
+
+float ruido(vec2 p) {
+	vec2 i = floor(p);
+	vec2 f = fract(p);
+	f = f * f * (3.0 - 2.0 * f);
+	float a = hash21(i);
+	float b = hash21(i + vec2(1.0, 0.0));
+	float c = hash21(i + vec2(0.0, 1.0));
+	float d = hash21(i + vec2(1.0, 1.0));
+	return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
+}
+
+void fragment() {
+	vec3 base = v_cor.rgb;
+	float k = altura / 1.8;
+	float by = v_cor.a * altura;
+	// Mancha larga de tom (sangue sob a pele não é uniforme).
+	float mancha = ruido(UV * 9.0 + semente);
+	base *= 0.96 + 0.07 * mancha;
+	float poro = 0.0;
+	float fade_poro = 0.0;
+	if (nivel > 0) {
+		// Poro: células finas em UV com fade antes de cintilar.
+		vec2 uv_p = UV * 1500.0;
+		fade_poro = clamp(1.1 - fwidth(uv_p.x) * 1.6, 0.0, 1.0)
+			* clamp(1.1 - fwidth(uv_p.y) * 1.6, 0.0, 1.0);
+		poro = ruido(uv_p + semente * 7.0);
+		float poro2 = ruido(uv_p * 0.37 + 31.0);
+		base *= 1.0 - smoothstep(0.62, 0.95, poro) * 0.10 * fade_poro;
+		base *= 0.985 + 0.03 * poro2 * fade_poro;
+		// Relevo do poro em espaço tangente (tangente da malha).
+		vec3 nmap = vec3(0.5 + (poro - 0.5) * 0.30 * fade_poro,
+			0.5 + (poro2 - 0.5) * 0.30 * fade_poro, 1.0);
+		NORMAL_MAP = normalize(nmap);
+		NORMAL_MAP_DEPTH = 0.45;
+	}
+	// Veia/tendão do antebraço e dorso da mão: estrias azuladas
+	// alongadas, só na faixa de altura do braço e longe do tronco.
+	if (nivel > 0) {
+		float faixa_braco = smoothstep(0.40 * altura, 0.46 * altura, by)
+			* (1.0 - smoothstep(0.60 * altura, 0.66 * altura, by))
+			* smoothstep(0.20 * k, 0.26 * k, abs(v_local.x));
+		float estria = ruido(vec2(UV.x * 150.0 + UV.y * 40.0, UV.y * 18.0) + semente);
+		float veia = smoothstep(0.60, 0.88, estria) * faixa_braco;
+		base = mix(base, base * vec3(0.72, 0.78, 0.95), veia * 0.20);
+	}
+	// Sujeira de cinza: extremidades (mãos, pernas, pés) e pescoço.
+	float extremidade = (1.0 - smoothstep(0.30 * altura, 0.55 * altura, by))
+		+ smoothstep(0.20 * k, 0.27 * k, abs(v_local.x))
+			* (1.0 - smoothstep(0.55 * altura, 0.70 * altura, by));
+	float sujeira_local = sujeira * clamp(extremidade, 0.0, 1.0)
+		* smoothstep(0.45, 0.9, ruido(UV * 13.0 + semente * 3.0));
+	base = mix(base, vec3(0.30, 0.27, 0.23), clamp(sujeira_local, 0.0, 0.42));
+	ALBEDO = base;
+	// Zona T (testa/nariz) mais oleosa; resto fosco com variação.
+	float zona_t = smoothstep(0.86 * altura, 0.92 * altura, by)
+		* (1.0 - smoothstep(0.05 * k, 0.09 * k, abs(v_local.x)));
+	ROUGHNESS = clamp(rugosidade - zona_t * 0.13
+		+ (poro - 0.5) * 0.08 * fade_poro
+		+ sujeira_local * 0.25, 0.28, 0.95);
+	METALLIC = 0.0;
+	SPECULAR = 0.32;
+	// SSS aproximado: borda quente contra a luz (orelha, nariz,
+	// dedo). Não é translucência de verdade — é o truque barato.
+	float fresnel = pow(1.0 - clamp(dot(NORMAL, VIEW), 0.0, 1.0), 3.0);
+	EMISSION = base * vec3(1.25, 0.55, 0.38) * fresnel * 0.10;
 }
 """
 
 static var _shader_roupa: Shader = null
 static var _shader_cabelo: Shader = null
+static var _shader_pele: Shader = null
 
 
 static func _obter_shader(cabelo: bool) -> Shader:
@@ -334,9 +577,10 @@ static func _aplicar_opcoes(mat: ShaderMaterial, opcoes: Dictionary) -> void:
 	for chave: Variant in opcoes.keys():
 		var nome: String = String(chave)
 		if nome == "vento_direcao":
-			var dir: Vector3 = opcoes[chave] as Vector3
-			if dir.length() > 0.001:
-				mat.set_shader_parameter(nome, dir.normalized())
+			if opcoes[chave] is Vector3:
+				var dir: Vector3 = opcoes[chave]
+				if dir.length() > 0.001:
+					mat.set_shader_parameter(nome, dir.normalized())
 		elif nome == "fio_no_u":
 			mat.set_shader_parameter(nome, 1.0 if bool(opcoes[chave]) else 0.0)
 		elif nome in ["amplitude", "gap", "sujeira", "desgaste", "rugosidade", "brilho"]:
@@ -351,6 +595,14 @@ static func _aplicar_opcoes(mat: ShaderMaterial, opcoes: Dictionary) -> void:
 				clampf(float(opcoes[chave]), float(faixa[0]), float(faixa[1])))
 		elif nome == "nivel":
 			mat.set_shader_parameter(nome, clampi(int(opcoes[chave]), 0, 2))
+		elif nome in ["escala_trama", "escala_fio"]:
+			# Escala absurda (0, negativa, 1e9) quebra o fade por
+			# fwidth e a precisão do seno: listra/moiré garantidos.
+			mat.set_shader_parameter(nome,
+				clampf(float(opcoes[chave]), 20.0, 2400.0))
+		elif nome == "semente":
+			mat.set_shader_parameter(nome,
+				clampf(float(opcoes[chave]), -1000.0, 1000.0))
 		elif conhecidos.has(nome) and nome != "impulso":
 			mat.set_shader_parameter(nome, opcoes[chave])
 		# Chave desconhecida é ignorada de propósito: opção velha de uma
@@ -361,6 +613,18 @@ static func _aplicar_opcoes(mat: ShaderMaterial, opcoes: Dictionary) -> void:
 static func material_roupa(opcoes: Dictionary = {}) -> ShaderMaterial:
 	var mat := ShaderMaterial.new()
 	mat.shader = _obter_shader(false)
+	_aplicar_opcoes(mat, opcoes)
+	return mat
+
+
+## Material de pele (corpo inteiro; cor por vértice em linear,
+## alpha = altura no repouso/altura). Um por personagem.
+static func material_pele(opcoes: Dictionary = {}) -> ShaderMaterial:
+	if _shader_pele == null:
+		_shader_pele = Shader.new()
+		_shader_pele.code = _SHADER_PELE
+	var mat := ShaderMaterial.new()
+	mat.shader = _shader_pele
 	_aplicar_opcoes(mat, opcoes)
 	return mat
 
@@ -398,33 +662,58 @@ static func _vetor_seguro(v: Vector3, maximo: float) -> Vector3:
 ## barra/manga/pontas com atraso e balanço amortecido, sem precisar
 ## de quem chama avisar evento nenhum. Entradas absurdas (teleporte:
 ## velocidade de centenas de m/s, vento 99) são limitadas — o tecido
-## satura no teto em vez de explodir. Custo medido no harness:
-## poucos µs por material (meta + 4 uniforms + mola).
+## satura no teto em vez de explodir. Custo medido no harness
+## (VM, Godot 4.3): ~4,3µs/chamada em movimento, ~4,1µs parado
+## (estado num Array só em meta + uniform só quando muda).
+# Estado por material num Array só em meta (referência: muta no
+# lugar, 1 get_meta/chamada em vez de 12 get/set). Índices:
+# 0 tempo, 1 vel_suave (null = ainda sem 1ª amostra), 2 vento_suave
+# (null idem), 3 impulso, 4 impulso_vel, 5/6/7 últimos valores
+# enviados aos uniforms velocidade/vento/impulso (null = nunca).
+static func _estado(material: ShaderMaterial) -> Array:
+	# has_meta antes: get_meta com default ainda loga ERROR no 4.3.
+	if material.has_meta("tecido_estado"):
+		var estado: Variant = material.get_meta("tecido_estado")
+		if estado is Array and (estado as Array).size() == 8:
+			return estado
+	var novo: Array = [0.0, null, null, Vector3.ZERO, Vector3.ZERO,
+		null, null, null]
+	material.set_meta("tecido_estado", novo)
+	return novo
+
+
 static func atualizar(material: ShaderMaterial, velocidade: Vector3, vento: float, delta: float) -> void:
-	if material == null:
+	if material == null or material.shader == null:
 		return
 	var dt: float = clampf(delta, 0.0, 0.05)
 	if is_nan(dt):
 		dt = 0.0
 	var vel_alvo: Vector3 = _vetor_seguro(velocidade, 6.0)
 	var vento_alvo: float = 0.0 if is_nan(vento) else clampf(vento, 0.0, 2.0)
-	var tempo: float = float(material.get_meta("tecido_tempo", 0.0)) + dt
-	material.set_meta("tecido_tempo", tempo)
-	var vel_suave: Vector3 = material.get_meta("tecido_velocidade", vel_alvo) as Vector3
+	var estado: Array = _estado(material)
+	var tempo: float = float(estado[0]) + dt
+	estado[0] = tempo
+	var vel_suave: Vector3 = vel_alvo if estado[1] == null else estado[1]
 	var vel_anterior: Vector3 = vel_suave
 	if dt > 0.0:
 		vel_suave = vel_suave.lerp(vel_alvo, 1.0 - exp(-dt * 5.0))
-	material.set_meta("tecido_velocidade", vel_suave)
-	var vento_suave: float = float(material.get_meta("tecido_vento", vento_alvo))
+		# Snap ao assentar: sem isto o lerp muda um epsilon pra
+		# sempre e o uniform é reenviado todo frame à toa.
+		if vel_suave.distance_squared_to(vel_alvo) < 0.000001:
+			vel_suave = vel_alvo
+	estado[1] = vel_suave
+	var vento_suave: float = vento_alvo if estado[2] == null else float(estado[2])
 	if dt > 0.0:
 		vento_suave = lerpf(vento_suave, vento_alvo, 1.0 - exp(-dt * 2.5))
-	material.set_meta("tecido_vento", vento_suave)
+		if absf(vento_suave - vento_alvo) < 0.001:
+			vento_suave = vento_alvo
+	estado[2] = vento_suave
 
 	# Mola do impulso (semi-implícita, subdividida em frame longo:
 	# estável a 20fps sem oscilar pra sempre; zeta ~0,35 = balança
 	# uma vez e assenta, como pano de verdade).
-	var imp: Vector3 = material.get_meta("tecido_impulso", Vector3.ZERO) as Vector3
-	var imp_vel: Vector3 = material.get_meta("tecido_impulso_vel", Vector3.ZERO) as Vector3
+	var imp: Vector3 = estado[3]
+	var imp_vel: Vector3 = estado[4]
 	if dt > 0.0001:
 		var aceleracao: Vector3 = _vetor_seguro(
 			(vel_suave - vel_anterior) / dt, 18.0)
@@ -438,12 +727,21 @@ static func atualizar(material: ShaderMaterial, velocidade: Vector3, vento: floa
 		if imp.length() < 0.00005 and imp_vel.length() < 0.0005:
 			imp = Vector3.ZERO
 			imp_vel = Vector3.ZERO
-	material.set_meta("tecido_impulso", imp)
-	material.set_meta("tecido_impulso_vel", imp_vel)
-	material.set_shader_parameter("tempo", tempo)
-	material.set_shader_parameter("velocidade", vel_suave)
-	material.set_shader_parameter("vento", vento_suave)
-	material.set_shader_parameter("impulso", imp)
+		estado[3] = imp
+		estado[4] = imp_vel
+	# Uniform só quando muda (parado/calmo: só o tempo, 1 envio em
+	# vez de 4 por material por frame).
+	if dt > 0.0 or estado[5] == null:
+		material.set_shader_parameter("tempo", tempo)
+	if estado[5] == null or estado[5] != vel_suave:
+		material.set_shader_parameter("velocidade", vel_suave)
+		estado[5] = vel_suave
+	if estado[6] == null or float(estado[6]) != vento_suave:
+		material.set_shader_parameter("vento", vento_suave)
+		estado[6] = vento_suave
+	if estado[7] == null or estado[7] != imp:
+		material.set_shader_parameter("impulso", imp)
+		estado[7] = imp
 
 
 ## Empurrão direto na mola (ex.: pouso de escalada, esbarrão) pra quem
@@ -451,14 +749,14 @@ static func atualizar(material: ShaderMaterial, velocidade: Vector3, vento: floa
 ## metros/segundo de velocidade da borda; limitado por segurança.
 ## Opcional: atualizar() já reage à aceleração sozinho.
 static func impulso(material: ShaderMaterial, empurrao_mundo: Vector3) -> void:
-	if material == null:
+	if material == null or material.shader == null:
 		return
-	var imp_vel: Vector3 = material.get_meta("tecido_impulso_vel", Vector3.ZERO) as Vector3
-	imp_vel = (imp_vel + _vetor_seguro(empurrao_mundo, 0.6)).limit_length(0.6)
-	material.set_meta("tecido_impulso_vel", imp_vel)
+	var estado: Array = _estado(material)
+	var imp_vel: Vector3 = estado[4]
+	estado[4] = (imp_vel + _vetor_seguro(empurrao_mundo, 0.6)).limit_length(0.6)
 
 
 ## Troca o nível de qualidade (0/1/2) sem recriar o material.
 static func definir_nivel(material: ShaderMaterial, nivel: int) -> void:
-	if material != null:
+	if material != null and material.shader != null:
 		material.set_shader_parameter("nivel", clampi(nivel, 0, 2))

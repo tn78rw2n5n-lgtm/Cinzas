@@ -6,7 +6,9 @@ extends Node3D
 ## vento, pássaros, fumaça distante, nuvens andando e o feixe do farol
 ## varrendo a praça com volumetria (shader fresnel + poeira dentro do cone).
 ## Texturas 100% procedurais em código (albedo/normal/roughness por ruído
-## seamless, sem asset binário). Só título + "Iniciar campanha"/"Opções"
+## seamless, sem asset binário), com cache em user://: a primeira abertura
+## gera e salva (zstd, nome = hash dos parâmetros + versão); as seguintes
+## só carregam — sem o congelamento de gerar ~118 texturas toda vez. Só título + "Iniciar campanha"/"Opções"
 ## (opções persistidas intactas) e violino melancólico sintetizado + vento
 ## com rajadas + grilos baixinhos. Desempenho iPhone 13: MultiMesh para
 ## janelas/grama/detalhes, grupos de qualidade (particulas/vegetacao_densa/
@@ -14,6 +16,14 @@ extends Node3D
 
 const C := preload("res://scripts/construtor.gd")
 const Audio := preload("res://scripts/audio_sintetico.gd")
+
+## Cache de texturas procedurais em disco. Subir a versão (ou mudar qualquer
+## parâmetro de geração, que entra no hash do nome) invalida o cache antigo;
+## diretórios de versões anteriores são apagados na primeira utilização.
+const CACHE_TEX_VERSAO: int = 1
+const CACHE_TEX_DIR: String = "user://cinzas_menu_tex_v1"
+const CACHE_TEX_MAGIC: int = 0x31545A43  # "CZT1"
+var _cache_disco_pronto: bool = false
 
 ## Centro da praça/rotatória (base do farol).
 const PF := Vector3(5.0, 0.0, -13.0)
@@ -166,6 +176,9 @@ func _ao_mudar_qualidade(nivel: int) -> void:
 
 # ================================================== TEXTURAS/MATERIAIS PBR
 ## Altura de ruído seamless (cinza 0..1) gerada na hora, sem asset.
+## É a parte cara da geração (~90ms num 256² nesta VM): por isso albedo e
+## normal compartilham a MESMA altura (antes cada um gerava a sua, idêntica)
+## e o resultado final vai pro cache em disco.
 func _altura_ruido(tamanho: int, frequencia: float, semente: int, oitavas: int = 4) -> Image:
 	var ruido := FastNoiseLite.new()
 	ruido.noise_type = FastNoiseLite.TYPE_SIMPLEX_SMOOTH
@@ -176,11 +189,103 @@ func _altura_ruido(tamanho: int, frequencia: float, semente: int, oitavas: int =
 	return ruido.get_seamless_image(tamanho, tamanho, false, false, true, 0.12)
 
 
-func _tex_albedo(chave: String, tamanho: int, frequencia: float, semente: int,
-		cor_escura: Color, cor_media: Color, cor_clara: Color) -> ImageTexture:
-	if _cache_texturas.has(chave):
-		return _cache_texturas[chave] as ImageTexture
-	var altura: Image = _altura_ruido(tamanho, frequencia, semente)
+# ------------------------------------------------- cache em disco (user://)
+## Nome do arquivo = hash de TODOS os parâmetros de geração + versão:
+## mudou cor/frequência/semente/tamanho/força, o nome muda e a textura é
+## regenerada; o arquivo velho fica órfão até a troca de versão limpar.
+func _caminho_cache(parametros: String) -> String:
+	return CACHE_TEX_DIR + "/" + parametros.sha256_text().substr(0, 20) + ".czt"
+
+
+func _preparar_cache_disco() -> void:
+	if _cache_disco_pronto:
+		return
+	_cache_disco_pronto = true
+	DirAccess.make_dir_recursive_absolute(CACHE_TEX_DIR)
+	# Limpa caches de versões anteriores (prefixo exclusivo deste menu).
+	var raiz := DirAccess.open("user://")
+	if raiz == null:
+		return
+	for nome_dir: String in raiz.get_directories():
+		if nome_dir.begins_with("cinzas_menu_tex_v") and "user://" + nome_dir != CACHE_TEX_DIR:
+			var caminho_dir: String = "user://" + nome_dir
+			for arquivo: String in DirAccess.get_files_at(caminho_dir):
+				DirAccess.remove_absolute(caminho_dir + "/" + arquivo)
+			DirAccess.remove_absolute(caminho_dir)
+
+
+func _bytes_por_pixel(formato: Image.Format) -> int:
+	match formato:
+		Image.FORMAT_R8:
+			return 1
+		Image.FORMAT_RG8:
+			return 2
+		Image.FORMAT_RGB8:
+			return 3
+		_:
+			return 4
+
+
+## Carrega do cache se existir e conferir (magic/tamanho/formato/bytes).
+## Qualquer divergência (arquivo truncado de um fechamento no meio da
+## primeira geração, parâmetro mudado etc.) devolve null e quem chamou
+## regenera e sobrescreve — nunca quebra o menu.
+func _carregar_cache(parametros: String, tamanho: int, formato: Image.Format) -> ImageTexture:
+	_preparar_cache_disco()
+	var caminho: String = _caminho_cache(parametros)
+	if not FileAccess.file_exists(caminho):
+		return null
+	var bruto: PackedByteArray = FileAccess.get_file_as_bytes(caminho)
+	if bruto.size() < 21 or bruto.decode_u32(0) != CACHE_TEX_MAGIC:
+		return null
+	var esperado: int = tamanho * tamanho * _bytes_por_pixel(formato)
+	if bruto.decode_u32(4) != tamanho or bruto.decode_u32(8) != tamanho \
+			or bruto.decode_u32(12) != int(formato) or bruto.decode_u32(16) != esperado:
+		return null
+	var dados: PackedByteArray = bruto.slice(20).decompress(esperado, FileAccess.COMPRESSION_ZSTD)
+	if dados.size() != esperado:
+		return null
+	var img: Image = Image.create_from_data(tamanho, tamanho, false, formato, dados)
+	img.generate_mipmaps()
+	return ImageTexture.create_from_image(img)
+
+
+## Salva a imagem base (sem mipmaps, que são refeitos na carga) comprimida
+## em zstd, via arquivo temporário + rename: se o app fechar no meio, o
+## cache nunca fica com arquivo pela metade no nome final. Falha de escrita
+## (sem espaço/permissão) é silenciosa: a textura gerada já está em uso.
+func _salvar_cache(parametros: String, img: Image) -> void:
+	_preparar_cache_disco()
+	var dados: PackedByteArray = img.get_data()
+	var cabecalho := PackedByteArray()
+	cabecalho.resize(20)
+	cabecalho.encode_u32(0, CACHE_TEX_MAGIC)
+	cabecalho.encode_u32(4, img.get_width())
+	cabecalho.encode_u32(8, img.get_height())
+	cabecalho.encode_u32(12, int(img.get_format()))
+	cabecalho.encode_u32(16, dados.size())
+	var caminho: String = _caminho_cache(parametros)
+	var temporario: String = caminho + ".tmp"
+	var arquivo := FileAccess.open(temporario, FileAccess.WRITE)
+	if arquivo == null:
+		return
+	arquivo.store_buffer(cabecalho)
+	arquivo.store_buffer(dados.compress(FileAccess.COMPRESSION_ZSTD))
+	arquivo.close()
+	if DirAccess.rename_absolute(temporario, caminho) != OK:
+		DirAccess.remove_absolute(temporario)
+
+
+func _textura_de_imagem(parametros: String, img: Image) -> ImageTexture:
+	_salvar_cache(parametros, img)
+	img.generate_mipmaps()
+	return ImageTexture.create_from_image(img)
+
+
+# ------------------------------------------------------- imagens procedurais
+## Albedo em 3 tons a partir da altura (fórmula original, pixel a pixel).
+func _img_albedo(altura: Image, cor_escura: Color, cor_media: Color, cor_clara: Color) -> Image:
+	var tamanho: int = altura.get_width()
 	var img := Image.create(tamanho, tamanho, false, Image.FORMAT_RGB8)
 	for y: int in tamanho:
 		for x: int in tamanho:
@@ -191,18 +296,14 @@ func _tex_albedo(chave: String, tamanho: int, frequencia: float, semente: int,
 			else:
 				cor = cor_media.lerp(cor_clara, smoothstep(0.55, 0.96, v))
 			img.set_pixel(x, y, cor)
-	img.generate_mipmaps()
-	var tex := ImageTexture.create_from_image(img)
-	_cache_texturas[chave] = tex
-	return tex
+	return img
 
 
-func _tex_normal(chave: String, tamanho: int, frequencia: float, semente: int, forca: float) -> ImageTexture:
-	var chave_n: String = chave + "|normal"
-	if _cache_texturas.has(chave_n):
-		return _cache_texturas[chave_n] as ImageTexture
-	var altura: Image = _altura_ruido(tamanho, frequencia, semente)
-	var img := Image.create(tamanho, tamanho, false, Image.FORMAT_RGB8)
+## Normal RG8: o shader reconstrói o Z a partir de X/Y, então guardar o
+## terceiro canal era 1/3 de memória à toa (conferido na captura: idêntica).
+func _img_normal(altura: Image, forca: float) -> Image:
+	var tamanho: int = altura.get_width()
+	var img := Image.create(tamanho, tamanho, false, Image.FORMAT_RG8)
 	for y: int in tamanho:
 		for x: int in tamanho:
 			var xl: float = altura.get_pixel((x - 1 + tamanho) % tamanho, y).r
@@ -210,45 +311,66 @@ func _tex_normal(chave: String, tamanho: int, frequencia: float, semente: int, f
 			var yu: float = altura.get_pixel(x, (y - 1 + tamanho) % tamanho).r
 			var yd: float = altura.get_pixel(x, (y + 1) % tamanho).r
 			var n := Vector3((xl - xr) * forca, (yd - yu) * forca, 1.0).normalized()
-			img.set_pixel(x, y, Color(n.x * 0.5 + 0.5, n.y * 0.5 + 0.5, n.z * 0.5 + 0.5))
-	img.generate_mipmaps()
-	var tex := ImageTexture.create_from_image(img)
-	_cache_texturas[chave_n] = tex
-	return tex
+			img.set_pixel(x, y, Color(n.x * 0.5 + 0.5, n.y * 0.5 + 0.5, 0.0))
+	return img
 
 
-func _tex_rugosidade(chave: String, tamanho: int, frequencia: float, semente: int,
-		minimo: float, maximo: float) -> ImageTexture:
-	var chave_r: String = chave + "|rug"
-	if _cache_texturas.has(chave_r):
-		return _cache_texturas[chave_r] as ImageTexture
-	var altura: Image = _altura_ruido(tamanho, frequencia * 1.7, semente + 31)
-	var img := Image.create(tamanho, tamanho, false, Image.FORMAT_RGB8)
+## Rugosidade R8 em meia resolução: o material só lê o canal vermelho e a
+## variação é suave/baixa frequência — metade do tamanho com o dobro da
+## frequência mantém o mesmo padrão (frequência × tamanho constante).
+func _img_rugosidade(altura: Image, minimo: float, maximo: float) -> Image:
+	var tamanho: int = altura.get_width()
+	var img := Image.create(tamanho, tamanho, false, Image.FORMAT_R8)
 	for y: int in tamanho:
 		for x: int in tamanho:
 			var v: float = lerpf(minimo, maximo, altura.get_pixel(x, y).r)
-			img.set_pixel(x, y, Color(v, v, v))
-	img.generate_mipmaps()
-	var tex := ImageTexture.create_from_image(img)
-	_cache_texturas[chave_r] = tex
-	return tex
+			img.set_pixel(x, y, Color(v, 0.0, 0.0))
+	return img
 
 
 ## Material PBR procedural completo: albedo 3 tons + normal do mesmo ruído
-## + roughness variando (ferrugem áspera, ferro liso etc.).
+## + roughness variando (ferrugem áspera, ferro liso etc.). Com cache em
+## disco quente, nenhuma altura é gerada: as três texturas só carregam.
 func _material(chave: String, cor_escura: Color, cor_media: Color, cor_clara: Color,
 		frequencia: float, semente: int, uv: Vector2, rugosidade: float,
 		metalico: float = 0.0, normal_forca: float = 1.4, tamanho: int = 128) -> StandardMaterial3D:
 	if _cache_materiais.has(chave):
 		return _cache_materiais[chave] as StandardMaterial3D
+	var rug_min: float = clampf(rugosidade - 0.22, 0.05, 1.0)
+	var rug_max: float = clampf(rugosidade + 0.12, 0.05, 1.0)
+	var tam_rug: int = maxi(32, tamanho / 2)
+	var param_albedo: String = "v%d|albedo|%d|%.6f|%d|%s|%s|%s" % [CACHE_TEX_VERSAO,
+		tamanho, frequencia, semente, cor_escura.to_html(), cor_media.to_html(), cor_clara.to_html()]
+	var param_normal: String = "v%d|normal|%d|%.6f|%d|%.4f" % [CACHE_TEX_VERSAO,
+		tamanho, frequencia, semente, normal_forca]
+	var param_rug: String = "v%d|rug|%d|%.6f|%d|%.4f|%.4f" % [CACHE_TEX_VERSAO,
+		tam_rug, frequencia, semente, rug_min, rug_max]
+	var tex_albedo: ImageTexture = _carregar_cache(param_albedo, tamanho, Image.FORMAT_RGB8)
+	var tex_normal: ImageTexture = _carregar_cache(param_normal, tamanho, Image.FORMAT_RG8)
+	if tex_albedo == null or tex_normal == null:
+		var altura: Image = _altura_ruido(tamanho, frequencia, semente)
+		if tex_albedo == null:
+			tex_albedo = _textura_de_imagem(param_albedo,
+				_img_albedo(altura, cor_escura, cor_media, cor_clara))
+		if tex_normal == null:
+			tex_normal = _textura_de_imagem(param_normal, _img_normal(altura, normal_forca))
+	var tex_rug: ImageTexture = _carregar_cache(param_rug, tam_rug, Image.FORMAT_R8)
+	if tex_rug == null:
+		# Meia resolução, frequência dobrada em relação à original
+		# (frequencia * 1.7 no tamanho cheio): mesmo padrão, 1/12 dos bytes.
+		var altura_rug: Image = _altura_ruido(tam_rug, frequencia * 3.4, semente + 31)
+		tex_rug = _textura_de_imagem(param_rug, _img_rugosidade(altura_rug, rug_min, rug_max))
+	_cache_texturas[chave] = tex_albedo
+	_cache_texturas[chave + "|normal"] = tex_normal
+	_cache_texturas[chave + "|rug"] = tex_rug
 	var m := StandardMaterial3D.new()
-	m.albedo_texture = _tex_albedo(chave, tamanho, frequencia, semente, cor_escura, cor_media, cor_clara)
+	m.albedo_texture = tex_albedo
 	m.normal_enabled = true
-	m.normal_texture = _tex_normal(chave, tamanho, frequencia, semente, normal_forca)
+	m.normal_texture = tex_normal
 	m.normal_scale = 0.85
 	m.roughness = 1.0
-	m.roughness_texture = _tex_rugosidade(chave, tamanho, frequencia, semente,
-		clampf(rugosidade - 0.22, 0.05, 1.0), clampf(rugosidade + 0.12, 0.05, 1.0))
+	m.roughness_texture = tex_rug
+	m.roughness_texture_channel = BaseMaterial3D.TEXTURE_CHANNEL_RED
 	m.metallic = metalico
 	m.uv1_scale = Vector3(uv.x, uv.y, 1.0)
 	m.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
@@ -261,18 +383,21 @@ func _mat_simples(cor: Color, rugosidade: float = 0.92, metalico: float = 0.0, e
 
 
 ## Textura radial suave (halo de lâmpada/poeira brilhante), gerada em código.
+## Gradiente macio: 64² com a mesma fórmula é visualmente igual ao 128².
 func _tex_radial() -> ImageTexture:
 	if _cache_texturas.has("radial"):
 		return _cache_texturas["radial"] as ImageTexture
-	var tamanho: int = 128
-	var img := Image.create(tamanho, tamanho, false, Image.FORMAT_RGBA8)
-	for y: int in tamanho:
-		for x: int in tamanho:
-			var d: float = Vector2(float(x) / float(tamanho) - 0.5, float(y) / float(tamanho) - 0.5).length() * 2.0
-			var a: float = pow(clampf(1.0 - d, 0.0, 1.0), 2.4)
-			img.set_pixel(x, y, Color(1.0, 1.0, 1.0, a))
-	img.generate_mipmaps()
-	var tex := ImageTexture.create_from_image(img)
+	var parametros: String = "v%d|radial|64" % CACHE_TEX_VERSAO
+	var tex: ImageTexture = _carregar_cache(parametros, 64, Image.FORMAT_RGBA8)
+	if tex == null:
+		var tamanho: int = 64
+		var img := Image.create(tamanho, tamanho, false, Image.FORMAT_RGBA8)
+		for y: int in tamanho:
+			for x: int in tamanho:
+				var d: float = Vector2(float(x) / float(tamanho) - 0.5, float(y) / float(tamanho) - 0.5).length() * 2.0
+				var a: float = pow(clampf(1.0 - d, 0.0, 1.0), 2.4)
+				img.set_pixel(x, y, Color(1.0, 1.0, 1.0, a))
+		tex = _textura_de_imagem(parametros, img)
 	_cache_texturas["radial"] = tex
 	return tex
 
@@ -1222,9 +1347,11 @@ func _bloco(pos: Vector3, rot_y: float, cor: Color, dano: float) -> void:
 	bloco.position = pos
 	bloco.basis = base
 	add_child(bloco)
+	# Fachada a ~45m da câmera: 128² com frequência dobrada mantém o mesmo
+	# padrão do 256² (frequência × tamanho constante) por 1/4 dos bytes.
 	var fachada: StandardMaterial3D = _material("fachada_" + cor.to_html(false),
 		cor.darkened(0.2), cor.darkened(0.06), cor.lightened(0.08),
-		0.03, 120 + int(cor.r * 97.0), Vector2(3.2, 2.4), 0.94, 0.0, 0.75, 256)
+		0.06, 120 + int(cor.r * 97.0), Vector2(3.2, 2.4), 0.94, 0.0, 0.75, 128)
 	var laje_mat: StandardMaterial3D = _material("laje",
 		Color(0.3, 0.28, 0.26), Color(0.46, 0.43, 0.4), Color(0.6, 0.57, 0.52),
 		0.06, 131, Vector2(4.0, 4.0), 0.96, 0.0, 1.6)
@@ -1381,9 +1508,10 @@ func _torre(pos: Vector3, altura: float, largura: float, com_aviacao: bool) -> v
 	add_child(torre)
 	var tom: float = _rng.randf_range(0.0, 0.08)
 	var corpo_cor := Color(0.2 + tom, 0.23 + tom, 0.3 + tom)
+	# Torre de fundo a ~65-85m: idem fachada, 128²/frequência dobrada.
 	var fachada: StandardMaterial3D = _material("torre_" + str(int(pos.x)),
 		corpo_cor.darkened(0.35), corpo_cor, corpo_cor.lightened(0.16),
-		0.04, 140 + int(pos.x), Vector2(3.0, 4.0), 0.92, 0.0, 1.1, 256)
+		0.08, 140 + int(pos.x), Vector2(3.0, 4.0), 0.92, 0.0, 1.1, 128)
 	_caixa(torre, "CorpoTorre", Vector3(0, altura * 0.5, 0),
 		Vector3(largura, altura, profundidade), fachada)
 	_caixa(torre, "TopoTorre", Vector3(0, altura + 0.5, 0),
@@ -1724,7 +1852,7 @@ func _montar_audio() -> void:
 	_vento_player.play()
 	var grilos := AudioStreamPlayer.new()
 	grilos.name = "GrilosPraca"
-	grilos.stream = _grilos()
+	grilos.stream = Audio.grilos()
 	grilos.volume_db = -27.0
 	add_child(grilos)
 	grilos.play()
@@ -1733,39 +1861,6 @@ func _montar_audio() -> void:
 	add_child(_clique)
 
 
-## Grilos do gramado ao entardecer: dois cantos agudos em tremolo com
-## janelas de frase, loop de 5s com fases inteiras (sem estalo na emenda).
-## Sintetizado aqui mesmo pra não mexer no audio_sintetico.gd nesta frente.
-func _grilos() -> AudioStreamWAV:
-	var taxa: int = 22050
-	var dur: float = 5.0
-	var total: int = int(dur * float(taxa))
-	var amostras := PackedFloat32Array()
-	amostras.resize(total)
-	for i: int in total:
-		var t: float = float(i) / float(taxa)
-		var soma: float = 0.0
-		# Grilo perto (frases longas) e grilo longe (frases curtas).
-		var janela1: float = clampf(sin(TAU * 0.4 * t) * 2.4, 0.0, 1.0)
-		var pulso1: float = maxf(sin(TAU * 18.0 * t), 0.0)
-		soma += 0.05 * janela1 * pulso1 * sin(TAU * 4200.0 * t)
-		var janela2: float = clampf(sin(TAU * 0.6 * t + 2.1) * 2.8, 0.0, 1.0)
-		var pulso2: float = maxf(sin(TAU * 23.0 * t + 1.3), 0.0)
-		soma += 0.028 * janela2 * pulso2 * sin(TAU * 5100.0 * t)
-		amostras[i] = soma
-	var dados := PackedByteArray()
-	dados.resize(total * 2)
-	for i: int in total:
-		dados.encode_s16(i * 2, int(clampf(amostras[i], -1.0, 1.0) * 32767.0))
-	var stream := AudioStreamWAV.new()
-	stream.format = AudioStreamWAV.FORMAT_16_BITS
-	stream.mix_rate = taxa
-	stream.stereo = false
-	stream.data = dados
-	stream.loop_mode = AudioStreamWAV.LOOP_FORWARD
-	stream.loop_begin = 0
-	stream.loop_end = total
-	return stream
 
 
 # ================================================================ UI LIMPA

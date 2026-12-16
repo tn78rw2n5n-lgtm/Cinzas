@@ -10,16 +10,49 @@ extends RefCounted
 ## por evento (sem varrer todos os eventos a cada amostra) e cache de
 ## streams (repetir um som não sintetiza de novo). Loops fecham com
 ## crossfade de cauda — sem estalo nem buraco de volume na emenda.
+##
+## Cache em disco (user://cache_audio): todos os sons daqui são
+## determinísticos (sementes fixas; parâmetros — superfície, variação,
+## tipo, evento — já vão na chave), então o PCM sintetizado uma vez é
+## gravado e relido nas próximas aberturas em vez de ressintetizar
+## (o violino do menu sozinho custava ~2s de CPU a cada abertura).
+## Arquivo = cabeçalho validado (magia, versão, chave, taxa, formato,
+## loop, tamanho e MD5 dos dados) + PCM 16 bits idêntico ao do stream
+## — timbre, volume e emenda de loop não mudam. Qualquer divergência
+## (corrompido, truncado, versão antiga) apaga o arquivo e regenera.
+## ATENÇÃO: mudou qualquer parâmetro de síntese (nota, ganho, semente,
+## duração, _wav/_finalizar/_fechar_loop), suba VERSAO_CACHE_DISCO —
+## é ela (com chave e taxa) que invalida o que já está no aparelho.
 
 const TAXA: int = 22050
 
+const VERSAO_CACHE_DISCO: int = 1
+const PASTA_CACHE_DISCO: String = "user://cache_audio"
+## Teto do cache em disco. O catálogo inteiro (todos os sons longos +
+## todas as combinações de passo/escalada) soma ~10MB; 12MB nunca poda
+## som legítimo, só segura arquivo obsoleto/órfão. Ao passar do teto,
+## poda os mais antigos, sons de movimento primeiro (ressintetizam
+## barato), até voltar a 90% do teto.
+const TETO_CACHE_DISCO: int = 12 * 1024 * 1024
+## Abaixo disso sintetizar é mais barato que abrir arquivo (o clique
+## de UI tem 3KB e custa ~0,4ms): não vai pro disco.
+const MINIMO_CACHE_DISCO: int = 8192
+const _MAGIA_CACHE: String = "CZAU"
+const _CABECALHO_CACHE: int = 48  # bytes fixos antes da chave + PCM
+
 static var _cache: Dictionary = {}
+static var _disco_bytes: int = -1  # -1 = ainda não escaneado nesta sessão
+static var _disco_ok: bool = true  # false desliga o disco na sessão (sem spam de erro)
+static var _pasta_pronta: bool = false
 
 
 static func _cacheado(chave: String, fabrica: Callable) -> AudioStreamWAV:
 	if _cache.has(chave):
 		return _cache[chave] as AudioStreamWAV
-	var stream: AudioStreamWAV = fabrica.call()
+	var stream: AudioStreamWAV = _ler_disco(chave)
+	if stream == null:
+		stream = fabrica.call()
+		_gravar_disco(chave, stream)
 	# Teto de cache: sons de movimento (passo_/esc_) são curtos e podem
 	# ser ressintetizados; os longos (violino, ambientes) nunca saem,
 	# ressintetizar 37s de violino no meio do jogo seria um engasgo.
@@ -30,6 +63,255 @@ static func _cacheado(chave: String, fabrica: Callable) -> AudioStreamWAV:
 				break
 	_cache[chave] = stream
 	return stream
+
+
+# ------------------------------------------------------- cache em disco
+## Nome do arquivo: chave legível + hash de (chave, versão, taxa).
+## A chave já carrega os parâmetros do som (ex.: passo_entulho_2,
+## esc_medio_pouso_duro_0); versão/taxa no hash fazem arquivo de
+## síntese antiga virar obsoleto detectável pelo nome.
+static func _nome_arquivo_disco(chave: String) -> String:
+	var hash_parametros: String = ("%s|v%d|%d" % [chave, VERSAO_CACHE_DISCO, TAXA]).md5_text()
+	return "%s_%s.pcm" % [chave, hash_parametros.substr(0, 12)]
+
+
+static func _caminho_disco(chave: String) -> String:
+	return PASTA_CACHE_DISCO + "/" + _nome_arquivo_disco(chave)
+
+
+static func _md5_dados(dados: PackedByteArray) -> PackedByteArray:
+	var ctx := HashingContext.new()
+	ctx.start(HashingContext.HASH_MD5)
+	ctx.update(dados)
+	return ctx.finish()
+
+
+static func _assegurar_pasta_disco() -> bool:
+	if _pasta_pronta:
+		return _disco_ok
+	_pasta_pronta = true
+	if not DirAccess.dir_exists_absolute(PASTA_CACHE_DISCO):
+		if DirAccess.make_dir_recursive_absolute(PASTA_CACHE_DISCO) != OK:
+			_disco_ok = false
+	return _disco_ok
+
+
+## Lê e valida o PCM gravado. Retorna null se não existe (primeira vez)
+## ou se qualquer campo divergir — nesse caso apaga o arquivo pra
+## regeneração gravar limpo por cima. Nunca devolve stream duvidoso:
+## ou é byte a byte o que a síntese produziria, ou não é usado.
+static func _ler_disco(chave: String) -> AudioStreamWAV:
+	if not _disco_ok:
+		return null
+	var caminho: String = _caminho_disco(chave)
+	if not FileAccess.file_exists(caminho):
+		return null
+	var arquivo := FileAccess.open(caminho, FileAccess.READ)
+	if arquivo == null:
+		return null
+	var bruto: PackedByteArray = arquivo.get_buffer(arquivo.get_length())
+	arquivo.close()
+	var stream: AudioStreamWAV = _decodificar_disco(chave, bruto)
+	if stream == null:
+		DirAccess.remove_absolute(caminho)
+	return stream
+
+
+static func _decodificar_disco(chave: String, bruto: PackedByteArray) -> AudioStreamWAV:
+	if bruto.size() < _CABECALHO_CACHE:
+		return null
+	for i: int in 4:
+		if bruto.decode_u8(i) != _MAGIA_CACHE.unicode_at(i):
+			return null
+	if bruto.decode_u32(4) != VERSAO_CACHE_DISCO:
+		return null
+	if bruto.decode_u32(8) != TAXA:
+		return null
+	if bruto.decode_u8(12) != AudioStreamWAV.FORMAT_16_BITS:
+		return null
+	if bruto.decode_u8(13) != 0:  # stereo: tudo aqui é mono
+		return null
+	var loop_modo: int = bruto.decode_u8(14)
+	if loop_modo != AudioStreamWAV.LOOP_DISABLED \
+			and loop_modo != AudioStreamWAV.LOOP_FORWARD:
+		return null
+	var loop_inicio: int = bruto.decode_u32(16)
+	var loop_fim: int = bruto.decode_u32(20)
+	var dados_len: int = bruto.decode_u32(24)
+	var chave_len: int = bruto.decode_u32(28)
+	# Tamanho exato: nem truncado nem com lixo no fim.
+	if dados_len <= 0 or dados_len % 2 != 0:
+		return null
+	if bruto.size() != _CABECALHO_CACHE + chave_len + dados_len:
+		return null
+	var chave_gravada: String = bruto.slice(
+		_CABECALHO_CACHE, _CABECALHO_CACHE + chave_len).get_string_from_utf8()
+	if chave_gravada != chave:
+		return null
+	var amostras_n: int = dados_len / 2
+	if loop_modo == AudioStreamWAV.LOOP_FORWARD \
+			and (loop_inicio >= loop_fim or loop_fim > amostras_n):
+		return null
+	var dados: PackedByteArray = bruto.slice(_CABECALHO_CACHE + chave_len)
+	if bruto.slice(32, 48) != _md5_dados(dados):
+		return null
+	var stream := AudioStreamWAV.new()
+	stream.format = AudioStreamWAV.FORMAT_16_BITS
+	stream.mix_rate = TAXA
+	stream.stereo = false
+	stream.data = dados
+	if loop_modo == AudioStreamWAV.LOOP_FORWARD:
+		stream.loop_mode = AudioStreamWAV.LOOP_FORWARD
+		stream.loop_begin = loop_inicio
+		stream.loop_end = loop_fim
+	return stream
+
+
+## Grava o stream recém-sintetizado (escrita em .tmp + rename: matar o
+## app no meio não deixa arquivo pela metade no nome final; e se
+## deixar, a validação da leitura regenera). Falha de IO só desliga o
+## disco nesta sessão — o som já está sintetizado e toca igual.
+static func _gravar_disco(chave: String, stream: AudioStreamWAV) -> void:
+	if not _disco_ok or stream.data.size() < MINIMO_CACHE_DISCO:
+		return
+	if not _assegurar_pasta_disco():
+		return
+	if _disco_bytes < 0:
+		_disco_bytes = _escanear_disco()
+	var caminho: String = _caminho_disco(chave)
+	var chave_bytes: PackedByteArray = chave.to_utf8_buffer()
+	var cabecalho := PackedByteArray()
+	cabecalho.resize(_CABECALHO_CACHE)
+	for i: int in 4:
+		cabecalho.encode_u8(i, _MAGIA_CACHE.unicode_at(i))
+	cabecalho.encode_u32(4, VERSAO_CACHE_DISCO)
+	cabecalho.encode_u32(8, TAXA)
+	cabecalho.encode_u8(12, AudioStreamWAV.FORMAT_16_BITS)
+	cabecalho.encode_u8(13, 1 if stream.stereo else 0)
+	cabecalho.encode_u8(14, stream.loop_mode)
+	cabecalho.encode_u32(16, stream.loop_begin)
+	cabecalho.encode_u32(20, stream.loop_end)
+	cabecalho.encode_u32(24, stream.data.size())
+	cabecalho.encode_u32(28, chave_bytes.size())
+	var md5: PackedByteArray = _md5_dados(stream.data)
+	for i: int in 16:
+		cabecalho.encode_u8(32 + i, md5[i])
+	# Concatenação nativa (copiar PCM byte a byte em GDScript custaria
+	# mais que a própria escrita em disco).
+	var bruto: PackedByteArray = cabecalho + chave_bytes + stream.data
+	var temporario: String = caminho + ".tmp"
+	var arquivo := FileAccess.open(temporario, FileAccess.WRITE)
+	if arquivo == null:
+		_disco_ok = false
+		return
+	arquivo.store_buffer(bruto)
+	arquivo.close()
+	var tamanho_antigo: int = 0
+	if FileAccess.file_exists(caminho):
+		var antigo := FileAccess.open(caminho, FileAccess.READ)
+		if antigo != null:
+			tamanho_antigo = antigo.get_length()
+			antigo.close()
+	if DirAccess.rename_absolute(temporario, caminho) != OK:
+		DirAccess.remove_absolute(caminho)
+		if DirAccess.rename_absolute(temporario, caminho) != OK:
+			DirAccess.remove_absolute(temporario)
+			_disco_ok = false
+			return
+	_disco_bytes += bruto.size() - tamanho_antigo
+	if _disco_bytes > TETO_CACHE_DISCO:
+		_podar_disco(caminho)
+
+
+## Soma o que há na pasta, apagando .tmp órfão (escrita interrompida)
+## e .pcm obsoleto (nome não bate com chave+versão+taxa atuais — ex.:
+## resto de uma versão anterior da síntese). Só roda na primeira
+## gravação da sessão, nunca no caminho quente de leitura do menu.
+static func _escanear_disco() -> int:
+	var total: int = 0
+	var pasta := DirAccess.open(PASTA_CACHE_DISCO)
+	if pasta == null:
+		return 0
+	for nome: String in pasta.get_files():
+		var caminho: String = PASTA_CACHE_DISCO + "/" + nome
+		if nome.ends_with(".tmp"):
+			DirAccess.remove_absolute(caminho)
+			continue
+		if not nome.ends_with(".pcm"):
+			continue
+		var chave: String = nome.get_basename()
+		chave = chave.substr(0, chave.rfind("_"))
+		if nome != _nome_arquivo_disco(chave):
+			DirAccess.remove_absolute(caminho)
+			continue
+		var arquivo := FileAccess.open(caminho, FileAccess.READ)
+		if arquivo != null:
+			total += arquivo.get_length()
+			arquivo.close()
+	return total
+
+
+## Poda até 90% do teto: sons de movimento mais antigos primeiro
+## (baratos de ressintetizar), depois os demais mais antigos. Nunca
+## apaga o arquivo recém-gravado que disparou a poda.
+static func _podar_disco(proteger: String) -> void:
+	var pasta := DirAccess.open(PASTA_CACHE_DISCO)
+	if pasta == null:
+		return
+	var candidatos: Array = []
+	for nome: String in pasta.get_files():
+		if not nome.ends_with(".pcm"):
+			continue
+		var caminho: String = PASTA_CACHE_DISCO + "/" + nome
+		if caminho == proteger:
+			continue
+		var arquivo := FileAccess.open(caminho, FileAccess.READ)
+		var tamanho: int = arquivo.get_length() if arquivo != null else 0
+		if arquivo != null:
+			arquivo.close()
+		candidatos.append({
+			"caminho": caminho,
+			"tamanho": tamanho,
+			"modificado": FileAccess.get_modified_time(caminho),
+			"movimento": nome.begins_with("passo_") or nome.begins_with("esc_"),
+		})
+	candidatos.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
+		if a["movimento"] != b["movimento"]:
+			return bool(a["movimento"])
+		return int(a["modificado"]) < int(b["modificado"]))
+	var alvo: int = TETO_CACHE_DISCO * 9 / 10
+	for candidato: Dictionary in candidatos:
+		if _disco_bytes <= alvo:
+			break
+		if DirAccess.remove_absolute(String(candidato["caminho"])) == OK:
+			_disco_bytes -= int(candidato["tamanho"])
+
+
+## Tamanho atual do cache em disco (bytes). Escaneia a pasta e, de
+## quebra, limpa obsoleto/órfão como na primeira gravação.
+static func tamanho_cache_disco() -> int:
+	if not _assegurar_pasta_disco():
+		return 0
+	_disco_bytes = _escanear_disco()
+	return _disco_bytes
+
+
+## Apaga o cache em disco (o de memória fica; sons já carregados
+## continuam tocando). Retorna quantos arquivos saíram. Útil pra um
+## futuro "limpar cache" nas opções e pra teste.
+static func limpar_cache_disco() -> int:
+	if not _assegurar_pasta_disco():
+		return 0
+	var pasta := DirAccess.open(PASTA_CACHE_DISCO)
+	if pasta == null:
+		return 0
+	var apagados: int = 0
+	for nome: String in pasta.get_files():
+		if nome.ends_with(".pcm") or nome.ends_with(".tmp"):
+			if DirAccess.remove_absolute(PASTA_CACHE_DISCO + "/" + nome) == OK:
+				apagados += 1
+	_disco_bytes = 0
+	return apagados
 
 
 ## Anti-estalo + limitador pros sons curtos de movimento: ataque de
@@ -244,6 +526,34 @@ static func _vento_impl() -> AudioStreamWAV:
 		var rajada: float = 0.55 + 0.45 * sin(TAU * 0.11 * t) * sin(TAU * 0.043 * t + 1.7)
 		amostras[i] = suave * 0.16 * rajada
 	return _wav(_fechar_loop(amostras, fade), true)
+
+
+static func grilos() -> AudioStreamWAV:
+	return _cacheado("grilos", _grilos_impl)
+
+
+static func _grilos_impl() -> AudioStreamWAV:
+	# Grilos do gramado ao entardecer (praça do menu): dois cantos
+	# agudos em tremolo com janelas de frase, loop de 5s com fases
+	# inteiras — a emenda é contínua, sem estalo. Mesma síntese que o
+	# main_menu fazia localmente (amostras idênticas), agora com cache
+	# em memória e em disco como os demais sons.
+	var dur: float = 5.0
+	var total: int = int(dur * float(TAXA))
+	var amostras := PackedFloat32Array()
+	amostras.resize(total)
+	for i: int in total:
+		var t: float = float(i) / float(TAXA)
+		var soma: float = 0.0
+		# Grilo perto (frases longas) e grilo longe (frases curtas).
+		var janela1: float = clampf(sin(TAU * 0.4 * t) * 2.4, 0.0, 1.0)
+		var pulso1: float = maxf(sin(TAU * 18.0 * t), 0.0)
+		soma += 0.05 * janela1 * pulso1 * sin(TAU * 4200.0 * t)
+		var janela2: float = clampf(sin(TAU * 0.6 * t + 2.1) * 2.8, 0.0, 1.0)
+		var pulso2: float = maxf(sin(TAU * 23.0 * t + 1.3), 0.0)
+		soma += 0.028 * janela2 * pulso2 * sin(TAU * 5100.0 * t)
+		amostras[i] = soma
+	return _wav(amostras, true)
 
 
 static func tv_noticias() -> AudioStreamWAV:
@@ -957,6 +1267,8 @@ static func _escalada_som_impl(tipo: String, evento: String,
 ## pra primeira pisada/escalada não pagar a síntese no meio do
 ## frame — síntese fria custa 3-11ms por som nesta VM (medido),
 ## o bastante pra engasgar um frame a 60fps no meio do jogo.
+## Com o cache em disco, da segunda abertura em diante isto vira
+## leitura de arquivo pequeno (~10-25KB por som), bem mais barato.
 ## Todas as superfícies (variações 0/1) + escalada médio completa
 ## + pouso/respiração do grande. Retorna quantos ficaram prontos.
 static func preaquecer_movimento() -> int:

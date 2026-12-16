@@ -100,13 +100,32 @@ var _esc_eventos: Dictionary = {}
 var _pool_sons: Array[AudioStreamPlayer] = []
 var _pool_i: int = 0
 var _variacao_som: int = 0
+# Pré-aquecimento espalhado: fila drenada 1-2 sons/frame em _process
+# (atrás do fade), em vez dos 23 de uma vez num call_deferred
+# (~136ms de hitch). Se o jogador andar/escalar antes de a fila
+# acabar, nenhum som falta: o Audio sintetiza sob demanda e cacheia
+# (paga-se um hitch único daquele som, nunca silêncio) — e a ordem
+# da fila põe piso/concreto/escalada comum nos primeiros frames.
+var _fila_preaquecimento: Array = []
+var _fila_i: int = 0
 # Pisada por distância real percorrida (mesma passada da animação em
 # personagem.gd: 0,72m andando -> 1,18m correndo), lado alternado e,
 # ferido, passada curta do lado machucado (mancar audível).
 var _distancia_passo: float = 0.0
 var _lado_passo: int = 0
 var _pos_passo_anterior: Vector3 = Vector3.INF
-var _cache_superficie: Dictionary = {}  # instance_id do colisor -> superfície
+var _cache_superficie: Dictionary = {}  # instance_id -> [superfície, WeakRef]
+# Superfície sob o pé não precisa de raycast+classificação a 60Hz:
+# reavalia a cada 120ms, 12cm andados ou no frame do pouso.
+var _superficie_ms: int = -1000
+var _superficie_pos: Vector3 = Vector3.INF
+var _quadro_fisica: int = 0  # contador p/ espaçar sondas caras
+var _cache_levantar_ms: int = -1000
+# Cache do personagem: has_method e set() de bool só quando muda.
+var _personagem_conhecido: Node3D
+var _tem_definir_escalada: bool = false
+var _ultimo_mancando: int = -1
+var _ultimo_carregando: int = -1
 # Cache curto do teto baixo (3 shape queries/frame andando era caro).
 var _cache_teto_ms: int = -1000
 var _cache_teto_pos: Vector3 = Vector3.INF
@@ -135,13 +154,74 @@ func _ready() -> void:
 		tocador.name = "SomMovimento%d" % i
 		add_child(tocador)
 		_pool_sons.append(tocador)
-	# Pré-sintetiza o comum fora do caminho crítico (primeiro frame
-	# calmo), pra primeira pisada não engasgar sintetizando.
-	_preaquecer_sons.call_deferred()
+	# Pré-sintetiza o comum espalhado pelos primeiros frames (atrás
+	# do fade), pra primeira pisada não engasgar sintetizando.
+	_montar_fila_preaquecimento()
+	set_process(not _fila_preaquecimento.is_empty())
 
 
-func _preaquecer_sons() -> void:
-	Audio.preaquecer_movimento()
+## Fila por probabilidade de uso imediato. Inclui as variações que
+## o prewarm antigo não cobria e que o ciclo de _variacao_som pede
+## em jogo (passo var 2, escalada var 1): antes elas sintetizavam
+## no meio do gameplay, com hitch. Total 38 sons, 1-2 por frame.
+func _montar_fila_preaquecimento() -> void:
+	_fila_preaquecimento.clear()
+	_fila_i = 0
+	# Primeiros passos: casa (piso) e rua/escombros (concreto).
+	for sup: String in ["piso", "concreto"]:
+		for var_n: int in 3:
+			_fila_preaquecimento.append(["passo", sup, var_n])
+	# Escalada comum e pouso de queda.
+	for evento: String in ["maos", "pe", "roupa", "respiracao", "pouso"]:
+		_fila_preaquecimento.append(["esc", "medio", evento, "concreto", 0])
+	_fila_preaquecimento.append(["esc", "grande", "pouso", "concreto", 0])
+	_fila_preaquecimento.append(["esc", "grande", "respiracao", "concreto", 0])
+	# Demais superfícies de passo, variações 0/1.
+	for sup: String in Audio.SUPERFICIES:
+		if sup == "piso" or sup == "concreto":
+			continue
+		for var_n: int in 2:
+			_fila_preaquecimento.append(["passo", sup, var_n])
+	# Variação 1 da escalada (ciclo %2 em _som_evento_escalada/pouso).
+	for evento: String in ["maos", "pe", "roupa", "respiracao", "pouso"]:
+		_fila_preaquecimento.append(["esc", "medio", evento, "concreto", 1])
+	_fila_preaquecimento.append(["esc", "grande", "pouso", "concreto", 1])
+	_fila_preaquecimento.append(["esc", "grande", "respiracao", "concreto", 1])
+	# Cauda: variação 2 das superfícies raras (só da 3ª pisada nelas
+	# em diante; se o fade acabar antes, é o que pode esperar).
+	for sup: String in Audio.SUPERFICIES:
+		if sup == "piso" or sup == "concreto":
+			continue
+		_fila_preaquecimento.append(["passo", sup, 2])
+
+
+func _process(_delta: float) -> void:
+	# 1 som sempre; o 2º só se o 1º foi barato (<2,5ms). Um som
+	# isolado pode custar vários ms de síntese e não dá pra fatiar
+	# sem mexer no audio_sintetico — o teto por frame é o custo do
+	# som mais caro da fila, não a soma de todos. Item já sintetizado
+	# sob demanda (jogador andou antes) vira acerto de cache ~0ms.
+	var inicio: int = Time.get_ticks_usec()
+	_sintetizar_da_fila()
+	if _fila_i < _fila_preaquecimento.size() \
+			and Time.get_ticks_usec() - inicio < 2500:
+		_sintetizar_da_fila()
+	if _fila_i >= _fila_preaquecimento.size():
+		_fila_preaquecimento.clear()
+		_fila_i = 0
+		set_process(false)
+
+
+func _sintetizar_da_fila() -> void:
+	if _fila_i >= _fila_preaquecimento.size():
+		return
+	var item: Array = _fila_preaquecimento[_fila_i]
+	_fila_i += 1
+	if item[0] == "passo":
+		Audio.passo_superficie(String(item[1]), int(item[2]))
+	else:
+		Audio.escalada_som(String(item[1]), String(item[2]),
+			String(item[3]), int(item[4]))
 
 
 # ------------------------------------------------------------------ frente
@@ -223,7 +303,12 @@ func _superficie_do_colisor(colisor: Object) -> String:
 		return "concreto"
 	var id: int = colisor.get_instance_id()
 	if _cache_superficie.has(id):
-		return String(_cache_superficie[id])
+		# instance_id é reciclado quando o colisor é liberado: sem
+		# conferir a identidade, um objeto novo herdaria a superfície
+		# do morto. WeakRef valida sem segurar o nó vivo.
+		var entrada: Array = _cache_superficie[id]
+		if (entrada[1] as WeakRef).get_ref() == colisor:
+			return String(entrada[0])
 	var rotulo: String = ""
 	var no: Node = colisor as Node
 	while no != null and rotulo == "":
@@ -263,7 +348,7 @@ func _superficie_do_colisor(colisor: Object) -> String:
 		superficie = "madeira"
 	if _cache_superficie.size() > 256:
 		_cache_superficie.clear()
-	_cache_superficie[id] = superficie
+	_cache_superficie[id] = [superficie, weakref(colisor)]
 	return superficie
 
 
@@ -294,13 +379,15 @@ func detectar_escalada() -> Dictionary:
 	if agora - _cache_ms < 90 and global_position.distance_to(_cache_pos) < 0.03 \
 			and absf(angle_difference(rotation.y, _cache_yaw)) < 0.03 \
 			and not _cache_escalada.is_empty():
-		return _cache_escalada
+		# Cópia: quem chama pode guardar/mexer no dict sem envenenar
+		# o cache (o custo é ~µs, os raios evitados são o ganho).
+		return _cache_escalada.duplicate()
 	var resultado: Dictionary = _detectar_escalada()
 	_cache_escalada = resultado
 	_cache_ms = agora
 	_cache_pos = global_position
 	_cache_yaw = rotation.y
-	return resultado
+	return resultado.duplicate()
 
 
 func _detectar_escalada() -> Dictionary:
@@ -600,7 +687,8 @@ func _processar_escalada(delta: float) -> void:
 	rotation.y = lerp_angle(rotation.y, _esc_yaw_alvo, clampf(delta * 10.0, 0.0, 1.0))
 	velocity = Vector3.ZERO
 	var t_pose: float = _tempo_pose_escalada(t01)
-	if personagem != null and personagem.has_method("definir_escalada"):
+	_conferir_personagem()
+	if _tem_definir_escalada:
 		personagem.call("definir_escalada", _esc_tipo, t_pose)
 	var limiares: Dictionary = EVENTOS_ESCALADA[_esc_tipo]
 	for nome: String in _esc_eventos:
@@ -647,11 +735,16 @@ func _atualizar_agachamento(delta: float, desejo: Vector3) -> void:
 		return
 	if agachado_forcado:
 		# Levanta só com espaço em pé aqui E sem teto baixo logo à frente
-		# (senão fica io-iô na borda da passagem).
-		var dir: Vector3 = desejo.normalized() if desejo.length() > 0.1 else _frente()
-		if _capsula_livre(global_position, _altura_em_pe) \
-				and not _teto_baixo_a_frente(dir):
-			agachado_forcado = false
+		# (senão fica io-iô na borda da passagem). Sonda de 60 em 60ms:
+		# levantar até 60ms depois é imperceptível e poupa uma shape
+		# query por frame de física enquanto agachado.
+		var agora: int = Time.get_ticks_msec()
+		if agora - _cache_levantar_ms >= 60:
+			_cache_levantar_ms = agora
+			var dir: Vector3 = desejo.normalized() if desejo.length() > 0.1 else _frente()
+			if _capsula_livre(global_position, _altura_em_pe) \
+					and not _teto_baixo_a_frente(dir):
+				agachado_forcado = false
 	elif desejo.length() > 0.1 and _teto_baixo_a_frente(desejo.normalized()):
 		agachado_forcado = true
 	var alvo: float = ALTURA_AGACHADO if agachado_forcado else _altura_em_pe
@@ -660,7 +753,7 @@ func _atualizar_agachamento(delta: float, desejo: Vector3) -> void:
 		var cap := cs.shape as CapsuleShape3D
 		cap.height = _altura_atual
 		cs.position.y = _altura_atual * 0.5
-	if personagem != null:
+	if personagem != null and is_instance_valid(personagem):
 		if agachado_forcado and not _nos_definimos_agachado:
 			personagem.set("agachado", true)
 			_nos_definimos_agachado = true
@@ -759,7 +852,13 @@ func _tentar_degrau(delta: float) -> void:
 func _despenetrar() -> void:
 	# Se nasceu/teleportou dentro de geometria, sai devagar pela normal,
 	# sem explodir nem tremer. Encostar (margem) não conta como dentro.
+	# Shape query todo frame de física era custo fixo à toa: roda
+	# quando há colisão de deslize (encostado/embutido) ou a cada 8
+	# frames como rede de segurança (teleporte pra dentro de parede
+	# começa a sair em <=133ms, e o move_and_slide também empurra).
 	if not controle_ativo or escalando:
+		return
+	if get_slide_collision_count() == 0 and _quadro_fisica % 8 != 0:
 		return
 	var params := PhysicsShapeQueryParameters3D.new()
 	var altura: float = maxf(_altura_atual, ALTURA_AGACHADO)
@@ -798,6 +897,7 @@ func _mover(delta: float) -> void:
 
 # ---------------------------------------------------------------- principal
 func _physics_process(delta: float) -> void:
+	_quadro_fisica += 1
 	if escalando:
 		_processar_escalada(delta)
 		_atualizar_personagem(0.0, delta)
@@ -895,8 +995,15 @@ func _physics_process(delta: float) -> void:
 
 	# Pouso e suavização visual de descida de degrau.
 	var no_chao: bool = is_on_floor()
-	if no_chao:
+	if no_chao and (not _estava_no_chao \
+			or Time.get_ticks_msec() - _superficie_ms >= 120 \
+			or global_position.distance_squared_to(_superficie_pos) > 0.0144):
+		# Pouso força leitura fresca (o som usa já neste frame);
+		# andando, 120ms/12cm de atraso no timbre da pisada não se
+		# ouve, e poupa raycast+classificação a 60Hz.
 		superficie_atual = _superficie_sob_pe()
+		_superficie_ms = Time.get_ticks_msec()
+		_superficie_pos = global_position
 	if no_chao and not _estava_no_chao and _velocidade_queda < -2.5:
 		var forca_pouso: float = -_velocidade_queda
 		pousou.emit(forca_pouso)
@@ -969,8 +1076,26 @@ func _atualizar_pisada(velocidade_real: float, no_chao: bool) -> void:
 	_lado_passo = 1 - _lado_passo
 
 
+## Personagem trocado/liberado por fora: recacheia has_method e
+## força reenvio dos bools. Sem isto era has_method + 2 set() por
+## string todo frame, e personagem liberado derrubava o frame.
+func _conferir_personagem() -> void:
+	if personagem != null and not is_instance_valid(personagem):
+		_personagem_conhecido = null
+		_tem_definir_escalada = false
+		return
+	if personagem == _personagem_conhecido:
+		return
+	_personagem_conhecido = personagem
+	_tem_definir_escalada = personagem != null \
+		and personagem.has_method("definir_escalada")
+	_ultimo_mancando = -1
+	_ultimo_carregando = -1
+
+
 func _atualizar_personagem(velocidade_visual: float, delta: float) -> void:
-	if personagem == null:
+	_conferir_personagem()
+	if personagem == null or not is_instance_valid(personagem):
 		return
 	# Degrau sobe/desce o corpo de uma vez; o visual alcança suave.
 	_suave_y *= exp(-delta * 11.0)
@@ -978,5 +1103,9 @@ func _atualizar_personagem(velocidade_visual: float, delta: float) -> void:
 		_suave_y = 0.0
 	personagem.position.y = _suave_y
 	personagem.set("velocidade_visual", velocidade_visual)
-	personagem.set("mancando", ferido)
-	personagem.set("carregando", carregando_porta)
+	if _ultimo_mancando != int(ferido):
+		_ultimo_mancando = int(ferido)
+		personagem.set("mancando", ferido)
+	if _ultimo_carregando != int(carregando_porta):
+		_ultimo_carregando = int(carregando_porta)
+		personagem.set("carregando", carregando_porta)

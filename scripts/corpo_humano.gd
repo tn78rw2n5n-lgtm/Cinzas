@@ -63,15 +63,22 @@ extends RefCounted
 ##   idade 0..1 (padrão 0.15; grisalho sem idade -> 0.85),
 ##   etnia_afr/etnia_asi 0..1 (padrão 0.38/0.15), contaminado (bool),
 ##   lod "perto"|"medio"|"longe" (padrão "medio"),
+##   sujeira_pele 0..1 (poeira em mãos/rosto; >0,45 ganha arranhão),
 ##   material_roupa/material_cabelo (Material opcional, substitui o padrão),
 ##   ombros (float, largura de ombros extra), botoes (bool, fileira na camisa)
 ##
-## LODs: "medio" = malha completa (~35k tris); "longe" = malha far
+## LODs: "medio" = malha completa (~39k tris); "longe" = malha far
 ##   (3.170 tris) com zonas pintadas por vértice (pele/camisa/calça/
-##   cinto/calçado/cabelo/barba) + olhos/boca simples; "perto" = subdivisão
-##   1 nível (ponto de aresta tipo Loop 3/8-1/8, vértices originais fixos,
-##   atributos interpolados) de corpo+roupa+cabelo (>100k tris), com cache
-##   de topologia por peça e cache de malhas por identidade (até 6).
+##   cinto/calçado/cabelo/barba) + olhos/boca simples; "perto" =
+##   subdivisão SELETIVA (~136-146k tris): 1 nível (Loop 3/8-1/8) só
+##   na pele visível (cabeça/mãos/antebraço/pescoço), roupa e cabelo,
+##   2º nível nos dedos distais e na frente/topo do cabelo/barba.
+##   Pé dentro do calçado, torso sob a camisa e perna sob a calça
+##   ficam na malha base — antes eram ~37 mil tris invisíveis. O
+##   triângulo extra vira detalhe por deslocamento/cor (rosto
+##   esculpido, mecha, dobra de roupa, costura/bolso/cadarço, unha),
+##   não massa mais lisa. Cache de topologia por peça (corpo reusado
+##   entre identidades) e de malhas por identidade (teto de tris).
 ## UV = uv original do MakeHuman (0..1). UV2 = (peso_tecido 0..1, zona):
 ##   peso maior nas bordas (barra/manga/pontas), zona 0 pele, 1 camisa,
 ##   2 calça, 3 cinto/calçado, 4 cabelo/barba — p/ shader de tecido do
@@ -508,11 +515,23 @@ static func _fundir(partes: Array) -> Dictionary:
 ## arestas = [a, b, oposto1, oposto2] por vértice novo (oposto -1 = borda),
 ## idx_novo já com os 4 sub-triângulos, solda = grupos p/ normais.
 static func _topologia_subdiv(chave_bruta: String, n: int,
-		idx: PackedInt32Array, pos_base: PackedVector3Array) -> Dictionary:
+		idx: PackedInt32Array, pos_base: PackedVector3Array,
+		mascara: PackedByteArray = PackedByteArray()) -> Dictionary:
 	# A chave inclui a contagem: peças com fios soltos apensados mudam de
 	# topologia conforme o estilo — reusar a topologia errada quebra a
-	# malha silenciosamente.
-	var chave: String = chave_bruta + "_" + str(n) + "_" + str(idx.size())
+	# malha silenciosamente. Máscara seletiva entra por checksum: a
+	# mesma região em identidades diferentes gera a mesma máscara
+	# (mesma malha base/ossos), então a topologia é reusada.
+	var soma_mascara: int = 0
+	# Corpo: a máscara é anatômica (osso/região da malha base), então a
+	# 1ª identidade define a topologia e as outras reusam — montar a
+	# 2ª pessoa não paga o mapa de arestas de novo, e o orçamento de
+	# tris fica igual p/ todo mundo.
+	if not chave_bruta.begins_with("corpo"):
+		for i_m: int in mascara.size():
+			soma_mascara += int(mascara[i_m]) * (i_m % 977 + 1)
+	var chave: String = chave_bruta + "_" + str(n) + "_" + str(idx.size()) \
+		+ "_" + str(soma_mascara)
 	if _topo_subdiv.has(chave):
 		return _topo_subdiv[chave] as Dictionary
 	var mapa: Dictionary = {}
@@ -520,6 +539,8 @@ static func _topologia_subdiv(chave_bruta: String, n: int,
 	var meios: Array[int] = []  # por triângulo: mab, mbc, mca
 	meios.resize(idx.size())
 	for t: int in range(0, idx.size(), 3):
+		if not mascara.is_empty() and mascara[t / 3] == 0:
+			continue  # tri fora da região de detalhe fica como está
 		for e: int in 3:
 			var a: int = idx[t + e]
 			var b: int = idx[t + (e + 1) % 3]
@@ -527,27 +548,30 @@ static func _topologia_subdiv(chave_bruta: String, n: int,
 			var k: int = (mini(a, b) << 32) | maxi(a, b)
 			if mapa.has(k):
 				var m: int = int(mapa[k])
-				arestas[m * 4 + 3] = oposto
+				arestas[m * 5 + 3] = oposto
+				arestas[m * 5 + 4] += 1  # vizinhos subdivididos
 				meios[t + e] = n + m
 			else:
-				var m2: int = arestas.size() / 4
+				var m2: int = arestas.size() / 5
 				mapa[k] = m2
-				arestas.append_array(PackedInt32Array([a, b, oposto, -1]))
+				arestas.append_array(PackedInt32Array([a, b, oposto, -1, 1]))
 				meios[t + e] = n + m2
 	var idx_novo := PackedInt32Array()
-	idx_novo.resize(idx.size() * 4)
 	var w: int = 0
 	for t: int in range(0, idx.size(), 3):
 		var a: int = idx[t]
 		var b: int = idx[t + 1]
 		var c: int = idx[t + 2]
+		if not mascara.is_empty() and mascara[t / 3] == 0:
+			idx_novo.append_array(PackedInt32Array([a, b, c]))
+			continue
 		var mab: int = meios[t]
 		var mbc: int = meios[t + 1]
 		var mca: int = meios[t + 2]
 		var tris: Array[int] = [a, mab, mca, mab, b, mbc, mca, mbc, c,
 			mab, mbc, mca]
 		for v: int in tris:
-			idx_novo[w] = v
+			idx_novo.append(v)
 			w += 1
 	# Solda p/ normais: posições coincidentes na pose base (originais +
 	# pontos médios de costura) continuam coincidentes em qualquer
@@ -560,9 +584,9 @@ static func _topologia_subdiv(chave_bruta: String, n: int,
 			(mapa_pos[k2] as PackedInt32Array).append(i)
 		else:
 			mapa_pos[k2] = PackedInt32Array([i])
-	for m: int in arestas.size() / 4:
-		var meio: Vector3 = (pos_base[arestas[m * 4]] +
-			pos_base[arestas[m * 4 + 1]]) * 0.5
+	for m: int in arestas.size() / 5:
+		var meio: Vector3 = (pos_base[arestas[m * 5]] +
+			pos_base[arestas[m * 5 + 1]]) * 0.5
 		var k3: int = _chave_vec(meio)
 		if mapa_pos.has(k3):
 			(mapa_pos[k3] as PackedInt32Array).append(n + m)
@@ -593,7 +617,7 @@ static func _ruido_cabelo(p: Vector3, estilo: String, k: float) -> float:
 	var angulo: float = atan2(p.x, p.z)
 	match estilo:
 		"cacheado":  # cachos: mechas curtas e volume irregular
-			return k * (0.0042 * sin(angulo * 11.0 + p.y * 34.0
+			return k * (0.0030 * sin(angulo * 11.0 + p.y * 34.0
 					+ sin(angulo * 5.0) * 2.0)
 				+ 0.0024 * sin(p.x * 150.0 + 1.3) * sin(p.y * 140.0)
 					* sin(p.z * 160.0))
@@ -607,7 +631,7 @@ static func _ruido_cabelo(p: Vector3, estilo: String, k: float) -> float:
 			return k * (0.0014 * sin(angulo * 8.0 + p.y * 24.0)
 				+ 0.0006 * sin(angulo * 48.0 + p.y * 50.0))
 		_:  # social ondulado (Marley): ondas médias penteadas p/ trás
-			return k * (0.0026 * sin(angulo * 6.0 + p.y * 16.0
+			return k * (0.0019 * sin(angulo * 6.0 + p.y * 16.0
 					+ sin(angulo * 3.0) * 1.6)
 				+ 0.0016 * sin(p.x * 64.0 + p.y * 38.0)
 				+ 0.0007 * sin(angulo * 52.0 + p.y * 70.0))
@@ -618,48 +642,147 @@ static func _ruido_barba(p: Vector3, k: float) -> float:
 		+ 0.0008 * sin(p.x * 170.0 - p.y * 80.0))
 
 
-## Deslocamento fino pós-subdivisão (LOD perto), antes de recalcular
-## normais: cabelo ganha mecha/fio na resolução do close e a pele da
-## cabeça ganha micro-relevo (poro) em vez de plástico liso. Direção
-## radial a partir do centro da cabeça — aproximação boa na calota e
-## no rosto, amplitude de milímetros.
-static func _deslocar_fino(pos: PackedVector3Array, tipo: String,
-		ctx: Dictionary) -> void:
+## Deslocamento fino do LOD perto, função só da posição (duplicados
+## de costura deslocam igual, sem fenda), ao longo da normal do
+## vértice. É aqui que o triângulo extra vira detalhe percebido:
+## rosto esculpido (maçã/mandíbula/sobrancelha/nariz/sulco), poro,
+## mecha de cabelo/barba e dobra geométrica de roupa — subdivisão
+## sem deslocamento só alisa a massa.
+static func _offset_fino(p: Vector3, nrm: Vector3, tipo: String,
+		ctx: Dictionary) -> Vector3:
 	var altura: float = float(ctx["altura"])
 	var k: float = altura / 1.8
-	var centro: Vector3 = ctx["centro_cabeca"] as Vector3
 	var estilo: String = str(ctx["estilo"])
 	var idade: float = float(ctx.get("idade", 0.15))
 	var olho: Vector3 = ctx.get("olho", Vector3(0, altura * 0.93, 0.1))
-	for i: int in pos.size():
-		var p: Vector3 = pos[i]
-		var disp: float = 0.0
-		if tipo == "cabelo":
-			disp = _ruido_cabelo(p, estilo, k) * 0.75
-		elif tipo == "barba":
-			disp = _ruido_barba(p, k) * 0.75
-		elif tipo == "pele":
-			if p.y < altura * 0.80:
-				continue
-			# Poro/microtextura + linhas da testa com a idade.
-			disp = 0.00016 * k * sin(p.x * 420.0 + p.y * 360.0) \
-				* sin(p.z * 390.0 - p.y * 300.0)
-			var testa: float = clampf(1.0 - absf(p.y - olho.y - 0.065 * k)
-				/ (0.028 * k), 0.0, 1.0) * clampf(p.z / (0.09 * k), 0.0, 1.0)
-			disp -= 0.00035 * k * idade * testa \
-				* (0.5 + 0.5 * sin((p.y - olho.y) * 300.0 / k))
-		if disp == 0.0:
-			continue
-		var dir: Vector3 = p - centro
-		var comp: float = dir.length()
-		if comp < 0.001:
-			continue
-		pos[i] = p + dir / comp * disp
+	var disp: float = 0.0
+	match tipo:
+		"cabelo":
+			disp = _ruido_cabelo(p, estilo, k) * 0.80
+		"barba":
+			disp = _ruido_barba(p, k) * 1.1
+		"camisa":
+			# Volume sobre o peito: a camisa não imprime o mamilo.
+			var peito: float = exp(-pow((absf(p.x) - 0.085 * k)
+				/ (0.055 * k), 2.0)) * exp(-pow((p.y / altura - 0.72)
+				/ 0.055, 2.0)) * clampf(p.z / (0.08 * k), 0.0, 1.0)
+			disp = 0.0038 * k * peito
+			# Dobras verticais no tronco + vinco sob o peito/axila.
+			var frente: float = clampf(absf(p.z) / (0.10 * k), 0.0, 1.0)
+			disp += 0.0016 * k * frente * sin(p.x * 55.0 / k
+					+ sin(p.y * 9.0 / k) * 1.8)
+			disp += 0.0011 * k * sin(p.y * 46.0 / k + p.x * 18.0 / k) \
+				* clampf((p.y / altura - 0.52) * 4.0, 0.0, 1.0) \
+				* clampf((0.78 - p.y / altura) * 5.0, 0.0, 1.0)
+		"calca":
+			# Vinco da frente da perna + dobras no joelho/virilha.
+			var sinal_x: float = signf(p.x) if absf(p.x) > 0.01 else 1.0
+			var vinco: float = exp(-pow((absf(p.x) - 0.085 * k)
+				/ (0.016 * k), 2.0)) * clampf(p.z / (0.07 * k), 0.0, 1.0)
+			disp = 0.0013 * k * vinco
+			disp += 0.0012 * k * sin(p.y * 60.0 / k + p.x * 30.0 / k) \
+				* clampf(1.0 - absf(p.y / altura - 0.28) * 6.0, 0.0, 1.0)
+		"calcado":
+			disp = 0.0003 * k * sin(p.z * 90.0 / k) \
+				* clampf(p.y / (0.05 * k), 0.0, 1.0)
+		"pele":
+			if p.y > altura * 0.80:
+				# Poro/microtextura.
+				disp = 0.00013 * k * sin(p.x * 430.0 + p.y * 370.0) \
+					* sin(p.z * 400.0 - p.y * 310.0)
+				var frente_r: float = clampf((p.z - olho.z + 0.03 * k)
+					/ (0.05 * k), 0.0, 1.0)
+				if frente_r > 0.0:
+					# Arco da sobrancelha e maçã do rosto: volume.
+					var arco: float = exp(-pow((p.y - olho.y
+						- 0.016 * k) / (0.011 * k), 2.0)) \
+						* exp(-pow((absf(p.x) - 0.034 * k)
+						/ (0.026 * k), 2.0))
+					disp += 0.0011 * k * arco * frente_r
+					var maca: float = exp(-pow((p.y - olho.y
+						+ 0.034 * k) / (0.018 * k), 2.0)) \
+						* exp(-pow((absf(p.x) - 0.052 * k)
+						/ (0.020 * k), 2.0))
+					disp += 0.0013 * k * maca * frente_r \
+						* (1.0 - idade * 0.45)
+					# Sulco nasolabial e olheira: depressão suave.
+					var sulco: float = exp(-pow((absf(p.x)
+						- 0.030 * k - (olho.y - 0.052 * k - p.y)
+						* 0.35) / (0.007 * k), 2.0)) \
+						* clampf(1.0 - absf(p.y - olho.y + 0.062 * k)
+						/ (0.030 * k), 0.0, 1.0)
+					disp -= 0.0007 * k * sulco * frente_r \
+						* (0.45 + idade * 0.8)
+					var olheira: float = exp(-pow((p.y - olho.y
+						+ 0.021 * k) / (0.008 * k), 2.0)) \
+						* exp(-pow((absf(p.x) - 0.033 * k)
+						/ (0.020 * k), 2.0))
+					disp -= 0.00045 * k * olheira * frente_r
+					# Mandíbula/queixo definidos (menos com idade/peso).
+					var mandibula: float = exp(-pow((p.y - olho.y
+						+ 0.098 * k) / (0.014 * k), 2.0)) \
+						* clampf((absf(p.x) - 0.018 * k)
+						/ (0.03 * k), 0.0, 1.0)
+					disp += 0.0009 * k * mandibula * frente_r \
+						* (1.0 - idade * 0.5)
+					# Linhas da testa com a idade.
+					var testa: float = clampf(1.0 - absf(p.y - olho.y
+						- 0.062 * k) / (0.026 * k), 0.0, 1.0)
+					disp -= 0.00030 * k * idade * testa * frente_r \
+						* (0.5 + 0.5 * sin((p.y - olho.y) * 320.0 / k))
+			elif p.y < altura * 0.62:
+				# Mãos/antebraço: grão de pele + tendão do dorso.
+				disp = 0.00010 * k * sin(p.x * 380.0 - p.y * 330.0) \
+					* sin(p.z * 360.0 + p.y * 290.0)
+	return nrm * disp
+
+
+## Máscara de subdivisão seletiva do LOD perto: o orçamento de
+## ~146 mil tris vai p/ onde o olho vai (rosto/mãos/cabelo/roupa
+## visível), não p/ pé dentro do calçado nem torso sob a camisa.
+## Nível 1 = pele visível; nível 2 = centro do rosto, pontas dos
+## dedos e frente do cabelo/barba. Critério por osso+centroide na
+## pose base — mesma malha base, mesma máscara p/ toda identidade.
+static func _mascara_detalhe(bruta: Dictionary, ctx: Dictionary,
+		peca: String, nivel: int) -> PackedByteArray:
+	var pos: PackedVector3Array = bruta["pos"] as PackedVector3Array
+	var idx: PackedInt32Array = bruta["idx"] as PackedInt32Array
+	var ossos: PackedInt32Array = bruta["ossos"] as PackedInt32Array
+	var altura: float = float(ctx["altura"])
+	var k: float = altura / 1.8
+	var olho: Vector3 = ctx.get("olho", Vector3(0, altura * 0.93, 0.1))
+	var mascara := PackedByteArray()
+	mascara.resize(idx.size() / 3)
+	for t: int in mascara.size():
+		var a: int = idx[t * 3]
+		var cen: Vector3 = (pos[a] + pos[idx[t * 3 + 1]]
+			+ pos[idx[t * 3 + 2]]) / 3.0
+		var osso: int = ossos[a * 4]
+		var dentro: bool = false
+		if peca == "corpo" and nivel == 1:
+			dentro = osso == 2 or osso >= 15 or osso in [4, 5, 7, 8] \
+				or (osso in [3, 6] and cen.y < altura * 0.69) \
+				or (osso == 1 and cen.y > altura * 0.795)
+		elif peca == "corpo" and nivel == 2:
+			# Só dedos distais: a cabeça já nasce densa (8,8 mil tris,
+			# 35 mil no nível 1) — 2º nível no rosto media +42 mil
+			# tris p/ alisar massa, sem detalhe novo. O rosto ganha
+			# detalhe por deslocamento/cor/peças no nível 1; quem
+			# precisa de resolução é unha/nó dos dedos e fio de cabelo.
+			dentro = osso >= 15 and cen.y < altura * 0.392
+		elif peca == "cabelo" and nivel == 2:
+			dentro = cen.z > 0.055 * k \
+				or (cen.y > olho.y + 0.100 * k and cen.z > 0.0)
+		elif peca == "barba" and nivel == 2:
+			dentro = cen.z > 0.035 * k and absf(cen.x) < 0.035 * k
+		mascara[t] = 1 if dentro else 0
+	return mascara
 
 
 static func _subdividir(bruta: Dictionary, chave: String,
 		pos_base: PackedVector3Array, tipo_fino: String = "",
-		ctx: Dictionary = {}) -> Dictionary:
+		ctx: Dictionary = {},
+		mascara: PackedByteArray = PackedByteArray()) -> Dictionary:
 	var pos: PackedVector3Array = bruta["pos"] as PackedVector3Array
 	var cor: PackedColorArray = bruta["cor"] as PackedColorArray
 	var uv: PackedVector2Array = bruta["uv"] as PackedVector2Array
@@ -669,9 +792,9 @@ static func _subdividir(bruta: Dictionary, chave: String,
 	var tan: PackedFloat32Array = bruta["tan"] as PackedFloat32Array
 	var idx: PackedInt32Array = bruta["idx"] as PackedInt32Array
 	var n: int = pos.size()
-	var topo: Dictionary = _topologia_subdiv(chave, n, idx, pos_base)
+	var topo: Dictionary = _topologia_subdiv(chave, n, idx, pos_base, mascara)
 	var arestas: PackedInt32Array = topo["arestas"] as PackedInt32Array
-	var n_meios: int = arestas.size() / 4
+	var n_meios: int = arestas.size() / 5
 	var pos2 := PackedVector3Array()
 	pos2.resize(n + n_meios)
 	var cor2 := PackedColorArray()
@@ -695,17 +818,34 @@ static func _subdividir(bruta: Dictionary, chave: String,
 			ossos2[i * 4 + j] = ossos[i * 4 + j]
 			pesos2[i * 4 + j] = pesos[i * 4 + j]
 			tan2[i * 4 + j] = tan[i * 4 + j]
+	# Originais deslocam primeiro (função da posição: compartilhados
+	# entre tri subdividido e não subdividido, sem fenda).
+	var nor_base: PackedVector3Array = bruta["nor"] as PackedVector3Array
+	if tipo_fino != "":
+		for i0: int in n:
+			pos2[i0] = pos[i0] + _offset_fino(pos[i0], nor_base[i0],
+				tipo_fino, ctx)
 	for m: int in n_meios:
-		var a: int = arestas[m * 4]
-		var b: int = arestas[m * 4 + 1]
-		var o1: int = arestas[m * 4 + 2]
-		var o2: int = arestas[m * 4 + 3]
+		var a: int = arestas[m * 5]
+		var b: int = arestas[m * 5 + 1]
+		var o1: int = arestas[m * 5 + 2]
+		var o2: int = arestas[m * 5 + 3]
+		var vizinhos: int = arestas[m * 5 + 4]
 		var v: int = n + m
-		if o2 >= 0:
+		if o2 >= 0 and vizinhos >= 2:
 			# Ponto de aresta de Loop: suaviza sem encolher a silhueta.
-			pos2[v] = (pos[a] + pos[b]) * 0.375 + (pos[o1] + pos[o2]) * 0.125
+			pos2[v] = (pos2[a] + pos2[b]) * 0.375 \
+				+ (pos2[o1] + pos2[o2]) * 0.125
+			if tipo_fino != "":
+				var nrm_meio: Vector3 = (nor_base[a] + nor_base[b])
+				if nrm_meio.length() > 0.001:
+					pos2[v] += _offset_fino(pos2[v],
+						nrm_meio.normalized(), tipo_fino, ctx)
 		else:
-			pos2[v] = (pos[a] + pos[b]) * 0.5
+			# Fronteira seletiva/borda: ponto médio exato do segmento
+			# (o tri vizinho não subdividido cobre a mesma aresta —
+			# sem fenda nem deslocamento próprio).
+			pos2[v] = (pos2[a] + pos2[b]) * 0.5
 		cor2[v] = cor[a].lerp(cor[b], 0.5)
 		uv_2[v] = (uv[a] + uv[b]) * 0.5
 		uv2_2[v] = (uv2[a] + uv2[b]) * 0.5
@@ -720,8 +860,6 @@ static func _subdividir(bruta: Dictionary, chave: String,
 		tan2[v * 4 + 2] = tang_meio.z
 		tan2[v * 4 + 3] = tan[a * 4 + 3]
 	var idx2: PackedInt32Array = topo["idx"] as PackedInt32Array
-	if tipo_fino != "":
-		_deslocar_fino(pos2, tipo_fino, ctx)
 	var nor2: PackedVector3Array = _normais(pos2, idx2, topo["solda"] as Array)
 	# Re-ortogonaliza a tangente interpolada contra a normal nova.
 	for i2: int in pos2.size():
@@ -808,7 +946,7 @@ static func _camada(ctx: Dictionary, nome: String, zona: float,
 		var g: float = float(gap[v]) / 1000.0 * s * gap_k
 		if nome == "hair":
 			if estilo == "social":  # topo com volume, lateral curta
-				g *= 0.45 + 0.85 * clampf(nor_corpo[v].y, 0.0, 1.0)
+				g *= 0.36 + 0.65 * clampf(nor_corpo[v].y, 0.0, 1.0)
 			elif estilo == "cacheado":
 				var ruido: float = sin(pos_corpo[v].x * 211.0 +
 					pos_corpo[v].y * 167.0) * sin(pos_corpo[v].z * 197.0)
@@ -842,16 +980,16 @@ static func _camada(ctx: Dictionary, nome: String, zona: float,
 			var qtd: int = 0
 			# Borda (barra/manga/gola): suaviza só ao longo do contorno,
 			# p/ arredondar o serrilhado dos triângulos sem encolher.
-			var na_borda: bool = tecido[li2] >= 0.99
+			var na_borda: bool = tecido[li2] > 0.72
 			for nb: int in vizinhos:
-				if na_borda and tecido[nb] < 0.99:
+				if na_borda and tecido[nb] <= 0.72:
 					continue
 				soma += pos[nb]
 				qtd += 1
 			if qtd == 0:
 				novo[li2] = pos[li2]
 				continue
-			var lam: float = 0.45 if na_borda else \
+			var lam: float = 0.68 if na_borda else \
 				0.42 * (1.0 - tecido[li2] * 0.85)
 			novo[li2] = pos[li2].lerp(soma / float(qtd), lam)
 		pos = novo
@@ -872,6 +1010,17 @@ static func _camada(ctx: Dictionary, nome: String, zona: float,
 		var minimo: float = gaps[li4] * 0.85
 		if proj < minimo:
 			pos[li4] += nor_corpo[v5] * (minimo - proj)
+	if nome == "shirt" or nome == "pants":
+		# Borda abraça o corpo: triângulo de barra/gola/manga deitado
+		# sobre a pele em vez de espinho serrilhado na silhueta.
+		for li8: int in n:
+			var abraco: float = clampf((tecido[li8] - 0.70) / 0.30,
+				0.0, 1.0)
+			if abraco > 0.0:
+				var v8: int = ids[li8]
+				var alvo8: Vector3 = pos_corpo[v8] + nor_corpo[v8] \
+					* gaps[li8] * 0.42
+				pos[li8] = pos[li8].lerp(alvo8, abraco * 0.45)
 	# Re-solda: o empurrão acima separa duplicados de costura (normais
 	# diferentes) e abre a fenda no meio das costas/cabelo.
 	for grupo2_v: Variant in lay["solda"] as Array:
@@ -882,6 +1031,40 @@ static func _camada(ctx: Dictionary, nome: String, zona: float,
 		var media2: Vector3 = soma3 / float(grupo2.size())
 		for v7: int in grupo2:
 			pos[v7] = media2
+	if nome == "shirt" or nome == "pants":
+		# Contorno sem serrilha: a borda da camada segue triângulos do
+		# corpo e nasce em escada; difusão só ao longo do contorno +
+		# leve encolhimento p/ dentro apaga os dentes da barra/manga.
+		for passe_borda: int in 8:
+			var novo_borda := PackedVector3Array()
+			novo_borda.resize(n)
+			for li8: int in n:
+				if tecido[li8] <= 0.88:
+					novo_borda[li8] = pos[li8]
+					continue
+				var soma_b := Vector3.ZERO
+				var qtd_b: int = 0
+				for nb2: int in adj[li8] as PackedInt32Array:
+					if tecido[nb2] > 0.88:
+						soma_b += pos[nb2]
+						qtd_b += 1
+				novo_borda[li8] = pos[li8].lerp(
+					soma_b / float(qtd_b), 0.55) if qtd_b > 0 else pos[li8]
+			pos = novo_borda
+		# Barra/punho/gola enrolados: a borda ganha volume próprio em
+		# vez de terminar em serrilha de triângulo rasgado.
+		for li7: int in n:
+			var enrolar: float = clampf((tecido[li7] - 0.82) / 0.18, 0.0, 1.0)
+			if enrolar > 0.0:
+				pos[li7] += nor_corpo[ids[li7]] * 0.0022 * s * enrolar
+		for grupo4_v: Variant in lay["solda"] as Array:
+			var grupo4: PackedInt32Array = grupo4_v as PackedInt32Array
+			var soma5 := Vector3.ZERO
+			for v11: int in grupo4:
+				soma5 += pos[v11]
+			var media4: Vector3 = soma5 / float(grupo4.size())
+			for v12: int in grupo4:
+				pos[v12] = media4
 	if nome == "shoe":
 		for li5: int in n:
 			pos[li5].y = maxf(pos[li5].y, 0.001)  # sola no chão, não abaixo
@@ -905,6 +1088,16 @@ static func _camada(ctx: Dictionary, nome: String, zona: float,
 					+ p6.y * 47.0 + sin(ang6 * 13.0) * 2.0)
 				var forca: float = 0.5 if nome == "hair" else 0.38
 				p6 -= nor_corpo[v8] * gaps[li6] * forca * borda * onda_borda
+				if nome == "hair" and p6.z > 0.035 * k_cab \
+						and p6.y > altura * 0.855:
+					# Linha do cabelo desce na frente: sem isto a testa
+					# fica alta e reta, cara de capacete.
+					p6.y -= 0.005 * k_cab * borda
+					p6.z += 0.002 * k_cab * borda
+				if nome == "hair" and absf(p6.x) > 0.058 * k_cab \
+						and p6.y > altura * 0.825 \
+						and p6.y < altura * 0.915 and p6.z > -0.03 * k_cab:
+					p6.y -= 0.011 * k_cab * borda  # costeleta
 				if nome == "long" and p6.y < altura * 0.80:
 					# Pontas do comprido em comprimentos diferentes.
 					p6.y += sin(ang6 * 23.0 + 1.7) * 0.014 * k_cab \
@@ -913,11 +1106,33 @@ static func _camada(ctx: Dictionary, nome: String, zona: float,
 				# Topete penteado p/ trás + risca lateral suave.
 				var topo: float = clampf(nor_corpo[v8].y, 0.0, 1.0)
 				p6.z -= 0.007 * k_cab * topo * topo
-				p6.y += 0.004 * k_cab * topo \
+				p6.y += 0.002 * k_cab * topo \
 					* clampf(p6.z / (0.08 * k_cab), 0.0, 1.0)
 				var risca: float = exp(-pow((p6.x - 0.030 * k_cab)
 					/ (0.009 * k_cab), 2.0)) * topo
 				p6 -= nor_corpo[v8] * 0.0016 * k_cab * risca
+				# Franja ondulada irregular + costeletas: a linha do
+				# cabelo desce na frente e na frente da orelha em vez
+				# de recortar reta como capacete.
+				if tecido[li6] > 0.45 and p6.z > 0.040 * k_cab:
+					p6.y -= 0.0042 * k_cab * tecido[li6] \
+						* (0.65 + 0.35 * sin(p6.x * 150.0 / k_cab + 1.2))
+					p6.z += 0.0025 * k_cab * tecido[li6]
+				if tecido[li6] > 0.45 and absf(p6.x) > 0.058 * k_cab \
+						and p6.z > -0.020 * k_cab and p6.z < 0.045 * k_cab:
+					p6.y -= 0.008 * k_cab * tecido[li6]
+			if nome == "beard" or nome == "goatee":
+				# Boca livre: a camada recua na linha dos lábios (o
+				# bigode fica acima, o cavanhaque abaixo) em vez de
+				# pintar a boca de preto.
+				var olho_ctx: Vector3 = ctx.get("olho",
+					Vector3(0, altura * 0.93, 0.1))
+				var boca_y: float = olho_ctx.y - 0.064 * k_cab
+				var perto_boca: float = exp(-pow((p6.y - boca_y)
+					/ (0.011 * k_cab), 2.0)) \
+					* clampf(1.0 - absf(p6.x) / (0.042 * k_cab), 0.0, 1.0)
+				if perto_boca > 0.02:
+					p6 = p6.lerp(pos_corpo[v8], 0.72 * perto_boca)
 			pos[li6] = p6
 		# Re-solda depois do deslocamento (duplicados já deslocam igual
 		# por ser função da posição, mas a risca/borda usa normal do
@@ -945,7 +1160,10 @@ static func _camada(ctx: Dictionary, nome: String, zona: float,
 	var uv_base: PackedFloat32Array = d["uv"] as PackedFloat32Array
 	for li3: int in n:
 		var v4: int = ids[li3]
-		cor[li3] = _cor_camada(ctx, nome, v4, pos_corpo[v4], tecido[li3]).srgb_to_linear()
+		var cor_camada: Color = _cor_camada(ctx, nome, v4, pos_corpo[v4],
+			tecido[li3]).srgb_to_linear()
+		cor_camada.a = clampf(pos[li3].y / float(ctx["altura"]), 0.0, 1.0)
+		cor[li3] = cor_camada
 		uv[li3] = Vector2(uv_base[v4 * 2], uv_base[v4 * 2 + 1])
 		uv2[li3] = Vector2(tecido[li3], zona)
 		for j: int in 4:
@@ -985,18 +1203,18 @@ static func _fios_soltos(ctx: Dictionary, nome: String,
 	var altura: float = float(ctx["altura"])
 	var k: float = altura / 1.8
 	var base_cor: Color = ctx["cabelo"] as Color
-	var teto: int = 22
-	var comp_min: float = 0.010
-	var comp_max: float = 0.020
+	var teto: int = 44
+	var comp_min: float = 0.011
+	var comp_max: float = 0.024
 	match estilo:
 		"cacheado":
-			teto = 30
-			comp_min = 0.008
-			comp_max = 0.015
+			teto = 64
+			comp_min = 0.010
+			comp_max = 0.020
 		"comprido":
-			teto = 14 if nome == "hair" else 22
-			comp_min = 0.014 if nome == "hair" else 0.020
-			comp_max = 0.026 if nome == "hair" else 0.038
+			teto = 26 if nome == "hair" else 44
+			comp_min = 0.016 if nome == "hair" else 0.024
+			comp_max = 0.032 if nome == "hair" else 0.046
 		"curto", "coque":
 			teto = 10
 			comp_min = 0.007
@@ -1028,7 +1246,7 @@ static func _fios_soltos(ctx: Dictionary, nome: String,
 		if not na_borda and not no_topo:
 			continue
 		var h: float = _hash01(p.x * 91.7, p.y * 57.3, p.z * 73.9)
-		if h > 0.13:
+		if h > 0.34:
 			continue
 		var h2: float = _hash01(p.y * 41.1, p.z * 97.7, p.x * 63.3)
 		var fluxo := Vector3(signf(p.x) * 0.30, -0.55, -0.35)
@@ -1042,7 +1260,7 @@ static func _fios_soltos(ctx: Dictionary, nome: String,
 		var lado_v: Vector3 = dir.cross(nor_corpo[v])
 		if lado_v.length() < 0.01:
 			lado_v = dir.cross(Vector3.UP)
-		lado_v = lado_v.normalized() * 0.00075 * k
+		lado_v = lado_v.normalized() * 0.0009 * k
 		var enrolar := Vector3.ZERO
 		if estilo == "cacheado":
 			enrolar = lado_v * 6.0 * (h - 0.5)
@@ -1062,6 +1280,8 @@ static func _fios_soltos(ctx: Dictionary, nome: String,
 			base_cor.b * tom).srgb_to_linear()
 		var cor_ponta: Color = cor_fio.lerp(
 			Color(0.5, 0.45, 0.4).srgb_to_linear(), 0.18)
+		cor_fio.a = clampf(p.y / altura, 0.0, 1.0)
+		cor_ponta.a = cor_fio.a
 		cor.append(cor_fio)
 		cor.append(cor_fio)
 		cor.append(cor_fio)
@@ -1131,8 +1351,12 @@ static func _peso_cabeca(ossos: PackedInt32Array, pesos: PackedFloat32Array,
 
 
 static func _dobra(base: Color, p: Vector3) -> Color:
-	var f: float = 0.94 + 0.06 * sin(p.x * 38.0 + p.y * 14.0) + \
-		0.04 * sin(p.z * 44.0 - p.y * 20.0)
+	# Vinco vertical ao redor do corpo/perna + amassado fino: a roupa
+	# ganha sombra de dobra própria, não depende só da luz da cena.
+	var angulo: float = atan2(p.z, p.x)
+	var f: float = 0.92 + 0.075 * sin(angulo * 9.0 + p.y * 7.0) + \
+		0.045 * sin(p.x * 52.0 + p.y * 18.0) + \
+		0.035 * sin(p.z * 58.0 - p.y * 26.0)
 	return Color(base.r * f, base.g * f, base.b * f)
 
 
@@ -1147,21 +1371,26 @@ static func _fio(base: Color, p: Vector3, mistura_pele: float,
 	var angulo: float = atan2(p.x, p.z)
 	if estilo == "beard" or estilo == "goatee":
 		var mecha_b: float = 0.5 + 0.5 * sin(p.x * 90.0 + p.y * 35.0)
-		var nb: float = 0.82 + 0.34 * mecha_b
-		var cb := Color(base.r * nb, base.g * nb, base.b * nb)
+		var fio_b: float = 0.5 + 0.5 * sin(p.x * 260.0 - p.y * 140.0)
+		var nb: float = 0.78 + 0.38 * mecha_b + 0.12 * (fio_b - 0.5)
+		var cb := Color(base.r * nb + 0.014, base.g * nb + 0.011,
+			base.b * nb + 0.009)
+		cb = cb.lerp(Color(0.62, 0.60, 0.58),
+			clampf(mecha_b - 0.86, 0.0, 1.0) * 0.55)
 		return cb.lerp(pele, mistura_pele) if mistura_pele > 0.0 else cb
 	var mecha: float = 0.5 + 0.5 * sin(angulo * 6.0 + p.y * 16.0
 		+ sin(angulo * 3.0) * 1.6)
 	var fio: float = 0.5 + 0.5 * sin(angulo * 46.0 + p.y * 60.0)
-	var n: float = 0.76 + 0.42 * mecha + 0.10 * (fio - 0.5)
+	var n: float = 0.62 + 0.62 * mecha + 0.14 * (fio - 0.5)
 	var c := Color(base.r * n, base.g * n, base.b * n)
 	var brilho: Color = base.lerp(Color(1.0, 0.94, 0.82), 0.55)
 	var mecha2: float = mecha * mecha
-	c = c.lerp(brilho, mecha2 * mecha2 * 0.20)
+	c = c.lerp(brilho, mecha2 * mecha2 * 0.30)
 	if estilo == "grisalho":
-		c = c.lerp(Color(0.88, 0.88, 0.86), mecha2 * mecha * 0.30)
+		c = c.lerp(Color(0.80, 0.80, 0.78), mecha2 * mecha * 0.18)
 	elif base.get_luminance() > 0.45:  # loiro: mechas claras, raiz escura
-		c = c.lerp(Color(0.96, 0.88, 0.66), mecha2 * mecha * 0.28)
+		c = Color(c.r * 0.84, c.g * 0.82, c.b * 0.86)
+		c = c.lerp(Color(0.92, 0.80, 0.55), mecha2 * mecha * 0.20)
 		var raiz: float = clampf((p.y / altura - 0.86) / 0.10, 0.0, 1.0)
 		c = c.lerp(base.darkened(0.35), raiz * 0.35)
 	if estilo == "social":  # risca lateral mais escura
@@ -1175,33 +1404,112 @@ static func _fio(base: Color, p: Vector3, mistura_pele: float,
 static func _cor_camada(ctx: Dictionary, nome: String, v: int,
 		p: Vector3, peso_tecido: float = 0.0) -> Color:
 	var s: float = float(ctx["escala"])
+	var altura: float = float(ctx["altura"])
+	var k: float = altura / 1.8
+	var sujeira: float = float(ctx.get("sujeira", 0.22))
+	# Banda de borda (gola/punho/barra/cós): peso_tecido alto perto da
+	# borda da camada. Escurece + pesponto tracejado logo dentro dela —
+	# é a costura que separa roupa de "pele pintada da cor da camisa".
+	var banda: float = clampf((peso_tecido - 0.55) / 0.45, 0.0, 1.0)
+	var pesponto: float = clampf(1.0 - absf(peso_tecido - 0.30) / 0.10,
+		0.0, 1.0) * (0.5 + 0.5 * sin((p.x + p.y + p.z) * 260.0 / k))
 	match nome:
 		"shirt":
 			var camisa: Color = ctx["camisa"] as Color
+			var altura_c: float = float(ctx["altura"])
 			if bool(ctx["botoes"]) and absf(p.x) < 0.012 * s and \
-					p.z > 0.09 * s and p.y > 0.52 * float(ctx["altura"]):
+					p.z > 0.09 * s and p.y > 0.52 * altura:
 				return camisa.darkened(0.45)
-			return _dobra(camisa, p)
+			var c: Color = _dobra(camisa, p)
+			# Costura do ombro e da lateral.
+			var costura_ombro: float = exp(-pow((absf(p.x) - 0.185 * k)
+				/ (0.006 * k), 2.0)) * clampf((p.y / altura - 0.74)
+				* 6.0, 0.0, 1.0)
+			c = c.darkened(0.16 * costura_ombro)
+			var costura_lat: float = exp(-pow((absf(p.x) - 0.165 * k)
+				/ (0.005 * k), 2.0)) * clampf(1.0 - absf(p.z)
+				/ (0.05 * k), 0.0, 1.0)
+			c = c.darkened(0.12 * costura_lat)
+			# Bolso no peito (contorno) p/ camisa sem botões.
+			if not bool(ctx["botoes"]) and p.z > 0.08 * k \
+					and p.y > altura * 0.665 and p.y < altura * 0.755:
+				var bx: float = absf(p.x + 0.085 * k)
+				var borda_bolso: float = clampf(1.0 - minf(
+					absf(bx - 0.038 * k), minf(absf(p.y - altura * 0.755),
+					absf(p.y - altura * 0.672))) / (0.004 * k), 0.0, 1.0)
+				if bx < 0.042 * k:
+					c = c.darkened(0.10 + 0.22 * borda_bolso)
+			c = c.darkened(0.20 * banda)
+			c = c.lerp(camisa.lightened(0.35), pesponto * 0.35)
+			# Suor/poeira: axila e barra mais sujas, peito desbotado.
+			var axila: float = exp(-pow((absf(p.x) - 0.17 * k)
+				/ (0.05 * k), 2.0)) * exp(-pow((p.y / altura - 0.72)
+				/ 0.05, 2.0))
+			c = c.darkened(0.13 * axila * (0.4 + sujeira))
+			c = c.lerp(Color(0.45, 0.40, 0.34),
+				sujeira * 0.16 * clampf(1.0 - p.y / (altura * 0.62),
+				0.0, 1.0))
+			return c
 		"pants":
-			# Bota: cano pintado na própria calça (segue a canela exata).
-			if str(ctx["calcado"]) == "bota" and \
-					p.y < 0.145 * float(ctx["altura"]):
-				return _dobra(ctx["cor_calcado"] as Color, p)
-			return _dobra(ctx["calca"] as Color, p)
+			if str(ctx["calcado"]) == "bota" and p.y < 0.145 * altura:
+				return _dobra(ctx["cor_calcado"] as Color, p).darkened(
+					0.18 * banda)
+			var calca: Color = ctx["calca"] as Color
+			var c2: Color = _dobra(calca, p)
+			# Bolso frontal (arco), braguilha, costura lateral, cós.
+			if p.z > 0.05 * k and p.y > altura * 0.47 \
+					and p.y < altura * 0.565:
+				var arco: float = absf(sqrt(pow(absf(p.x) - 0.105 * k, 2.0)
+					+ pow(p.y - altura * 0.555, 2.0)) - 0.052 * k)
+				c2 = c2.darkened(0.30 * clampf(1.0 - arco
+					/ (0.005 * k), 0.0, 1.0))
+				var braguilha: float = exp(-pow(p.x / (0.004 * k), 2.0)) \
+					* clampf((p.y / altura - 0.47) * 8.0, 0.0, 1.0)
+				c2 = c2.darkened(0.22 * braguilha)
+			var lateral: float = exp(-pow((absf(p.x) - 0.175 * k)
+				/ (0.005 * k), 2.0)) * clampf(1.0 - absf(p.z)
+				/ (0.06 * k), 0.0, 1.0)
+			c2 = c2.darkened(0.14 * lateral)
+			# Joelho gasto/desbotado e barra suja de poeira.
+			var joelho: float = exp(-pow((p.y / altura - 0.28) / 0.045,
+				2.0)) * clampf(p.z / (0.08 * k), 0.0, 1.0)
+			c2 = c2.lerp(calca.lightened(0.30), joelho * 0.35)
+			c2 = c2.darkened(0.18 * banda)
+			c2 = c2.lerp(calca.lightened(0.35), pesponto * 0.30)
+			c2 = c2.lerp(Color(0.42, 0.37, 0.30),
+				sujeira * 0.28 * clampf(1.0 - p.y / (altura * 0.30),
+				0.0, 1.0))
+			return c2
 		"belt":
 			if absf(p.x) < 0.022 * s and p.z > 0.08 * s and \
-					p.y > 0.52 * float(ctx["altura"]):
+					p.y > 0.52 * altura:
 				return Color(0.55, 0.47, 0.33)  # fivela
-			return Color(0.20, 0.14, 0.09)
+			# Passantes do cinto.
+			var passante: float = 0.5 + 0.5 * sin(atan2(p.x, p.z) * 5.0)
+			return Color(0.20, 0.14, 0.09).darkened(0.25
+				* clampf(passante - 0.82, 0.0, 1.0) * 5.0)
 		"shoe":
 			var calcado: Color = ctx["cor_calcado"] as Color
-			var f: float = 0.72 if p.z > 0.13 * s else \
-				(0.5 if p.y < 0.03 * s else 1.0)
-			return Color(calcado.r * f, calcado.g * f, calcado.b * f)
+			var c3: Color = calcado
+			if p.y < 0.020 * s:
+				c3 = Color(0.16, 0.15, 0.14)  # sola
+			elif p.y < 0.032 * s:
+				c3 = Color(0.52, 0.50, 0.47)  # entressola
+			elif p.z > 0.135 * s:
+				c3 = calcado.darkened(0.30)  # biqueira
+			elif p.z < -0.045 * s:
+				c3 = calcado.darkened(0.18)  # calcanhar
+			# Cadarço: faixas claras cruzando o peito do pé.
+			if p.y > 0.045 * s and p.z > 0.01 * s and p.z < 0.115 * s \
+					and absf(absf(p.x) - 0.082 * k) < 0.035 * k:
+				var faixa: float = 0.5 + 0.5 * sin(p.z * 330.0 / k
+					+ absf(p.x) * 60.0 / k)
+				if faixa > 0.80:
+					c3 = c3.lerp(Color(0.70, 0.68, 0.64), 0.50)
+			c3 = c3.lerp(Color(0.40, 0.35, 0.29),
+				sujeira * 0.30 * clampf(1.0 - p.y / (0.09 * k), 0.0, 1.0))
+			return c3
 		"hair", "long":
-			# Borda do cabelo mistura com a pele (linha do cabelo com
-			# pluma, não capacete recortado). Curto/grisalho são ralos:
-			# a pele aparece mais na borda.
 			var estilo_c: String = str(ctx["estilo"])
 			var pluma: float = 0.42
 			if estilo_c == "curto" or estilo_c == "coque":
@@ -1212,11 +1520,14 @@ static func _cor_camada(ctx: Dictionary, nome: String, v: int,
 				pluma = 0.30
 			return _fio(ctx["cabelo"] as Color, p,
 				pow(peso_tecido, 1.5) * pluma, ctx["pele"] as Color,
-				estilo_c, float(ctx["altura"]))
+				estilo_c, altura)
 		"beard", "goatee":
-			return _fio(ctx["cabelo"] as Color, p,
-				0.10 + pow(peso_tecido, 1.5) * 0.42, ctx["pele"] as Color,
-				nome, float(ctx["altura"]))
+			var base_barba: Color = ctx["cabelo"] as Color
+			if str(ctx["estilo"]) == "grisalho":
+				base_barba = base_barba.darkened(0.22)
+			return _fio(base_barba, p,
+				0.18 + pow(peso_tecido, 1.5) * 0.42, ctx["pele"] as Color,
+				nome, altura)
 	return Color.WHITE
 
 
@@ -1242,15 +1553,17 @@ static func _material(rugosidade: float, cull_desligado: bool,
 
 
 static func _material_cor(cor: Color, rugosidade: float,
-		metalico: float = 0.0, emissivo: float = 0.0) -> StandardMaterial3D:
-	var chave: String = "c_%s_%0.3f_%0.3f_%0.3f" % [cor.to_html(),
-		rugosidade, metalico, emissivo]
+		metalico: float = 0.0, emissivo: float = 0.0,
+		especular: float = 0.5) -> StandardMaterial3D:
+	var chave: String = "c_%s_%0.3f_%0.3f_%0.3f_%0.3f" % [cor.to_html(),
+		rugosidade, metalico, emissivo, especular]
 	if _cache_materiais.has(chave):
 		return _cache_materiais[chave] as StandardMaterial3D
 	var m := StandardMaterial3D.new()
 	m.albedo_color = cor
 	m.roughness = rugosidade
 	m.metallic = metalico
+	m.metallic_specular = especular
 	if emissivo > 0.0:
 		m.emission_enabled = true
 		m.emission = cor
@@ -1352,9 +1665,11 @@ static func montar(opcoes: Dictionary) -> Dictionary:
 	var etnia_afr: float = clampf(_num(opcoes, "etnia_afr", 0.38), 0.0, 1.0)
 	var etnia_asi: float = clampf(_num(opcoes, "etnia_asi", 0.15), 0.0, 1.0)
 	if estilo == "grisalho":
-		cabelo = cabelo.lerp(Color(0.72, 0.72, 0.70), 0.7)
+		cabelo = cabelo.lerp(Color(0.46, 0.46, 0.44), 0.62)
+	elif cabelo.get_luminance() > 0.45 and estilo == "comprido":
+		cabelo = cabelo.lerp(Color(0.60, 0.46, 0.27), 0.32)  # loiro sem neon
 	var lum: float = pele.get_luminance()
-	pele = pele.lerp(Color(lum, lum, lum), 0.14)
+	pele = pele.lerp(Color(lum, lum, lum), 0.24)
 	if contaminado:
 		pele = pele.lerp(Color(0.54, 0.58, 0.39), 0.35)
 
@@ -1367,12 +1682,16 @@ static func montar(opcoes: Dictionary) -> Dictionary:
 	var ombro_k: float = 1.0 + ((_num(opcoes, "ombros", 1.0) - 1.0) * 0.85 +
 		(largura - 1.0) * 0.25)
 	var sombra_leve: bool = _bool(opcoes, "sombra_leve", true)
+	var sujeira_pele: float = clampf(_num(opcoes, "sujeira_pele", 0.22),
+		0.0, 1.0)
 	var chave_cache: String = str([lod, altura, pele.to_html(),
 		camisa.to_html(), calca.to_html(), cabelo.to_html(), volume,
 		largura, feminino, estilo, barba, cavanhaque, cinto, calcado,
 		cor_calcado.to_html(), idade, etnia_afr, etnia_asi, contaminado,
-		barriga, botoes, _num(opcoes, "ombros", 1.0)])
+		barriga, botoes, _num(opcoes, "ombros", 1.0), sujeira_pele,
+		oculos])
 	var meshes: Dictionary = {}
+	var olho_real := Vector3.ZERO  # derivado da malha, guardado no cache
 	var tris: Dictionary = {"corpo": 0, "roupa": 0, "cabelo": 0}
 	var sombra_mesh: Mesh = null
 	var tris_sombra: int = 0
@@ -1391,6 +1710,7 @@ static func montar(opcoes: Dictionary) -> Dictionary:
 		s = float(guardado["escala"])
 		min_y = float(guardado["min_y"])
 		altura_real = float(guardado["altura_real"])
+		olho_real = guardado.get("olho_real", Vector3.ZERO) as Vector3
 	else:
 		_cache_falhas += 1
 		# ----- morphs de identidade (sexo/idade/músculo/peso/etnia) -----
@@ -1445,12 +1765,20 @@ static func montar(opcoes: Dictionary) -> Dictionary:
 		var olho0: Vector3 = _ponto(
 			(landmarks0["joint-l-eye"] as Dictionary)[
 				"female" if feminino else "male"], s, min_y, ombro_k)
+		# O landmark é da pose base: morph de peso/idade desloca a
+		# órbita p/ cima em relação a ele (Amaric: sobrancelha nascia
+		# na bochecha e a boca no queixo). Correção empírica medida
+		# nas capturas das 5 identidades.
+		olho0.y += s * (maxf(volume - 1.0, 0.0) * 0.055
+			- (0.010 if feminino else 0.0))
+		olho_real = olho0
 		var ctx: Dictionary = {
 			"dados": d, "pos": pos_v, "nor": nor_corpo, "escala": s,
 			"altura": altura, "estilo": estilo, "pele": pele,
 			"camisa": camisa, "calca": calca, "cabelo": cabelo,
 			"calcado": calcado, "cor_calcado": cor_calcado,
 			"botoes": botoes, "idade": idade, "olho": olho0,
+			"sujeira": sujeira_pele, "feminino": feminino,
 			"centro_cabeca": Vector3(0.0, olho0.y + 0.015 * s,
 				olho0.z - 0.075 * s),
 		}
@@ -1466,20 +1794,21 @@ static func montar(opcoes: Dictionary) -> Dictionary:
 				[_malha_corpo(ctx, contaminado, estilo, barba, cavanhaque,
 					cinto), "corpo", "pele"])
 			(partes["roupa"] as Array).append(
-				[_camada(ctx, "shirt", 1.0, 1.5, 4), "shirt", ""])
+				[_camada(ctx, "shirt", 1.0, 2.05, 8), "shirt", "camisa"])
 			(partes["roupa"] as Array).append(
-				[_camada(ctx, "pants", 2.0, 1.28, 2), "pants", ""])
+				[_camada(ctx, "pants", 2.0, 1.45, 3), "pants", "calca"])
 			if cinto:
 				(partes["roupa"] as Array).append(
-					[_camada(ctx, "belt", 3.0, 0.85, 1), "belt", ""])
+					[_camada(ctx, "belt", 3.0, 1.05, 1), "belt", ""])
 			(partes["roupa"] as Array).append(
 				[_camada(ctx, "shoe",
-					3.0, 2.3 if calcado == "bota" else 1.9, 3), "shoe", ""])
+					3.0, 2.3 if calcado == "bota" else 1.9, 3), "shoe",
+					"calcado"])
 			if estilo != "careca":
-				var gap_cabelo: float = 1.05
+				var gap_cabelo: float = 1.22
 				match estilo:
 					"cacheado":
-						gap_cabelo = 1.3
+						gap_cabelo = 1.16
 					"comprido":
 						gap_cabelo = 1.0
 					"curto", "coque":
@@ -1487,13 +1816,13 @@ static func montar(opcoes: Dictionary) -> Dictionary:
 					"grisalho":
 						gap_cabelo = 0.7
 				var bruta_hair: Dictionary = _camada(ctx, "hair", 4.0,
-					gap_cabelo, 0 if estilo == "cacheado" else 1)
+					gap_cabelo, 1)
 				(partes["cabelo"] as Array).append(
 					[bruta_hair, "hair", "cabelo"])
 				brutas_cabelo.append(bruta_hair)
 				if estilo == "comprido":
 					var bruta_long: Dictionary = _camada(ctx, "long",
-						4.0, 0.85, 3)
+						4.0, 0.95, 5)
 					(partes["cabelo"] as Array).append(
 						[bruta_long, "long", "cabelo"])
 					brutas_cabelo.append(bruta_long)
@@ -1501,7 +1830,7 @@ static func montar(opcoes: Dictionary) -> Dictionary:
 				var nome_barba: String = "beard" if barba else "goatee"
 				(partes["cabelo"] as Array).append(
 					[_camada(ctx, nome_barba, 4.0,
-						1.0 if barba else 0.8, 1), nome_barba, "barba"])
+					0.98 if barba else 0.88, 1), nome_barba, "barba"])
 		for categoria: String in partes:
 			var lista: Array = partes[categoria] as Array
 			if lista.is_empty():
@@ -1511,9 +1840,40 @@ static func montar(opcoes: Dictionary) -> Dictionary:
 				var parte: Array = parte_v as Array
 				var bruta: Dictionary = parte[0] as Dictionary
 				if lod == "perto":
-					bruta = _subdividir(bruta, str(parte[1]),
-						bruta["pos"] as PackedVector3Array,
-						str(parte[2]), ctx)
+					# Detalhe onde o olho vai (ver _mascara_detalhe):
+					# corpo só pele visível + 2º nível rosto/dedos;
+					# cabelo/barba 2º nível na frente; roupa 1 nível
+					# com dobra geométrica; cinto nem subdivide.
+					var nome_peca: String = str(parte[1])
+					if nome_peca == "corpo":
+						bruta = _subdividir(bruta, nome_peca,
+							bruta["pos"] as PackedVector3Array,
+							str(parte[2]), ctx,
+							_mascara_detalhe(bruta, ctx, "corpo", 1))
+						bruta = _subdividir(bruta, nome_peca + "2",
+							bruta["pos"] as PackedVector3Array,
+							str(parte[2]), ctx,
+							_mascara_detalhe(bruta, ctx, "corpo", 2))
+					elif nome_peca in ["hair", "long"]:
+						bruta = _subdividir(bruta, nome_peca,
+							bruta["pos"] as PackedVector3Array,
+							str(parte[2]), ctx)
+						bruta = _subdividir(bruta, nome_peca + "2",
+							bruta["pos"] as PackedVector3Array,
+							str(parte[2]), ctx,
+							_mascara_detalhe(bruta, ctx, "cabelo", 2))
+					elif nome_peca in ["beard", "goatee"]:
+						bruta = _subdividir(bruta, nome_peca,
+							bruta["pos"] as PackedVector3Array,
+							str(parte[2]), ctx)
+						bruta = _subdividir(bruta, nome_peca + "2",
+							bruta["pos"] as PackedVector3Array,
+							str(parte[2]), ctx,
+							_mascara_detalhe(bruta, ctx, "barba", 2))
+					elif nome_peca != "belt":
+						bruta = _subdividir(bruta, nome_peca,
+							bruta["pos"] as PackedVector3Array,
+							str(parte[2]), ctx)
 				brutas.append(bruta)
 			var fundida: Dictionary = _fundir(brutas)
 			meshes[categoria] = _para_array_mesh(fundida)
@@ -1533,7 +1893,8 @@ static func montar(opcoes: Dictionary) -> Dictionary:
 		_cache_malhas[chave_cache] = {"meshes": meshes,
 			"tris": tris.duplicate(), "sombra_mesh": sombra_mesh,
 			"tris_sombra": tris_sombra, "escala": s, "min_y": min_y,
-			"altura_real": altura_real, "tris_entrada": tris_entrada}
+			"altura_real": altura_real, "tris_entrada": tris_entrada,
+			"olho_real": olho_real}
 		_cache_tris += tris_entrada
 		while _cache_tris > CACHE_TRIS_MAX and _cache_malhas.size() > 1:
 			var velha: String = str(_cache_malhas.keys()[0])
@@ -1618,11 +1979,13 @@ static func montar(opcoes: Dictionary) -> Dictionary:
 	var malhas_sombra: Array[MeshInstance3D] = []
 	var mat_roupa: Material = opcoes.get("material_roupa") as Material
 	var mat_cabelo: Material = opcoes.get("material_cabelo") as Material
+	var mat_pele: Material = opcoes.get("material_pele") as Material
 	var materiais: Dictionary = {
-		# Pele: rugosidade menor + especular contido (sem plástico).
-		"corpo": _material(0.56, false, 0.38),
+		# Pele: shader próprio (poro/oleosidade/veia) quando o
+		# personagem passa; senão material padrão contido.
+		"corpo": mat_pele if mat_pele != null else _material(0.68, false, 0.27),
 		"roupa": mat_roupa if mat_roupa != null else _material(0.92, true),
-		"cabelo": mat_cabelo if mat_cabelo != null else _material(0.62, true),
+		"cabelo": mat_cabelo if mat_cabelo != null else _material(0.74, true, 0.32),
 	}
 	# Sombra leve: visível não projeta, proxy far projeta (ver topo).
 	var usar_proxy: bool = sombra_leve and lod != "longe" \
@@ -1670,20 +2033,22 @@ static func montar(opcoes: Dictionary) -> Dictionary:
 	var landmarks: Dictionary = d["landmarks"] as Dictionary
 	var olho_bruto: Dictionary = landmarks["joint-l-eye"] as Dictionary
 	var olho_d: Vector3 = _ponto(olho_bruto[sexo_junta], s, min_y, ombro_k)
+	if olho_real != Vector3.ZERO:
+		olho_d.y = olho_real.y
 	var pescoco: Vector3 = pos_osso[2]
 	var seg: int = 20 if lod == "perto" else (8 if lod == "longe" else 14)
 	var detalhe_rosto: bool = lod != "longe"  # longe: sem peças finas
 	var olhos: Array = []
 	var tris_rosto: int = 0
 	var sq: float = snappedf(s, 0.01)  # quantiza p/ reusar primitivas
-	var esclera_cor: Color = Color(0.92, 0.90, 0.84) if not contaminado \
-		else Color(0.78, 0.72, 0.52)
+	var esclera_cor: Color = Color(0.86, 0.83, 0.78) if not contaminado \
+		else Color(0.74, 0.68, 0.48)
 	var iris_cor: Color = cor_olhos.lerp(
 		Color(cor_olhos.get_luminance(), cor_olhos.get_luminance(),
-			cor_olhos.get_luminance()), 0.28).darkened(0.12)
+			cor_olhos.get_luminance()), 0.25).darkened(0.15)
 	if contaminado:
 		iris_cor = iris_cor.lerp(Color(0.75, 0.72, 0.45), 0.55)
-	var cor_sobrancelha: Color = cabelo.lerp(pele, 0.07)
+	var cor_sobrancelha: Color = cabelo.lerp(pele, 0.08).darkened(0.08)
 	if cabelo.get_luminance() > 0.5 and estilo != "grisalho":
 		cor_sobrancelha = Color(0.42, 0.31, 0.19)  # loira: sobrancelha escura
 	for lado2: int in 2:
@@ -1693,7 +2058,7 @@ static func montar(opcoes: Dictionary) -> Dictionary:
 		# Globo recuado e um tico acima: antes saltava da órbita e a
 		# íris ficava baixa, com crescente branco em cima.
 		olho_no.position = Vector3(sinal * olho_d.x, olho_d.y + 0.0015 * s,
-			olho_d.z - 0.007 * s) - pescoco
+			olho_d.z - 0.006 * s) - pescoco
 		anexo.add_child(olho_no)
 		olhos.append(olho_no)
 		var raio_olho: float = 0.0119 * s
@@ -1711,11 +2076,11 @@ static func montar(opcoes: Dictionary) -> Dictionary:
 			Vector3.ZERO, Vector3(1.0, 0.96, 0.94))
 		if detalhe_rosto:
 			# Anel limbal escuro atrás da íris (profundidade no close).
-			var limbal: Array = _primitiva("esfera_%0.4f_%d" % [0.0066 * sq, seg],
+			var limbal: Array = _primitiva("esfera_%0.4f_%d" % [0.0061 * sq, seg],
 				func() -> Mesh:
 					var m := SphereMesh.new()
-					m.radius = 0.0066 * sq
-					m.height = 0.0132 * sq
+					m.radius = 0.0061 * sq
+					m.height = 0.0122 * sq
 					m.radial_segments = seg
 					m.rings = maxi(6, seg / 2)
 					return m)
@@ -1723,11 +2088,11 @@ static func montar(opcoes: Dictionary) -> Dictionary:
 			_peca(olho_no, "Limbal", limbal[0] as Mesh,
 				_material_cor(iris_cor.darkened(0.55), 0.2),
 				Vector3(0.0, 0.0, raio_olho * 0.76), Vector3(1.0, 1.0, 0.32))
-		var iris: Array = _primitiva("esfera_%0.4f_%d" % [0.0059 * sq, seg],
+		var iris: Array = _primitiva("esfera_%0.4f_%d" % [0.0054 * sq, seg],
 			func() -> Mesh:
 				var m := SphereMesh.new()
-				m.radius = 0.0059 * sq
-				m.height = 0.0118 * sq
+				m.radius = 0.0054 * sq
+				m.height = 0.0108 * sq
 				m.radial_segments = seg
 				m.rings = maxi(6, seg / 2)
 				return m)
@@ -1764,6 +2129,28 @@ static func montar(opcoes: Dictionary) -> Dictionary:
 				Vector3(-0.0032 * s, 0.0038 * s, raio_olho * 1.0),
 				Vector3(1.0, 1.0, 0.3))
 		if detalhe_rosto:
+			# Córnea: cúpula transparente e brilhante sobre a íris —
+			# olho úmido, não botão pintado. Sem profundidade p/ não
+			# brigar com a íris no passe transparente.
+			var cornea: Array = _primitiva(
+				"esfera_%0.4f_%d" % [0.0062 * sq, seg],
+				func() -> Mesh:
+					var m := SphereMesh.new()
+					m.radius = 0.0062 * sq
+					m.height = 0.0124 * sq
+					m.radial_segments = seg
+					m.rings = maxi(6, seg / 2)
+					return m)
+			tris_rosto += int(cornea[1])
+			var mat_cornea := StandardMaterial3D.new()
+			mat_cornea.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+			mat_cornea.albedo_color = Color(0.9, 0.95, 1.0, 0.16)
+			mat_cornea.roughness = 0.05
+			mat_cornea.metallic_specular = 1.0
+			mat_cornea.no_depth_test = false
+			mat_cornea.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+			_peca(olho_no, "Cornea", cornea[0] as Mesh, mat_cornea,
+				Vector3(0.0, 0.0, raio_olho * 0.86), Vector3(1.0, 1.0, 0.42))
 			# Pálpebra superior: calota de pele sobre o topo do globo.
 			# Dentro do nó do olho, o piscar (scale.y) a traz p/ baixo.
 			var palpebra: Array = _primitiva(
@@ -1777,45 +2164,67 @@ static func montar(opcoes: Dictionary) -> Dictionary:
 					return m)
 			tris_rosto += int(palpebra[1])
 			_peca(olho_no, "Palpebra", palpebra[0] as Mesh,
-				_material_cor(pele.darkened(0.07), 0.6),
-				Vector3(0.0, 0.0095 * s, -0.0018 * s),
-				Vector3(1.06, 0.50, 0.92))
+				_material_cor(pele.darkened(0.07), 0.62),
+				Vector3(0.0, 0.0122 * s, -0.0040 * s),
+				Vector3(1.06, 0.42, 0.92))
+			# Dobra da pálpebra + linha de cílios: cápsulas finas e
+			# escuras marcando a margem do olho (sem cards alpha).
+			var cilio: Array = _primitiva(
+				"capsula_%0.4f_%0.4f" % [0.0011 * sq, 0.024 * sq],
+				func() -> Mesh:
+					var m := CapsuleMesh.new()
+					m.radius = 0.0011 * sq
+					m.height = 0.024 * sq
+					m.radial_segments = 6
+					m.rings = 2
+					return m)
+			tris_rosto += int(cilio[1]) * 2
+			_peca(olho_no, "Cilios", cilio[0] as Mesh,
+				_material_cor(cabelo.darkened(0.25), 0.8),
+				Vector3(0.0, 0.0062 * s, raio_olho * 0.88),
+				Vector3(0.55, 1.0, 0.6), Vector3(0.0, 0.0, PI / 2.0))
+			_peca(olho_no, "DobraPalpebra", cilio[0] as Mesh,
+				_material_cor(pele.darkened(0.22), 0.65),
+				Vector3(0.0, 0.0098 * s, raio_olho * 0.72),
+				Vector3(0.5, 1.08, 0.5), Vector3(0.0, 0.0, PI / 2.0))
 		# Sobrancelha em 2 trechos com arco (fora do nó do olho p/ não
 		# achatar ao piscar): interna sobe, externa cai.
-		var raio_sob: float = (0.0026 if feminino else 0.0032) * sq
+		var raio_sob: float = (0.0021 if feminino else 0.0027) * sq
 		var sob_interna: Array = _primitiva(
-			"capsula_%0.4f_%0.4f" % [raio_sob, 0.026 * sq],
+			"capsula_%0.4f_%0.4f" % [raio_sob, 0.023 * sq],
 			func() -> Mesh:
 				var m := CapsuleMesh.new()
 				m.radius = raio_sob
-				m.height = 0.026 * sq
+				m.height = 0.023 * sq
 				m.radial_segments = 8
 				m.rings = 3
 				return m)
 		var sob_externa: Array = _primitiva(
-			"capsula_%0.4f_%0.4f" % [raio_sob * 0.82, 0.028 * sq],
+			"capsula_%0.4f_%0.4f" % [raio_sob * 0.82, 0.024 * sq],
 			func() -> Mesh:
 				var m := CapsuleMesh.new()
 				m.radius = raio_sob * 0.82
-				m.height = 0.028 * sq
+				m.height = 0.024 * sq
 				m.radial_segments = 8
 				m.rings = 3
 				return m)
 		tris_rosto += int(sob_interna[1]) + (int(sob_externa[1]) if detalhe_rosto else 0)
-		var mat_sob: Material = _material_cor(cor_sobrancelha, 0.85)
+		var mat_sob: Material = _material_cor(cor_sobrancelha, 0.95, 0.0, 0.0, 0.08)
+		# z bem à frente do globo: a testa avança além do olho e a
+		# sobrancelha antiga ficava enterrada, só a ponta aparecia.
 		_peca(anexo, "SobrancelhaE" if lado2 == 0 else "SobrancelhaD",
 			sob_interna[0] as Mesh, mat_sob,
-			Vector3(sinal * (olho_d.x - 0.009 * s), olho_d.y + 0.0215 * s,
-				olho_d.z + 0.013 * s) - pescoco,
-			Vector3(1.0, 1.0, 0.5),
-			Vector3(0.0, sinal * -0.12, PI / 2.0 - sinal * 0.16))
+			Vector3(sinal * (olho_d.x - 0.007 * s), olho_d.y + 0.0178 * s,
+				olho_d.z + 0.0255 * s) - pescoco,
+			Vector3(0.65, 1.0, 0.45),
+			Vector3(0.0, sinal * -0.18, PI / 2.0 - sinal * 0.13))
 		if detalhe_rosto:
 			_peca(anexo, "SobrancelhaExtE" if lado2 == 0 else "SobrancelhaExtD",
 				sob_externa[0] as Mesh, mat_sob,
-				Vector3(sinal * (olho_d.x + 0.014 * s), olho_d.y + 0.0210 * s,
-					olho_d.z + 0.011 * s) - pescoco,
-				Vector3(1.0, 1.0, 0.5),
-				Vector3(0.0, sinal * -0.30, PI / 2.0 + sinal * 0.30))
+				Vector3(sinal * (olho_d.x + 0.0125 * s), olho_d.y + 0.0172 * s,
+					olho_d.z + 0.0220 * s) - pescoco,
+				Vector3(0.65, 1.0, 0.45),
+				Vector3(0.0, sinal * -0.42, PI / 2.0 + sinal * 0.26))
 	var boca := Node3D.new()
 	boca.name = "Boca"
 	boca.position = Vector3(0.0, olho_d.y - 0.064 * s, olho_d.z + 0.008 * s) \
@@ -1823,7 +2232,7 @@ static func montar(opcoes: Dictionary) -> Dictionary:
 	anexo.add_child(boca)
 	# Lábios em duas peças + linha da boca: antes era uma esfera
 	# achatada que lia como borrão vermelho no close.
-	var cor_labio: Color = Color(0.52, 0.28, 0.26).lerp(pele, 0.58)
+	var cor_labio: Color = Color(0.48, 0.31, 0.29).lerp(pele, 0.78)
 	if contaminado:
 		cor_labio = cor_labio.lerp(Color(0.4, 0.42, 0.3), 0.4)
 	var labio_sup: Array = _primitiva("esfera_%0.4f_%d" % [0.0135 * sq, seg],
@@ -1844,15 +2253,15 @@ static func montar(opcoes: Dictionary) -> Dictionary:
 			return m)
 	tris_rosto += int(labio_sup[1]) + int(labio_inf[1]) * (2 if detalhe_rosto else 1)
 	_peca(boca, "LabioSuperior", labio_sup[0] as Mesh,
-		_material_cor(cor_labio.darkened(0.08), 0.45),
-		Vector3(0.0, 0.0035 * s, 0.0), Vector3(0.95, 0.20, 0.30))
+		_material_cor(cor_labio.darkened(0.10), 0.5),
+		Vector3(0.0, 0.0032 * s, -0.0006 * s), Vector3(0.78, 0.16, 0.26))
 	_peca(boca, "LabioInferior", labio_inf[0] as Mesh,
-		_material_cor(cor_labio, 0.42),
-		Vector3(0.0, -0.0042 * s, 0.0008 * s), Vector3(0.88, 0.26, 0.34))
+		_material_cor(cor_labio, 0.46),
+		Vector3(0.0, -0.0038 * s, 0.0002 * s), Vector3(0.72, 0.20, 0.28))
 	if detalhe_rosto:
 		_peca(boca, "LinhaBoca", labio_inf[0] as Mesh,
-			_material_cor(Color(0.30, 0.13, 0.12).lerp(pele, 0.25), 0.6),
-			Vector3(0.0, 0.0, -0.0012 * s), Vector3(0.92, 0.07, 0.28))
+			_material_cor(Color(0.32, 0.18, 0.16).lerp(pele, 0.35), 0.6),
+			Vector3(0.0, 0.0, -0.0016 * s), Vector3(0.82, 0.055, 0.25))
 	var dentes: Array = _primitiva("caixa_%0.4f" % (0.015 * sq),
 		func() -> Mesh:
 			var m := BoxMesh.new()
@@ -1860,15 +2269,15 @@ static func montar(opcoes: Dictionary) -> Dictionary:
 			return m)
 	tris_rosto += int(dentes[1])
 	_peca(boca, "Dentes", dentes[0] as Mesh,
-		_material_cor(Color(0.88, 0.86, 0.80), 0.35),
+		_material_cor(Color(0.76, 0.74, 0.68), 0.4),
 		Vector3(0.0, 0.0028 * s, -0.0005 * s))
 	if oculos:
 		var mat_aro: Material = _material_cor(Color(0.11, 0.11, 0.12), 0.35, 0.4)
 		var aro: Array = _primitiva("aro_%0.4f" % (0.0275 * sq),
 			func() -> Mesh:
 				var m := TorusMesh.new()
-				m.inner_radius = 0.023 * sq
-				m.outer_radius = 0.0275 * sq
+				m.inner_radius = 0.0195 * sq
+				m.outer_radius = 0.0235 * sq
 				m.rings = 20
 				m.ring_segments = 8
 				return m)
@@ -1885,17 +2294,43 @@ static func montar(opcoes: Dictionary) -> Dictionary:
 		for lado3: int in 2:
 			var sinal3: float = -1.0 if lado3 == 0 else 1.0
 			tris_rosto += int(aro[1]) + int(haste[1])
+			# TorusMesh nasce deitado (XZ): sem girar X 90° o aro vira
+			# uma linha horizontal atravessando os olhos.
 			_peca(anexo, "AroE" if lado3 == 0 else "AroD", aro[0] as Mesh,
 				mat_aro,
 				Vector3(sinal3 * olho_d.x, olho_d.y + 0.002 * s,
-					olho_d.z + 0.020 * s) - pescoco, Vector3(1.18, 0.94, 1.0))
+					olho_d.z + 0.022 * s) - pescoco, Vector3(1.08, 0.82, 1.0),
+				Vector3(PI / 2.0, 0.0, 0.0))
+			if detalhe_rosto:
+				var lente: Array = _primitiva(
+					"esfera_%0.4f_%d" % [0.0215 * sq, seg],
+					func() -> Mesh:
+						var m := SphereMesh.new()
+						m.radius = 0.0215 * sq
+						m.height = 0.043 * sq
+						m.radial_segments = seg
+						m.rings = maxi(6, seg / 2)
+						return m)
+				tris_rosto += int(lente[1])
+				var mat_lente := StandardMaterial3D.new()
+				mat_lente.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+				mat_lente.albedo_color = Color(0.85, 0.92, 1.0, 0.13)
+				mat_lente.roughness = 0.06
+				mat_lente.metallic_specular = 1.0
+				mat_lente.depth_draw_mode = \
+					BaseMaterial3D.DEPTH_DRAW_DISABLED
+				_peca(anexo, "LenteE" if lado3 == 0 else "LenteD",
+					lente[0] as Mesh, mat_lente,
+					Vector3(sinal3 * olho_d.x, olho_d.y + 0.002 * s,
+						olho_d.z + 0.022 * s) - pescoco,
+					Vector3(1.08, 0.82, 0.10))
 			_peca(anexo, "HasteE" if lado3 == 0 else "HasteD",
 				haste[0] as Mesh, mat_aro,
-				Vector3(sinal3 * 0.088 * s, olho_d.y + 0.014 * s, 0.035 * s) \
+				Vector3(sinal3 * 0.082 * s, olho_d.y + 0.013 * s, 0.030 * s) \
 				- pescoco)
 		tris_rosto += int(ponte[1])
 		_peca(anexo, "Ponte", ponte[0] as Mesh, mat_aro,
-			Vector3(0.0, olho_d.y + 0.010 * s, olho_d.z + 0.020 * s) - pescoco)
+			Vector3(0.0, olho_d.y + 0.010 * s, olho_d.z + 0.022 * s) - pescoco)
 	if estilo == "coque":
 		var coque: Array = _primitiva("esfera_%0.4f_%d" % [0.048 * sq, seg],
 			func() -> Mesh:
@@ -1912,6 +2347,116 @@ static func montar(opcoes: Dictionary) -> Dictionary:
 			Vector3(0.0, 0.220 * s, -0.120 * s), Vector3(1.0, 0.9, 1.0))
 		coque_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
 		malhas.append(coque_mi)
+	# Unhas: malha única com skinning nos ossos dos dedos (1 draw
+	# call). Placa achatada no dorso da ponta de cada dedo — mão sem
+	# unha lia como luva no close.
+	if detalhe_rosto:
+		var seg_unha: int = 8 if lod == "perto" else 6
+		var aneis_unha: int = 5 if lod == "perto" else 4
+		var pos_u := PackedVector3Array()
+		var cor_u := PackedColorArray()
+		var uv_u := PackedVector2Array()
+		var uv2_u := PackedVector2Array()
+		var ossos_u := PackedInt32Array()
+		var pesos_u := PackedFloat32Array()
+		var idx_u := PackedInt32Array()
+		var cor_unha: Color = pele.lerp(Color(0.85, 0.70, 0.66), 0.30) \
+			.srgb_to_linear()
+		for lado_u: int in 2:
+			var sinal_u: float = -1.0 if lado_u == 0 else 1.0
+			var base_osso_u: int = 15 if lado_u == 0 else 25
+			for fi_u: int in 5:
+				var osso_base: int = base_osso_u + fi_u * 2
+				var osso_meio: int = osso_base + 1
+				var p_base: Vector3 = pos_osso[osso_base]
+				var p_meio: Vector3 = pos_osso[osso_meio]
+				var dir_dedo: Vector3 = p_meio - p_base
+				var comp_dedo: float = dir_dedo.length()
+				if comp_dedo < 0.001:
+					continue
+				dir_dedo = dir_dedo / comp_dedo
+				var dorso := Vector3(sinal_u * 0.45, 0.08, 0.85 if fi_u > 0 else 0.55)
+				dorso = (dorso - dir_dedo * dorso.dot(dir_dedo)).normalized()
+				var lado_dedo: Vector3 = dir_dedo.cross(dorso).normalized()
+				# Centro ancorado nos vértices reais da ponta (peso do
+				# osso meio): a junta do JSON não acompanha morph/pose
+				# e a unha flutuava ao lado do dedo.
+				var pos_base_u: PackedFloat32Array = d["pos"] as PackedFloat32Array
+				var skin_idx_u: PackedByteArray = d["skin_idx"] as PackedByteArray
+				var skin_w_u: PackedByteArray = d["skin_w"] as PackedByteArray
+				var soma_ponta := Vector3.ZERO
+				var qtd_ponta: int = 0
+				var proj_max: float = -1e9
+				for v_u: int in nv:
+					if int(skin_idx_u[v_u * 4]) != osso_meio \
+							or int(skin_w_u[v_u * 4]) < 100:
+						continue
+					var pv := Vector3(pos_base_u[v_u * 3] * s,
+						(pos_base_u[v_u * 3 + 1] - min_y) * s,
+						pos_base_u[v_u * 3 + 2] * s)
+					proj_max = maxf(proj_max, pv.dot(dir_dedo))
+				for v_u2: int in nv:
+					if int(skin_idx_u[v_u2 * 4]) != osso_meio \
+							or int(skin_w_u[v_u2 * 4]) < 100:
+						continue
+					var pv2 := Vector3(pos_base_u[v_u2 * 3] * s,
+						(pos_base_u[v_u2 * 3 + 1] - min_y) * s,
+						pos_base_u[v_u2 * 3 + 2] * s)
+					if pv2.dot(dir_dedo) > proj_max - 0.016 * s:
+						soma_ponta += pv2
+						qtd_ponta += 1
+				var centro_unha: Vector3 = p_meio + dir_dedo * comp_dedo * 0.4
+				if qtd_ponta > 0:
+					centro_unha = soma_ponta / float(qtd_ponta) \
+						- dir_dedo * 0.004 * s + dorso * -0.0008 * s
+				var raio_u: float = (0.0070 if fi_u == 0 else 0.0060) * s
+				var raio_v: float = (0.0046 if fi_u == 0 else 0.0039) * s
+				var vi_u: int = pos_u.size()
+				for anel: int in aneis_unha + 1:
+					var phi: float = PI * float(anel) / float(aneis_unha)
+					for seg_i: int in seg_unha + 1:
+						var teta: float = TAU * float(seg_i) / float(seg_unha)
+						var local_u: Vector3 = dir_dedo * (cos(phi) * raio_u) \
+							+ lado_dedo * (sin(phi) * cos(teta) * raio_v) \
+							+ dorso * (sin(phi) * sin(teta) * 0.0019 * s)
+						pos_u.append(centro_unha + local_u)
+						var cu: Color = cor_unha
+						cu.a = clampf(centro_unha.y / altura, 0.0, 1.0)
+						cor_u.append(cu)
+						uv_u.append(Vector2.ZERO)
+						uv2_u.append(Vector2.ZERO)
+						ossos_u.append_array(PackedInt32Array(
+							[osso_meio, osso_base, osso_meio, osso_meio]))
+						pesos_u.append_array(PackedFloat32Array(
+							[0.85, 0.15, 0.0, 0.0]))
+				for anel2: int in aneis_unha:
+					for seg2: int in seg_unha:
+						var a_u: int = vi_u + anel2 * (seg_unha + 1) + seg2
+						var b_u: int = a_u + seg_unha + 1
+						idx_u.append_array(PackedInt32Array(
+							[a_u, b_u, a_u + 1, b_u, b_u + 1, a_u + 1]))
+		var nor_u: PackedVector3Array = _normais(pos_u, idx_u, [])
+		var tan_u := PackedFloat32Array()
+		tan_u.resize(pos_u.size() * 4)
+		for i_u: int in pos_u.size():
+			tan_u[i_u * 4] = 1.0
+			tan_u[i_u * 4 + 3] = 1.0
+		var malha_unhas: ArrayMesh = _para_array_mesh({
+			"pos": pos_u, "nor": nor_u, "tan": tan_u, "cor": cor_u,
+			"uv": uv_u, "uv2": uv2_u, "ossos": ossos_u,
+			"pesos": pesos_u, "idx": idx_u})
+		var mi_unhas := MeshInstance3D.new()
+		mi_unhas.name = "Unhas"
+		mi_unhas.mesh = malha_unhas
+		mi_unhas.material_override = _material(0.32, true, 0.55)
+		mi_unhas.skeleton = NodePath("../Esqueleto")
+		mi_unhas.skin = skin
+		mi_unhas.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		mi_unhas.custom_aabb = AABB(Vector3(-1.3, -0.15, -1.3),
+			Vector3(2.6, altura + 0.7, 2.6))
+		raiz.add_child(mi_unhas)
+		malhas.append(mi_unhas)
+		tris_rosto += idx_u.size() / 3
 	tris["corpo"] = int(tris["corpo"]) + tris_rosto
 	# malhas inclui também as peças do rosto (olhos/boca/óculos/coque).
 	for filho: Node in anexo.get_children():
@@ -1944,18 +2489,21 @@ static func _cor_pele(ctx: Dictionary, v: int, contaminado: bool) -> Color:
 	var k: float = altura / 1.8
 	var idade: float = float(ctx.get("idade", 0.15))
 	var olho: Vector3 = ctx.get("olho", Vector3(0, altura * 0.93, 0.1))
-	var fr: float = lerpf(1.0, float(col[v * 3]) / 255.0, 0.72)
-	var fg: float = lerpf(1.0, float(col[v * 3 + 1]) / 255.0, 0.72)
-	var fb: float = lerpf(1.0, float(col[v * 3 + 2]) / 255.0, 0.72)
+	# Mapa col entra suave e com piso: a 0,72 ele pintava órbita,
+	# narina e boca de preto e o rosto lia como máscara suja.
+	var fr: float = maxf(lerpf(1.0, float(col[v * 3]) / 255.0, 0.46), 0.58)
+	var fg: float = maxf(lerpf(1.0, float(col[v * 3 + 1]) / 255.0, 0.46), 0.55)
+	var fb: float = maxf(lerpf(1.0, float(col[v * 3 + 2]) / 255.0, 0.46), 0.52)
 	# Variação de tom em duas escalas (mancha larga + grão fino).
 	var variacao: float = 0.97 + 0.045 * sin(p.x * 47.0 + p.y * 31.0) \
 		* sin(p.z * 53.0 - p.y * 23.0) \
-		+ 0.022 * sin(p.x * 131.0 + p.z * 97.0) * sin(p.y * 117.0)
+		+ 0.022 * sin(p.x * 131.0 + p.z * 97.0) * sin(p.y * 117.0) \
+		+ 0.016 * sin(p.x * 311.0 + p.y * 271.0) * sin(p.z * 293.0)
 	variacao = lerpf(variacao, 1.0 + (variacao - 1.0) * 1.6, idade * 0.5)
 	var c := Color(pele.r * fr * variacao, pele.g * fg * variacao,
 		pele.b * fb * variacao)
 	if p.y > altura * 0.80:
-		var quente: Color = pele.lerp(Color(0.85, 0.45, 0.38), 0.40)
+		var quente: Color = pele.lerp(Color(0.82, 0.48, 0.40), 0.30)
 		# Bochechas.
 		for sinal: float in [-1.0, 1.0]:
 			var centro_b := Vector3(sinal * 0.048 * k,
@@ -1963,7 +2511,7 @@ static func _cor_pele(ctx: Dictionary, v: int, contaminado: bool) -> Color:
 			var db: float = p.distance_squared_to(centro_b) \
 				/ (0.0016 * k * k)
 			if db < 4.0:
-				c = c.lerp(quente, 0.10 * exp(-db) * (1.0 - idade * 0.3))
+				c = c.lerp(quente, 0.07 * exp(-db) * (1.0 - idade * 0.3))
 			# Olheira leve sob os olhos.
 			var centro_o := Vector3(sinal * olho.x, olho.y - 0.020 * k,
 				olho.z + 0.004 * k)
@@ -1982,7 +2530,59 @@ static func _cor_pele(ctx: Dictionary, v: int, contaminado: bool) -> Color:
 		var centro_n := Vector3(0.0, olho.y - 0.038 * k, olho.z + 0.028 * k)
 		var dn: float = p.distance_squared_to(centro_n) / (0.0005 * k * k)
 		if dn < 4.0:
-			c = c.lerp(quente, 0.10 * exp(-dn))
+			c = c.lerp(quente, 0.08 * exp(-dn))
+		# Asa do nariz e sulco nasolabial sombreados (relevo que a
+		# malha tem mas a luz chapada apaga).
+		for sinal2: float in [-1.0, 1.0]:
+			var centro_a := Vector3(sinal2 * 0.021 * k,
+				olho.y - 0.047 * k, olho.z + 0.016 * k)
+			var da: float = p.distance_squared_to(centro_a) \
+				/ (0.00028 * k * k)
+			if da < 4.0:
+				c = c.darkened(0.10 * exp(-da))
+			var centro_s := Vector3(sinal2 * 0.030 * k,
+				olho.y - 0.058 * k, olho.z + 0.010 * k)
+			var ds: float = p.distance_squared_to(centro_s) \
+				/ (0.0004 * k * k)
+			if ds < 4.0:
+				c = c.darkened((0.04 + 0.07 * idade) * exp(-ds))
+	# Mão/antebraço: nó dos dedos e cotovelo mais escuros e secos,
+	# palma mais clara — mão de quem trabalha, não luva laranja.
+	var osso_v: int = int((d["skin_idx"] as PackedByteArray)[v * 4])
+	if osso_v >= 15:
+		var grao: float = 0.5 + 0.5 * sin(p.y * 210.0 / k + p.x * 90.0)
+		c = c.darkened(0.05 + 0.05 * grao)
+	elif (osso_v == 4 or osso_v == 7) and p.y < altura * 0.62:
+		c = c.darkened(0.04)
+	# Unha, nó dos dedos, tendão e sujeira de mão/antebraço.
+	var nrm_v: Vector3 = (ctx["nor"] as PackedVector3Array)[v]
+	if osso_v >= 15:
+		var unha: float = clampf((altura * 0.390 - p.y) / (0.018 * k),
+			0.0, 1.0) * clampf(nrm_v.z * 3.0, 0.0, 1.0) \
+			* clampf(1.0 - absf(nrm_v.y + 0.15) * 1.6, 0.0, 1.0)
+		if unha > 0.0:
+			c = c.lerp(Color(0.88, 0.74, 0.68), unha * 0.80)
+		var no_dedo: float = exp(-pow((p.y / altura - 0.415) / 0.012, 2.0))
+		c = c.darkened(0.07 * no_dedo * clampf(nrm_v.z * 2.0, 0.0, 1.0))
+	if osso_v in [4, 7]:
+		c = c.darkened(0.035 * (0.5 + 0.5 * sin(p.x * 210.0 / k
+			+ p.y * 40.0 / k)))
+	var sujeira: float = float(ctx.get("sujeira", 0.22))
+	if sujeira > 0.03:
+		# Poeira pós-bomba: mãos, antebraço, pescoço e lateral do rosto;
+		# arranhão leve na bochecha/antebraço quando a sujeira é alta.
+		var poeira: float = sujeira * (0.20 if osso_v >= 4 and osso_v != 6
+			and osso_v != 9 and osso_v != 12 else 0.07)
+		var mancha: float = 0.5 + 0.5 * sin(p.x * 61.0 + p.y * 83.0) \
+			* sin(p.z * 71.0 - p.y * 37.0)
+		c = c.lerp(Color(0.38, 0.33, 0.27), poeira * mancha)
+		if sujeira > 0.45 and p.y > altura * 0.80:
+			var arranhao: float = exp(-pow((p.x - 0.045 * k
+				- (olho.y - p.y) * 0.5) / (0.0035 * k), 2.0)) \
+				* clampf(1.0 - absf(p.y - olho.y + 0.045 * k)
+				/ (0.028 * k), 0.0, 1.0) * clampf(p.z / (0.06 * k),
+				0.0, 1.0)
+			c = c.lerp(Color(0.55, 0.22, 0.18), arranhao * 0.55)
 	if contaminado:
 		var h: float = _hash01(p.x * 61.7, p.y * 43.3, p.z * 29.1)
 		if h > 0.93:
@@ -2029,19 +2629,40 @@ static func _malha_corpo(ctx: Dictionary, contaminado: bool,
 		ordem.append(["beard"])
 	elif cavanhaque:
 		ordem.append(["goatee"])
+	# Erosão de 1 anel: vértice de borda da camada NÃO é pintado com a
+	# cor dela — era isso que desenhava espinhos escuros de "roupa"
+	# sobre o pescoço/braço/calça além da barra/gola/manga. Na borda
+	# vale a camada de baixo ou a pele, como roupa de verdade.
+	var interiores: Dictionary = {}
+	for item0_v: Variant in ordem:
+		var nome0: String = str((item0_v as Array)[0])
+		var membros0: PackedByteArray = \
+			(camadas[nome0] as Dictionary)["membros"] as PackedByteArray
+		var interior := PackedByteArray()
+		interior.append_array(membros0)
+		for t0: int in range(0, idx.size(), 3):
+			var dentro0: int = membros0[idx[t0]] + membros0[idx[t0 + 1]] \
+				+ membros0[idx[t0 + 2]]
+			if dentro0 > 0 and dentro0 < 3:
+				interior[idx[t0]] = 0
+				interior[idx[t0 + 1]] = 0
+				interior[idx[t0 + 2]] = 0
+		interiores[nome0] = interior
 	for v: int in nv:
 		# Só calcula pele onde ela aparece; sob camada vai a cor dela.
 		var cor_v := Color(-1, -1, -1)
 		for item_v: Variant in ordem:
 			var nome_camada: String = str((item_v as Array)[0])
-			var membros: PackedByteArray = \
-				(camadas[nome_camada] as Dictionary)["membros"] as PackedByteArray
+			var membros: PackedByteArray = interiores[nome_camada] \
+				as PackedByteArray
 			if membros[v] == 1:
 				cor_v = _cor_camada(ctx, nome_camada, v,
 					pos[v]).darkened(0.18)
 		if cor_v.r < 0.0:
 			cor_v = _cor_pele(ctx, v, contaminado)
-		cor[v] = cor_v.srgb_to_linear()
+		var cor_final: Color = cor_v.srgb_to_linear()
+		cor_final.a = clampf(pos[v].y / float(ctx["altura"]), 0.0, 1.0)
+		cor[v] = cor_final
 		uv[v] = Vector2(uv_base[v * 2], uv_base[v * 2 + 1])
 		uv2[v] = Vector2(0.0, 0.0)
 		for j: int in 4:
@@ -2105,7 +2726,9 @@ static func _malha_longe(ctx: Dictionary, estilo: String, barba: bool,
 			if membros[v] == 1:
 				zona = float(item[1])
 				cor_v = _cor_camada(ctx, str(item[0]), v, pos_corpo[v])
-		cor[li] = cor_v.srgb_to_linear()
+		var cor_longe: Color = cor_v.srgb_to_linear()
+		cor_longe.a = clampf(pos[li].y / float(ctx["altura"]), 0.0, 1.0)
+		cor[li] = cor_longe
 		uv2[li] = Vector2(0.0, zona)
 	var nor: PackedVector3Array = _normais(pos, idx, [])
 	return {"pos": pos, "nor": nor, "tan": _tangentes(pos, nor, uv, idx),

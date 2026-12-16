@@ -61,6 +61,7 @@ var _altura: float = 1.9
 var _postura: float = 0.0
 var _mat_roupa: ShaderMaterial
 var _mat_cabelo: ShaderMaterial
+var _mat_pele: ShaderMaterial
 var _mochila: Node3D
 var _pos_anterior: Vector3 = Vector3.ZERO
 var _vel_mundo: Vector3 = Vector3.ZERO
@@ -112,29 +113,34 @@ func montar(opcoes: Dictionary) -> void:
 	var semente: float = _rng.randf_range(0.0, 20.0)
 	_mat_roupa = Tecido.material_roupa({
 		"nivel": nivel, "semente": semente,
-		"sujeira": float(opcoes.get("sujeira", 0.38)), "gap": 0.014})
+		"sujeira": float(opcoes.get("sujeira", 0.38)), "gap": 0.014,
+		"escala_trama": 300.0, "altura": _altura})
+	_mat_pele = Tecido.material_pele({
+		"nivel": nivel, "semente": semente + 7.3,
+		"sujeira": float(opcoes.get("sujeira", 0.38)) * 0.8,
+		"altura": _altura})
 	# Cabelo sem capacete: o padrão do tecido (rugosidade 0,42, brilho
 	# 0,6, fio grosso) lia como calota de plástico no close. Fio mais
 	# fino, rugosidade maior e sheen contido por estilo.
 	var estilo_cab: String = str(opcoes.get("estilo_cabelo", "social"))
-	var fio_escala: float = 620.0
-	var cab_rugosidade: float = 0.58
+	var fio_escala: float = 400.0
+	var cab_rugosidade: float = 0.72
 	match estilo_cab:
 		"cacheado":
-			fio_escala = 380.0
-			cab_rugosidade = 0.66
-		"comprido":
-			fio_escala = 760.0
-			cab_rugosidade = 0.52
-		"curto", "coque":
-			fio_escala = 500.0
-			cab_rugosidade = 0.62
-		"grisalho":
-			fio_escala = 560.0
+			fio_escala = 300.0
 			cab_rugosidade = 0.68
+		"comprido":
+			fio_escala = 480.0
+			cab_rugosidade = 0.56
+		"curto", "coque":
+			fio_escala = 360.0
+			cab_rugosidade = 0.66
+		"grisalho":
+			fio_escala = 400.0
+			cab_rugosidade = 0.70
 	_mat_cabelo = Tecido.material_cabelo({
 		"nivel": nivel, "semente": semente + 3.1,
-		"rugosidade": cab_rugosidade, "brilho": 0.32,
+		"rugosidade": cab_rugosidade, "brilho": 0.22,
 		"escala_fio": fio_escala, "sujeira": 0.18, "amplitude": 0.03,
 		"fio_no_u": true})
 	_reconstruir()
@@ -156,8 +162,12 @@ func _reconstruir() -> void:
 		_mochila = null
 	var op: Dictionary = _opcoes.duplicate()
 	op["lod"] = lod_atual
+	# Mesma sujeira do tecido na pele (mãos/antebraço/rosto): pós-bomba
+	# quem chama passa "sujeira" alta e ganha poeira + arranhão leve.
+	op["sujeira_pele"] = float(_opcoes.get("sujeira", 0.38))
 	op["material_roupa"] = _mat_roupa
 	op["material_cabelo"] = _mat_cabelo
+	op["material_pele"] = _mat_pele
 	if not op.has("idade"):
 		op["idade"] = 0.85 if str(op.get("estilo_cabelo", "")) == "grisalho" \
 			else 0.18

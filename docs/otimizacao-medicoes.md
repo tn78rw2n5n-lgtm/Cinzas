@@ -269,3 +269,28 @@ comparando com o smoke da árvore anterior:
   removida do gameplay); harness de integração 12/12, medição sem
   erro de script. Build do menu segue ~9,5s nesta VM (texturas por
   pixel) — frente seguinte é cachear em `user://`/gerar menor.
+
+### Segunda/terceira passadas (mesma noite)
+
+- **Detalhe percebido (direção do autor)**: subdivisão seletiva —
+  parou de subdividir pé dentro do calçado/torso sob a camisa/perna
+  sob a calça (~37k tris invisíveis); 2º nível em dedos distais e
+  frente/topo do cabelo/barba. Marley perto 147.416→140.945 tris com
+  mãos 21.721→36.682 e cabelo 4.896→11.664; rosto ganhou escultura
+  (sobrancelha/maçã/nasolabial/mandíbula), córnea/cílios/dobra de
+  pálpebra, óculos do Kaick corrigidos (estavam deitados), roupa com
+  costura/bolso/braguilha/pesponto/calçado detalhado. Longe e sombra
+  leve intactos.
+- **Cache de texturas do menu** em `user://` (hash de parâmetros,
+  validação, regenera se corrompido): textura+geometria quente
+  7,20s→0,24s; memória de textura 17,78→5,87MB (−67%); frio×quente
+  pixel a pixel idênticos. Build total do menu medido integrado:
+  9.548ms→1.226ms (quente, VM).
+- **Cache de áudio em disco** `user://cache_audio/` (PCM idêntico,
+  MD5 validado, teto 12MB): menu violino+vento+grilos
+  ~2.100ms→17-19ms quente (~110×); catálogo 167 sons 5,87s→53ms.
+  Primeira abertura ainda sintetiza.
+- **Listras do cabelo**: energia de alta frequência do shader
+  −85% close / −90% distância média (mechas em vez de seno coerente,
+  fade antes do Nyquist). Prewarm de movimento espalhado 1 som/frame
+  (38 sons, inclui variações que antes sintetizavam em jogo).
