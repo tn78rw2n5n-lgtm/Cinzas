@@ -152,3 +152,144 @@ static func clique() -> AudioStreamWAV:
 		var t: float = float(i) / float(TAXA)
 		amostras[i] = 0.18 * sin(TAU * 660.0 * t) * exp(-t * 60.0)
 	return _wav(amostras, false)
+
+
+static func passaros_manha() -> AudioStreamWAV:
+	# Pássaros de manhã de bairro: piados curtos espaçados sobre ar limpo.
+	var total: int = TAXA * 8
+	var amostras := PackedFloat32Array()
+	amostras.resize(total)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 2026
+	var suave: float = 0.0
+	for i: int in total:
+		var t: float = float(i) / float(TAXA)
+		suave = lerpf(suave, rng.randf_range(-1.0, 1.0), 0.01)
+		var soma: float = suave * 0.012
+		for piado: int in 14:
+			var inicio: float = float(piado) * 0.57 + 0.13 * sin(float(piado) * 2.7)
+			var local: float = t - inicio
+			if local >= 0.0 and local < 0.16:
+				var f: float = 2900.0 + 700.0 * sin(local * 55.0 + float(piado))
+				soma += 0.045 * sin(TAU * f * local) * sin(PI * local / 0.16)
+		var ponta: float = clampf(minf(t, 8.0 - t) / 0.5, 0.0, 1.0)
+		amostras[i] = soma * ponta
+	return _wav(amostras, true)
+
+
+static func explosao() -> AudioStreamWAV:
+	# Clarão não tem som; o som chega depois: estrondo grave + vidro + poeira.
+	var total: int = int(float(TAXA) * 4.5)
+	var amostras := PackedFloat32Array()
+	amostras.resize(total)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 666
+	var grave: float = 0.0
+	for i: int in total:
+		var t: float = float(i) / float(TAXA)
+		var ruido: float = rng.randf_range(-1.0, 1.0)
+		grave = lerpf(grave, ruido, 0.025)
+		var onda: float = 0.0
+		if t > 0.55:
+			var u: float = t - 0.55
+			onda = grave * 0.85 * exp(-u * 1.15) + 0.35 * sin(TAU * 38.0 * u) * exp(-u * 1.7)
+			onda += ruido * 0.12 * exp(-u * 3.2)  # estilhaços
+		amostras[i] = clampf(onda, -0.95, 0.95)
+	return _wav(amostras, false)
+
+
+static func apagao_zumbido() -> AudioStreamWAV:
+	# Zumbido de ouvido + sons abafados de longe (o tempo enterrado).
+	var total: int = TAXA * 6
+	var amostras := PackedFloat32Array()
+	amostras.resize(total)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 111
+	var suave: float = 0.0
+	for i: int in total:
+		var t: float = float(i) / float(TAXA)
+		suave = lerpf(suave, rng.randf_range(-1.0, 1.0), 0.004)
+		var zumbido: float = 0.028 * sin(TAU * 3400.0 * t) * (0.6 + 0.4 * sin(TAU * 0.23 * t))
+		var batida: float = 0.05 * pow(maxf(sin(PI * fmod(t, 1.15) / 1.15), 0.0), 6.0) * sin(TAU * 52.0 * t)
+		var ponta: float = clampf(minf(t, 6.0 - t) / 0.8, 0.0, 1.0)
+		amostras[i] = (zumbido + batida + suave * 0.03) * ponta
+	return _wav(amostras, true)
+
+
+static func sirene() -> AudioStreamWAV:
+	var total: int = TAXA * 5
+	var amostras := PackedFloat32Array()
+	amostras.resize(total)
+	for i: int in total:
+		var t: float = float(i) / float(TAXA)
+		var f: float = 720.0 + 260.0 * sin(TAU * 0.42 * t)
+		var ponta: float = clampf(minf(t, 5.0 - t) / 0.7, 0.0, 1.0)
+		amostras[i] = 0.07 * sin(TAU * f * t) * ponta
+	return _wav(amostras, true)
+
+
+static func radio_fragmento() -> AudioStreamWAV:
+	# Voz picotada pelo chiado: sílabas sintéticas cortadas, sem fingir
+	# dublagem — a legenda carrega o sentido, o som carrega a falha.
+	var total: int = int(float(TAXA) * 7.0)
+	var amostras := PackedFloat32Array()
+	amostras.resize(total)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 9090
+	var suave: float = 0.0
+	for i: int in total:
+		var t: float = float(i) / float(TAXA)
+		var ruido: float = rng.randf_range(-1.0, 1.0)
+		suave = lerpf(suave, ruido, 0.35)
+		# Janelas onde a voz "passa" — o resto é só chiado.
+		var passa: float = 0.0
+		for janela: Array in [[0.2, 0.75], [1.25, 1.7], [2.5, 3.15], [4.15, 4.6], [5.3, 6.05]]:
+			if t >= float(janela[0]) and t <= float(janela[1]):
+				passa = 1.0
+		var voz: float = 0.16 * sin(TAU * (118.0 + 26.0 * sin(TAU * 3.1 * t)) * t)
+		voz += 0.08 * sin(TAU * (236.0 + 40.0 * sin(TAU * 4.3 * t)) * t)
+		amostras[i] = suave * 0.075 + voz * passa * (0.55 + 0.45 * sin(TAU * 11.0 * t))
+	return _wav(amostras, false)
+
+
+static func celular_vibra() -> AudioStreamWAV:
+	var total: int = int(float(TAXA) * 0.9)
+	var amostras := PackedFloat32Array()
+	amostras.resize(total)
+	for i: int in total:
+		var t: float = float(i) / float(TAXA)
+		var pulso: float = 1.0 if fmod(t, 0.45) < 0.28 else 0.0
+		amostras[i] = 0.14 * sin(TAU * 165.0 * t) * pulso
+	return _wav(amostras, false)
+
+
+static func jantar() -> AudioStreamWAV:
+	## Ambiente do jantar: talheres/pratos espaçados, TV distante abafada,
+	## ventilador. Sem música — normalidade, como pede o roteiro.
+	var dur: float = 9.0
+	var n: int = int(TAXA * dur)
+	var dados := PackedByteArray()
+	dados.resize(n * 2)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 777
+	var cliques: Array = []
+	for i: int in range(26):
+		cliques.append([rng.randf() * dur, rng.randf_range(2200.0, 4200.0), rng.randf_range(0.02, 0.07)])
+	for i: int in range(n):
+		var t: float = float(i) / TAXA
+		var s: float = 0.012 * sin(TAU * 90.0 * t)  # ventilador/TV grave
+		s += 0.008 * sin(TAU * 180.0 * t + sin(t * 2.0))
+		for c: Array in cliques:
+			var dt: float = t - float(c[0])
+			if dt >= 0.0 and dt < 0.09:
+				s += float(c[2]) * exp(-dt * 55.0) * sin(TAU * float(c[1]) * dt)
+		var v: int = clampi(int(s * 32767.0), -32767, 32767)
+		dados.encode_s16(i * 2, v)
+	var stream := AudioStreamWAV.new()
+	stream.format = AudioStreamWAV.FORMAT_16_BITS
+	stream.mix_rate = TAXA
+	stream.data = dados
+	stream.loop_mode = AudioStreamWAV.LOOP_FORWARD
+	stream.loop_begin = 0
+	stream.loop_end = n
+	return stream

@@ -44,6 +44,8 @@ func montar(opcoes: Dictionary) -> void:
 	var feminino: bool = bool(opcoes.get("feminino", false))
 	var cavanhaque: bool = bool(opcoes.get("cavanhaque", false))
 	var oculos: bool = bool(opcoes.get("oculos", false))
+	var barba: bool = bool(opcoes.get("barba", false))
+	var barriga: float = float(opcoes.get("barriga", 0.0))
 
 	_raiz = Node3D.new()
 	_raiz.name = "Corpo"
@@ -60,7 +62,9 @@ func montar(opcoes: Dictionary) -> void:
 	# Quadril + tronco com camisa em camada (caixa sobre o corpo, barra solta).
 	C.caixa(_raiz, "Quadril", Vector3(0, 1.0, 0), Vector3(0.34, 0.2, 0.21), calca, false)
 	_tronco = _pivo(_raiz, Vector3(0, 1.06, 0))
-	C.caixa(_tronco, "Camisa", Vector3(0, 0.27, 0), Vector3(0.43, 0.56, 0.25), camisa, false, Vector3.ZERO, 0.95)
+	C.caixa(_tronco, "Camisa", Vector3(0, 0.27, 0), Vector3(0.43, 0.56, 0.25 + barriga), camisa, false, Vector3.ZERO, 0.95)
+	if barriga > 0.0:
+		C.esfera(_tronco, "Barriga", Vector3(0, 0.12, 0.08), 0.19, camisa, Vector3(1.05, 1.15, 0.45 + barriga * 3.0))
 	C.caixa(_tronco, "BarraCamisa", Vector3(0, 0.0, 0), Vector3(0.45, 0.1, 0.27), camisa.darkened(0.12), false)
 	if feminino:
 		C.caixa(_tronco, "Saia", Vector3(0, -0.08, 0), Vector3(0.46, 0.22, 0.3), calca, false)
@@ -86,6 +90,9 @@ func montar(opcoes: Dictionary) -> void:
 	if cavanhaque:
 		C.caixa(_cabeca, "Cavanhaque", Vector3(0, -0.015, 0.085), Vector3(0.1, 0.09, 0.07), cabelo_cor, false)
 		C.caixa(_cabeca, "Bigode", Vector3(0, 0.065, 0.11), Vector3(0.08, 0.02, 0.03), cabelo_cor, false)
+	if barba:
+		C.caixa(_cabeca, "Barba", Vector3(0, -0.03, 0.07), Vector3(0.17, 0.16, 0.1), cabelo_cor, false)
+		C.caixa(_cabeca, "BigodeBarba", Vector3(0, 0.065, 0.11), Vector3(0.09, 0.025, 0.03), cabelo_cor, false)
 	if oculos:
 		C.caixa(_cabeca, "Oculos", Vector3(0, 0.165, 0.13), Vector3(0.19, 0.045, 0.015), Color(0.05, 0.05, 0.06), false, Vector3.ZERO, 0.3, 0.4)
 	# Cabelo: volume no topo (ondulado médio, corte social: laterais curtas).

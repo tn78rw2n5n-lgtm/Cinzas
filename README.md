@@ -5,10 +5,13 @@ destruída. Protagonista: **Marley** (18 anos, 1,90m, olhos verdes,
 cavanhaque, cabelo ondulado médio no corte social). Capítulo 1: até
 encontrar **Kaick**.
 
-> **Estado atual: rodada de MUNDO do Capítulo 1.**
-> A Farolândia construída sobre a planta do bairro (avenidas, conjuntos,
-> praças e os canais 3, 4 e 5), com a sequência obrigatória do início
-> jogável até a porta do Mercado Ultra e o menu do farol com violino.
+> **Estado atual: rodada do PRÓLOGO + mundo do Capítulo 1.**
+> Cutscene inicial com o roteiro do autor (docs/prologo-roteiro-usuario.md):
+> uma noite qualquer — notícias da guerra, jantar com a família (piada do
+> Amaric), sofá/WhatsApp com o Kaick, último momento com o pai e a
+> explosão. Depois: apagão de dois dias, escombros, pertences, rádio
+> fragmentado do Amaric, recomposição e a sequência até o Mercado Ultra.
+> A Farolândia segue construída sobre a planta do bairro (canais 3, 4 e 5).
 > Cenário, personagens e áudio são construídos **em código** nesta rodada
 > (sem assets binários no repositório): o Marley é um personagem articulado
 > procedural — placeholder honesto até o modelo 3D real entrar.
@@ -24,8 +27,8 @@ encontrar **Kaick**.
    github.com/settings/tokens, escopo `repo`).
 2. Abra o projeto clonado (se perguntar da versão do Godot, **Continuar**).
 3. Toque em **Play/Jogar** — abre no menu do farol.
-4. **Iniciar campanha** entra direto no rádio com o Amaric (dá pra pular
-   com o botão "Pular ▸").
+4. **Iniciar campanha** entra no prólogo (dá pra pular com o botão
+   "Pular ▸" — cai direto acordando nos escombros).
 
 ## O que tem nesta rodada
 
@@ -68,13 +71,24 @@ encontrar **Kaick**.
   pernas, idle vivo (respira, olha em volta, coça o cabelo e limpa o ombro
   sem atravessar o corpo), manca ferido no começo. Câmera próxima do
   quadril pra cima, atrás das costas, sem zoom, com colisão.
-- **Sequência obrigatória do início**, na ordem: rádio com Amaric no caos
-  (corte definitivo — sem contato recorrente depois) → sair dos escombros
-  ferido → pertences na casa **sem marcador** (mochila, faca, garrafa;
-  foto da família opcional) → porta de madeira carregada e apoiada como
-  ponte sobre o vão da rua → voz entre os escombros → resgate da
-  **Dona Marta** com diálogo → Mercado Ultra como destino nascendo da
-  conversa → primeiro contato com contaminado em suspense (som e vulto).
+- **Prólogo jogável em cutscene** (roteiro do autor, diálogos exatos,
+  letterbox, câmeras dirigidas, pulável): tela preta com TV → notícias da
+  guerra Brasil×EUA → jantar natural com Amaric, Marquise e Josias (a
+  piada do computador) → sofá e WhatsApp com o **Kaick** → último momento
+  banal com o pai na porta → explosão (clarão, tremor, silêncio, zumbido)
+  → corte pra preto e apagão de dois dias. Casa decorada e texturizada
+  nas duas eras (piso, tapete, quadros, cortina, TV ligada, jornal com
+  manchete, mesa posta, varal, ventilador girando; depois, destruída).
+- **Sequência obrigatória do início**, na ordem: acordar e sair dos
+  escombros ferido → pertences na casa **sem marcador** (mochila menor,
+  com forma e alças; faca, garrafa; foto da família opcional) → **rádio
+  no meio dos escombros** com o Amaric fragmentado ("Marley*]€'&/@38:
+  s...corro$2'elaksj... estou na Barr2&3&&3") e corte definitivo →
+  Marley associa as peças e se recompõe (Barra dos Coqueiros + Kaick na
+  quadra da escola) → porta de madeira carregada e apoiada como ponte
+  sobre o vão da rua → voz entre os escombros → resgate da **Dona Marta**
+  com diálogo → Mercado Ultra como destino nascendo da conversa →
+  primeiro contato com contaminado em suspense (som e vulto).
 - **Áudio sintetizado**: violino do menu, vento, chiado do rádio, passos,
   som do contaminado. Nenhum arquivo de áudio binário.
 
@@ -107,21 +121,23 @@ encontrar **Kaick**.
   materiais simples), não modelos/texturas AAA. O salto visual vem com
   assets reais (ex.: corpo MakeHuman CC0 já usado na versão web) importados
   pelo Xogot/Git LFS.
-- A cutscene de abertura completa (guerra → casa normal → bomba, 5+ min)
-  ainda não entrou: esta rodada começa no rádio/escombros.
+- O prólogo usa os diálogos exatos do roteiro do autor em ritmo ágil de
+  legenda: ~5,7 min sem pular (o roteiro estima 12–15 min em atuação;
+  nenhuma fala foi cortada e dá pra pular). Sem dublagem: legendas com
+  som sintetizado (TV, celular, explosão, zumbido, rádio picotado).
 - Diálogos são legendas (sem dublagem ainda); violino é síntese, não
   gravação de estúdio.
-- Validado com Godot 4.3 headless: harness que joga a sequência inteira
-  (25/25), testes de canais (caçamba atravessa andando, Canal 5 bloqueia
-  sem caçamba, ponte quebrada do Canal 3 bloqueia, rampa de saída do
-  Canal 4) e capturas renderizadas via Xvfb/OpenGL. **FPS, calor,
-  enquadramento na mão e sensação dos controles só o iPhone 13 confirma.**
+- Validado com Godot 4.3 headless: harness que joga o prólogo inteiro
+  sem pular + sequência até o Mercado Ultra (29/29), testes de canais e
+  capturas renderizadas via Xvfb/OpenGL (notícias, jantar, sofá, último
+  momento, escombros). **FPS, calor, enquadramento na mão e sensação dos
+  controles só o iPhone 13 confirma.**
 
 ## Próximos passos
 
 1. Modelo 3D real dos personagens (MakeHuman CC0 via LFS) + animações.
-2. Cutscene de abertura completa e interior do Mercado Ultra.
-3. Caminho até o Kaick (puzzles: beco, canal, portão, quadra).
+2. Interior do Mercado Ultra e caminho até o Kaick na quadra.
+3. Puzzles do caminho (beco, canal, portão) e encontro com o Kaick.
 4. Texturas/materiais reais, vegetação e iluminação refinada.
 5. Dublagem pt-BR (síntese por personagem ou gravação do próprio autor).
 

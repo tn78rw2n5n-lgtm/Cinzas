@@ -1,12 +1,16 @@
 extends Node3D
-## Capítulo 1 — sequência obrigatória do início, jogável:
-## 1) rádio com Amaric no caos (corte definitivo, sem contato recorrente)
-## 2) sair dos escombros ferido, mancando
-## 3) pertences na casa destruída, sem marcador
-## 4) porta de madeira carregada e apoiada como ponte sobre o vão da rua
-## 5) voz entre os escombros -> 6) resgate da Dona Marta (cutscene simples)
-## 7) Mercado Ultra nasce da conversa -> 8) caminho com primeiro contato
-## com contaminado em suspense (som e vulto antes de qualquer perigo).
+## Capítulo 1 — prólogo + sequência obrigatória do início, jogável:
+## 0) PRÓLOGO (~4 min, pulável): cidade normal, café com a família,
+##    jornais/TV da guerra, mensagem do Kaick, explosão, apagão de 2 dias
+## 1) acordar e sair dos escombros ferido, mancando
+## 2) pertences na casa destruída, sem marcador
+## 3) rádio no meio dos escombros: Amaric fragmentado ("...estou na
+##    Barr...") e corte definitivo — sem contato recorrente depois
+## 4) Marley associa as peças e se recompõe (Barra + Kaick na quadra)
+## 5) porta de madeira carregada e apoiada como ponte sobre o vão da rua
+## 6) voz entre os escombros -> 7) resgate da Dona Marta (cutscene)
+## 8) Mercado Ultra nasce da conversa -> 9) primeiro contato com
+## contaminado em suspense (som e vulto antes de qualquer perigo).
 
 const MundoScript := preload("res://scripts/mundo.gd")
 const PlayerScript := preload("res://scripts/player.gd")
@@ -14,14 +18,15 @@ const PersonagemScript := preload("res://scripts/personagem.gd")
 const CameraScript := preload("res://scripts/camera_rig.gd")
 const HudScript := preload("res://scripts/hud.gd")
 const Audio := preload("res://scripts/audio_sintetico.gd")
+const Prologo := preload("res://scripts/prologo.gd")
 const C := preload("res://scripts/construtor.gd")
 
-enum Etapa { RADIO, ESCOMBROS, PERTENCES, PORTA, ATRAVESSAR, VOZ, RESGATE, MERCADO, FIM }
+enum Etapa { PROLOGO, ESCOMBROS, PERTENCES, RADIO, RECOMPOR, PORTA, ATRAVESSAR, VOZ, RESGATE, MERCADO, FIM }
 
 var _mundo: Node3D
 var _marley: CharacterBody3D
 var _hud: CanvasLayer
-var _etapa: int = Etapa.RADIO
+var _etapa: int = Etapa.PROLOGO
 var _falas: Array = []
 var _fala_tempo: float = 0.0
 var _em_cutscene: bool = false
@@ -37,6 +42,23 @@ var _passo: AudioStreamPlayer
 var _passo_t: float = 0.0
 var _pausa: PanelContainer
 var _interacao_atual: String = ""
+# Diretor do prólogo
+var _atores: Dictionary = {}
+var _passos: Array = []
+var _passo_i: int = -1
+var _prologo_t: float = 0.0
+var _cam_cut: Camera3D
+var _cam_de: Vector3
+var _cam_para: Vector3
+var _alvo_de: Vector3
+var _alvo_para: Vector3
+var _movimentos: Array = []
+var _fade_alvo: float = 0.0
+var _fade_atual: float = 0.0
+var _flash_atual: float = 0.0
+var _tremor: float = 0.0
+var _som_ambiente: AudioStreamPlayer
+var _som_extra: AudioStreamPlayer
 
 
 func _ready() -> void:
@@ -88,16 +110,16 @@ func _ready() -> void:
 	_montar_audio()
 	_montar_marta()
 	_montar_contaminado()
+	_montar_familia()
 	Config.aplicar_qualidade()
-	_iniciar_radio()
+	_iniciar_prologo()
 
 
 func _montar_audio() -> void:
-	var vento := AudioStreamPlayer.new()
-	vento.stream = Audio.vento()
-	vento.volume_db = -15.0
-	add_child(vento)
-	vento.play()
+	_som_ambiente = AudioStreamPlayer.new()
+	add_child(_som_ambiente)
+	_som_extra = AudioStreamPlayer.new()
+	add_child(_som_extra)
 	_chiado = AudioStreamPlayer.new()
 	_chiado.stream = Audio.chiado_radio()
 	_chiado.volume_db = -16.0
@@ -137,6 +159,236 @@ func _montar_contaminado() -> void:
 	_contaminado.set("curvado", true)
 
 
+
+# ---------------------------------------------------------------- prólogo
+func _ator(nome: String, pos: Vector3, rot_y: float, opcoes: Dictionary) -> Node3D:
+	var corpo: Node3D = PersonagemScript.new()
+	corpo.name = nome
+	corpo.position = pos
+	corpo.rotation.y = rot_y
+	add_child(corpo)
+	corpo.montar(opcoes)
+	_atores[nome.to_lower()] = corpo
+	return corpo
+
+
+func _montar_familia() -> void:
+	_ator("Amaric", Vector3(3.15, 0, -12.75), 3.14, {
+		"altura": 1.88, "pele": Color(0.32, 0.2, 0.14), "largura": 1.28,
+		"barriga": 0.09, "barba": true,
+		"camisa": Color(0.42, 0.36, 0.26), "calca": Color(0.3, 0.28, 0.24),
+		"cabelo": Color(0.05, 0.04, 0.03), "olhos": Color(0.1, 0.07, 0.05),
+	})
+	_ator("Marquise", Vector3(3.7, 0, -12.3), -0.9, {
+		"altura": 1.58, "pele": Color(0.82, 0.64, 0.52), "feminino": true,
+		"largura": 1.14, "barriga": 0.015,
+		"camisa": Color(0.72, 0.5, 0.42), "calca": Color(0.4, 0.36, 0.44),
+		"cabelo": Color(0.85, 0.7, 0.38), "olhos": Color(0.14, 0.36, 0.18),
+	})
+	var josias: Node3D = _ator("Josias", Vector3(1.7, 0, -12.9), 1.35, {
+		"altura": 1.7, "pele": Color(0.5, 0.34, 0.24), "largura": 0.82,
+		"barba": true,
+		"camisa": Color(0.62, 0.6, 0.54), "calca": Color(0.36, 0.34, 0.3),
+		"cabelo": Color(0.78, 0.78, 0.76), "olhos": Color(0.12, 0.09, 0.06),
+	})
+	josias.set("curvado", true)
+	_ator("Vizinho", Vector3(-16.0, 0, 8.8), PI * 0.5, {
+		"altura": 1.76, "pele": Color(0.6, 0.44, 0.32),
+		"camisa": Color(0.3, 0.42, 0.55), "calca": Color(0.25, 0.25, 0.3),
+		"cabelo": Color(0.08, 0.06, 0.04),
+	})
+	_atores["marley"] = _marley
+	# Celular na mão do Marley durante o prólogo (some depois da bomba).
+	var celular: Node3D = C.caixa(_marley, "CelularMarley", Vector3(0.3, 0.98, 0.22), Vector3(0.075, 0.15, 0.02), Color(0.08, 0.08, 0.1), false, Vector3(-18, 0, 0), 0.3, 0.4, 0.7)
+	celular.name = "CelularMarley"
+	_atores["marta"] = _marta
+	# Marta/vizinho não estão no roteiro do prólogo: só depois da bomba.
+	_marta.visible = false
+	(_atores["vizinho"] as Node3D).visible = false
+
+
+func _iniciar_prologo() -> void:
+	_mundo.aplicar_era(true)
+	_marley.set_physics_process(false)
+	_marley.position = Vector3(-2.6, 0.38, -9.3)
+	_marley.rotation.y = 0.15
+	_fade_atual = 1.0
+	_fade_alvo = 1.0
+	_marley.get_node("CorpoMarley").set("agachado", false)
+	_cam_cut = Camera3D.new()
+	_cam_cut.fov = 46.0
+	_cam_cut.near = 0.08
+	_cam_cut.far = 220.0
+	add_child(_cam_cut)
+	_cam_cut.current = true
+	_hud.definir_letterbox(true)
+	_hud.definir_objetivo("")
+	_hud.mostrar_interagir("Pular ▸")
+	_som_ambiente.stream = Audio.vento()
+	_som_ambiente.volume_db = -21.0
+	_som_ambiente.play()
+	_passos = Prologo.passos()
+	_passo_i = -1
+	_proximo_passo()
+
+
+func _proximo_passo() -> void:
+	_passo_i += 1
+	if _passo_i >= _passos.size():
+		_terminar_prologo()
+		return
+	var passo: Array = _passos[_passo_i]
+	_prologo_t = 0.0
+	_hud.mostrar_legenda(String(passo[1]))
+	_cam_de = _cam_cut.global_position if _passo_i > 0 else passo[2]
+	_cam_para = passo[2]
+	_alvo_de = _alvo_para if _passo_i > 0 else passo[3]
+	_alvo_para = passo[3]
+	_movimentos = []
+	for mov: Array in passo[5]:
+		var ator: Node3D = _atores.get(String(mov[0]))
+		if ator != null:
+			_movimentos.append([ator, ator.position, mov[1], ator.rotation.y, float(mov[2])])
+			ator.set("velocidade_visual", 1.1)
+	_acao_prologo(String(passo[4]))
+
+
+func _acao_prologo(acao: String) -> void:
+	match acao:
+		"sentar_marley":
+			_marley.get_node("CorpoMarley").set("agachado", true)
+			_fade_alvo = 0.0
+			_som_ambiente.stream = Audio.vento()
+			_som_ambiente.volume_db = -21.0
+			_som_ambiente.play()
+		"levantar_marley":
+			_marley.get_node("CorpoMarley").set("agachado", false)
+		"sentar_jantar":
+			_som_ambiente.stream = Audio.jantar()
+			_som_ambiente.volume_db = -14.0
+			_som_ambiente.play()
+			_marley.get_node("CorpoMarley").set("agachado", true)
+			(_atores["amaric"] as Node3D).set("agachado", true)
+			(_atores["josias"] as Node3D).set("agachado", true)
+		"levantar_todos":
+			_marley.get_node("CorpoMarley").set("agachado", false)
+			(_atores["amaric"] as Node3D).set("agachado", false)
+			(_atores["josias"] as Node3D).set("agachado", false)
+		"tv":
+			_fade_alvo = 0.0
+		"preto":
+			_fade_alvo = 1.0
+		"aviao":
+			_tocar_extra(Audio.sirene(), -22.0)
+		"celular":
+			_tocar_extra(Audio.celular_vibra(), -8.0)
+		"sirene":
+			_tocar_extra(Audio.sirene(), -14.0)
+		"explosao":
+			_flash_atual = 1.0
+			_tremor = 0.5
+			_som_ambiente.stop()
+			_tocar_extra(Audio.explosao(), -2.0)
+		"onda":
+			_tremor = 1.0
+			_fade_alvo = 0.85
+		"apagao":
+			_fade_alvo = 1.0
+			_som_ambiente.stream = Audio.apagao_zumbido()
+			_som_ambiente.volume_db = -10.0
+			_som_ambiente.play()
+			# A bomba já caiu: mundo destruído por baixo do preto.
+			_mundo.aplicar_era(false)
+			_esconder_familia()
+			_marley.position = _mundo.pos_spawn
+			_marley.rotation.y = PI * 0.5
+			_marley.get_node("CorpoMarley").set("agachado", true)
+		"acordar":
+			_fade_alvo = 0.45
+		"acordar2":
+			_fade_alvo = 0.15
+
+
+func _tocar_extra(stream: AudioStream, volume_db: float) -> void:
+	_som_extra.stream = stream
+	_som_extra.volume_db = volume_db
+	_som_extra.play()
+
+
+func _esconder_familia() -> void:
+	var celular: Node = _marley.get_node_or_null("CelularMarley")
+	if celular != null:
+		(celular as Node3D).visible = false
+	for nome: String in ["amaric", "marquise", "josias", "vizinho"]:
+		var ator: Node3D = _atores.get(nome)
+		if ator != null:
+			ator.visible = false
+	_marta.visible = true
+	_marta.set("agachado", true)
+	_marta.position = _mundo.pos_marta + Vector3(0, 0.05, -0.4)
+	_marta.rotation.y = 0.5
+
+
+func _processar_prologo(delta: float) -> void:
+	if _passo_i < 0 or _passo_i >= _passos.size():
+		return
+	var passo: Array = _passos[_passo_i]
+	var duracao: float = float(passo[0])
+	_prologo_t += delta
+	var k: float = clampf(_prologo_t / duracao, 0.0, 1.0)
+	var suave: float = k * k * (3.0 - 2.0 * k)
+	# Câmera dirigida: desliza devagar, com tremor na explosão.
+	var pos: Vector3 = _cam_de.lerp(_cam_para, suave)
+	if _tremor > 0.0:
+		pos += Vector3(randf_range(-1, 1), randf_range(-1, 1), randf_range(-1, 1)) * 0.05 * _tremor
+		_tremor = maxf(0.0, _tremor - delta * 0.35)
+	_cam_cut.global_position = pos
+	var alvo: Vector3 = _alvo_de.lerp(_alvo_para, suave)
+	if pos.distance_squared_to(alvo) > 0.01:
+		_cam_cut.look_at(alvo, Vector3.UP)
+	for mov: Array in _movimentos:
+		var ator: Node3D = mov[0]
+		ator.position = (mov[1] as Vector3).lerp(mov[2], suave)
+		ator.rotation.y = lerp_angle(float(mov[3]), float(mov[4]), suave)
+		if k >= 1.0:
+			ator.set("velocidade_visual", 0.0)
+	if _prologo_t >= duracao:
+		_proximo_passo()
+
+
+func _terminar_prologo() -> void:
+	_passos = []
+	_passo_i = -1
+	_mundo.aplicar_era(false)
+	_esconder_familia()
+	_som_ambiente.stop()
+	_som_ambiente.stream = Audio.vento()
+	_som_ambiente.volume_db = -15.0
+	_som_ambiente.play()
+	_marley.position = _mundo.pos_spawn
+	_marley.rotation.y = PI * 0.5
+	_marley.velocity = Vector3.ZERO
+	_marley.get_node("CorpoMarley").set("agachado", true)
+	_marley.set_physics_process(true)
+	_marley.set("controle_ativo", true)
+	_fade_alvo = 0.0
+	_flash_atual = 0.0
+	_hud.definir_letterbox(false)
+	_hud.mostrar_legenda("")
+	_hud.mostrar_interagir("")
+	var rig: Node3D = get_node("CameraRig")
+	rig.call("definir_yaw", _marley.rotation.y + PI)
+	# Câmera de gameplay volta a ser a atual (enquadramento aprovado).
+	for no: Node in rig.find_children("*", "Camera3D", true, false):
+		(no as Camera3D).current = true
+	if _cam_cut != null:
+		_cam_cut.queue_free()
+		_cam_cut = null
+	_etapa = Etapa.ESCOMBROS
+	_hud.definir_objetivo("Sai dos escombros.")
+	_dizer([["MARLEY: (tossindo) ...Mãe? Pai? ...Alguém?", 4.0]])
+
+
 # ---------------------------------------------------------------- diálogos
 func _dizer(falas: Array, cutscene: bool = false) -> void:
 	# Fala de gameplay entra na fila (não apaga a anterior); cutscene assume.
@@ -172,9 +424,11 @@ func _ao_terminar_cutscene() -> void:
 	match _etapa:
 		Etapa.RADIO:
 			_chiado.stop()
-			_etapa = Etapa.ESCOMBROS
+			_iniciar_recompor()
+		Etapa.RECOMPOR:
+			_etapa = Etapa.PORTA
 			_marley.set("controle_ativo", true)
-			_hud.definir_objetivo("Sai dos escombros.")
+			_hud.definir_objetivo("Sai pra rua. Acha o Kaick na quadra da escola — e depois, a Barra.")
 		Etapa.RESGATE:
 			# Marta de pé, Marley respira: para de mancar depois do resgate.
 			_marta.set("agachado", false)
@@ -188,18 +442,37 @@ func _ao_terminar_cutscene() -> void:
 
 
 func _iniciar_radio() -> void:
+	# Rádio no meio dos escombros: Amaric fragmentado, corte definitivo.
+	_etapa = Etapa.RADIO
 	_chiado.play()
-	_hud.definir_objetivo("")
+	_tocar_extra(Audio.radio_fragmento(), -7.0)
 	_dizer([
-		["[rádio, chiado] AMARIC: —arley? Marley! Tu tá me ouvindo?!", 3.6],
-		["MARLEY: Pai? Pai, eu tô aqui... tá tudo caindo, eu não consigo—", 3.6],
-		["AMARIC: Escuta. Não fica em casa. A gente teve que sair, tua mãe— [chiado]", 4.0],
-		["MARLEY: Vocês tão onde? Fala de novo, tá cortando!", 3.2],
-		["AMARIC: Barra dos Coqueiros. A gente achou que tu tinha... Marley, procura o Kaick e vem pra—", 4.6],
-		["[a repetidora cai. Só chiado.]", 3.0],
-		["MARLEY: Pai? ...Pai!", 3.0],
-		["MARLEY: Tá. Tá bom. Um passo de cada vez.", 3.4],
+		["[rádio, chiado] AMARIC: Marley*]€\'&/@38: s...corro$2'elaksj...", 4.2],
+		["MARLEY: Pai?! Pai, sou eu! Tô aqui, tô vivo!", 3.6],
+		["[rádio] AMARIC: ...estou na Barr2&3&&3... tua mãe... o vô...", 4.2],
+		["MARLEY: Barra? Barra dos Coqueiros? Fala de novo, tá cortando!", 3.8],
+		["[rádio] AMARIC: ...não volta pra— [chiado] ...Kaick... quadra...", 4.2],
+		["[o rádio morre de vez. Só o chiado, depois nem isso.]", 3.6],
+		["MARLEY: Pai? ...Pai!", 3.2],
 	], true)
+
+
+func _iniciar_recompor() -> void:
+	# Marley associa as peças: senta, respira, monta o plano.
+	_etapa = Etapa.RECOMPOR
+	_tocar_extra(Audio.violino_menu(), -19.0)
+	_marley.get_node("CorpoMarley").set("agachado", true)
+	_dizer([
+		["MARLEY: Tá. Tá bom. Respira, Marley. Pensa.", 3.8],
+		["MARLEY: Eles saíram. Mãe, pai, vô... saíram achando que eu tinha morrido.", 4.6],
+		["MARLEY: 'Estou na Barra'. Barra dos Coqueiros. É pra lá que eles foram.", 4.4],
+		["MARLEY: E o Kaick... a quadra da escola. Igual ele falou na mensagem.", 4.4],
+		["MARLEY: Primeiro o Kaick. Depois a Barra. Um passo de cada vez.", 4.2],
+		["[ele se levanta devagar, com a foto da família no bolso.]", 3.8],
+	], true)
+	var tween: Tween = create_tween()
+	tween.tween_interval(17.0)
+	tween.tween_callback(func() -> void: _marley.get_node("CorpoMarley").set("agachado", false))
 
 
 # ---------------------------------------------------------------- interação
@@ -227,6 +500,8 @@ func _atualizar_interacao() -> void:
 					_interacao_atual = "item:" + id
 					texto = "Pegar " + {"mochila": "a mochila", "faca": "a faca", "garrafa": "a garrafa", "foto": "a foto"}[id]
 					break
+		Etapa.RADIO:
+			pass  # cutscene cuidando
 		Etapa.PORTA:
 			if not _carregando_porta and _distancia_de(_mundo.porta.global_position) < 2.0:
 				_interacao_atual = "porta"
@@ -242,6 +517,9 @@ func _atualizar_interacao() -> void:
 
 
 func _interagir() -> void:
+	if _etapa == Etapa.PROLOGO:
+		_terminar_prologo()
+		return
 	if _em_cutscene:
 		_falas.clear()
 		_hud.mostrar_legenda("")
@@ -275,7 +553,10 @@ func _pegar_item(id: String) -> void:
 	item.visible = false
 	if id == "mochila":
 		# Mochila vai pras costas do Marley.
-		C.caixa(_marley, "MochilaCostas", Vector3(0, 1.28, -0.24), Vector3(0.42, 0.55, 0.24), Color(0.2, 0.3, 0.22), false)
+		C.caixa(_marley, "MochilaCostas", Vector3(0, 1.24, -0.2), Vector3(0.33, 0.43, 0.17), Color(0.2, 0.3, 0.22), false, Vector3(4, 0, 0), 0.98, 0.0, 0.0, 0.7)
+		C.caixa(_marley, "BolsoMochilaCostas", Vector3(0, 1.12, -0.3), Vector3(0.24, 0.2, 0.07), Color(0.16, 0.24, 0.18), false, Vector3(4, 0, 0), 0.98, 0.0, 0.0, 0.7)
+		C.caixa(_marley, "AlcaMochilaE", Vector3(-0.14, 1.42, -0.1), Vector3(0.07, 0.3, 0.05), Color(0.14, 0.2, 0.15), false, Vector3(18, 0, 0))
+		C.caixa(_marley, "AlcaMochilaD", Vector3(0.14, 1.42, -0.1), Vector3(0.07, 0.3, 0.05), Color(0.14, 0.2, 0.15), false, Vector3(18, 0, 0))
 		_dizer([["MARLEY: Minha mochila. Tá... tá inteira, pelo menos.", 3.2]])
 	elif id == "faca":
 		_dizer([["MARLEY: A faca do pai. Melhor que nada.", 3.0]])
@@ -288,9 +569,9 @@ func _pegar_item(id: String) -> void:
 		if not _pertences.has(necessario):
 			faltam.append(necessario)
 	if faltam.is_empty() and _etapa == Etapa.PERTENCES:
-		_etapa = Etapa.PORTA
-		_hud.definir_objetivo("Sai pra rua. Preciso chegar no Kaick e depois na Barra.")
-		_dizer([["MARLEY: Tá bom. Rua, Kaick, Barra. Nessa ordem.", 3.4]])
+		_etapa = Etapa.RADIO
+		_hud.definir_objetivo("Tem um chiado vindo dos escombros da sala...")
+		_dizer([["MARLEY: Que barulho é esse? ...É o rádio do pai.", 3.6]])
 
 
 func _apoiar_ponte() -> void:
@@ -386,6 +667,12 @@ func _alternar_pausa() -> void:
 
 # ---------------------------------------------------------------- loop
 func _process(delta: float) -> void:
+	if _etapa == Etapa.PROLOGO:
+		_processar_prologo(delta)
+	_fade_atual = move_toward(_fade_atual, _fade_alvo, delta * 0.55)
+	_hud.definir_fade(_fade_atual)
+	_flash_atual = maxf(0.0, _flash_atual - delta * 0.8)
+	_hud.definir_flash(_flash_atual)
 	_processar_falas(delta)
 	_atualizar_interacao()
 	# Porta carregada acompanha a frente do Marley.
@@ -405,6 +692,8 @@ func _process(delta: float) -> void:
 			_passo.play()
 	# Gatilhos da sequência.
 	var pos: Vector3 = _marley.global_position
+	if _etapa == Etapa.RADIO and not _em_cutscene and _mundo.radio != null and _distancia_de(_mundo.radio.global_position) < 1.9:
+		_iniciar_radio()
 	if _etapa == Etapa.ATRAVESSAR and pos.x > 16.2:
 		_etapa = Etapa.VOZ
 		_hud.definir_objetivo("Tem alguém chamando entre os escombros. Segue a voz.")

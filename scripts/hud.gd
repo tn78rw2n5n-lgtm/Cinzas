@@ -13,6 +13,10 @@ var _legenda_fundo: ColorRect
 var _legenda: Label
 var _botao_interagir: Button
 var _analogico: Control
+var _barra_cima: ColorRect
+var _barra_baixo: ColorRect
+var _fade: ColorRect
+var _flash: ColorRect
 var _toque_id: int = -1
 var _origem: Vector2 = Vector2.ZERO
 var _atual: Vector2 = Vector2.ZERO
@@ -59,6 +63,24 @@ func montar() -> void:
 	pausa.set_anchors_preset(Control.PRESET_TOP_RIGHT)
 	pausa.position = Vector2(-96, 20)
 
+	# Letterbox de cutscene + fade/flash (prólogo, explosão, apagão).
+	_barra_cima = ColorRect.new()
+	_barra_cima.color = Color.BLACK
+	_barra_cima.visible = false
+	add_child(_barra_cima)
+	_barra_baixo = ColorRect.new()
+	_barra_baixo.color = Color.BLACK
+	_barra_baixo.visible = false
+	add_child(_barra_baixo)
+	_fade = ColorRect.new()
+	_fade.color = Color(0, 0, 0, 0)
+	_fade.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(_fade)
+	_flash = ColorRect.new()
+	_flash.color = Color(1, 1, 1, 0)
+	_flash.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(_flash)
+
 	_analogico = Control.new()
 	_analogico.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_analogico.draw.connect(_desenhar_analogico)
@@ -75,6 +97,13 @@ func _posicionar() -> void:
 	_legenda.size = Vector2(tam.x * 0.68, 108.0)
 	_botao_interagir.position = Vector2(tam.x - 270.0, tam.y - 220.0)
 	_analogico.size = tam
+	var altura_barra: float = tam.y * 0.11
+	_barra_cima.position = Vector2.ZERO
+	_barra_cima.size = Vector2(tam.x, altura_barra)
+	_barra_baixo.position = Vector2(0, tam.y - altura_barra)
+	_barra_baixo.size = Vector2(tam.x, altura_barra)
+	_fade.size = tam
+	_flash.size = tam
 
 
 func _desenhar_analogico() -> void:
@@ -122,3 +151,16 @@ func _unhandled_input(event: InputEvent) -> void:
 			if marley != null:
 				marley.set("direcao_analogico", vetor.limit_length(1.0))
 			_analogico.queue_redraw()
+
+
+func definir_letterbox(ligado: bool) -> void:
+	_barra_cima.visible = ligado
+	_barra_baixo.visible = ligado
+
+
+func definir_fade(alfa: float) -> void:
+	_fade.color = Color(0, 0, 0, clampf(alfa, 0.0, 1.0))
+
+
+func definir_flash(alfa: float) -> void:
+	_flash.color = Color(1.0, 0.98, 0.92, clampf(alfa, 0.0, 1.0))
