@@ -17,5 +17,5 @@ func _unhandled_input(event: InputEvent) -> void:
 			_toque_id = -1
 			marley.direcao_analogico = Vector2.ZERO
 	elif event is InputEventScreenDrag and event.index == _toque_id:
-		var vetor := (event.position - _origem) / 70.0
+		var vetor: Vector2 = (event.position - _origem) / 70.0
 		marley.direcao_analogico = vetor.limit_length(1.0)
