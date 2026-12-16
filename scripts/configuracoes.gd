@@ -77,6 +77,18 @@ func aplicar_qualidade() -> void:
 		var p := no as GPUParticles3D
 		if p != null:
 			p.amount_ratio = [0.35, 0.7, 1.0][nivel]
+	# Vegetação densa (MultiMesh): reduz instâncias visíveis na Baixa/Média
+	# sem recriar geometria. Decorativo distante some só na Baixa.
+	for no: Node in get_tree().get_nodes_in_group("vegetacao_densa"):
+		var mmi := no as MultiMeshInstance3D
+		if mmi != null and mmi.multimesh != null:
+			var total: int = mmi.multimesh.instance_count
+			var fracao: float = [0.35, 0.7, 1.0][nivel]
+			mmi.multimesh.visible_instance_count = int(float(total) * fracao)
+	for no: Node in get_tree().get_nodes_in_group("decor_distante"):
+		var n3 := no as Node3D
+		if n3 != null:
+			n3.visible = nivel > 0
 
 
 func _process(delta: float) -> void:

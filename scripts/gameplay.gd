@@ -139,7 +139,11 @@ func _montar_contaminado() -> void:
 
 # ---------------------------------------------------------------- diálogos
 func _dizer(falas: Array, cutscene: bool = false) -> void:
-	_falas = falas.duplicate()
+	# Fala de gameplay entra na fila (não apaga a anterior); cutscene assume.
+	if cutscene or _falas.is_empty():
+		_falas = falas.duplicate()
+	else:
+		_falas.append_array(falas)
 	_fala_tempo = 0.0
 	_em_cutscene = cutscene
 	if cutscene:
@@ -332,6 +336,7 @@ func _iniciar_resgate() -> void:
 	var tween: Tween = create_tween()
 	tween.tween_interval(9.0)
 	tween.tween_property(_mundo.escombros_marta, "position:y", -1.4, 1.6)
+	tween.tween_callback(func() -> void: _mundo.escombros_marta.visible = false)
 
 
 # ---------------------------------------------------------------- pausa
@@ -414,6 +419,7 @@ func _process(delta: float) -> void:
 		som.stream = Audio.contaminado()
 		som.volume_db = -6.0
 		add_child(som)
+		som.finished.connect(som.queue_free)
 		som.play()
 		_dizer([
 			["[respiração áspera. Um vulto atravessa a rua, curvado, rápido demais.]", 4.2],
