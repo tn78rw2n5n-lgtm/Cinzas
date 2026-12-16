@@ -93,7 +93,7 @@ encontrar **Kaick**.
   som do contaminado. Nenhum arquivo de áudio binário.
 - **Polimento (rodada de 2h)**: direção de câmera por cena no prólogo
   (planos nomeados, cortes entre quem fala, deriva lenta, FOV por plano),
-  tempos de legenda proporcionais à fala (prólogo ~4,6 min sem pular,
+  tempos de legenda proporcionais à fala (prólogo ~5,3 min sem pular,
   nenhuma fala cortada), WhatsApp visual com bolhas, família sentada à
   mesa/sofá com gestos de conversa e risada, personagens com identidades
   mais próximas (cabelo social do Marley, Amaric sem chapéu, Marquise
@@ -131,7 +131,7 @@ encontrar **Kaick**.
   assets reais (ex.: corpo MakeHuman CC0 já usado na versão web) importados
   pelo Xogot/Git LFS.
 - O prólogo usa os diálogos exatos do roteiro do autor em ritmo ágil de
-  legenda: ~4,6 min sem pular (o roteiro estima 12–15 min em atuação;
+  legenda: ~5,3 min sem pular (o roteiro estima 12–15 min em atuação;
   nenhuma fala foi cortada e dá pra pular). Sem dublagem: legendas com
   som sintetizado (TV, celular, explosão, zumbido, rádio picotado).
 - Diálogos são legendas (sem dublagem ainda); violino é síntese, não
