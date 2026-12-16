@@ -99,6 +99,8 @@ func _montar_ambiente() -> void:
 	env.fog_sun_scatter = 0.28
 	env.fog_density = 0.0095
 	env.fog_sky_affect = 0.5
+	env.fog_height = 6.0
+	env.fog_height_density = 0.014
 	# Pós moderado: ACES + glow contido (desligado na Baixa via grupo
 	# "ambiente") + ajuste de cor cinematográfico.
 	env.tonemap_mode = Environment.TONE_MAPPER_ACES
@@ -110,8 +112,8 @@ func _montar_ambiente() -> void:
 	env.glow_bloom = 0.06
 	env.adjustment_enabled = true
 	env.adjustment_brightness = 1.0
-	env.adjustment_contrast = 1.09
-	env.adjustment_saturation = 0.87
+	env.adjustment_contrast = 1.08
+	env.adjustment_saturation = 0.85
 	var ambiente := WorldEnvironment.new()
 	ambiente.name = "Ambiente"
 	ambiente.environment = env

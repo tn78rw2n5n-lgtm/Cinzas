@@ -20,6 +20,7 @@ const HudScript := preload("res://scripts/hud.gd")
 const Audio := preload("res://scripts/audio_sintetico.gd")
 const Prologo := preload("res://scripts/prologo.gd")
 const C := preload("res://scripts/construtor.gd")
+const Otimizacao := preload("res://scripts/otimizacao.gd")
 
 enum Etapa { PROLOGO, ESCOMBROS, PERTENCES, RADIO, RECOMPOR, PORTA, ATRAVESSAR, VOZ, RESGATE, MERCADO, FIM }
 
@@ -88,6 +89,7 @@ var _flash_espera: float = 0.0
 var _tv_flicker_t: float = 0.0
 var _tv_malha: MeshInstance3D
 var _tv_material_original: Material
+var _otim: Node
 
 
 func _ready() -> void:
@@ -111,11 +113,15 @@ func _ready() -> void:
 	var corpo: Node3D = PersonagemScript.new()
 	corpo.name = "CorpoMarley"
 	_marley.add_child(corpo)
+	# Marley é quem a câmera vê de perto: LOD subdividido (>100k tris)
+	# na Média/Alta; na Baixa cai pra malha completa (~37k).
 	corpo.montar({
 		"altura": 1.9, "pele": Color(0.72, 0.52, 0.4),
 		"camisa": Color(0.23, 0.27, 0.31), "calca": Color(0.16, 0.19, 0.27),
 		"cabelo": Color(0.09, 0.06, 0.04), "olhos": Color(0.12, 0.32, 0.16),
 		"cavanhaque": true, "volume": 1.05, "estilo_cabelo": "social",
+		"idade": 0.12, "etnia_afr": 0.35, "etnia_asi": 0.1,
+		"lod": "perto" if Config.nivel_atual() >= 1 else "medio",
 	})
 	corpo.set("agachado", true)  # acorda soterrado, se arrastando
 	_marley.set("personagem", corpo)
@@ -141,7 +147,60 @@ func _ready() -> void:
 	_montar_contaminado()
 	_montar_familia()
 	Config.aplicar_qualidade()
+	if _marley.has_signal("escalada_evento"):
+		_marley.escalada_evento.connect(_som_escalada)
+	if _marley.has_signal("pousou"):
+		_marley.pousou.connect(_som_pouso)
+	Config.qualidade_mudou.connect(_ao_mudar_qualidade)
+	# Otimização: culling/LOD/setores/orçamento (frente E). Personagens
+	# registrados com prioridade — perto (>100k) só pra quem está perto
+	# e dentro do orçamento do nível (Baixa 0, Média 1, Alta 2).
+	_otim = Otimizacao.new()
+	_otim.name = "Otimizacao"
+	add_child(_otim)
+	_otim.call("iniciar", self)
+	_otim.call("definir_alvo", _marley)
+	_otim.call("registrar_interior",
+		AABB(Vector3(-5, 0, -15.5), Vector3(10, 4, 9)))
+	_registrar_lod_personagem(_marley.get_node("CorpoMarley"), 100)
+	for nome_ator: String in _atores.keys():
+		_registrar_lod_personagem(_atores[nome_ator], 60)
+	_registrar_lod_personagem(_marta, 50)
+	_registrar_lod_personagem(_contaminado, 40)
 	_iniciar_prologo()
+
+
+func _registrar_lod_personagem(corpo: Node, prioridade: int) -> void:
+	if corpo == null or not corpo.has_method("definir_lod"):
+		return
+	_otim.call("registrar_personagem", corpo, prioridade,
+		func(lod: String) -> void: corpo.call("definir_lod", lod))
+
+
+## Qualidade manda no LOD do Marley (perto >100k só com folga).
+func _ao_mudar_qualidade(nivel: int) -> void:
+	var corpo: Node = _marley.get_node_or_null("CorpoMarley")
+	if corpo != null and corpo.has_method("definir_lod"):
+		corpo.call("definir_lod", "perto" if nivel >= 1 else "medio")
+
+
+func _som_escalada(evento: String) -> void:
+	# Mãos/pé/pouso da escalada com sons sintetizados existentes.
+	match evento:
+		"maos":
+			_tocar_extra(Audio.clique(), -14.0)
+		"pe":
+			_passo.volume_db = -13.0
+			_passo.play()
+		"pouso":
+			_passo.volume_db = -8.0
+			_passo.play()
+
+
+func _som_pouso(forca: float) -> void:
+	if forca > 2.5:
+		_passo.volume_db = clampf(-14.0 + forca, -12.0, -5.0)
+		_passo.play()
 
 
 func _montar_audio() -> void:
@@ -170,7 +229,7 @@ func _montar_marta() -> void:
 	_marta.montar({
 		"altura": 1.58, "pele": Color(0.62, 0.44, 0.34), "feminino": true,
 		"camisa": Color(0.55, 0.4, 0.42), "calca": Color(0.36, 0.3, 0.38),
-		"cabelo": Color(0.45, 0.42, 0.4), "largura": 1.12,
+		"cabelo": Color(0.45, 0.42, 0.4), "largura": 1.12, "idade": 0.72,
 	})
 	_marta.set("agachado", true)  # presa sob a viga
 
@@ -185,7 +244,7 @@ func _montar_contaminado() -> void:
 	_contaminado.montar({
 		"altura": 1.78, "pele": Color(0.55, 0.52, 0.46),
 		"camisa": Color(0.3, 0.3, 0.26), "calca": Color(0.22, 0.22, 0.2),
-		"cabelo": Color(0.12, 0.1, 0.08), "largura": 0.82,
+		"cabelo": Color(0.12, 0.1, 0.08), "largura": 0.82, "contaminado": true, "sujeira": 0.9,
 	})
 	_contaminado.set("curvado", true)
 
@@ -208,25 +267,25 @@ func _montar_familia() -> void:
 		"altura": 1.88, "pele": Color(0.4, 0.26, 0.18), "largura": 1.28,
 		"barriga": 0.09, "barba": true, "volume": 1.3, "estilo_cabelo": "curto", "calcado": "bota",
 		"camisa": Color(0.42, 0.36, 0.26), "calca": Color(0.3, 0.28, 0.24),
-		"cabelo": Color(0.05, 0.04, 0.03), "olhos": Color(0.1, 0.07, 0.05),
+		"cabelo": Color(0.05, 0.04, 0.03), "olhos": Color(0.1, 0.07, 0.05), "idade": 0.55, "etnia_afr": 0.9, "etnia_asi": 0.0,
 	})
 	_ator("Marquise", Vector3(3.7, 0, -12.3), -0.9, {
 		"altura": 1.58, "pele": Color(0.82, 0.64, 0.52), "feminino": true,
 		"largura": 1.14, "barriga": 0.015, "volume": 1.16, "estilo_cabelo": "comprido",
 		"camisa": Color(0.72, 0.5, 0.42), "calca": Color(0.4, 0.36, 0.44),
-		"cabelo": Color(0.85, 0.7, 0.38), "olhos": Color(0.14, 0.36, 0.18),
+		"cabelo": Color(0.85, 0.7, 0.38), "olhos": Color(0.14, 0.36, 0.18), "idade": 0.5, "etnia_afr": 0.15,
 	})
 	var josias: Node3D = _ator("Josias", Vector3(1.7, 0, -12.9), 1.35, {
 		"altura": 1.7, "pele": Color(0.5, 0.34, 0.24), "largura": 0.82,
 		"barba": true, "volume": 0.84, "estilo_cabelo": "grisalho", "postura": 0.55, "botoes": true,
 		"camisa": Color(0.62, 0.6, 0.54), "calca": Color(0.36, 0.34, 0.3),
-		"cabelo": Color(0.78, 0.78, 0.76), "olhos": Color(0.12, 0.09, 0.06),
+		"cabelo": Color(0.78, 0.78, 0.76), "olhos": Color(0.12, 0.09, 0.06), "idade": 0.92,
 	})
 	josias.set("gestos_idle", false)  # postura vem da opção; sem curvado exagerado
 	_ator("Vizinho", Vector3(-16.0, 0, 8.8), PI * 0.5, {
 		"altura": 1.76, "pele": Color(0.6, 0.44, 0.32),
 		"camisa": Color(0.3, 0.42, 0.55), "calca": Color(0.25, 0.25, 0.3),
-		"cabelo": Color(0.08, 0.06, 0.04),
+		"cabelo": Color(0.08, 0.06, 0.04), "lod": "longe",
 	})
 	_atores["marley"] = _marley
 	# Celular na mão do Marley durante o prólogo (some depois da bomba).
@@ -240,6 +299,8 @@ func _montar_familia() -> void:
 
 func _iniciar_prologo() -> void:
 	_mundo.aplicar_era(true)
+	if _otim != null:
+		_otim.call("reavaliar")
 	_marley.set_physics_process(false)
 	_marley.position = Vector3(-2.6, 0, -9.3)
 	_marley.rotation.y = 0.15
@@ -495,6 +556,8 @@ func _acao_prologo(acao: String) -> void:
 			_som_ambiente.play()
 			# A bomba já caiu: mundo destruído por baixo do preto.
 			_mundo.aplicar_era(false)
+			if _otim != null:
+				_otim.call("reavaliar")
 			_esconder_familia()
 			_marley.position = _mundo.pos_spawn
 			_marley.rotation = Vector3(0.0, PI * 0.5, 0.0)
@@ -742,6 +805,8 @@ func _terminar_prologo() -> void:
 	_fade_vel = 0.55
 	_flash_espera = 0.0
 	_mundo.aplicar_era(false)
+	if _otim != null:
+		_otim.call("reavaliar")
 	_esconder_familia()
 	_som_ambiente.stop()
 	_som_ambiente.stream = Audio.vento()
@@ -922,6 +987,15 @@ func _atualizar_interacao() -> void:
 			if _distancia_de(_mundo.pos_marta) < 2.6:
 				_interacao_atual = "marta"
 				texto = "Ajudar a vizinha"
+	# Escalada contextual (estilo TLOU): sem interação de etapa na
+	# frente, obstáculo escalável oferece Subir/Passar por cima.
+	if _interacao_atual == "" and _marley.has_method("detectar_escalada") \
+			and bool(_marley.get("controle_ativo")):
+		var det: Dictionary = _marley.call("detectar_escalada")
+		if bool(det.get("possivel", false)):
+			_interacao_atual = "escalar"
+			texto = "Passar por cima" if str(det.get("tipo", "")) == "pequeno" \
+				else "Subir"
 	_hud.mostrar_interagir(texto)
 
 
@@ -955,6 +1029,9 @@ func _interagir() -> void:
 			_apoiar_ponte()
 		"marta":
 			_iniciar_resgate()
+		"escalar":
+			if _marley.has_method("iniciar_escalada"):
+				_marley.call("iniciar_escalada")
 		_:
 			if _interacao_atual.begins_with("item:"):
 				_pegar_item(_interacao_atual.trim_prefix("item:"))
@@ -965,11 +1042,10 @@ func _pegar_item(id: String) -> void:
 	var item: Node3D = _mundo.itens[id]
 	item.visible = false
 	if id == "mochila":
-		# Mochila vai pras costas do Marley.
-		C.caixa(_marley, "MochilaCostas", Vector3(0, 1.24, -0.2), Vector3(0.33, 0.43, 0.17), Color(0.2, 0.3, 0.22), false, Vector3(4, 0, 0), 0.98, 0.0, 0.0, 0.7)
-		C.caixa(_marley, "BolsoMochilaCostas", Vector3(0, 1.12, -0.3), Vector3(0.24, 0.2, 0.07), Color(0.16, 0.24, 0.18), false, Vector3(4, 0, 0), 0.98, 0.0, 0.0, 0.7)
-		C.caixa(_marley, "AlcaMochilaE", Vector3(-0.14, 1.42, -0.1), Vector3(0.07, 0.3, 0.05), Color(0.14, 0.2, 0.15), false, Vector3(18, 0, 0))
-		C.caixa(_marley, "AlcaMochilaD", Vector3(0.14, 1.42, -0.1), Vector3(0.07, 0.3, 0.05), Color(0.14, 0.2, 0.15), false, Vector3(18, 0, 0))
+		# Mochila presa ao tronco do Marley (reage ao corpo/escalada).
+		var corpo_m: Node = _marley.get_node_or_null("CorpoMarley")
+		if corpo_m != null and corpo_m.has_method("anexar_mochila"):
+			corpo_m.call("anexar_mochila")
 		_dizer([["MARLEY: Minha mochila. Tá... tá inteira, pelo menos.", 3.2]])
 	elif id == "faca":
 		_dizer([["MARLEY: A faca do pai. Melhor que nada.", 3.0]])

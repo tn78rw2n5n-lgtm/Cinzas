@@ -5,22 +5,29 @@ destruída. Protagonista: **Marley** (18 anos, 1,90m, olhos verdes,
 cavanhaque, cabelo ondulado médio no corte social). Capítulo 1: até
 encontrar **Kaick**.
 
-> **Estado atual: PRÓLOGO + mundo do Capítulo 1, com rodada de POLIMENTO.**
+> **Estado atual: PERSONAGENS REAIS + ESCALADA + FÍSICA + VISUAL +
+> OTIMIZAÇÃO (2026-12-16).** Corpo humano real MakeHuman CC0 em todos
+> os personagens (Marley >100 mil triângulos de perto), subir
+> obstáculos pequenos/médios/grandes, roupa em camada com tecido,
+> física corrigida, visual PBR procedural e otimização medida
+> antes/depois (docs/otimizacao-medicoes.md).
 > Cutscene inicial com o roteiro do autor (docs/prologo-roteiro-usuario.md):
 > uma noite qualquer — notícias da guerra, jantar com a família (piada do
 > Amaric), sofá/WhatsApp com o Kaick, último momento com o pai e a
 > explosão. Depois: apagão de dois dias, escombros, pertences, rádio
 > fragmentado do Amaric, recomposição e a sequência até o Mercado Ultra.
 > A Farolândia segue construída sobre a planta do bairro (canais 3, 4 e 5).
-> Cenário, personagens e áudio são construídos **em código** nesta rodada
-> (sem assets binários no repositório): o Marley é um personagem articulado
-> procedural — placeholder honesto até o modelo 3D real entrar.
+> Personagens são o **modelo humano real** (MakeHuman CC0 embutido
+> como texto em assets/corpo_humano.json, sem binário); cenário e
+> áudio seguem construídos em código.
 
 ## Como testar no Xogot (iPhone)
 
-1. Se o painel Git do Xogot abrir vazio (aconteceu no aparelho do autor),
-   o método garantido é: **apagar o projeto** na tela inicial (pressionar e
-   segurar → Apagar — o jogo está salvo no GitHub) e **clonar de novo**:
+1. Com o **Xogot Pro**, primeiro teste o **pull direto** no painel Git
+   do projeto já clonado. Se o painel abrir vazio (aconteceu no
+   aparelho do autor antes do Pro), o método garantido é: **apagar o
+   projeto** na tela inicial (pressionar e segurar → Apagar — o jogo
+   está salvo no GitHub) e **clonar de novo**:
    ícone de download → **Clonar Repositório...** → colar a URL
    `https://github.com/tn78rw2n5n-lgtm/Cinzas` (usuário
    `tn78rw2n5n-lgtm` + token pessoal gerado pelo próprio autor em
@@ -67,10 +74,47 @@ encontrar **Kaick**.
 - **Desempenho**: LOD por distância de desenho, MultiMesh pra vegetação e
   janelas dos blocos, qualidade Baixa/Média/Alta/Automática reduzindo
   partículas, vegetação densa e decorativo distante sem crashar.
-- **Marley articulado** (1,90m): andar/correr com balanço de braços e
-  pernas, idle vivo (respira, olha em volta, coça o cabelo e limpa o ombro
-  sem atravessar o corpo), manca ferido no começo. Câmera próxima do
-  quadril pra cima, atrás das costas, sem zoom, com colisão.
+- **Personagens reais** (MakeHuman/MPFB2 CC0, malha única com
+  skinning, dedos unidos à mão, morphs de identidade): Marley 1,90m
+  olhos verdes/cavanhaque/cabelo social, Amaric negro alto acima do
+  peso sem chapéu, Marquise loira baixinha olhos verdes, Josias idoso
+  magro, Kaick 1,75m cacheado/óculos/cavanhaque (pronto, entra no
+  encontro), Dona Marta e contaminado com variação. **Polígonos
+  medidos por personagem**: perto (subdivisão) **143–147 mil tris**,
+  médio (malha completa) **~37 mil**, longe **~4,4 mil**. 100k em
+  todo mundo ao mesmo tempo mataria o iPhone 13 (a sombra dobra o
+  custo): perto é pra quem está perto da câmera, com orçamento por
+  qualidade (Baixa 0, Média 1, Alta 2) — o Marley é sempre o primeiro.
+- **Animação**: andar/correr naturais (braços com atraso, ombros
+  contra-rotando o quadril, transferência de peso, pé rolando),
+  idle vivo sem atravessar o corpo, sentado/falando/rindo no prólogo,
+  dedos que fecham, e **subir obstáculos** em três animações por
+  altura (pequeno vault / médio joelho / grande puxada) com
+  antecipação, apoio, transferência e absorção — botão contextual
+  "Subir/Passar por cima" perto de muro, mesa, caçamba, escombro.
+- **Roupa em camada** deslocada da superfície real (não PNG colada),
+  com trama/costura/sujeira procedurais e movimento de tecido nas
+  bordas (vento, inércia, gravidade) por shader.
+- **Física corrigida**: sem atravessar parede/teto/móvel, sem
+  tunneling correndo, deslize em parede/canto, step-up só até 0,36m
+  com teto livre verificado, agachar sob teto baixo, câmera com
+  varredura esférica sem atravessar cenário (enquadramento aprovado
+  intocado).
+- **Visual extremo (equivalentes honestos do Mobile)**: PBR
+  procedural completo (albedo/normal/ORM/altura, parallax perto,
+  triplanar), GI aproximada (céu IBL, preenchimento, rebote,
+  AO assado, probes), feixes volumétricos por shader + poeira, fog,
+  decals procedurais, vegetação com vento dessincronizado, ACES +
+  grading dessaturado. Não existem no renderer Mobile: SSAO/SSIL/
+  SDFGI/VoxelGI/fog volumétrico/SSR/TAA/FSR; não existem no Godot:
+  DLSS/XeSS/Nanite/virtual texturing/tessellation — substitutos
+  acima, sem fingir.
+- **Otimização medida** (docs/otimizacao-medicoes.md): culling por
+  distância/importância, chunking de MultiMesh, LOD com orçamento,
+  resolução dinâmica adaptativa com histerese, MSAA, sombras por
+  importância. Antes→depois (Alta): mercado 94,7k→54,2k tris (−43%),
+  prólogo interior 161k→110k (−32%), rua 133k→101k; Baixa melhora
+  draw calls e tris em todos os pontos. Estabilidade primeiro.
 - **Prólogo jogável em cutscene** (roteiro do autor, diálogos exatos,
   letterbox, câmeras dirigidas, pulável): tela preta com TV → notícias da
   guerra Brasil×EUA → jantar natural com Amaric, Marquise e Josias (a
@@ -122,38 +166,49 @@ encontrar **Kaick**.
 - `scenes/` — `main.tscn` (menu), `gameplay.tscn` (Capítulo 1); as cenas
   são mínimas e o mundo é montado pelos scripts.
 - `scripts/` — `main_menu.gd`, `gameplay.gd` (sequência/diálogos),
-  `mundo.gd` (quarteirão), `personagem.gd` (corpo articulado + animação
-  procedural), `player.gd`, `camera_rig.gd`, `hud.gd`,
-  `configuracoes.gd` (opções + qualidade adaptativa),
-  `audio_sintetico.gd` (violino/vento/efeitos), `construtor.gd`
-  (primitivas com colisão).
-- `assets/` — modelos/texturas reais entram aqui depois (binários vão pelo
-  Git LFS do Xogot, não pelo snapshot de texto).
+  `mundo.gd` (quarteirão), `personagem.gd` (animação procedural nos
+  ossos), `corpo_humano.gd` (modelo real + LODs), `tecido.gd`
+  (shader de roupa/cabelo), `player.gd` (física + escalada),
+  `camera_rig.gd`, `hud.gd`, `configuracoes.gd` (opções + qualidade
+  adaptativa), `otimizacao.gd` (culling/LOD/orçamento),
+  `visual.gd` (ambiente/grading/feixes), `audio_sintetico.gd`,
+  `construtor.gd` (primitivas com colisão + materiais PBR).
+- `assets/` — `corpo_humano.json`: corpo MakeHuman CC0 em texto
+  (1,7 MB); binários futuros vão pelo Git LFS do Xogot Pro.
 - `audio/` — gravações reais futuras (dublagem/trilha); hoje é síntese.
 
 ## Limites honestos desta rodada
 
-- Personagens e cenário são **procedurais por código** (primitivas com
-  materiais simples), não modelos/texturas AAA. O salto visual vem com
-  assets reais (ex.: corpo MakeHuman CC0 já usado na versão web) importados
-  pelo Xogot/Git LFS.
+- Personagens são corpo humano real CC0 com roupa/cabelo em camada
+  derivada da superfície — não é escultura AAA de estúdio nem textura
+  fotográfica de pele; cabelo em close ainda lê um pouco "capacete"
+  e o rosto não é AAA. Cenário é procedural PBR, sem asset fotográfico.
+- Nota do autor registrada p/ próxima rodada de roteiro: falas com
+  piada demais (parece reality show) — consertar depois, sem mexer
+  nesta rodada.
 - O prólogo usa os diálogos exatos do roteiro do autor em ritmo ágil de
   legenda com intervalos entre falas: ~6,6 min sem pular (o roteiro estima 12–15 min em atuação;
   nenhuma fala foi cortada e dá pra pular). Sem dublagem: legendas com
   som sintetizado (TV, celular, explosão, zumbido, rádio picotado).
 - Diálogos são legendas (sem dublagem ainda); violino é síntese, não
   gravação de estúdio.
-- Validado com Godot 4.3 headless: harness que joga o prólogo inteiro
-  sem pular + sequência até o Mercado Ultra (10/10 marcos), testes de
-  personagens/poses e menu sem erros de script. **FPS, calor, enquadramento na mão e sensação dos
-  controles só o iPhone 13 confirma.**
+- Validado com Godot 4.3 headless/Xvfb: física+escalada 36/36,
+  personagens 7×3 LODs com poses/capturas, tecido com deslocamento
+  medido, visual com capturas antes/depois e colisores idênticos
+  (644), otimização com harness antes/depois, integração 12/12
+  (pular prólogo, sequência, LODs, escalada média no gameplay) e
+  menu/gameplay sem erro de script. **FPS, calor, enquadramento na
+  mão, som e sensação dos controles só o iPhone 13 confirma** —
+  inclusive se o pull direto do Xogot Pro funciona.
 
 ## Próximos passos
 
-1. Modelo 3D real dos personagens (MakeHuman CC0 via LFS) + animações.
-2. Interior do Mercado Ultra e caminho até o Kaick na quadra.
-3. Puzzles do caminho (beco, canal, portão) e encontro com o Kaick.
-4. Texturas/materiais reais, vegetação e iluminação refinada.
+1. Consertar as falas (piada demais) a pedido do autor.
+2. Interior do Mercado Ultra e caminho até o Kaick na quadra
+   (Kaick já montado no modelo real, esperando o encontro).
+3. Puzzles do caminho (beco, canal, portão) usando a escalada.
+4. Sombra de personagem com malha leve + cache de texturas em disco
+   (montagem mais rápida).
 5. Dublagem pt-BR (síntese por personagem ou gravação do próprio autor).
 
 ## Fontes da planta da Farolândia (pesquisa desta rodada)

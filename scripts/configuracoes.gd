@@ -1,30 +1,82 @@
 extends Node
 ## Autoload "Config": opções persistidas (user://) + qualidade adaptativa.
-## Qualidade: 0=Baixa, 1=Média, 2=Alta, 3=Automática (ajusta por FPS com
-## histerese, tetos pensados pro iPhone 13, nunca crasha: só reduz escala
-## de renderização 3D, MSAA, sombras, glow e partículas).
+## Qualidade: 0=Baixa, 1=Média, 2=Alta, 3=Automática. Tetos pensados pro
+## iPhone 13 (A15, tela 2532x1170@60Hz): estabilidade/calor acima de beleza,
+## sem deixar feio. Nunca crasha: só mexe em escala de render 3D, AA,
+## sombras, glow, partículas e vegetação — nunca em gameplay/narrativa.
 ## A UI/legenda NUNCA é reduzida: scaling_3d só afeta o render 3D, o HUD
-## (canvas) continua na resolução cheia em qualquer nível.
+## (canvas) continua na resolução cheia em qualquer nível/escala.
+##
+## AUTOMÁTICA = resolução dinâmica + recursos por faixa de escala:
+## mira FPS_ALVO_AUTO com histerese (desce rápido sob queda, sobe devagar
+## com folga sustentada, passos pequenos pra não realocar buffer toda
+## hora). A escala decide o nível de recursos (sombra/glow/partículas/
+## vegetação): >=0,92 Alta, >=0,75 Média, senão Baixa. Níveis manuais têm
+## escala fixa (previsível: quem escolheu Alta quer Alta).
+##
+## AA: MSAA 2x em todos os níveis manuais. No tile GPU do A15 o MSAA 2x é
+## barato (resolve no tile) e segura a borda dos prédios/farol; FXAA é
+## passe de tela cheia que borra textura/placa e não resolve cintilação
+## especular — fica só como rede de segurança se a escala dinâmica cair
+## abaixo de 0,6 (aí o MSAA sai e o FXAA entra). MSAA 4x não entra: dobra
+## banda de memória pelo ganho pequeno em tela de celular.
+##
+## Upscaling: FSR1/FSR2 são Forward+-ONLY (docs oficiais + erro real do
+## motor: "FSR1 is only available when using the Forward+ renderer").
+## No Mobile o scaling_3d é bilinear por sampler de hardware — quase de
+## graça no tile GPU. Não há sharpening pro bilinear no 4.3; a nitidez
+## vem de MSAA 2x + anisotropia 4x + mipmap bias automático do motor
+## (log2(escala) no Mobile, compensa o borrão do upscale). USAR_FSR fica
+## false e o caminho FSR só existe pra um eventual build Forward+;
+## ligar no Mobile só gera erro no log e cai pra bilinear.
+##
+## Anisotropia/mipmaps são ProjectSettings (valem na criação das
+## texturas): rendering/textures/default_filters/anisotropic_filtering_level=2
+## (4x; rua/calçada em ângulo rasante pede, 8x+ é banda jogada fora no
+## celular) e texture_mipmap_bias=0.0 (negativo afia e cintila/custa
+## banda; positivo borra). Estão no project.godot; mudar exige reiniciar.
 
 signal qualidade_mudou(nivel: int)
 
 const CAMINHO: String = "user://configuracoes.cfg"
 
+## Alvo da Automática. 60 = suavidade primeiro (a escala cede antes do
+## FPS); trocar pra 30 se o aparelho esquentar: a escala sobe e o jogo
+## fica mais nítido, porém a 30fps. Manual Alta sempre pode ir a 60.
+const FPS_ALVO_AUTO: float = 60.0
+const USAR_FSR: bool = false  # Forward+-only; Mobile = bilinear
+const ESCALA_MIN_AUTO: float = 0.55
+const ESCALA_MAX_AUTO: float = 1.0
+## Escala fixa dos níveis manuais [Baixa, Média, Alta].
+const ESCALAS: Array[float] = [0.65, 0.85, 1.0]
+## Atlas da sombra direcional por nível (RenderingServer, runtime).
+## 2048 é o teto: acima disso o passe de sombra come banda/calor no A15
+## sem ganho visível em tela de 6,1". Baixa nem liga a sombra do sol.
+const SOMBRA_ATLAS: Array[int] = [1024, 1024, 2048]
+const SOMBRA_DISTANCIA: Array[float] = [40.0, 55.0, 70.0]
+const PARTICULAS_RATIO: Array[float] = [0.35, 0.7, 1.0]
+const VEGETACAO_FRACAO: Array[float] = [0.35, 0.7, 1.0]
+
 var sensibilidade: float = 0.005
 var volume: float = 0.8
 var dificuldade: int = 1  # 0 Fácil, 1 Normal, 2 Difícil
 var qualidade: int = 3    # 0 Baixa, 1 Média, 2 Alta, 3 Automática
+var mostrar_fps: bool = false  # overlay de debug (otimizacao.gd lê)
 
 var _nivel_auto: int = 1
+var _escala_auto: float = 0.85
 var _tempo_avaliacao: float = 0.0
-var _tempo_estavel: float = 0.0
-var _soma_fps: float = 0.0
+var _soma_delta: float = 0.0
 var _amostras: int = 0
+var _avaliacoes_com_folga: int = 0
 
 
 func _ready() -> void:
 	carregar()
 	aplicar_volume()
+	# Teto de 60: a tela do iPhone 13 é 60Hz; renderizar acima só esquenta
+	# (menu parado a 120fps em aparelho ProMotion futuro idem).
+	Engine.max_fps = 60
 	# Aplica a qualidade depois que a primeira cena existir.
 	call_deferred("aplicar_qualidade")
 
@@ -36,6 +88,7 @@ func carregar() -> void:
 		volume = clampf(float(cfg.get_value("opcoes", "volume", volume)), 0.0, 1.0)
 		dificuldade = clampi(int(cfg.get_value("opcoes", "dificuldade", dificuldade)), 0, 2)
 		qualidade = clampi(int(cfg.get_value("opcoes", "qualidade", qualidade)), 0, 3)
+		mostrar_fps = bool(cfg.get_value("opcoes", "mostrar_fps", mostrar_fps))
 
 
 func salvar() -> void:
@@ -44,6 +97,7 @@ func salvar() -> void:
 	cfg.set_value("opcoes", "volume", volume)
 	cfg.set_value("opcoes", "dificuldade", dificuldade)
 	cfg.set_value("opcoes", "qualidade", qualidade)
+	cfg.set_value("opcoes", "mostrar_fps", mostrar_fps)
 	cfg.save(CAMINHO)
 
 
@@ -65,19 +119,38 @@ func nivel_atual() -> int:
 	return _nivel_efetivo()
 
 
+## Escala 3D realmente em uso (manual fixa ou dinâmica da Automática).
+func escala_atual() -> float:
+	if qualidade == 3:
+		return _escala_auto
+	return ESCALAS[clampi(qualidade, 0, 2)]
+
+
 func aplicar_qualidade() -> void:
 	var nivel: int = _nivel_efetivo()
+	var escala: float = escala_atual()
 	var raiz: Viewport = get_tree().root
-	match nivel:
-		0:  # Baixa: protege FPS/calor, mantém leitura da cena
-			raiz.scaling_3d_scale = 0.65
-			raiz.msaa_3d = Viewport.MSAA_DISABLED
-		1:  # Média
-			raiz.scaling_3d_scale = 0.85
-			raiz.msaa_3d = Viewport.MSAA_2X
-		_:  # Alta (teto seguro pro iPhone 13)
-			raiz.scaling_3d_scale = 1.0
-			raiz.msaa_3d = Viewport.MSAA_2X
+	raiz.scaling_3d_scale = escala
+	# FSR1 só na faixa onde compensa (ver cabeçalho); resto bilinear.
+	if USAR_FSR and escala >= 0.7 and escala < 0.98:
+		raiz.scaling_3d_mode = Viewport.SCALING_3D_MODE_FSR
+	else:
+		raiz.scaling_3d_mode = Viewport.SCALING_3D_MODE_BILINEAR
+	# Rede de segurança: escala muito baixa troca MSAA por FXAA.
+	if escala < 0.6:
+		raiz.msaa_3d = Viewport.MSAA_DISABLED
+		raiz.screen_space_aa = Viewport.SCREEN_SPACE_AA_FXAA
+	else:
+		raiz.msaa_3d = Viewport.MSAA_2X
+		raiz.screen_space_aa = Viewport.SCREEN_SPACE_AA_DISABLED
+	# Atlas de sombra em runtime (não exige reiniciar): Baixa/Média 1024
+	# corta o passe de sombra pela metade em banda; Alta 2048.
+	RenderingServer.directional_shadow_atlas_set_size(SOMBRA_ATLAS[nivel], true)
+	# Atlas posicional (spot do farol no menu): 1024 basta, 2048 é luxo.
+	# Atlas posicional 1024 (o padrão mobile é 2048; só o spot do farol
+	# usa, e só na Alta). Quadrantes são ProjectSettings, não runtime.
+	RenderingServer.viewport_set_positional_shadow_atlas_size(
+		raiz.get_viewport_rid(), 1024, true)
 	for no: Node in get_tree().get_nodes_in_group("sol"):
 		var luz := no as DirectionalLight3D
 		if luz != null:
@@ -85,9 +158,14 @@ func aplicar_qualidade() -> void:
 			# Sombra direcional é o custo fixo maior no mobile: distância
 			# menor na Média mantém o miolo da rua sombreado sem pagar o
 			# mapa inteiro do bairro.
-			luz.directional_shadow_max_distance = [40.0, 55.0, 70.0][nivel]
+			luz.directional_shadow_max_distance = SOMBRA_DISTANCIA[nivel]
+			# PSSM 4 splits (padrão) = 4 passes de sombra; 2 splits cobre
+			# rua+mercado com o mesmo atlas e metade dos passes. Ortogonal
+			# (menu, câmera fixa) é escolha da cena: não mexe.
+			if luz.directional_shadow_mode == DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS:
+				luz.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS
 	# Glow (bloom) é passe de tela cheia: fora na Baixa, dentro no resto.
-	# O WorldEnvironment do mundo entra no grupo "ambiente".
+	# O WorldEnvironment do mundo/menu entra no grupo "ambiente".
 	for no: Node in get_tree().get_nodes_in_group("ambiente"):
 		var we := no as WorldEnvironment
 		if we != null and we.environment != null:
@@ -95,14 +173,14 @@ func aplicar_qualidade() -> void:
 	for no: Node in get_tree().get_nodes_in_group("particulas"):
 		var p := no as GPUParticles3D
 		if p != null:
-			p.amount_ratio = [0.35, 0.7, 1.0][nivel]
+			p.amount_ratio = PARTICULAS_RATIO[nivel]
 	# Vegetação densa (MultiMesh): reduz instâncias visíveis na Baixa/Média
 	# sem recriar geometria. Decorativo distante some só na Baixa.
 	for no: Node in get_tree().get_nodes_in_group("vegetacao_densa"):
 		var mmi := no as MultiMeshInstance3D
 		if mmi != null and mmi.multimesh != null:
 			var total: int = mmi.multimesh.instance_count
-			var fracao: float = [0.35, 0.7, 1.0][nivel]
+			var fracao: float = VEGETACAO_FRACAO[nivel]
 			mmi.multimesh.visible_instance_count = int(float(total) * fracao)
 	for no: Node in get_tree().get_nodes_in_group("decor_distante"):
 		var n3 := no as Node3D
@@ -111,31 +189,63 @@ func aplicar_qualidade() -> void:
 	qualidade_mudou.emit(nivel)
 
 
+func _nivel_da_escala(escala: float) -> int:
+	if escala >= 0.92:
+		return 2
+	if escala >= 0.75:
+		return 1
+	return 0
+
+
 func _process(delta: float) -> void:
 	if qualidade != 3:
 		return
-	# Automática: avalia a cada 2s; desce rápido se cair, sobe devagar
-	# (histerese) pra não oscilar.
-	_soma_fps += float(Engine.get_frames_per_second())
-	_amostras += 1
+	# Automática: avalia a cada 0,5s pelo delta real (Engine FPS é
+	# suavizado demais pra reagir). Ignora os primeiros segundos de cena
+	# (build/spawn) pra não despencar a escala por hitch de carregamento.
 	_tempo_avaliacao += delta
-	if _tempo_avaliacao < 2.0:
+	if _tempo_avaliacao < 3.0:
 		return
-	var fps_medio: float = _soma_fps / float(maxi(_amostras, 1))
-	_soma_fps = 0.0
+	_soma_delta += delta
+	_amostras += 1
+	if _soma_delta < 0.5:
+		return
+	var fps_medio: float = float(_amostras) / maxf(_soma_delta, 0.001)
+	_soma_delta = 0.0
 	_amostras = 0
-	_tempo_avaliacao = 0.0
-	# Desce rápido (protege FPS/calor), sobe só com folga sustentada:
-	# no iPhone 13 subir cedo demais esquenta e o nível fica ioiô.
-	if fps_medio < 27.0 and _nivel_auto > 0:
-		_nivel_auto -= 1
-		_tempo_estavel = 0.0
-		aplicar_qualidade()
-	elif fps_medio > 57.0 and _nivel_auto < 2:
-		_tempo_estavel += 2.0
-		if _tempo_estavel >= 10.0:
-			_nivel_auto += 1
-			_tempo_estavel = 0.0
-			aplicar_qualidade()
+	var escala_antes: float = _escala_auto
+	if fps_medio < FPS_ALVO_AUTO - 4.0:
+		# Desce rápido (protege FPS/calor): passo proporcional à queda.
+		var queda: float = clampf((FPS_ALVO_AUTO - fps_medio) / FPS_ALVO_AUTO, 0.05, 0.2)
+		_escala_auto = clampf(_escala_auto - queda, ESCALA_MIN_AUTO, ESCALA_MAX_AUTO)
+		_avaliacoes_com_folga = 0
+	elif fps_medio > FPS_ALVO_AUTO - 1.5:
+		# No teto do vsync não dá pra saber a folga: sobe devagar, só com
+		# folga sustentada (4 avaliações = 2s), passo pequeno.
+		_avaliacoes_com_folga += 1
+		if _avaliacoes_com_folga >= 4:
+			_escala_auto = clampf(_escala_auto + 0.03, ESCALA_MIN_AUTO, ESCALA_MAX_AUTO)
+			_avaliacoes_com_folga = 0
 	else:
-		_tempo_estavel = 0.0
+		_avaliacoes_com_folga = 0
+	if absf(_escala_auto - escala_antes) < 0.005:
+		return
+	var nivel_novo: int = _nivel_da_escala(_escala_auto)
+	if nivel_novo != _nivel_auto:
+		_nivel_auto = nivel_novo
+		aplicar_qualidade()  # recursos + escala + sinal pros ouvintes
+	else:
+		# Só escala: aplica direto sem reemitir qualidade_mudou (evita
+		# reauditoria de cena a cada ajuste fino).
+		var raiz: Viewport = get_tree().root
+		raiz.scaling_3d_scale = _escala_auto
+		if USAR_FSR and _escala_auto >= 0.7 and _escala_auto < 0.98:
+			raiz.scaling_3d_mode = Viewport.SCALING_3D_MODE_FSR
+		else:
+			raiz.scaling_3d_mode = Viewport.SCALING_3D_MODE_BILINEAR
+		if _escala_auto < 0.6:
+			raiz.msaa_3d = Viewport.MSAA_DISABLED
+			raiz.screen_space_aa = Viewport.SCREEN_SPACE_AA_FXAA
+		elif raiz.msaa_3d == Viewport.MSAA_DISABLED:
+			raiz.msaa_3d = Viewport.MSAA_2X
+			raiz.screen_space_aa = Viewport.SCREEN_SPACE_AA_DISABLED
