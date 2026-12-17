@@ -619,7 +619,9 @@ otimizacao-medicoes, qa).
   azuis/pergolado, menu com mais volume e vegetação, casas
   sergipanas, rua PBR, postes/fiação, vegetação por espécie e
   modelos Poly Haven CC0 embutidos como texto
-  (`assets/cenario_cc0.json`, sem binário/LFS); nomes de rua
+  (`assets/cenario_cc0.json` + `assets/cenario_cc0_parte2.json`,
+  catálogo dividido pelo limite de tamanho do snapshot GitHub,
+  sem binário/LFS); nomes de rua
   parametrizáveis (`NOMES`), aguardando os nomes do autor.
 - **Personagens/NPCs**: Marley e todos os NPCs no mesmo padrão
   (identidades pelas referências do autor), animação contextual,

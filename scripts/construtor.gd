@@ -2130,7 +2130,9 @@ static func poste_na_malha(malhas: Dictionary, pos: Vector3,
 # ============================================================ MODELOS CC0
 ## Biblioteca profissional CC0 (Poly Haven + 3DAssets.dev, dominio
 ## publico; 45 modelos, tabela em docs/cenario.md frentes J/BG)
-## embarcada como texto em assets/cenario_cc0.json: GLB simplificado
+## embarcada como texto em assets/cenario_cc0.json +
+## assets/cenario_cc0_parte2.json (catalogo dividido em 2 arquivos
+## pelo limite de tamanho do snapshot GitHub; o carregador junta): GLB simplificado
 ## (gltfpack, texturas 512/384/256) em base64 por modelo — mesmo
 ## padrao do corpo humano, snapshot so aceita UTF-8. Carregamento
 ## preguicoso com cache: cada chave decodifica/parseia UMA vez
@@ -2155,12 +2157,13 @@ static func _cc0_carregar_catalogo() -> Dictionary:
 	if _cc0_tentou:
 		return _cc0_catalogo
 	_cc0_tentou = true
-	var caminho := "res://assets/cenario_cc0.json"
-	if FileAccess.file_exists(caminho):
-		var dados: Variant = JSON.parse_string(
-			FileAccess.get_file_as_string(caminho))
-		if dados is Dictionary and (dados as Dictionary).has("modelos"):
-			_cc0_catalogo = (dados as Dictionary)["modelos"]
+	for caminho: String in ["res://assets/cenario_cc0.json",
+			"res://assets/cenario_cc0_parte2.json"]:
+		if FileAccess.file_exists(caminho):
+			var dados: Variant = JSON.parse_string(
+				FileAccess.get_file_as_string(caminho))
+			if dados is Dictionary and (dados as Dictionary).has("modelos"):
+				_cc0_catalogo.merge((dados as Dictionary)["modelos"])
 	if _cc0_catalogo.is_empty():
 		push_warning("CC0: catalogo assets/cenario_cc0.json ausente/" +
 			"invalido — modelos caem pro fallback procedural")
