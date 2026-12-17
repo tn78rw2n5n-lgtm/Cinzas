@@ -104,6 +104,10 @@ var _pools: Dictionary = {}
 var _relatorio: Dictionary = {}
 var _debug_camada: CanvasLayer
 var _debug_rotulo: Label
+var _luzes_ordenadas: Array[Dictionary] = []  # reutilizada (sem alloc/frame)
+var _candidatos_lod: Array[Dictionary] = []   # idem
+var _memo_personagem: Dictionary = {}         # nó -> bool, por auditoria
+var _setores_por_no: Dictionary = {}          # dedup O(1) no registro
 
 
 # ================================================================ API
@@ -361,20 +365,38 @@ func _isento(no: Node) -> bool:
 
 
 func _eh_personagem(no: Node) -> bool:
+	# Memo por auditoria: antes cada malha subia a árvore inteira
+	# comparando com todos os personagens registrados (reavaliar na
+	# troca de era custava 195–371ms nesta VM — hitch visível).
+	if _memo_personagem.has(no):
+		return bool(_memo_personagem[no])
+	var cadeia: Array[Node] = []
 	var atual: Node = no
+	var resultado: bool = false
 	while atual != null and atual != _raiz:
+		if _memo_personagem.has(atual):
+			resultado = bool(_memo_personagem[atual])
+			break
+		cadeia.append(atual)
 		if atual.is_in_group("personagem"):
-			return true
+			resultado = true
+			break
 		var script: Script = atual.get_script() as Script
 		if script != null:
 			var caminho: String = script.resource_path
 			if caminho.ends_with("personagem.gd") or caminho.ends_with("corpo_humano.gd"):
-				return true
+				resultado = true
+				break
 		for entrada: Dictionary in _personagens:
 			if entrada["raiz"] == atual:
-				return true
+				resultado = true
+				break
+		if resultado:
+			break
 		atual = atual.get_parent()
-	return false
+	for no_cadeia: Node in cadeia:
+		_memo_personagem[no_cadeia] = resultado
+	return resultado
 
 
 ## AABB que o culling enxerga: custom_aabb quando definida (o get_aabb()
@@ -397,23 +419,39 @@ func _auditar() -> void:
 	_particulas.clear()
 	_luzes.clear()
 	_setores.clear()
+	_setores_por_no.clear()
 	_relatorio = {
 		"lotes_divididos": 0, "chunks_criados": 0, "aabbs_corrigidas": 0,
 		"faixas_definidas": 0, "sombras_desligadas": 0,
 		"materiais_backface_corrigidos": 0, "setores": 0,
 		"luzes_gerenciadas": 0, "particulas_gerenciadas": 0,
 	}
+	var t_inicio: int = Time.get_ticks_usec()
+	_memo_personagem.clear()
 	_dividir_lotes()
-	_auditar_malhas()
-	_auditar_particulas_e_luzes()
-	_auditar_backface()
-	for grupo: String in ["decor_distante", "visual_detalhe"]:
-		for no: Node in get_tree().get_nodes_in_group(grupo):
-			var n3 := no as Node3D
-			if n3 != null and not (n3 is GeometryInstance3D) \
-					and (_raiz == n3 or _raiz.is_ancestor_of(n3)):
-				_registrar_setor(n3)
+	# Uma passada só pela árvore coletando tudo (antes: 5 find_children
+	# tipados + get_nodes_in_group, cada um varrendo ~4.000 nós).
+	var geometrias: Array[GeometryInstance3D] = []
+	for no: Node in _raiz.find_children("*", "", true, false):
+		if no is GeometryInstance3D:
+			geometrias.append(no as GeometryInstance3D)
+		elif no is Light3D and not (no is DirectionalLight3D):
+			var luz := no as Light3D
+			if not _isento(luz):
+				_luzes.append({
+					"no": luz, "sombra_base": luz.shadow_enabled,
+					"visivel_base": luz.visible, "dist2": 0.0,
+				})
+		elif no is Node3D and (no.is_in_group("decor_distante") \
+				or no.is_in_group("visual_detalhe")):
+			_registrar_setor(no as Node3D)
+	_auditar_malhas(geometrias)
+	_auditar_particulas(geometrias)
+	_auditar_backface(geometrias)
 	_relatorio["setores"] = _setores.size()
+	_relatorio["luzes_gerenciadas"] = _luzes.size()
+	_relatorio["auditoria_ms"] = snappedf(
+		float(Time.get_ticks_usec() - t_inicio) / 1000.0, 0.1)
 
 
 # ---- Chunking de MultiMesh -------------------------------------------
@@ -507,9 +545,9 @@ func _dividir_lotes() -> void:
 
 
 # ---- Malhas: AABB, faixa de visibilidade, sombra, setores ------------
-func _auditar_malhas() -> void:
+func _auditar_malhas(geometrias: Array[GeometryInstance3D]) -> void:
 	var decor_grupos: Array[String] = ["decor_distante", "visual_detalhe"]
-	for no: Node in _raiz.find_children("*", "GeometryInstance3D", true, false):
+	for no: Node in geometrias:
 		var gi := no as GeometryInstance3D
 		if gi == null or _isento(gi):
 			continue
@@ -548,7 +586,8 @@ func _auditar_malhas() -> void:
 		_malhas.append({
 			"no": gi, "tamanho": tamanho, "personagem": personagem,
 			"sombra_base": gi.cast_shadow,
-			"faixa_base": gi.visibility_range_end,
+			"faixa_base": float(gi.get_meta("otim_faixa_base")) \
+				if gi.has_meta("otim_faixa_base") else gi.visibility_range_end,
 		})
 		# Setores: só decorativo conhecido. Estrutura/colisão/gameplay fora.
 		var decorativo: bool = false
@@ -562,26 +601,36 @@ func _auditar_malhas() -> void:
 			decorativo = true
 		if decorativo and not personagem:
 			_registrar_setor(gi)
+		elif not personagem and gi is MeshInstance3D and tamanho < 2.6 \
+				and gi.visibility_range_end > 0.0 and gi.visibility_range_end <= 80.0:
+			# Detalhe pequeno longe, dentro de casa/mercado: atrás de
+			# parede não se vê (sem occlusion culling no Mobile, ele
+			# desenhava mesmo assim — ~190 meshes no spawn/prólogo).
+			# Fora de interior quem manda é o visibility_range.
+			_registrar_setor(gi, true, gi.visibility_range_end)
 
 
-func _registrar_setor(no: Node3D) -> void:
-	if no == null or _isento(no):
+func _registrar_setor(no: Node3D, so_interior: bool = false, faixa_base: float = 0.0) -> void:
+	if no == null or _isento(no) or _setores_por_no.has(no):
 		return
-	for s: Dictionary in _setores:
-		if s["no"] == no:
-			return
+	_setores_por_no[no] = true
 	var centro: Vector3 = no.global_position
 	if no is GeometryInstance3D:
 		var caixa_mundo: AABB = no.global_transform * _aabb_efetiva(no as GeometryInstance3D)
 		centro = caixa_mundo.get_center()
+	# Detalhe interior já encolhido numa auditoria anterior: a faixa
+	# base verdadeira mora no meta (a atual está em 20m).
+	if so_interior and no.has_meta("otim_faixa_base"):
+		faixa_base = float(no.get_meta("otim_faixa_base"))
 	_setores.append({
-		"no": no, "centro": centro, "ativo": true,
+		"no": no, "centro": centro, "ativo": true, "so_interior": so_interior,
+		"faixa_base": faixa_base,
 		"visivel_base": no.visible, "processo_base": no.process_mode,
 	})
 
 
-func _auditar_particulas_e_luzes() -> void:
-	for no: Node in _raiz.find_children("*", "GPUParticles3D", true, false):
+func _auditar_particulas(geometrias: Array[GeometryInstance3D]) -> void:
+	for no: Node in geometrias:
 		var p := no as GPUParticles3D
 		if p == null or _isento(p):
 			continue
@@ -607,29 +656,19 @@ func _auditar_particulas_e_luzes() -> void:
 		})
 		_registrar_setor(p)
 	_relatorio["particulas_gerenciadas"] = _particulas.size()
-	for no: Node in _raiz.find_children("*", "Light3D", true, false):
-		var luz := no as Light3D
-		if luz == null or _isento(luz) or luz is DirectionalLight3D:
-			continue  # sol é do Config (grupo "sol"); aqui só posicionais
-		_luzes.append({
-			"no": luz, "sombra_base": luz.shadow_enabled,
-			"visivel_base": luz.visible,
-		})
-	_relatorio["luzes_gerenciadas"] = _luzes.size()
+	# Luzes posicionais já coletadas na passada única de _auditar
+	# (sol é do Config, grupo "sol"; aqui só omni/spot).
 
 
 # ---- Backface ---------------------------------------------------------
-func _auditar_backface() -> void:
+func _auditar_backface(geometrias: Array[GeometryInstance3D]) -> void:
 	# Material duplo-lado só fica se algum usuário precisa (roupa/cabelo/
 	# folha/planta/vento/transparente). Compartilhado com caixa sólida e
 	# nada mais: volta pra CULL_BACK.
 	var uso: Dictionary = {}  # Material -> bool precisa_duplo
 	var dicas: Array[String] = ["roupa", "camisa", "calca", "cabelo", "folha",
 		"planta", "copa", "mato", "grama", "tecido", "saia", "capa", "bandeira"]
-	for no: Node in _raiz.find_children("*", "GeometryInstance3D", true, false):
-		var gi := no as GeometryInstance3D
-		if gi == null:
-			continue
+	for gi: GeometryInstance3D in geometrias:
 		var materiais: Array[Material] = []
 		if gi.material_override != null:
 			materiais.append(gi.material_override)
@@ -640,6 +679,14 @@ func _auditar_backface() -> void:
 				if m != null:
 					materiais.append(m)
 		var precisa: bool = gi.is_in_group("visual_vento") or _eh_personagem(gi)
+		if not precisa and not materiais.is_empty():
+			var todos_decididos: bool = true
+			for mat_pre: Material in materiais:
+				if mat_pre is BaseMaterial3D and not bool(uso.get(mat_pre, false)):
+					todos_decididos = false
+					break
+			if todos_decididos:
+				continue
 		if not precisa:
 			var rotulo: String = _rotulo(gi).to_lower()
 			var pai: Node = gi.get_parent()
@@ -700,6 +747,8 @@ func _aplicar_faixas() -> void:
 		var faixa_base: float = float(entrada.get("faixa_base", 0.0))
 		if faixa_base > 0.0:
 			gi.visibility_range_end = faixa_base * FATOR_FAIXA[_nivel]
+			if _dentro_interior and gi.has_meta("otim_faixa_base"):
+				gi.visibility_range_end = minf(gi.visibility_range_end, 20.0)
 			gi.visibility_range_end_margin = gi.visibility_range_end * 0.1
 
 
@@ -734,16 +783,17 @@ func _aplicar_luzes() -> void:
 		return
 	var pos: Vector3 = _posicao_referencia()
 	# Ordena por distância: as mais perto do jogador ganham o orçamento.
-	var ordenadas: Array[Dictionary] = _luzes.duplicate()
-	ordenadas.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
-		if not is_instance_valid(a["no"]) or not is_instance_valid(b["no"]):
-			return false
-		var la := a["no"] as Light3D
-		var lb := b["no"] as Light3D
-		if la == null or lb == null:
-			return false
-		return pos.distance_squared_to(la.global_position) \
-			< pos.distance_squared_to(lb.global_position))
+	# Sem alocação: array reutilizado + dist2 pré-calculada (o comparador
+	# antigo buscava global_position a cada comparação, 4x/s).
+	_luzes_ordenadas.clear()
+	for entrada_luz: Dictionary in _luzes:
+		if is_instance_valid(entrada_luz["no"]):
+			entrada_luz["dist2"] = pos.distance_squared_to(
+				(entrada_luz["no"] as Light3D).global_position)
+			_luzes_ordenadas.append(entrada_luz)
+	_luzes_ordenadas.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
+		return float(a["dist2"]) < float(b["dist2"]))
+	var ordenadas: Array[Dictionary] = _luzes_ordenadas
 	var ativas: int = 0
 	var sombras: int = 0
 	for entrada: Dictionary in ordenadas:
@@ -760,9 +810,10 @@ func _aplicar_luzes() -> void:
 			alcance = (luz as OmniLight3D).omni_range
 		elif luz is SpotLight3D:
 			alcance = (luz as SpotLight3D).spot_range
-		var dist: float = pos.distance_to(luz.global_position)
+		var limite: float = alcance + 18.0
 		# Longe além do alcance + margem: nem entra na lista de luzes.
-		var dentro: bool = dist <= alcance + 18.0 and ativas < TETO_LUZES[_nivel]
+		var dentro: bool = float(entrada["dist2"]) <= limite * limite \
+			and ativas < TETO_LUZES[_nivel]
 		luz.visible = dentro
 		if dentro:
 			ativas += 1
@@ -800,11 +851,32 @@ func _avaliar_setores(pos: Vector3) -> void:
 		if no == null:
 			continue
 		var centro: Vector3 = s["centro"]
-		var dist: float = pos.distance_to(centro)
-		var deve_ativar: bool = dist <= raio + (8.0 if bool(s["ativo"]) else 0.0)
-		if _dentro_interior and dist > 14.0:
-			# Dentro de casa, decorativo externo longe não desenha pela
-			# parede (o prólogo era o ponto mais caro medido).
+		var dist2: float = pos.distance_squared_to(centro)
+		if bool(s.get("so_interior", false)):
+			# Detalhe pequeno: dentro de interior a faixa encolhe pra
+			# 20m (atrás de parede não se vê; sem occlusion no Mobile
+			# desenhava mesmo assim). Via faixa, não visible: era e
+			# reavaliar() não brigam com o setor.
+			var gi_det := no as GeometryInstance3D
+			var encolher: bool = _dentro_interior
+			if encolher and not no.has_meta("otim_faixa_base"):
+				no.set_meta("otim_faixa_base", float(s["faixa_base"]))
+				gi_det.visibility_range_end = minf(
+					float(s["faixa_base"]) * FATOR_FAIXA[_nivel], 20.0)
+				gi_det.visibility_range_end_margin = \
+					gi_det.visibility_range_end * 0.1
+			elif not encolher and no.has_meta("otim_faixa_base"):
+				no.remove_meta("otim_faixa_base")
+				gi_det.visibility_range_end = \
+					float(s["faixa_base"]) * FATOR_FAIXA[_nivel]
+				gi_det.visibility_range_end_margin = \
+					gi_det.visibility_range_end * 0.1
+			continue
+		var limite: float = raio + (8.0 if bool(s["ativo"]) else 0.0)
+		var deve_ativar: bool = dist2 <= limite * limite
+		if _dentro_interior and dist2 > 196.0:
+			# Dentro de casa, decorativo externo longe não desenha
+			# pela parede (o prólogo era o ponto mais caro medido).
 			deve_ativar = false
 		if deve_ativar == bool(s["ativo"]):
 			if not deve_ativar and no.visible:
@@ -845,26 +917,25 @@ func _avaliar_lods(forcar: bool = false) -> void:
 	var pos: Vector3 = _posicao_referencia()
 	var agora: float = Time.get_ticks_msec() / 1000.0
 	# Candidatos ordenados: prioridade, depois proximidade.
-	var candidatos: Array[Dictionary] = []
+	_candidatos_lod.clear()
 	for entrada: Dictionary in _personagens:
 		if not is_instance_valid(entrada["raiz"]):
 			continue
 		var raiz_p := entrada["raiz"] as Node3D
 		if raiz_p == null:
 			continue
-		var dist: float = pos.distance_to(raiz_p.global_position)
-		candidatos.append({"entrada": entrada, "dist": dist})
-	candidatos.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
-		var pa: int = int((a["entrada"] as Dictionary)["prioridade"])
-		var pb: int = int((b["entrada"] as Dictionary)["prioridade"])
+		entrada["dist"] = pos.distance_to(raiz_p.global_position)
+		_candidatos_lod.append(entrada)
+	_candidatos_lod.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
+		var pa: int = int(a["prioridade"])
+		var pb: int = int(b["prioridade"])
 		if pa != pb:
 			return pa > pb
 		return float(a["dist"]) < float(b["dist"]))
 	var perto_usados: int = 0
 	var medio_usados: int = 0
-	for candidato: Dictionary in candidatos:
-		var entrada: Dictionary = candidato["entrada"]
-		var dist: float = float(candidato["dist"])
+	for entrada: Dictionary in _candidatos_lod:
+		var dist: float = float(entrada["dist"])
 		var atual: String = String(entrada["lod"])
 		# Histerese: quem já está num LOD segura ele 1,5m além do corte.
 		var folga_perto: float = 1.5 if atual == "perto" else 0.0

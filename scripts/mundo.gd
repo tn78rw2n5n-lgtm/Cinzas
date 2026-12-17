@@ -42,8 +42,75 @@ var _lotes: Dictionary = {}    # nome -> {transforms, cores} p/ MultiMesh
 var _luz_fria: DirectionalLight3D    # preenchimento frio do ceu (GI fake)
 var _luz_rebote: DirectionalLight3D  # rebote quente do chao (color bleeding)
 var _exposicao_atual: float = 1.0    # transicao interno/externo suave
+var _exposicao_alvo: float = 1.0
+var _exposicao_timer: float = 0.0
 var _probe_casa: ReflectionProbe
 var _probe_mercado: ReflectionProbe
+
+
+## OmniLight padrão do mundo (antes: bloco de 7 linhas copiado em 8
+## lugares). `era`: 0 = duas eras, 1 = só antes, 2 = só depois.
+func _luz_omni(pos: Vector3, cor: Color, energia: float, alcance: float,
+		atenuacao: float = 1.0, era: int = 0, nome: String = "") -> OmniLight3D:
+	var luz := OmniLight3D.new()
+	if nome != "":
+		luz.name = nome
+	luz.position = pos
+	luz.light_color = cor
+	luz.light_energy = energia
+	luz.omni_range = alcance
+	luz.omni_attenuation = atenuacao
+	if era == 1:
+		_antes(luz)
+	elif era == 2:
+		_depois(luz)
+	add_child(luz)
+	return luz
+
+
+## Partículas de esfera macia (fogo/fumaça/poeira): antes o mesmo
+## bloco de ~25 linhas existia 5 vezes com valores diferentes.
+## Retorna o nó já adicionado a `pai`; quem chama ajusta o resto
+## (emissão em caixa, grupo de era) quando foge do padrão.
+func _particulas_esfera(pai: Node, nome: String, pos: Vector3, quantidade: int,
+		vida: float, faixa: float, cor: Color, raio: float, segmentos: int,
+		direcao: Vector3, spread: float, vel_min: float, vel_max: float,
+		gravidade: Vector3, escala_min: float, escala_max: float,
+		emissao: float = 0.0) -> GPUParticles3D:
+	var particulas := GPUParticles3D.new()
+	particulas.name = nome
+	particulas.position = pos
+	particulas.amount = quantidade
+	particulas.lifetime = vida
+	particulas.add_to_group("particulas")
+	var mat := ParticleProcessMaterial.new()
+	mat.direction = direcao
+	mat.spread = spread
+	mat.initial_velocity_min = vel_min
+	mat.initial_velocity_max = vel_max
+	mat.gravity = gravidade
+	mat.scale_min = escala_min
+	mat.scale_max = escala_max
+	mat.color = cor
+	particulas.process_material = mat
+	var malha := SphereMesh.new()
+	malha.radius = raio
+	malha.height = raio * 2.0
+	malha.radial_segments = segmentos
+	malha.rings = maxi(2, segmentos * 2 / 3)
+	var mat_malha := StandardMaterial3D.new()
+	mat_malha.albedo_color = cor
+	if emissao > 0.0:
+		mat_malha.emission_enabled = true
+		mat_malha.emission = Color(cor.r, cor.g, cor.b)
+		mat_malha.emission_energy_multiplier = emissao
+	mat_malha.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	mat_malha.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	malha.material = mat_malha
+	particulas.draw_pass_1 = malha
+	particulas.visibility_range_end = faixa
+	pai.add_child(particulas)
+	return particulas
 
 
 func montar() -> void:
@@ -117,16 +184,15 @@ func _process(delta: float) -> void:
 		_fogo_luz.light_energy = 1.5 + 0.55 * sin(_tempo * 11.0) + 0.3 * sin(_tempo * 23.7)
 	# Pássaros longe, em círculo lento sobre o bairro.
 	for i: int in _passaros.size():
-		var ave := _passaros[i] as Node3D
+		var dados_ave: Array = _passaros[i]
+		var ave := dados_ave[0] as Node3D
 		if ave != null:
 			var ang: float = _tempo * 0.05 + float(i) * 2.1
 			ave.position = Vector3(14.0 + cos(ang) * 42.0, 26.0 + sin(_tempo * 0.4 + float(i)) * 2.0, -2.0 + sin(ang) * 30.0)
 			ave.rotation.y = -ang
-			var asa_e := ave.get_child(0) as Node3D
-			var asa_d := ave.get_child(1) as Node3D
 			var bater: float = 0.55 * sin(_tempo * 6.0 + float(i) * 1.3)
-			asa_e.rotation.z = bater
-			asa_d.rotation.z = -bater
+			(dados_ave[1] as Node3D).rotation.z = bater
+			(dados_ave[2] as Node3D).rotation.z = -bater
 	_atualizar_exposicao(delta)
 	_atualizar_vida(delta)
 
@@ -354,12 +420,7 @@ func _casa_marley() -> void:
 	_decoracao_casa()
 	# Luz de preenchimento do interior (frestas da laje caída depois;
 	# na era antes vira só um respiro quente, as lâmpadas mandam).
-	_luz_casa = OmniLight3D.new()
-	_luz_casa.position = Vector3(0, 2.4, -10.5)
-	_luz_casa.light_color = Color(1.0, 0.91, 0.8)
-	_luz_casa.light_energy = 0.7
-	_luz_casa.omni_range = 9.0
-	add_child(_luz_casa)
+	_luz_casa = _luz_omni(Vector3(0, 2.4, -10.5), Color(1.0, 0.91, 0.8), 0.7, 9.0)
 	_entulho_casa()
 	# Pertences SEM marcador: objetos reais nos cômodos.
 	itens["mochila"] = _item_mochila(Vector3(-3.0, 0.72, -13.8))
@@ -605,12 +666,7 @@ func _mercado_ultra() -> void:
 		C.caixa(self, "ProdutoCaido", Vector3(37.4 + float(i % 4) * 0.85, 0.16, -8.9 - float(i / 4) * 1.3),
 			Vector3(0.32, 0.22, 0.24), [Color(0.75, 0.55, 0.25), Color(0.5, 0.65, 0.4), Color(0.7, 0.35, 0.3), Color(0.4, 0.55, 0.75)][i % 4],
 			false, Vector3(0, float(i) * 39.0, 0))
-	var luz_mercado := OmniLight3D.new()
-	luz_mercado.position = Vector3(39, 3.6, -10.5)
-	luz_mercado.light_color = Color(0.9, 0.92, 0.95)
-	luz_mercado.light_energy = 0.7
-	luz_mercado.omni_range = 11.0
-	add_child(luz_mercado)
+	_luz_omni(Vector3(39, 3.6, -10.5), Color(0.9, 0.92, 0.95), 0.7, 11.0)
 	# Carrinhos de mercado tombados na calçada.
 	for i: int in 2:
 		var cx: float = 36.8 + float(i) * 4.4
@@ -640,14 +696,8 @@ func _placas_e_postes() -> void:
 		_antes(luminaria)
 		# Luz de verdade do poste na noite do prologo: poca quente na
 		# rua pros vizinhos/cachorro lerem (so era antes).
-		var luz_poste := OmniLight3D.new()
-		luz_poste.position = Vector3(px + 1.42, 5.7, 10.6)
-		luz_poste.light_color = Color(1.0, 0.86, 0.64)
-		luz_poste.light_energy = 0.6
-		luz_poste.omni_range = 11.0
-		luz_poste.omni_attenuation = 1.25
-		_antes(luz_poste)
-		add_child(luz_poste)
+		_luz_omni(Vector3(px + 1.42, 5.7, 10.6), Color(1.0, 0.86, 0.64),
+			0.6, 11.0, 1.25, 1)
 
 
 # ================================================================ CANAIS
@@ -1194,11 +1244,13 @@ func _vida_ambiente() -> void:
 		var ave := Node3D.new()
 		ave.name = "Passaro"
 		add_child(ave)
+		var asas: Array[Node3D] = []
 		for lado: float in [-1.0, 1.0]:
 			var asa := Node3D.new()
 			ave.add_child(asa)
 			C.caixa(asa, "Asa", Vector3(lado * 0.55, 0, 0), Vector3(1.1, 0.03, 0.3), Color(0.1, 0.1, 0.12), false)
-		_passaros.append(ave)
+			asas.append(asa)
+		_passaros.append([ave, asas[0], asas[1]])
 	# Fios entre postes com catenária (MultiMesh, vale pras duas eras:
 	# antes íntegros, depois caídos pelo mesmo desenho).
 	var fios: Array = []
@@ -1227,111 +1279,32 @@ func _vida_ambiente() -> void:
 
 
 func _fogo(pos: Vector3) -> void:
-	var chamas := GPUParticles3D.new()
-	chamas.name = "Fogo"
-	chamas.position = pos
-	chamas.amount = 42
-	chamas.lifetime = 0.85
-	chamas.add_to_group("particulas")
-	var mat := ParticleProcessMaterial.new()
-	mat.direction = Vector3(0, 1, 0)
-	mat.spread = 16.0
-	mat.initial_velocity_min = 1.1
-	mat.initial_velocity_max = 2.0
-	mat.gravity = Vector3(0.35, 0.6, 0)
-	mat.scale_min = 0.5
-	mat.scale_max = 1.1
-	mat.color = Color(1.0, 0.45, 0.12, 0.85)
-	chamas.process_material = mat
-	var malha := SphereMesh.new()
-	malha.radius = 0.16
-	malha.height = 0.32
-	malha.radial_segments = 8
-	malha.rings = 5
-	var mat_malha := StandardMaterial3D.new()
-	mat_malha.albedo_color = Color(1.0, 0.5, 0.15, 0.8)
-	mat_malha.emission_enabled = true
-	mat_malha.emission = Color(1.0, 0.42, 0.1)
-	mat_malha.emission_energy_multiplier = 2.2
-	mat_malha.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	mat_malha.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	malha.material = mat_malha
-	chamas.draw_pass_1 = malha
-	chamas.visibility_range_end = 55.0
-	add_child(chamas)
+	var chamas: GPUParticles3D = _particulas_esfera(self, "Fogo", pos, 42, 0.85, 55.0,
+		Color(1.0, 0.5, 0.15, 0.8), 0.16, 8, Vector3(0, 1, 0), 16.0,
+		1.1, 2.0, Vector3(0.35, 0.6, 0), 0.5, 1.1, 2.2)
+	# Cores exatas de antes do helper (processo/emissão mais quentes).
+	(chamas.process_material as ParticleProcessMaterial).color = Color(1.0, 0.45, 0.12, 0.85)
+	(((chamas.draw_pass_1 as SphereMesh).material) as StandardMaterial3D).emission = Color(1.0, 0.42, 0.1)
 	# Fumaça subindo e derivando com o vento.
-	var fumaca := GPUParticles3D.new()
-	fumaca.name = "Fumaca"
-	fumaca.position = pos + Vector3(0, 0.8, 0)
-	fumaca.amount = 26
-	fumaca.lifetime = 3.4
-	fumaca.add_to_group("particulas")
-	var mat_f := ParticleProcessMaterial.new()
-	mat_f.direction = Vector3(0.25, 1, 0)
-	mat_f.spread = 12.0
-	mat_f.initial_velocity_min = 0.9
-	mat_f.initial_velocity_max = 1.5
-	mat_f.gravity = Vector3(0.5, 0.35, 0)
-	mat_f.scale_min = 1.4
-	mat_f.scale_max = 3.2
-	mat_f.color = Color(0.16, 0.15, 0.15, 0.34)
-	fumaca.process_material = mat_f
-	var malha_f := SphereMesh.new()
-	malha_f.radius = 0.4
-	malha_f.height = 0.8
-	malha_f.radial_segments = 8
-	malha_f.rings = 5
-	var mat_mf := StandardMaterial3D.new()
-	mat_mf.albedo_color = Color(0.16, 0.15, 0.15, 0.34)
-	mat_mf.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	mat_mf.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	malha_f.material = mat_mf
-	fumaca.draw_pass_1 = malha_f
-	fumaca.visibility_range_end = 80.0
-	add_child(fumaca)
+	_particulas_esfera(self, "Fumaca", pos + Vector3(0, 0.8, 0), 26, 3.4, 80.0,
+		Color(0.16, 0.15, 0.15, 0.34), 0.4, 8, Vector3(0.25, 1, 0), 12.0,
+		0.9, 1.5, Vector3(0.5, 0.35, 0), 1.4, 3.2)
 	if _fogo_luz == null:
-		_fogo_luz = OmniLight3D.new()
-		_fogo_luz.name = "LuzFogo"
-		_fogo_luz.position = pos + Vector3(0, 0.7, 0)
-		_fogo_luz.light_color = Color(1.0, 0.5, 0.2)
-		_fogo_luz.light_energy = 1.6
-		_fogo_luz.omni_range = 7.0
-		add_child(_fogo_luz)
+		_fogo_luz = _luz_omni(pos + Vector3(0, 0.7, 0), Color(1.0, 0.5, 0.2),
+			1.6, 7.0, 1.0, 0, "LuzFogo")
 
 
 func _poeira() -> void:
 	# Poeira suspensa no ar do bairro (cinematográfico, barato).
-	var poeira := GPUParticles3D.new()
-	poeira.name = "Poeira"
-	poeira.position = Vector3(14, 2.2, 2)
-	poeira.amount = 220
-	poeira.lifetime = 6.0
-	poeira.add_to_group("particulas")
-	var mat := ParticleProcessMaterial.new()
+	# Esfera 5x3 em vez de 6x4: grão de 3,5cm não mostra faceta e
+	# são 220 instâncias transparentes (24 tris -> ~15 por grão).
+	var poeira: GPUParticles3D = _particulas_esfera(self, "Poeira",
+		Vector3(14, 2.2, 2), 220, 6.0, 65.0, Color(0.85, 0.76, 0.62, 0.28),
+		0.035, 5, Vector3(1, -0.08, 0.2), 24.0, 0.25, 0.7, Vector3.ZERO,
+		0.35, 0.9)
+	var mat := poeira.process_material as ParticleProcessMaterial
 	mat.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_BOX
 	mat.emission_box_extents = Vector3(34, 2.4, 16)
-	mat.direction = Vector3(1, -0.08, 0.2)
-	mat.spread = 24.0
-	mat.initial_velocity_min = 0.25
-	mat.initial_velocity_max = 0.7
-	mat.gravity = Vector3.ZERO
-	mat.scale_min = 0.35
-	mat.scale_max = 0.9
-	mat.color = Color(0.85, 0.76, 0.62, 0.28)
-	poeira.process_material = mat
-	var malha := SphereMesh.new()
-	malha.radius = 0.035
-	malha.height = 0.07
-	malha.radial_segments = 6
-	malha.rings = 4
-	var mat_m := StandardMaterial3D.new()
-	mat_m.albedo_color = Color(0.85, 0.76, 0.62, 0.28)
-	mat_m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	mat_m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	malha.material = mat_m
-	poeira.draw_pass_1 = malha
-	poeira.visibility_range_end = 65.0
-	add_child(poeira)
 
 
 # ================================================================ LOD
@@ -1419,11 +1392,33 @@ func _rotulo(no: Node) -> String:
 
 func aplicar_era(antes: bool) -> void:
 	era_antes = antes
-	for no: Node in find_children("*", "", true, false):
-		if no.is_in_group("era_antes"):
-			_definir_era_no(no, antes)
-		elif no.is_in_group("era_depois") or _rotulo(no) in NOMES_DESTRUICAO:
-			_definir_era_no(no, not antes)
+	# Uma passada só, herdando a decisão do ancestral de era mais
+	# próximo (antes: cada nó de era varria a própria subárvore com
+	# find_children — O(n²), 23–102ms por troca nesta VM). Semântica
+	# idêntica: raiz de era liga/desliga visible; colisão/partícula
+	# seguem a era do ancestral mais próximo.
+	var pilha: Array = [[self, -1]]  # [nó, visível herdado: -1 nenhum]
+	while not pilha.is_empty():
+		var item: Array = pilha.pop_back()
+		var no: Node = item[0]
+		var herdado: int = int(item[1])
+		if no != self:
+			if no.is_in_group("era_antes"):
+				herdado = 1 if antes else 0
+				if no is Node3D:
+					(no as Node3D).visible = antes
+			elif no.is_in_group("era_depois") or _rotulo(no) in NOMES_DESTRUICAO:
+				herdado = 0 if antes else 1
+				if no is Node3D:
+					(no as Node3D).visible = not antes
+			if herdado >= 0:
+				if no is CollisionShape3D:
+					(no as CollisionShape3D).disabled = herdado == 0
+				elif no is GPUParticles3D:
+					(no as GPUParticles3D).emitting = herdado == 1
+		var filhos: Array[Node] = no.get_children()
+		for i: int in range(filhos.size() - 1, -1, -1):
+			pilha.append([filhos[i], herdado])
 	for id: String in itens.keys():
 		_definir_era_no(itens[id] as Node3D, not antes)
 	if porta != null:
@@ -1533,13 +1528,8 @@ func _era_antes_props() -> void:
 	C.texto_3d(tv, "ULTIMATO: PRAZO TERMINA HOJE", Vector3(0, 0.76, -0.13), Vector3(0, 180, 0), 64, 0.00132, Color(1, 0.98, 0.94), 30.0)
 	C.texto_3d(tv, "AO VIVO", Vector3(0.5, 1.42, -0.13), Vector3(0, 180, 0), 64, 0.0015, Color(1, 0.85, 0.8), 30.0)
 	# Luz azulada da TV na sala escura (respira no _process).
-	_luz_tv = OmniLight3D.new()
-	_luz_tv.position = Vector3(-2.7, 1.15, -8.6)
-	_luz_tv.light_color = Color(0.55, 0.68, 1.0)
-	_luz_tv.light_energy = 0.25
-	_luz_tv.omni_range = 5.0
-	_antes(_luz_tv)
-	add_child(_luz_tv)
+	_luz_tv = _luz_omni(Vector3(-2.7, 1.15, -8.6), Color(0.55, 0.68, 1.0),
+		0.25, 5.0, 1.0, 1)
 	# Jornal impresso na mesa da cozinha (manchete da guerra).
 	var jornal: Node3D = _antes(Node3D.new())
 	jornal.name = "JornalMesa"
@@ -1606,38 +1596,17 @@ func _era_antes_props() -> void:
 	# saturava tudo e sujava os rostos. Agora: energia menor, cor
 	# menos laranja, alcance curto e plafons visiveis na fonte.
 	for pos_luz: Vector3 in [Vector3(-1.8, 2.55, -9.2), Vector3(3.0, 2.55, -13.2), Vector3(-2.9, 2.4, -13.2)]:
-		var luz_noite := OmniLight3D.new()
-		luz_noite.position = pos_luz
-		luz_noite.light_color = Color(1.0, 0.92, 0.82)
-		luz_noite.light_energy = 0.88
-		luz_noite.omni_range = 6.2
-		luz_noite.omni_attenuation = 1.35
-		_antes(luz_noite)
-		add_child(luz_noite)
+		_luz_omni(pos_luz, Color(1.0, 0.92, 0.82), 0.88, 6.2, 1.35, 1)
 		C.cilindro(frente_antes, "PlafonCasa", pos_luz + Vector3(0, 0.3, 0), 0.17, 0.23, 0.11,
 			Color(1.0, 0.9, 0.72), false, Vector3.ZERO, 16, 0.7)
 		C.definir_material(frente_antes.get_child(frente_antes.get_child_count() - 1),
 			C.material(Color(1.0, 0.9, 0.72), 0.7, 0.0, 0.9))
 	# Luz da varanda (fora de casa, nao vaza pra dentro com forca).
-	var luz_varanda := OmniLight3D.new()
-	luz_varanda.position = Vector3(-0.95, 2.45, -6.2)
-	luz_varanda.light_color = Color(1.0, 0.87, 0.68)
-	luz_varanda.light_energy = 0.5
-	luz_varanda.omni_range = 5.0
-	luz_varanda.omni_attenuation = 1.4
-	_antes(luz_varanda)
-	add_child(luz_varanda)
+	_luz_omni(Vector3(-0.95, 2.45, -6.2), Color(1.0, 0.87, 0.68), 0.5, 5.0, 1.4, 1)
 	# Preenchimento suave na altura dos rostos (mesa do jantar e sala):
 	# levanta a pele sem laranja, como rebote de parede clara faria.
 	for pos_fill: Vector3 in [Vector3(1.55, 1.65, -11.95), Vector3(-1.1, 1.6, -8.5)]:
-		var fill := OmniLight3D.new()
-		fill.position = pos_fill
-		fill.light_color = Color(1.0, 0.95, 0.9)
-		fill.light_energy = 0.58
-		fill.omni_range = 4.2
-		fill.omni_attenuation = 1.5
-		_antes(fill)
-		add_child(fill)
+		_luz_omni(pos_fill, Color(1.0, 0.95, 0.9), 0.58, 4.2, 1.5, 1)
 	# Mesa de jantar posta (antes): travessa, pratos, cadeiras.
 	var jantar: Node3D = _antes(Node3D.new())
 	jantar.name = "MesaPosta"
@@ -1707,12 +1676,11 @@ func _plano_imagem(pai: Node, nome: String, pos: Vector3, tamanho: Vector2,
 	var mi := MeshInstance3D.new()
 	mi.name = nome
 	mi.set_meta("rotulo", nome)
-	var quad := QuadMesh.new()
-	quad.size = tamanho
-	mi.mesh = quad
+	mi.mesh = Visual.quad_unitario()
 	mi.material_override = mat if mat != null else Visual.material_quadro(tipo)
 	mi.position = pos
 	mi.rotation_degrees = rot_graus
+	mi.scale = Vector3(tamanho.x, tamanho.y, 1.0)
 	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	pai.add_child(mi)
 	return mi
@@ -2324,16 +2292,20 @@ func _ao_mudar_qualidade_visual(nivel: int) -> void:
 func _atualizar_exposicao(delta: float) -> void:
 	if _env == null:
 		return
-	var alvo: float = 1.07 if era_antes else 1.0
-	if not era_antes:
-		var cam: Camera3D = get_viewport().get_camera_3d()
-		if cam != null:
-			var p: Vector3 = cam.global_position
-			var na_casa: bool = p.x > -4.7 and p.x < 4.7 and p.z > -15.3 and p.z < -6.6 and p.y < 3.6
-			var no_mercado: bool = p.x > 33.8 and p.x < 44.2 and p.z > -16.3 and p.z < -5.6 and p.y < 5.2
-			if na_casa or no_mercado:
-				alvo = 1.12
-	_exposicao_atual = lerpf(_exposicao_atual, alvo, clampf(delta * 1.8, 0.0, 1.0))
+	# Alvo (dentro/fora) recalculado 10x/s; o lerp segue por frame.
+	_exposicao_timer -= delta
+	if _exposicao_timer <= 0.0:
+		_exposicao_timer = 0.1
+		_exposicao_alvo = 1.07 if era_antes else 1.0
+		if not era_antes:
+			var cam: Camera3D = get_viewport().get_camera_3d()
+			if cam != null:
+				var p: Vector3 = cam.global_position
+				var na_casa: bool = p.x > -4.7 and p.x < 4.7 and p.z > -15.3 and p.z < -6.6 and p.y < 3.6
+				var no_mercado: bool = p.x > 33.8 and p.x < 44.2 and p.z > -16.3 and p.z < -5.6 and p.y < 5.2
+				if na_casa or no_mercado:
+					_exposicao_alvo = 1.12
+	_exposicao_atual = lerpf(_exposicao_atual, _exposicao_alvo, clampf(delta * 1.8, 0.0, 1.0))
 	_env.tonemap_exposure = _exposicao_atual
 
 
@@ -2475,41 +2447,14 @@ func _feixes_e_poeira() -> void:
 
 
 func _poeira_feixe(pai: Node, pos: Vector3, extents: Vector3, quantidade: int) -> void:
-	var poeira := GPUParticles3D.new()
-	poeira.name = "PoeiraFeixe"
-	poeira.position = pos
-	poeira.amount = quantidade
-	poeira.lifetime = 7.0
-	poeira.add_to_group("particulas")
+	var poeira: GPUParticles3D = _particulas_esfera(pai, "PoeiraFeixe", pos,
+		quantidade, 7.0, 40.0, Color(1.0, 0.88, 0.68, 0.5), 0.02, 5,
+		Vector3(0.4, -0.12, 0.3), 30.0, 0.05, 0.22, Vector3.ZERO, 0.5, 1.3, 0.7)
 	poeira.add_to_group("visual_feixe")
-	var mat := ParticleProcessMaterial.new()
+	(((poeira.draw_pass_1 as SphereMesh).material) as StandardMaterial3D).emission = Color(1.0, 0.82, 0.58)
+	var mat := poeira.process_material as ParticleProcessMaterial
 	mat.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_BOX
 	mat.emission_box_extents = extents
-	mat.direction = Vector3(0.4, -0.12, 0.3)
-	mat.spread = 30.0
-	mat.initial_velocity_min = 0.05
-	mat.initial_velocity_max = 0.22
-	mat.gravity = Vector3.ZERO
-	mat.scale_min = 0.5
-	mat.scale_max = 1.3
-	mat.color = Color(1.0, 0.88, 0.68, 0.5)
-	poeira.process_material = mat
-	var malha := SphereMesh.new()
-	malha.radius = 0.02
-	malha.height = 0.04
-	malha.radial_segments = 6
-	malha.rings = 4
-	var mat_m := StandardMaterial3D.new()
-	mat_m.albedo_color = Color(1.0, 0.88, 0.68, 0.5)
-	mat_m.emission_enabled = true
-	mat_m.emission = Color(1.0, 0.82, 0.58)
-	mat_m.emission_energy_multiplier = 0.7
-	mat_m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	mat_m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	malha.material = mat_m
-	poeira.draw_pass_1 = malha
-	poeira.visibility_range_end = 40.0
-	pai.add_child(poeira)
 
 
 ## ReflectionProbes estaticos (suportados no Mobile, ate 8/malha):
@@ -2594,6 +2539,11 @@ func _chao_planar() -> void:
 ##   inteiro nunca sairia de tela nem do modo interior).
 var _fundidos_total: int = 0
 var _fundidos_grupos: int = 0
+## Assinatura de fusão sem duplicar material/malha por peça: antes
+## cada MeshInstance candidato ganhava duplicate() + BoxMesh novo,
+## mesmo quando o grupo nem atingia o mínimo pra fundir.
+var _cache_fusao_mat: Dictionary = {}
+var _cache_fusao_malha: Dictionary = {}
 
 
 func _fundir_estaticos() -> void:
@@ -2753,10 +2703,12 @@ func _assinatura_fusao(mi: MeshInstance3D, rotulo: String) -> Dictionary:
 			cor = sm.albedo_color
 			mat_sig = "plano|%.2f|%.2f|%d|%d|%.2f" % [sm.roughness, sm.metallic,
 				int(sm.cull_mode), int(sm.shading_mode), sm.metallic_specular]
-			var dup := sm.duplicate() as StandardMaterial3D
-			dup.albedo_color = Color.WHITE
-			dup.vertex_color_use_as_albedo = true
-			mat_fusao = dup
+			if not _cache_fusao_mat.has(mat_sig):
+				var dup := sm.duplicate() as StandardMaterial3D
+				dup.albedo_color = Color.WHITE
+				dup.vertex_color_use_as_albedo = true
+				_cache_fusao_mat[mat_sig] = dup
+			mat_fusao = _cache_fusao_mat[mat_sig]
 		else:
 			categoria = "fixo"
 			mat_sig = "mat|%d" % mat.get_instance_id()
@@ -2769,9 +2721,12 @@ func _assinatura_fusao(mi: MeshInstance3D, rotulo: String) -> Dictionary:
 			float(sh.get_shader_parameter("altura_ref")),
 			float(sh.get_shader_parameter("escala_uv")),
 			float(sh.get_shader_parameter("alpha_corte"))]
-		var dup2 := sh.duplicate() as ShaderMaterial
-		dup2.set_shader_parameter("tint", Color.WHITE)
-		mat_fusao = dup2
+		var chave_vento: String = "vento_dup|" + mat_sig
+		if not _cache_fusao_mat.has(chave_vento):
+			var dup2 := sh.duplicate() as ShaderMaterial
+			dup2.set_shader_parameter("tint", Color.WHITE)
+			_cache_fusao_mat[chave_vento] = dup2
+		mat_fusao = _cache_fusao_mat[chave_vento]
 	else:
 		return {}
 
@@ -2781,9 +2736,11 @@ func _assinatura_fusao(mi: MeshInstance3D, rotulo: String) -> Dictionary:
 	if mi.mesh is BoxMesh:
 		var tam: Vector3 = (mi.mesh as BoxMesh).size
 		if categoria == "cor":
-			var caixa := BoxMesh.new()
-			caixa.size = Vector3.ONE
-			mesh_unidade = caixa
+			if not _cache_fusao_malha.has("box_unit"):
+				var caixa := BoxMesh.new()
+				caixa.size = Vector3.ONE
+				_cache_fusao_malha["box_unit"] = caixa
+			mesh_unidade = _cache_fusao_malha["box_unit"]
 			malha_sig = "box_unit"
 			transform.basis = transform.basis * Basis.from_scale(tam)
 		else:
@@ -2791,9 +2748,7 @@ func _assinatura_fusao(mi: MeshInstance3D, rotulo: String) -> Dictionary:
 			malha_sig = "box|%.2f,%.2f,%.2f" % [tam.x, tam.y, tam.z]
 	elif mi.mesh is QuadMesh:
 		var tam_q: Vector2 = (mi.mesh as QuadMesh).size
-		var quad := QuadMesh.new()
-		quad.size = Vector2.ONE
-		mesh_unidade = quad
+		mesh_unidade = Visual.quad_unitario()
 		malha_sig = "quad_unit"
 		transform.basis = transform.basis * Basis.from_scale(Vector3(tam_q.x, tam_q.y, 1.0))
 	elif mi.mesh is CylinderMesh:
@@ -2803,12 +2758,14 @@ func _assinatura_fusao(mi: MeshInstance3D, rotulo: String) -> Dictionary:
 			cil.height, cil.radial_segments]
 	elif mi.mesh is SphereMesh and categoria == "cor":
 		var esf := mi.mesh as SphereMesh
-		var esfera := SphereMesh.new()
-		esfera.radius = 0.5
-		esfera.height = 1.0
-		esfera.radial_segments = 16
-		esfera.rings = 10
-		mesh_unidade = esfera
+		if not _cache_fusao_malha.has("esf_unit"):
+			var esfera := SphereMesh.new()
+			esfera.radius = 0.5
+			esfera.height = 1.0
+			esfera.radial_segments = 16
+			esfera.rings = 10
+			_cache_fusao_malha["esf_unit"] = esfera
+		mesh_unidade = _cache_fusao_malha["esf_unit"]
 		malha_sig = "esf_unit"
 		transform.basis = transform.basis * Basis.from_scale(
 			Vector3(esf.radius * 2.0, esf.height, esf.radius * 2.0))
@@ -3220,41 +3177,26 @@ func _ave_parada(pai: Node, pos: Vector3, cor: Color, escala: float) -> Node3D:
 
 
 func _coluna_fumaca(pos: Vector3, cor: Color, quantidade: int, escala: float, era_antes_fum: bool) -> void:
-	var fumaca := GPUParticles3D.new()
-	fumaca.name = "ColunaFumaca"
-	fumaca.position = pos
-	fumaca.amount = quantidade
-	fumaca.lifetime = 6.5
-	fumaca.add_to_group("particulas")
-	var mat := ParticleProcessMaterial.new()
+	var fumaca: GPUParticles3D = _particulas_esfera(self, "ColunaFumaca", pos,
+		quantidade, 6.5, 95.0, cor, 0.55, 8, Vector3(0.32, 1, 0.08), 10.0,
+		0.55 * escala, 0.95 * escala, Vector3(0.28, 0.32, 0),
+		1.2 * escala, 2.6 * escala)
+	var mat := fumaca.process_material as ParticleProcessMaterial
 	mat.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_SPHERE
 	mat.emission_sphere_radius = 0.7 * escala
-	mat.direction = Vector3(0.32, 1, 0.08)
-	mat.spread = 10.0
-	mat.initial_velocity_min = 0.55 * escala
-	mat.initial_velocity_max = 0.95 * escala
-	mat.gravity = Vector3(0.28, 0.32, 0)
-	mat.scale_min = 1.2 * escala
-	mat.scale_max = 2.6 * escala
-	mat.color = cor
-	fumaca.process_material = mat
-	var malha := SphereMesh.new()
-	malha.radius = 0.55
-	malha.height = 1.1
-	malha.radial_segments = 8
-	malha.rings = 5
-	var mat_m := StandardMaterial3D.new()
-	mat_m.albedo_color = cor
-	mat_m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	mat_m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	malha.material = mat_m
-	fumaca.draw_pass_1 = malha
-	fumaca.visibility_range_end = 95.0
 	if era_antes_fum:
 		_antes(fumaca)
 	else:
 		_depois(fumaca)
-	add_child(fumaca)
+
+
+## set() de propriedade só quando o valor muda (antes: 2-3 set() por
+## NPC por frame, com lookup por String, mesmo parado na rotina).
+func _flag_vizinho(viz: Dictionary, nome: String, valor: Variant) -> void:
+	var chave: String = "flag_" + nome
+	if viz.get(chave) != valor:
+		viz[chave] = valor
+		(viz["no"] as Node3D).set(nome, valor)
 
 
 ## Rotinas da cidade viva, chamadas do _process do mundo. Custo: poucas
@@ -3266,10 +3208,12 @@ func _atualizar_vida(delta: float) -> void:
 		var no: Node3D = viz["no"]
 		var ativo: bool = bool(viz["antes"]) == era_antes \
 			and not (bool(viz["extra"]) and _nivel_vida == 0) \
-			and no.global_position.distance_to(pos_cam) < 62.0
+			and no.global_position.distance_squared_to(pos_cam) < 3844.0
 		if no.visible != ativo:
 			no.visible = ativo
-		no.set_process(ativo)
+		if bool(viz.get("ativo", false)) != ativo:
+			viz["ativo"] = ativo
+			no.set_process(ativo)
 		if not ativo:
 			continue
 		var rotina: String = viz["rotina"]
@@ -3277,27 +3221,27 @@ func _atualizar_vida(delta: float) -> void:
 		match rotina:
 			"conversa":
 				var minha_vez: bool = sin(_tempo * 0.45 + fase) > -0.2
-				no.set("falando", minha_vez)
-				no.set("gesticulando", minha_vez and sin(_tempo * 1.3 + fase) > 0.1)
+				_flag_vizinho(viz, "falando", minha_vez)
+				_flag_vizinho(viz, "gesticulando", minha_vez and sin(_tempo * 1.3 + fase) > 0.1)
 				no.rotation.y = deg_to_rad(float(viz["rot_base"])) + sin(_tempo * 0.5 + fase) * 0.06
 			"varrer":
-				no.set("gesticulando", true)
-				no.set("curvado", true)
+				_flag_vizinho(viz, "gesticulando", true)
+				_flag_vizinho(viz, "curvado", true)
 				no.rotation.y = deg_to_rad(float(viz["rot_base"])) + sin(_tempo * 1.15 + fase) * 0.22
 			"regando":
-				no.set("gesticulando", sin(_tempo * 0.7 + fase) > 0.0)
+				_flag_vizinho(viz, "gesticulando", sin(_tempo * 0.7 + fase) > 0.0)
 				no.rotation.y = deg_to_rad(float(viz["rot_base"])) + sin(_tempo * 0.4 + fase) * 0.3
 			"sentado":
-				no.set("sentado", true)
-				no.set("curvado", true)
-				no.set("gestos_idle", true)
+				_flag_vizinho(viz, "sentado", true)
+				_flag_vizinho(viz, "curvado", true)
+				_flag_vizinho(viz, "gestos_idle", true)
 			"procurando":
 				var ciclo: float = fmod(_tempo + fase * 3.0, 11.0)
-				no.set("agachado", ciclo < 7.0)
-				no.set("curvado", ciclo < 7.0)
-				no.set("olhar_desvio", Vector2(sin(_tempo * 0.6 + fase) * 0.7, -0.2) if ciclo >= 7.0 else Vector2(0, 0.5))
+				_flag_vizinho(viz, "agachado", ciclo < 7.0)
+				_flag_vizinho(viz, "curvado", ciclo < 7.0)
+				_flag_vizinho(viz, "olhar_desvio", Vector2(sin(_tempo * 0.6 + fase) * 0.7, -0.2) if ciclo >= 7.0 else Vector2(0, 0.5))
 			"parado":
-				no.set("olhar_desvio", Vector2(sin(_tempo * 0.23 + fase) * 0.85, 0.05))
+				_flag_vizinho(viz, "olhar_desvio", Vector2(sin(_tempo * 0.23 + fase) * 0.85, 0.05))
 			_:
 				_mover_vizinho(viz, delta)
 	_atualizar_cachorro(delta, pos_cam)
@@ -3307,6 +3251,8 @@ func _atualizar_vida(delta: float) -> void:
 		if bool(item["antes"]) != era_antes:
 			continue
 		var centro: Vector3 = item["centro"]
+		if centro.distance_squared_to(pos_cam) > 4900.0:
+			continue  # papel/folha a 70m+: invisível, não atualiza
 		var ang: float = _tempo * float(item["vel"]) + float(item["fase"])
 		if era_antes:
 			# Folha cai devagar balancando e renasce no topo da copa.
@@ -3322,6 +3268,8 @@ func _atualizar_vida(delta: float) -> void:
 		if bool(ave_d["antes"]) != era_antes:
 			continue
 		var ave: Node3D = ave_d["no"]
+		if ave.global_position.distance_squared_to(pos_cam) > 4900.0:
+			continue
 		var fase_a: float = ave_d["fase"]
 		if era_antes:
 			ave.rotation.y = sin(_tempo * 0.31 + fase_a) * 0.5
@@ -3343,9 +3291,9 @@ func _mover_vizinho(viz: Dictionary, delta: float) -> void:
 		return
 	if float(viz["espera"]) > 0.0:
 		viz["espera"] = float(viz["espera"]) - delta
-		no.set("velocidade_visual", 0.0)
+		_flag_vizinho(viz, "velocidade_visual", 0.0)
 		if String(viz["rotina"]) == "vitrine":
-			no.set("olhar_desvio", Vector2(sin(_tempo * 0.4 + float(viz["fase"])) * 0.5, 0.1))
+			_flag_vizinho(viz, "olhar_desvio", Vector2(sin(_tempo * 0.4 + float(viz["fase"])) * 0.5, 0.1))
 		return
 	var alvo: Vector3 = pontos[int(viz["idx"]) % pontos.size()]
 	var delta_pos: Vector3 = alvo - no.global_position
@@ -3355,22 +3303,22 @@ func _mover_vizinho(viz: Dictionary, delta: float) -> void:
 	if dist < 0.25:
 		viz["idx"] = int(viz["idx"]) + 1
 		viz["espera"] = _rng.randf_range(2.5, 6.0) if String(viz["rotina"]) == "vitrine" else _rng.randf_range(0.4, 1.6)
-		no.set("velocidade_visual", 0.0)
+		_flag_vizinho(viz, "velocidade_visual", 0.0)
 		return
 	var dir: Vector3 = delta_pos / dist
 	no.global_position += dir * minf(velocidade * delta, dist)
 	var rot_alvo: float = atan2(dir.x, dir.z)
 	no.rotation.y = lerp_angle(no.rotation.y, rot_alvo, clampf(delta * 3.2, 0.0, 1.0))
-	no.set("velocidade_visual", velocidade)
-	no.set("mancando", String(viz["rotina"]) == "mancando")
-	no.set("carregando", String(viz["rotina"]) in ["carregando", "mancando"])
+	_flag_vizinho(viz, "velocidade_visual", velocidade)
+	_flag_vizinho(viz, "mancando", String(viz["rotina"]) == "mancando")
+	_flag_vizinho(viz, "carregando", String(viz["rotina"]) in ["carregando", "mancando"])
 
 
 func _atualizar_cachorro(delta: float, pos_cam: Vector3) -> void:
 	if _cachorro.is_empty():
 		return
 	var raiz: Node3D = _cachorro["no"]
-	var perto: bool = raiz.global_position.distance_to(pos_cam) < 62.0
+	var perto: bool = raiz.global_position.distance_squared_to(pos_cam) < 3844.0
 	raiz.visible = perto
 	if not perto:
 		return

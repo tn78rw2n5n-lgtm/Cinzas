@@ -1,0 +1,178 @@
+extends RefCounted
+## Salvamento confiável em disco (JSON com versão + checksum + backup).
+##
+## Uso típico:
+##   const Salvamento := preload("res://scripts/core/salvamento.gd")
+##   Salvamento.salvar("user://progresso.json", {"capitulo": 1}, 1)
+##   var r: Dictionary = Salvamento.carregar("user://progresso.json")
+##   if r["ok"]:
+##       var dados: Dictionary = r["dados"]
+##
+## Garantias:
+## - Escrita atômica: grava em "<caminho>.tmp", fecha, e só então renomeia
+##   por cima do arquivo principal. Queda de energia no meio da escrita
+##   nunca deixa o principal truncado.
+## - Backup: antes de substituir, o principal anterior vira
+##   "<caminho>.bak". Se o principal estiver corrompido na leitura
+##   (checksum não bate, JSON inválido, versão futura), o backup é
+##   tentado automaticamente.
+## - Checksum SHA-256 do payload: corrupção silenciosa é detectada, não
+##   vira "estado estranho" dentro do jogo.
+## - Versão do formato dentro do envelope, com gancho de migração.
+##
+## Limites honestos: os dados precisam ser serializáveis em JSON
+## (Dictionary/Array/String/números/bool/null; chaves String). Números
+## inteiros voltam do JSON como float — quem lê deve converter com
+## int()/float() ou usar core/validacao.gd. Não é criptografia: checksum
+## detecta corrupção acidental, não adulteração deliberada.
+
+## Versão padrão do envelope quando o chamador não informa a sua.
+const VERSAO_ATUAL: int = 1
+
+const _SUFIXO_TMP: String = ".tmp"
+const _SUFIXO_BAK: String = ".bak"
+
+
+## Salva [param dados] em [param caminho] (ex.: "user://progresso.json").
+## [param versao] é a versão do FORMATO dos dados do chamador (suba quando
+## mudar o significado dos campos; migre na leitura). Retorna OK ou o
+## primeiro Error encontrado; em erro, o arquivo anterior fica intacto.
+static func salvar(caminho: String, dados: Dictionary, versao: int = VERSAO_ATUAL) -> Error:
+	if caminho.is_empty():
+		return ERR_INVALID_PARAMETER
+	var payload: String = JSON.stringify(dados)
+	var envelope: Dictionary = {
+		"versao": versao,
+		"salvo_em": int(Time.get_unix_time_from_system()),
+		"checksum": payload.sha256_text(),
+		"dados": payload,
+	}
+	var texto: String = JSON.stringify(envelope)
+	var caminho_tmp: String = caminho + _SUFIXO_TMP
+	var arquivo: FileAccess = FileAccess.open(caminho_tmp, FileAccess.WRITE)
+	if arquivo == null:
+		return FileAccess.get_open_error()
+	arquivo.store_string(texto)
+	arquivo.flush()
+	arquivo.close()
+	return _substituir(caminho_tmp, caminho)
+
+
+## Carrega e valida o arquivo. Retorna sempre um Dictionary:
+##   {"ok": bool, "dados": Dictionary, "versao": int,
+##    "origem": "principal"|"backup"|"", "erro": String}
+## Nunca lança erro de script por arquivo ausente/corrompido — "ok" false
+## e "erro" explicando. Se a versão gravada for maior que
+## [param versao_maxima], o arquivo é recusado (save de build mais nova).
+## [param migrador] opcional: Callable(dados: Dictionary, versao: int)
+## -> Dictionary, chamado quando a versão gravada difere da máxima.
+static func carregar(caminho: String, versao_maxima: int = VERSAO_ATUAL,
+		migrador: Callable = Callable()) -> Dictionary:
+	var principal: Dictionary = _ler_validado(caminho, versao_maxima)
+	if bool(principal["ok"]):
+		principal["origem"] = "principal"
+		return _aplicar_migracao(principal, versao_maxima, migrador)
+	var backup: Dictionary = _ler_validado(caminho + _SUFIXO_BAK, versao_maxima)
+	if bool(backup["ok"]):
+		backup["origem"] = "backup"
+		return _aplicar_migracao(backup, versao_maxima, migrador)
+	return {
+		"ok": false,
+		"dados": {},
+		"versao": 0,
+		"origem": "",
+		"erro": "principal: %s; backup: %s" % [principal["erro"], backup["erro"]],
+	}
+
+
+## true se existe arquivo principal ou backup legível no caminho
+## (existência física; não valida checksum — use carregar() pra isso).
+static func existe(caminho: String) -> bool:
+	return FileAccess.file_exists(caminho) \
+		or FileAccess.file_exists(caminho + _SUFIXO_BAK)
+
+
+## Remove principal, backup e temporário (ex.: "apagar progresso").
+## Retorna OK mesmo se nada existia.
+static func apagar(caminho: String) -> Error:
+	var resultado: Error = OK
+	for alvo: String in [caminho, caminho + _SUFIXO_BAK, caminho + _SUFIXO_TMP]:
+		if FileAccess.file_exists(alvo):
+			var erro: Error = DirAccess.remove_absolute(
+				ProjectSettings.globalize_path(alvo))
+			if erro != OK:
+				resultado = erro
+	return resultado
+
+
+## Move o .tmp já fechado para o destino, preservando o anterior como
+## .bak. Se algo falhar no meio, tenta restaurar o backup.
+static func _substituir(caminho_tmp: String, caminho: String) -> Error:
+	var destino: String = ProjectSettings.globalize_path(caminho)
+	var origem: String = ProjectSettings.globalize_path(caminho_tmp)
+	var backup: String = ProjectSettings.globalize_path(caminho + _SUFIXO_BAK)
+	if FileAccess.file_exists(caminho):
+		if FileAccess.file_exists(caminho + _SUFIXO_BAK):
+			DirAccess.remove_absolute(backup)
+		var erro_bak: Error = DirAccess.rename_absolute(destino, backup)
+		if erro_bak != OK:
+			DirAccess.remove_absolute(origem)
+			return erro_bak
+	var erro: Error = DirAccess.rename_absolute(origem, destino)
+	if erro != OK:
+		# Tenta devolver o backup ao lugar pra não ficar sem save nenhum.
+		if FileAccess.file_exists(caminho + _SUFIXO_BAK) \
+				and not FileAccess.file_exists(caminho):
+			DirAccess.rename_absolute(backup, destino)
+		DirAccess.remove_absolute(origem)
+	return erro
+
+
+## Lê um arquivo e valida envelope + checksum + versão.
+static func _ler_validado(caminho: String, versao_maxima: int) -> Dictionary:
+	var falha := func(motivo: String) -> Dictionary:
+		return {"ok": false, "dados": {}, "versao": 0, "origem": "", "erro": motivo}
+	if not FileAccess.file_exists(caminho):
+		return falha.call("arquivo ausente")
+	var arquivo: FileAccess = FileAccess.open(caminho, FileAccess.READ)
+	if arquivo == null:
+		return falha.call("não abriu (erro %d)" % FileAccess.get_open_error())
+	var texto: String = arquivo.get_as_text()
+	arquivo.close()
+	var envelope: Variant = _parse_json(texto)
+	if typeof(envelope) != TYPE_DICTIONARY:
+		return falha.call("envelope não é JSON válido")
+	var env: Dictionary = envelope
+	var versao: int = int(env.get("versao", 0))
+	if versao <= 0:
+		return falha.call("versão ausente ou inválida")
+	if versao > versao_maxima:
+		return falha.call("versão %d maior que a suportada %d" % [versao, versao_maxima])
+	var payload: String = String(env.get("dados", ""))
+	var checksum: String = String(env.get("checksum", ""))
+	if payload.is_empty() or checksum.is_empty():
+		return falha.call("payload ou checksum ausente")
+	if payload.sha256_text() != checksum:
+		return falha.call("checksum não confere (arquivo corrompido)")
+	var dados: Variant = _parse_json(payload)
+	if typeof(dados) != TYPE_DICTIONARY:
+		return falha.call("payload não é um Dictionary")
+	return {"ok": true, "dados": dados, "versao": versao, "origem": "", "erro": ""}
+
+
+static func _aplicar_migracao(resultado: Dictionary, versao_maxima: int,
+		migrador: Callable) -> Dictionary:
+	if migrador.is_valid() and int(resultado["versao"]) != versao_maxima:
+		var migrado: Variant = migrador.call(resultado["dados"], int(resultado["versao"]))
+		if typeof(migrado) == TYPE_DICTIONARY:
+			resultado["dados"] = migrado
+	return resultado
+
+
+## JSON.parse_string() imprime ERROR no log pra arquivo corrompido —
+## aqui corrupção é caso esperado (cai pro backup), não erro de motor.
+static func _parse_json(texto: String) -> Variant:
+	var json := JSON.new()
+	if json.parse(texto) != OK:
+		return null
+	return json.data

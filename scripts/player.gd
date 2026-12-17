@@ -30,6 +30,16 @@ signal escalada_evento(nome: String)
 signal pousou(forca: float)  # queda aterrissada (m/s), pro áudio/pose
 ## Pisada plantada: superfície, velocidade (m/s) e lado (0 esq, 1 dir).
 signal passo_dado(superficie: String, velocidade: float, lado: int)
+signal estado_mudou(de: int, para: int)  # EstadoMovimento
+
+## Máquina de estados de movimento (explícita, somente leitura via
+## estado_atual/estado_movimento()). Prioridade de resolução:
+## ESCALAR > CUTSCENE > INTERAGIR > AGACHADO > MANCAR > CORRER >
+## ANDAR > PARADO. É a mesma prioridade da camada de animação:
+## ação (escalar/interagir) > locomoção > idle.
+enum EstadoMovimento { PARADO, ANDAR, CORRER, AGACHADO, MANCAR, ESCALAR, INTERAGIR, CUTSCENE }
+const NOMES_ESTADO: Array[String] = ["parado", "andar", "correr", "agachado",
+	"mancar", "escalar", "interagir", "cutscene"]
 
 const VELOCIDADE_ANDAR: float = 1.45
 const VELOCIDADE_CORRER: float = 3.15
@@ -50,6 +60,8 @@ const ESCALADA_GRANDE_MAX: float = 1.78
 const DURACAO_ESCALADA: Dictionary = {"pequeno": 0.78, "medio": 1.2, "grande": 1.8}
 # Quando cada som/pose acontece na subida (fração da duração),
 # alinhado aos quadros-chave de personagem._pose_escalada.
+const VOLUME_EVENTO_ESCALADA: Dictionary = {"maos": -13.0, "pe": -12.0,
+	"roupa": -17.0, "respiracao": -15.0, "pouso": -9.0}
 const EVENTOS_ESCALADA: Dictionary = {
 	"pequeno": {"maos": 0.26, "roupa": 0.42, "pe": 0.54, "respiracao": 0.8, "pouso": 0.9},
 	"medio": {"maos": 0.26, "pe": 0.48, "roupa": 0.62, "respiracao": 0.82, "pouso": 0.9},
@@ -67,6 +79,8 @@ var correndo: bool = false  # somente leitura
 var sons_proprios: bool = true  # pool interno de passo/escalada/pouso
 var volume_sons_db: float = 0.0  # ajuste fino sobre os volumes daqui
 var superficie_atual: String = "concreto"  # somente leitura (sob o pé)
+var interagindo: bool = false  # gameplay liga durante interação (estado INTERAGIR)
+var estado_atual: int = EstadoMovimento.PARADO  # somente leitura
 
 var _tempo_segurando: float = 0.0
 var _gravidade: float = 9.8
@@ -133,6 +147,11 @@ var _cache_teto_dir: Vector3 = Vector3.ZERO
 var _cache_teto_resultado: bool = false
 
 # Cache curto da detecção (gameplay pode chamar todo frame pro prompt).
+var _vel_visual: float = 0.0  # velocidade_visual com blend (sem corte seco)
+# Params de query reutilizados: shape/ray query alocava objeto + array
+# de exclusão a cada chamada (várias por frame de física).
+var _params_forma: PhysicsShapeQueryParameters3D
+var _params_raio: PhysicsRayQueryParameters3D
 var _cache_escalada: Dictionary = {}
 var _cache_ms: int = -1000
 var _cache_pos: Vector3 = Vector3.INF
@@ -260,14 +279,64 @@ func _forma_query(altura: float) -> CapsuleShape3D:
 	return _formas_query[chave]
 
 
+func _query_forma() -> PhysicsShapeQueryParameters3D:
+	if _params_forma == null:
+		_params_forma = PhysicsShapeQueryParameters3D.new()
+		_params_forma.exclude = [get_rid()]
+	_params_forma.collision_mask = collision_mask
+	return _params_forma
+
+
+func _query_raio(de: Vector3, ate: Vector3) -> PhysicsRayQueryParameters3D:
+	if _params_raio == null:
+		_params_raio = PhysicsRayQueryParameters3D.new()
+		_params_raio.exclude = [get_rid()]
+	_params_raio.from = de
+	_params_raio.to = ate
+	_params_raio.collision_mask = collision_mask
+	_params_raio.collide_with_bodies = true
+	_params_raio.collide_with_areas = false
+	return _params_raio
+
+
+## Nome do estado atual ("parado", "andar", ...), pra HUD/debug/teste.
+func estado_movimento() -> String:
+	return NOMES_ESTADO[estado_atual]
+
+
+## Resolve o estado pela prioridade ação > locomoção > idle e emite
+## estado_mudou só na transição. Não decide física: lê os flags que
+## o movimento já produziu neste frame.
+func _atualizar_estado(velocidade_real: float) -> void:
+	var novo: int
+	if escalando:
+		novo = EstadoMovimento.ESCALAR
+	elif not controle_ativo:
+		novo = EstadoMovimento.CUTSCENE
+	elif interagindo:
+		novo = EstadoMovimento.INTERAGIR
+	elif agachado_forcado:
+		novo = EstadoMovimento.AGACHADO
+	elif velocidade_real < 0.12:
+		novo = EstadoMovimento.PARADO
+	elif ferido:
+		novo = EstadoMovimento.MANCAR
+	elif correndo:
+		novo = EstadoMovimento.CORRER
+	else:
+		novo = EstadoMovimento.ANDAR
+	if novo != estado_atual:
+		var de: int = estado_atual
+		estado_atual = novo
+		estado_mudou.emit(de, novo)
+
+
 ## A cápsula (em pé ou agachada) cabe com os pés em `pes` sem bater em nada?
 func _capsula_livre(pes: Vector3, altura: float) -> bool:
-	var params := PhysicsShapeQueryParameters3D.new()
+	var params: PhysicsShapeQueryParameters3D = _query_forma()
 	params.shape = _forma_query(altura)
 	# +0,03: pés exatamente sobre a superfície não é colisão.
 	params.transform = Transform3D(Basis.IDENTITY, pes + Vector3.UP * (altura * 0.5 + 0.03))
-	params.collision_mask = collision_mask
-	params.exclude = [get_rid()]
 	return get_world_3d().direct_space_state.intersect_shape(params, 1).is_empty()
 
 
@@ -360,10 +429,8 @@ func _superficie_sob_pe() -> String:
 		if colisao.get_normal().y > 0.5:
 			return _superficie_do_colisor(colisao.get_collider())
 	var de: Vector3 = global_position + Vector3.UP * 0.25
-	var query := PhysicsRayQueryParameters3D.create(de, de + Vector3.DOWN * 0.85)
-	query.collision_mask = collision_mask
-	query.exclude = [get_rid()]
-	var hit: Dictionary = get_world_3d().direct_space_state.intersect_ray(query)
+	var hit: Dictionary = get_world_3d().direct_space_state.intersect_ray(
+		_query_raio(de, de + Vector3.DOWN * 0.85))
 	if not hit.is_empty():
 		return _superficie_do_colisor(hit.get("collider"))
 	return superficie_atual
@@ -715,8 +782,7 @@ func _som_evento_escalada(nome: String) -> void:
 		_suave_y = clampf(_suave_y - lerpf(0.025, 0.05,
 			clampf(_esc_altura / 1.6, 0.0, 1.0)), -0.45, 0.45)
 	_variacao_som = (_variacao_som + 1) % 2
-	var volume: float = {"maos": -13.0, "pe": -12.0, "roupa": -17.0,
-		"respiracao": -15.0, "pouso": -9.0}.get(nome, -14.0)
+	var volume: float = float(VOLUME_EVENTO_ESCALADA.get(nome, -14.0))
 	if _esc_tipo == "grande":
 		volume += 1.5
 	elif _esc_tipo == "pequeno":
@@ -860,13 +926,11 @@ func _despenetrar() -> void:
 		return
 	if get_slide_collision_count() == 0 and _quadro_fisica % 8 != 0:
 		return
-	var params := PhysicsShapeQueryParameters3D.new()
 	var altura: float = maxf(_altura_atual, ALTURA_AGACHADO)
+	var params: PhysicsShapeQueryParameters3D = _query_forma()
 	params.shape = _forma_query(altura)
 	params.transform = Transform3D(Basis.IDENTITY,
 		global_position + Vector3.UP * (altura * 0.5 + 0.03))
-	params.collision_mask = collision_mask
-	params.exclude = [get_rid()]
 	var rest: Dictionary = get_world_3d().direct_space_state.get_rest_info(params)
 	if rest.is_empty():
 		return
@@ -896,13 +960,31 @@ func _mover(delta: float) -> void:
 
 
 # ---------------------------------------------------------------- principal
+## Orquestra o frame: entrada -> corrida -> desejo -> agachamento ->
+## velocidade -> mover -> pós (pouso/superfície/pisada/personagem).
+## Cada etapa é uma função com uma responsabilidade; ordem e números
+## são os mesmos de antes da refatoração (medidos no harness).
 func _physics_process(delta: float) -> void:
 	_quadro_fisica += 1
 	if escalando:
 		_processar_escalada(delta)
+		_atualizar_estado(0.0)
 		_atualizar_personagem(0.0, delta)
 		return
+	var entrada: Vector2 = _ler_entrada(delta)
+	var desejo: Vector3 = _direcao_desejada(entrada)
+	_atualizar_agachamento(delta, desejo)
+	_integrar_velocidade(delta, entrada, desejo)
+	_virar_para(desejo, delta)
+	_despenetrar()
+	_tentar_degrau(delta)
+	_mover(delta)
+	_projetar_parede()
+	_pos_movimento(delta)
 
+
+## Entrada do frame + regra de corrida (segurar 1,25s, sem fôlego).
+func _ler_entrada(delta: float) -> Vector2:
 	var entrada: Vector2 = direcao_analogico
 	if entrada.length() < 0.1:
 		entrada = Input.get_vector("ui_left", "ui_right", "ui_up", "ui_down")
@@ -920,10 +1002,17 @@ func _physics_process(delta: float) -> void:
 		correndo = true
 	if ferido or carregando_porta or agachado_forcado:
 		correndo = false
+	return entrada
 
+
+## Direção desejada relativa à câmera (sem zoom, atrás das costas).
+## Sem entrada não busca câmera: desejo é zero de qualquer forma.
+func _direcao_desejada(entrada: Vector2) -> Vector3:
 	# Direção relativa à câmera (sem zoom, câmera sempre atrás das costas).
-	var cam: Camera3D = get_viewport().get_camera_3d()
 	var desejo: Vector3 = Vector3.ZERO
+	if entrada.length() < 0.01:
+		return desejo
+	var cam: Camera3D = get_viewport().get_camera_3d()
 	if cam != null:
 		var frente: Vector3 = -cam.global_basis.z
 		frente.y = 0.0
@@ -934,9 +1023,12 @@ func _physics_process(delta: float) -> void:
 		desejo = direita * entrada.x + frente * -entrada.y
 		if desejo.length() > 1.0:
 			desejo = desejo.normalized()
+	return desejo
 
-	_atualizar_agachamento(delta, desejo)
 
+## Velocidade-alvo por estado (andar/correr/mancar/porta/agachado)
+## + aceleração vetorial + gravidade. Números inalterados.
+func _integrar_velocidade(delta: float, entrada: Vector2, desejo: Vector3) -> void:
 	var velocidade: float = VELOCIDADE_CORRER if correndo else VELOCIDADE_ANDAR
 	if ferido:
 		velocidade *= 0.72
@@ -976,14 +1068,14 @@ func _physics_process(delta: float) -> void:
 	else:
 		velocity.y = maxf(velocity.y - _gravidade * delta, -VELOCIDADE_QUEDA_MAX)
 
+
+func _virar_para(desejo: Vector3, delta: float) -> void:
 	if desejo.length() > 0.1:
 		var alvo_yaw: float = atan2(desejo.x, desejo.z)
 		rotation.y = lerp_angle(rotation.y, alvo_yaw, clampf(delta * 8.0, 0.0, 1.0))
 
-	_despenetrar()
-	_tentar_degrau(delta)
-	_mover(delta)
 
+func _projetar_parede() -> void:
 	# Empurrar parede não acumula velocidade: tira a componente pra dentro
 	# (move_and_slide já projeta; isto cobre os substeps e o canto).
 	for i: int in get_slide_collision_count():
@@ -993,6 +1085,9 @@ func _physics_process(delta: float) -> void:
 			velocity = velocity.slide(normal)
 			velocity.y = y
 
+
+## Pouso, superfície, pisada, estado e personagem após o movimento.
+func _pos_movimento(delta: float) -> void:
 	# Pouso e suavização visual de descida de degrau.
 	var no_chao: bool = is_on_floor()
 	if no_chao and (not _estava_no_chao \
@@ -1024,8 +1119,8 @@ func _physics_process(delta: float) -> void:
 
 	var real_xz: float = Vector2(get_real_velocity().x, get_real_velocity().z).length()
 	_atualizar_pisada(real_xz, no_chao)
+	_atualizar_estado(real_xz)
 	_atualizar_personagem(real_xz, delta)
-
 
 ## Pisada quando o corpo percorreu uma passada de verdade (distância
 ## real no chão, não tempo nem velocidade pedida): encostado na
@@ -1094,6 +1189,10 @@ func _conferir_personagem() -> void:
 
 
 func _atualizar_personagem(velocidade_visual: float, delta: float) -> void:
+	# Blend atualiza sempre (mesmo sem personagem ligado neste frame),
+	# senão religar o corpo herdaria velocidade visual velha/saltada.
+	var taxa_blend: float = 14.0 if velocidade_visual > _vel_visual else 11.0
+	_vel_visual = move_toward(_vel_visual, velocidade_visual, delta * taxa_blend)
 	_conferir_personagem()
 	if personagem == null or not is_instance_valid(personagem):
 		return
@@ -1102,7 +1201,15 @@ func _atualizar_personagem(velocidade_visual: float, delta: float) -> void:
 	if absf(_suave_y) < 0.001:
 		_suave_y = 0.0
 	personagem.position.y = _suave_y
-	personagem.set("velocidade_visual", velocidade_visual)
+	# Camada de transição: velocidade_visual nunca salta (bater na
+	# parede correndo derrubava a locomoção a 0 num frame = corte
+	# seco). Blend rápido o bastante pra não atrasar o pé (sobe
+	# 14 m/s², desce 11 m/s²: corrida cheia em ~0,23s, parada
+	# visual em ~0,29s) e a prioridade já vem do estado: ação
+	# (escalar) alimenta 0, locomoção alimenta a real, idle 0.
+	# O personagem ainda suaviza por dentro (pesos _p_*); aqui só
+	# se garante que a ENTRADA dele é contínua.
+	personagem.set("velocidade_visual", _vel_visual)
 	if _ultimo_mancando != int(ferido):
 		_ultimo_mancando = int(ferido)
 		personagem.set("mancando", ferido)

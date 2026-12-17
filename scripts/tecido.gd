@@ -556,6 +556,14 @@ void fragment() {
 static var _shader_roupa: Shader = null
 static var _shader_cabelo: Shader = null
 static var _shader_pele: Shader = null
+## Uniforms conhecidos por shader + limites de opção: antes eram
+## reconstruídos (Dictionary novo) a cada material criado — dezenas
+## de NPCs/peças na montagem do mundo.
+static var _uniforms_por_shader: Dictionary = {}
+const _LIMITES_OPCAO: Dictionary = {
+	"amplitude": [0.0, 0.08], "gap": [0.002, 0.04],
+	"sujeira": [0.0, 1.0], "desgaste": [0.0, 1.0],
+	"rugosidade": [0.05, 1.0], "brilho": [0.0, 1.0]}
 
 
 static func _obter_shader(cabelo: bool) -> Shader:
@@ -571,9 +579,11 @@ static func _obter_shader(cabelo: bool) -> Shader:
 
 
 static func _aplicar_opcoes(mat: ShaderMaterial, opcoes: Dictionary) -> void:
-	var conhecidos: Dictionary = {}
-	for info: Dictionary in mat.shader.get_shader_uniform_list():
-		conhecidos[String(info.get("name", ""))] = true
+	var conhecidos: Dictionary = _uniforms_por_shader.get(mat.shader, {})
+	if conhecidos.is_empty():
+		for info: Dictionary in mat.shader.get_shader_uniform_list():
+			conhecidos[String(info.get("name", ""))] = true
+		_uniforms_por_shader[mat.shader] = conhecidos
 	for chave: Variant in opcoes.keys():
 		var nome: String = String(chave)
 		if nome == "vento_direcao":
@@ -586,11 +596,7 @@ static func _aplicar_opcoes(mat: ShaderMaterial, opcoes: Dictionary) -> void:
 		elif nome in ["amplitude", "gap", "sujeira", "desgaste", "rugosidade", "brilho"]:
 			# Opção fora da faixa é erro de quem chama; limitar aqui
 			# evita tecido atravessando o corpo ou material quebrado.
-			var limites: Dictionary = {"amplitude": [0.0, 0.08],
-				"gap": [0.002, 0.04], "sujeira": [0.0, 1.0],
-				"desgaste": [0.0, 1.0], "rugosidade": [0.05, 1.0],
-				"brilho": [0.0, 1.0]}
-			var faixa: Array = limites[nome]
+			var faixa: Array = _LIMITES_OPCAO[nome]
 			mat.set_shader_parameter(nome,
 				clampf(float(opcoes[chave]), float(faixa[0]), float(faixa[1])))
 		elif nome == "nivel":
@@ -609,12 +615,16 @@ static func _aplicar_opcoes(mat: ShaderMaterial, opcoes: Dictionary) -> void:
 		# rodada anterior não pode quebrar o material.
 
 
-## Material de roupa (camisa/calça/manga). Um por personagem/peça.
-static func material_roupa(opcoes: Dictionary = {}) -> ShaderMaterial:
+static func _novo_material(shader: Shader, opcoes: Dictionary) -> ShaderMaterial:
 	var mat := ShaderMaterial.new()
-	mat.shader = _obter_shader(false)
+	mat.shader = shader
 	_aplicar_opcoes(mat, opcoes)
 	return mat
+
+
+## Material de roupa (camisa/calça/manga). Um por personagem/peça.
+static func material_roupa(opcoes: Dictionary = {}) -> ShaderMaterial:
+	return _novo_material(_obter_shader(false), opcoes)
 
 
 ## Material de pele (corpo inteiro; cor por vértice em linear,
@@ -623,10 +633,7 @@ static func material_pele(opcoes: Dictionary = {}) -> ShaderMaterial:
 	if _shader_pele == null:
 		_shader_pele = Shader.new()
 		_shader_pele.code = _SHADER_PELE
-	var mat := ShaderMaterial.new()
-	mat.shader = _shader_pele
-	_aplicar_opcoes(mat, opcoes)
-	return mat
+	return _novo_material(_shader_pele, opcoes)
 
 
 ## Material de cabelo (camada sólida, pontas com peso alto no UV2).

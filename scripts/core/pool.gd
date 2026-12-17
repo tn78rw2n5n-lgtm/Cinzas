@@ -1,0 +1,157 @@
+extends RefCounted
+## Pool genérico de objetos reutilizáveis (evita instanciar/liberar em
+## loop quente: partículas avulsas, projéteis, sons curtos, decals...).
+##
+## Uso:
+##   const Pool := preload("res://scripts/core/pool.gd")
+##   var pool := Pool.new(
+##       func() -> Node3D: return _criar_faisca(),
+##       func(n: Node3D) -> void: n.visible = true,
+##       func(n: Node3D) -> void: n.visible = false)
+##   var faisca: Node3D = pool.pegar()
+##   ...
+##   pool.devolver(faisca)
+##
+## Regras:
+## - pegar() reusa o último devolvido (LIFO, cache-friendly) ou cria um
+##   novo pela fábrica. Nunca retorna objeto que já está em uso.
+## - devolver() recusa objeto que não veio deste pool e devolução dupla
+##   (retorna false) — os dois bugs clássicos de pool viram retorno
+##   checável em vez de objeto duplicado na cena.
+## - Capacidade máxima de guardados: devolveu além do teto, o excedente
+##   é descartado (ao_descartar, ou queue_free() se for Node, ou free()
+##   se for Object não-RefCounted). Pool não vira vazamento disfarçado.
+## - O pool NÃO adiciona/remove Node da árvore: quem usa decide o pai;
+##   ao_pegar/ao_devolver cuidam de visible/process_mode/etc.
+##
+## Não é thread-safe (nada no jogo é chamado de outra thread hoje).
+
+var _fabrica: Callable
+var _ao_pegar: Callable
+var _ao_devolver: Callable
+var _ao_descartar: Callable
+var _capacidade_max: int
+var _livres: Array = []
+var _em_uso: Dictionary = {}   # instance_id -> true
+var _criados: int = 0
+var _reusos: int = 0
+var _descartados: int = 0
+
+
+## [param fabrica]: Callable() -> Variant, cria um objeto novo.
+## [param ao_pegar]/[param ao_devolver]: Callable(obj) -> void, opcionais
+## (resetar estado, mostrar/esconder). [param capacidade_max]: teto de
+## objetos guardados livres. [param ao_descartar]: Callable(obj) -> void
+## opcional pra liberar o excedente do seu jeito.
+func _init(fabrica: Callable, ao_pegar: Callable = Callable(),
+		ao_devolver: Callable = Callable(), capacidade_max: int = 64,
+		ao_descartar: Callable = Callable()) -> void:
+	_fabrica = fabrica
+	_ao_pegar = ao_pegar
+	_ao_devolver = ao_devolver
+	_ao_descartar = ao_descartar
+	_capacidade_max = maxi(capacidade_max, 0)
+
+
+## Pega um objeto (reusado se houver livre, senão novo da fábrica).
+## Retorna null se a fábrica for inválida ou retornar null.
+func pegar() -> Variant:
+	var objeto: Variant
+	if not _livres.is_empty():
+		objeto = _livres.pop_back()
+		_reusos += 1
+	else:
+		if not _fabrica.is_valid():
+			return null
+		objeto = _fabrica.call()
+		if objeto == null:
+			return null
+		_criados += 1
+	_em_uso[_id_de(objeto)] = true
+	if _ao_pegar.is_valid():
+		_ao_pegar.call(objeto)
+	return objeto
+
+
+## Devolve um objeto pego deste pool. Retorna false (sem efeito) pra
+## objeto estranho, devolução dupla ou null.
+func devolver(objeto: Variant) -> bool:
+	if objeto == null:
+		return false
+	var id: int = _id_de(objeto)
+	if not _em_uso.has(id):
+		return false
+	_em_uso.erase(id)
+	if _ao_devolver.is_valid():
+		_ao_devolver.call(objeto)
+	if _livres.size() >= _capacidade_max:
+		_descartar(objeto)
+	else:
+		_livres.append(objeto)
+	return true
+
+
+## Cria [param quantidade] objetos adiantado (ex.: na tela de loading,
+## pra não pagar a criação no meio da ação). Respeita a capacidade.
+func preaquecer(quantidade: int) -> void:
+	var alvo: int = mini(quantidade, _capacidade_max)
+	while _livres.size() < alvo:
+		if not _fabrica.is_valid():
+			return
+		var objeto: Variant = _fabrica.call()
+		if objeto == null:
+			return
+		_criados += 1
+		if _ao_devolver.is_valid():
+			_ao_devolver.call(objeto)
+		_livres.append(objeto)
+
+
+## Objetos livres guardados agora.
+func disponiveis() -> int:
+	return _livres.size()
+
+
+## Objetos pegos e ainda não devolvidos.
+func em_uso() -> int:
+	return _em_uso.size()
+
+
+## Descarta todos os livres (os em uso continuam válidos; ao serem
+## devolvidos, entram normalmente). Ex.: trocar de capítulo.
+func esvaziar() -> void:
+	for objeto: Variant in _livres:
+		_descartar(objeto)
+	_livres.clear()
+
+
+## Contadores pra depuração/medição: criados, reusos, descartados,
+## livres, em_uso.
+func estatisticas() -> Dictionary:
+	return {
+		"criados": _criados,
+		"reusos": _reusos,
+		"descartados": _descartados,
+		"livres": _livres.size(),
+		"em_uso": _em_uso.size(),
+	}
+
+
+func _descartar(objeto: Variant) -> void:
+	_descartados += 1
+	if _ao_descartar.is_valid():
+		_ao_descartar.call(objeto)
+	elif objeto is Node:
+		(objeto as Node).queue_free()
+	elif objeto is Object and not (objeto is RefCounted):
+		(objeto as Object).free()
+	# RefCounted sem callback: soltar a referência basta.
+
+
+## Identidade estável pra objetos; valores (int/String/...) usam o hash
+## do próprio valor — pool de valores funciona, mas devolução dupla de
+## valores iguais é indistinguível (documentado; pool é pra objetos).
+func _id_de(objeto: Variant) -> int:
+	if objeto is Object:
+		return (objeto as Object).get_instance_id()
+	return hash(objeto)

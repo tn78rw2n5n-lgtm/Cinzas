@@ -31,6 +31,15 @@ extends CanvasLayer
 ##   animar_fade(alfa_alvo, duracao := 0.6) / animar_flash(duracao := 0.5)
 ##     (definir_fade/definir_flash continuam imediatos e vencem o tween)
 
+## Separação apresentação/estado: a HUD só LÊ o que o gameplay manda
+## (texto/objetivo/letterbox/fade) e emite sinais de toque; quem decide
+## gameplay é o gameplay/diretor (inclusive os intervalos entre falas:
+## aqui a legenda só entra/sai com fade quando mandam). A única escrita
+## pra fora é direcao_analogico no Marley (é o controle, não decisão).
+## Chamadas repetidas com o mesmo valor são no-op (o gameplay chama
+## mostrar_interagir/definir_fade por frame) e o _process dorme
+## quando nada está animando.
+
 signal interagir_pressionado
 signal pausa_pressionado
 
@@ -86,6 +95,11 @@ var _notif_alvo: float = 0.0
 var _notif_fechar_em: float = -1.0
 var _tween_fade: Tween
 var _tween_flash: Tween
+var _interagir_texto: String = ""
+var _largura_objetivo: float = -1.0  # cache: medir fonte é caro e o texto muda pouco
+var _ultimo_vetor: Vector2 = Vector2.ZERO
+var _fade_alfa: float = 0.0
+var _flash_alfa: float = 0.0
 
 
 func _estilo(fundo: Color, raio: int = 12, borda: Color = Color(0, 0, 0, 0), largura_borda: int = 0) -> StyleBoxFlat:
@@ -298,7 +312,9 @@ func _posicionar() -> void:
 	_analogico.size = tam
 	# Objetivo abaixo da barra de cima (não some atrás do letterbox).
 	_objetivo_painel.position = Vector2(22, barra + 16.0)
-	_objetivo.custom_minimum_size.x = clampf(_largura_texto(_objetivo_texto, 24), 0.0, tam.x * 0.54)
+	if _largura_objetivo < 0.0:
+		_largura_objetivo = _largura_texto(_objetivo_texto, 24)
+	_objetivo.custom_minimum_size.x = clampf(_largura_objetivo, 0.0, tam.x * 0.54)
 	_objetivo_painel.reset_size()
 	var pausa_tam: Vector2 = _pausa.get_combined_minimum_size().max(Vector2(76, 64))
 	_pausa.size = pausa_tam
@@ -340,6 +356,12 @@ func _largura_texto(texto: String, fonte: int) -> float:
 	return f.get_string_size(texto, HORIZONTAL_ALIGNMENT_LEFT, -1, fonte).x
 
 
+## Reativa o _process (dorme quando tudo assentou: sem animação,
+## sem timer, sem fade pendente — zero custo por frame parado).
+func _acordar() -> void:
+	set_process(true)
+
+
 func _process(delta: float) -> void:
 	var sujo: bool = false
 	if not is_equal_approx(_letterbox_t, _letterbox_alvo):
@@ -376,6 +398,15 @@ func _process(delta: float) -> void:
 	_botao_interagir.modulate.a = _interagir_alfa
 	if sujo:
 		_posicionar()
+	# Assentou tudo? Dorme até a próxima chamada da API/toque.
+	if is_equal_approx(_letterbox_t, _letterbox_alvo) \
+			and is_equal_approx(_whats_t, _whats_alvo) \
+			and is_equal_approx(_notif_t, _notif_alvo) \
+			and _whats_fechar_em <= 0.0 and _notif_fechar_em <= 0.0 \
+			and is_equal_approx(_objetivo_alfa, objetivo_alvo) \
+			and is_equal_approx(_legenda_alfa, _legenda_alvo) \
+			and is_equal_approx(_interagir_alfa, 1.0 if _botao_interagir.visible else 0.0):
+		set_process(false)
 
 
 func _desenhar_analogico() -> void:
@@ -399,8 +430,12 @@ func _desenhar_analogico() -> void:
 
 
 func definir_objetivo(texto: String) -> void:
+	if texto == _objetivo_texto:
+		return
 	_objetivo_texto = texto
+	_largura_objetivo = -1.0
 	_objetivo.text = texto
+	_acordar()
 	if texto != "":
 		_objetivo_alfa = maxf(_objetivo_alfa, 0.35)  # entra rápido, sem piscar
 	_posicionar()
@@ -422,6 +457,7 @@ func mostrar_legenda(texto: String) -> void:
 	# fade nem troca o texto por baixo do jogador.
 	if texto != "" and texto == _legenda_texto:
 		return
+	_acordar()
 	# Formato atual do prólogo: "KAICK · WhatsApp\nmensagem" (e a variante
 	# "MARLEY · digitando…\nmensagem").
 	var quebra: int = texto.find("\n")
@@ -488,15 +524,20 @@ func mostrar_legenda(texto: String) -> void:
 
 
 func mostrar_interagir(texto: String) -> void:
+	if texto == _interagir_texto:
+		return  # gameplay chama por frame: sem relayout à toa
+	_interagir_texto = texto
 	_botao_interagir.text = texto
 	_botao_interagir.visible = texto != ""
 	if texto != "":
 		_interagir_alfa = maxf(_interagir_alfa, 0.3)
+	_acordar()
 	_posicionar()
 
 
 # ============================================================ WHATSAPP
 func mostrar_whatsapp(nome_contato: String, mensagens: Array = [], duracao: float = 0.0) -> void:
+	_acordar()
 	_definir_contato(nome_contato)
 	for filho: Node in _whats_lista.get_children():
 		filho.queue_free()
@@ -525,6 +566,7 @@ func _definir_contato(nome: String) -> void:
 
 
 func adicionar_mensagem_whatsapp(remetente: String, texto: String, minha: bool = false) -> void:
+	_acordar()
 	if _whats_alvo < 0.5:
 		_whats_alvo = 1.0
 		_whats_painel.visible = true
@@ -556,6 +598,7 @@ func _rolar_whatsapp() -> void:
 
 
 func fechar_whatsapp() -> void:
+	_acordar()
 	_whats_alvo = 0.0
 	_whats_fechar_em = -1.0
 	_ultima_msg_whats = ""
@@ -566,6 +609,7 @@ func whatsapp_aberto() -> bool:
 
 
 func mostrar_notificacao(nome: String, texto: String, duracao: float = 4.0) -> void:
+	_acordar()
 	_notif_nome.text = "WhatsApp · " + nome.capitalize()
 	_notif_texto.text = texto
 	_notif_alvo = 1.0
@@ -585,6 +629,7 @@ func _unhandled_input(event: InputEvent) -> void:
 			_analogico.queue_redraw()
 		elif not toque.pressed and toque.index == _toque_id:
 			_toque_id = -1
+			_ultimo_vetor = Vector2.ZERO
 			if marley != null:
 				marley.set("direcao_analogico", Vector2.ZERO)
 			_analogico.queue_redraw()
@@ -592,38 +637,52 @@ func _unhandled_input(event: InputEvent) -> void:
 		var arrasto := event as InputEventScreenDrag
 		if arrasto.index == _toque_id:
 			_atual = _origem + (arrasto.position - _origem).limit_length(74.0)
-			var vetor: Vector2 = (arrasto.position - _origem) / 70.0
-			if marley != null:
-				marley.set("direcao_analogico", vetor.limit_length(1.0))
+			var vetor: Vector2 = ((arrasto.position - _origem) / 70.0).limit_length(1.0)
+			if marley != null and vetor.distance_squared_to(_ultimo_vetor) > 0.000001:
+				_ultimo_vetor = vetor
+				marley.set("direcao_analogico", vetor)
 			_analogico.queue_redraw()
 
 
 func definir_letterbox(ligado: bool) -> void:
 	_letterbox_alvo = 1.0 if ligado else 0.0
+	_acordar()
 
 
 func definir_fade(alfa: float) -> void:
+	alfa = clampf(alfa, 0.0, 1.0)
+	if is_equal_approx(alfa, _fade_alfa) \
+			and (_tween_fade == null or not _tween_fade.is_valid()):
+		return
+	_fade_alfa = alfa
 	if _tween_fade != null and _tween_fade.is_valid():
 		_tween_fade.kill()
-	_fade.color = Color(0, 0, 0, clampf(alfa, 0.0, 1.0))
+	_fade.color = Color(0, 0, 0, alfa)
 
 
 func definir_flash(alfa: float) -> void:
+	alfa = clampf(alfa, 0.0, 1.0)
+	if is_equal_approx(alfa, _flash_alfa) \
+			and (_tween_flash == null or not _tween_flash.is_valid()):
+		return
+	_flash_alfa = alfa
 	if _tween_flash != null and _tween_flash.is_valid():
 		_tween_flash.kill()
-	_flash.color = Color(1.0, 0.98, 0.92, clampf(alfa, 0.0, 1.0))
+	_flash.color = Color(1.0, 0.98, 0.92, alfa)
 
 
 func animar_fade(alfa_alvo: float, duracao: float = 0.6) -> void:
 	if _tween_fade != null and _tween_fade.is_valid():
 		_tween_fade.kill()
 	_tween_fade = create_tween()
-	_tween_fade.tween_property(_fade, "color:a", clampf(alfa_alvo, 0.0, 1.0), maxf(duracao, 0.01))
+	_fade_alfa = clampf(alfa_alvo, 0.0, 1.0)
+	_tween_fade.tween_property(_fade, "color:a", _fade_alfa, maxf(duracao, 0.01))
 
 
 func animar_flash(duracao: float = 0.5) -> void:
 	if _tween_flash != null and _tween_flash.is_valid():
 		_tween_flash.kill()
 	_flash.color = Color(1.0, 0.98, 0.92, 1.0)
+	_flash_alfa = 0.0
 	_tween_flash = create_tween()
 	_tween_flash.tween_property(_flash, "color:a", 0.0, maxf(duracao, 0.01))

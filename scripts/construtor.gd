@@ -12,6 +12,103 @@ const Visual := preload("res://scripts/visual.gd")
 
 static var _cache_materiais: Dictionary = {}
 static var _cache_texturas: Dictionary = {}
+## Malhas/shapes primitivas compartilhadas por assinatura: antes cada
+## caixa/cilindro/esfera criava BoxMesh/CylinderMesh/SphereMesh +
+## CollisionShape novos (1.130 malhas únicas no gameplay, a maioria
+## caixas de mesmo tamanho repetidas). Recurso compartilhado é seguro
+## aqui: ninguém muta a malha depois de criada (material vai no
+## MeshInstance3D via material_override, fusão só lê o tamanho).
+static var _cache_malhas: Dictionary = {}
+static var _cache_formas: Dictionary = {}
+static var _mat_instancia_cor: StandardMaterial3D
+const _TIPOS_TRIPLANAR: Array[String] = ["asfalto", "concreto", "calcada", "reboco", "terra", "pedra", "telha"]
+const _TIPOS_PARALLAX: Array[String] = ["ceramica", "calcada", "concreto"]
+
+
+static func _malha_caixa(tamanho: Vector3) -> BoxMesh:
+	var chave: String = "box|%.4f,%.4f,%.4f" % [tamanho.x, tamanho.y, tamanho.z]
+	if _cache_malhas.has(chave):
+		return _cache_malhas[chave] as BoxMesh
+	var mesh := BoxMesh.new()
+	mesh.size = tamanho
+	_cache_malhas[chave] = mesh
+	return mesh
+
+
+static func _forma_caixa(tamanho: Vector3) -> BoxShape3D:
+	var chave: String = "box|%.4f,%.4f,%.4f" % [tamanho.x, tamanho.y, tamanho.z]
+	if _cache_formas.has(chave):
+		return _cache_formas[chave] as BoxShape3D
+	var forma := BoxShape3D.new()
+	forma.size = tamanho
+	_cache_formas[chave] = forma
+	return forma
+
+
+static func _malha_cilindro(raio_topo: float, raio_base: float, altura: float, segmentos: int) -> CylinderMesh:
+	var chave: String = "cil|%.4f,%.4f,%.4f,%d" % [raio_topo, raio_base, altura, segmentos]
+	if _cache_malhas.has(chave):
+		return _cache_malhas[chave] as CylinderMesh
+	var mesh := CylinderMesh.new()
+	mesh.top_radius = raio_topo
+	mesh.bottom_radius = raio_base
+	mesh.height = altura
+	mesh.radial_segments = segmentos
+	_cache_malhas[chave] = mesh
+	return mesh
+
+
+static func _forma_cilindro(raio: float, altura: float) -> CylinderShape3D:
+	var chave: String = "cil|%.4f,%.4f" % [raio, altura]
+	if _cache_formas.has(chave):
+		return _cache_formas[chave] as CylinderShape3D
+	var forma := CylinderShape3D.new()
+	forma.radius = raio
+	forma.height = altura
+	_cache_formas[chave] = forma
+	return forma
+
+
+static func _malha_esfera(raio: float, segmentos: int) -> SphereMesh:
+	var chave: String = "esf|%.4f,%d" % [raio, segmentos]
+	if _cache_malhas.has(chave):
+		return _cache_malhas[chave] as SphereMesh
+	var mesh := SphereMesh.new()
+	mesh.radius = raio
+	mesh.height = raio * 2.0
+	mesh.radial_segments = segmentos
+	mesh.rings = maxi(4, segmentos * 2 / 3)
+	_cache_malhas[chave] = mesh
+	return mesh
+
+
+static func _forma_esfera(raio: float) -> SphereShape3D:
+	var chave: String = "esf|%.4f" % raio
+	if _cache_formas.has(chave):
+		return _cache_formas[chave] as SphereShape3D
+	var forma := SphereShape3D.new()
+	forma.radius = raio
+	_cache_formas[chave] = forma
+	return forma
+
+
+static func _malha_capsula(raio: float, altura: float, segmentos: int) -> CapsuleMesh:
+	var chave: String = "cap|%.4f,%.4f,%d" % [raio, altura, segmentos]
+	if _cache_malhas.has(chave):
+		return _cache_malhas[chave] as CapsuleMesh
+	var mesh := CapsuleMesh.new()
+	mesh.radius = raio
+	mesh.height = altura
+	mesh.radial_segments = segmentos
+	mesh.rings = maxi(3, segmentos / 2)
+	_cache_malhas[chave] = mesh
+	return mesh
+
+
+## Quantos recursos primitivos o cache segura (relatório/medição).
+static func cache_primitivas() -> Dictionary:
+	return {"malhas": _cache_malhas.size(), "formas": _cache_formas.size(),
+		"materiais": _cache_materiais.size(), "texturas": _cache_texturas.size()}
 
 
 ## Textura procedural (ruído) gerada em código — sem asset binário.
@@ -61,13 +158,11 @@ static func material_superficie(tipo: String, cor: Color, tamanho: Vector3) -> S
 		# Parede interna pintada: repeticao larga, variacao quase
 		# invisivel. Triplanar aqui so custava amostra por pixel.
 		return Visual.material_superficie(tipo, cor, clampf(maior / 3.2, 0.8, 2.2), false, false)
-	var tipos_triplanar: Array = ["asfalto", "concreto", "calcada", "reboco", "terra", "pedra", "telha"]
-	var tipos_parallax: Array = ["ceramica", "calcada", "concreto"]
-	if tipo in tipos_parallax and tamanho.y <= 0.35 and maior <= 14.0:
+	if tipo in _TIPOS_PARALLAX and tamanho.y <= 0.35 and maior <= 14.0:
 		# Piso próximo: UV proporcional ao tamanho real + parallax.
 		var uv_piso: float = clampf(maior / 1.5, 1.0, 16.0)
 		return Visual.material_superficie(tipo, cor, uv_piso, false, true)
-	if tipo in tipos_triplanar and maior > 2.4:
+	if tipo in _TIPOS_TRIPLANAR and maior > 2.4:
 		# Escala triplanar em metros locais: 1 repetição a cada ~2m
 		return Visual.material_superficie(tipo, cor, 0.5, true, false)
 	var uv: float = clampf(maior / 1.6, 1.0, 3.5)
@@ -119,38 +214,26 @@ static func _malha(raiz: Node3D, mesh: Mesh, cor: Color, rugosidade: float, meta
 
 static func caixa(pai: Node, nome: String, pos: Vector3, tamanho: Vector3, cor: Color, colisao: bool = true, rot_graus: Vector3 = Vector3.ZERO, rugosidade: float = 0.92, metalico: float = 0.0, emissao: float = 0.0, textura: float = 0.0, superficie: String = "") -> Node3D:
 	var raiz: Node3D = _base(pai, nome, pos, rot_graus, colisao)
-	var mesh := BoxMesh.new()
-	mesh.size = tamanho
-	var mi: MeshInstance3D = _malha(raiz, mesh, cor, rugosidade, metalico, emissao)
+	var mi: MeshInstance3D = _malha(raiz, _malha_caixa(tamanho), cor, rugosidade, metalico, emissao)
 	if superficie != "":
 		mi.material_override = material_superficie(superficie, cor, tamanho)
 	elif textura > 0.0:
 		mi.material_override = material_texturizado(cor, textura, 0.1, rugosidade)
 	if colisao:
-		var forma := BoxShape3D.new()
-		forma.size = tamanho
 		var cs := CollisionShape3D.new()
-		cs.shape = forma
+		cs.shape = _forma_caixa(tamanho)
 		raiz.add_child(cs)
 	return raiz
 
 
 static func cilindro(pai: Node, nome: String, pos: Vector3, raio_topo: float, raio_base: float, altura: float, cor: Color, colisao: bool = true, rot_graus: Vector3 = Vector3.ZERO, segmentos: int = 14, rugosidade: float = 0.9, superficie: String = "") -> Node3D:
 	var raiz: Node3D = _base(pai, nome, pos, rot_graus, colisao)
-	var mesh := CylinderMesh.new()
-	mesh.top_radius = raio_topo
-	mesh.bottom_radius = raio_base
-	mesh.height = altura
-	mesh.radial_segments = segmentos
-	var mi_cil: MeshInstance3D = _malha(raiz, mesh, cor, rugosidade, 0.0, 0.0)
+	var mi_cil: MeshInstance3D = _malha(raiz, _malha_cilindro(raio_topo, raio_base, altura, segmentos), cor, rugosidade, 0.0, 0.0)
 	if superficie != "":
 		mi_cil.material_override = material_superficie(superficie, cor, Vector3(raio_base * 2.0, altura, raio_base * 2.0))
 	if colisao:
-		var forma := CylinderShape3D.new()
-		forma.radius = maxf(raio_topo, raio_base)
-		forma.height = altura
 		var cs := CollisionShape3D.new()
-		cs.shape = forma
+		cs.shape = _forma_cilindro(maxf(raio_topo, raio_base), altura)
 		raiz.add_child(cs)
 	return raiz
 
@@ -158,31 +241,19 @@ static func cilindro(pai: Node, nome: String, pos: Vector3, raio_topo: float, ra
 static func esfera(pai: Node, nome: String, pos: Vector3, raio: float, cor: Color, escala: Vector3 = Vector3.ONE, colisao: bool = false, rugosidade: float = 0.95, superficie: String = "", segmentos: int = 18) -> Node3D:
 	var raiz: Node3D = _base(pai, nome, pos, Vector3.ZERO, colisao)
 	raiz.scale = escala
-	var mesh := SphereMesh.new()
-	mesh.radius = raio
-	mesh.height = raio * 2.0
-	mesh.radial_segments = segmentos
-	mesh.rings = maxi(4, segmentos * 2 / 3)
-	var mi_esf: MeshInstance3D = _malha(raiz, mesh, cor, rugosidade, 0.0, 0.0)
+	var mi_esf: MeshInstance3D = _malha(raiz, _malha_esfera(raio, segmentos), cor, rugosidade, 0.0, 0.0)
 	if superficie != "":
 		mi_esf.material_override = material_superficie(superficie, cor, Vector3.ONE * raio * 2.0)
 	if colisao:
-		var forma := SphereShape3D.new()
-		forma.radius = raio
 		var cs := CollisionShape3D.new()
-		cs.shape = forma
+		cs.shape = _forma_esfera(raio)
 		raiz.add_child(cs)
 	return raiz
 
 
 static func capsula(pai: Node, nome: String, pos: Vector3, raio: float, altura: float, cor: Color, rot_graus: Vector3 = Vector3.ZERO, rugosidade: float = 0.85, segmentos: int = 14) -> Node3D:
 	var raiz: Node3D = _base(pai, nome, pos, rot_graus, false)
-	var mesh := CapsuleMesh.new()
-	mesh.radius = raio
-	mesh.height = altura
-	mesh.radial_segments = segmentos
-	mesh.rings = maxi(3, segmentos / 2)
-	_malha(raiz, mesh, cor, rugosidade, 0.0, 0.0)
+	_malha(raiz, _malha_capsula(raio, altura, segmentos), cor, rugosidade, 0.0, 0.0)
 	return raiz
 
 
@@ -315,10 +386,12 @@ static func multimesh(pai: Node, nome: String, mesh: Mesh, cor: Color, pontos: A
 	elif mm.use_colors:
 		# Cor por instancia x detalhe PBR (pedra/concreto): entulho e
 		# muretas deixam de ser caixas lisas sem custo de draw call.
-		var mat_inst: StandardMaterial3D = Visual.material_superficie("pedra", Color.WHITE, 2.4)
-		mat_inst = mat_inst.duplicate() as StandardMaterial3D
-		mat_inst.vertex_color_use_as_albedo = true
-		mmi.material_override = mat_inst
+		# Um material só pra todos os lotes com cor por instância
+		# (antes: duplicate() por lote, dezenas de materiais iguais).
+		if _mat_instancia_cor == null:
+			_mat_instancia_cor = Visual.material_superficie("pedra", Color.WHITE, 2.4).duplicate() as StandardMaterial3D
+			_mat_instancia_cor.vertex_color_use_as_albedo = true
+		mmi.material_override = _mat_instancia_cor
 	else:
 		mmi.material_override = material(cor, 0.95)
 	# AABB explícita cobrindo todas as instâncias: sem isso o culling pode

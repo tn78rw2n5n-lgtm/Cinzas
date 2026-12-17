@@ -24,8 +24,8 @@ extends RefCounted
 ## permanece como fio da família, sem contato recorrente.
 ##
 ## DIÁLOGOS: transcritos PALAVRA POR PALAVRA do arquivo do roteiro,
-## inclusive "É PIETRO? SE FOR, DIGA LOGO! AQUI É KAIQUE!" exatamente
-## como escrito (não trocar por Marley sem o usuário dizer). ATENÇÃO:
+## inclusive "É MARLEY? SE FOR, DIGA LOGO! AQUI É KAIQUE!" (usuário
+## confirmou em 2026-12-17: Pietro era engano; KAIQUE como escrito). ATENÇÃO:
 ## o arquivo é um resumo fiel — as falas completas das cenas 4, 8 e 9
 ## ("diálogo completo") estão no chat de 2026-12-16 21:58, não no
 ## arquivo. Onde o arquivo só resume, o dado marca "lacuna" com o
@@ -38,6 +38,14 @@ extends RefCounted
 ## contaminados são HUMANOS (não zumbis), intervalos reais entre falas
 ## (a fila de legendas existente já garante; diálogo dinâmico do Kaick
 ## nunca atropela fala principal).
+
+## IA + sistemas (Frente B): contaminados com máquina de estados,
+## grupo/alerta e estado do jogador (saúde/radiação/inventário).
+## Ver docs/ia-e-sistemas.md. Ligação aditiva: nada aqui muda as
+## 20 etapas, os eventos nem os diálogos acima.
+const ContaminadoIA := preload("res://scripts/ia/contaminado_ia.gd")
+const GrupoAlerta := preload("res://scripts/ia/grupo_alerta.gd")
+const EstadoJogador := preload("res://scripts/sistemas/estado_jogador.gd")
 
 signal etapa_mudou(de: String, para: String)
 signal objetivo_mudou(texto: String)
@@ -347,9 +355,9 @@ const DIALOGOS: Dictionary = {
 		["DESCONHECIDO", "EI! QUEM É?!", "fala"],
 		["MARLEY", "Vai se fuder!", "fala"],
 		["DESCONHECIDO", "CALMA! CALMA!", "fala"],
-		# Como escrito pelo usuário — NÃO trocar PIETRO por Marley nem
+		# Corrigido por decisão do usuário em 2026-12-17 (Pietro→Marley); não trocar
 		# KAIQUE por Kaick sem ele dizer (ver RECONCILIACAO).
-		["DESCONHECIDO", "É PIETRO? SE FOR, DIGA LOGO! AQUI É KAIQUE!", "fala"],
+		["DESCONHECIDO", "É MARLEY? SE FOR, DIGA LOGO! AQUI É KAIQUE!", "fala"],
 		["MARLEY", "…Kaick?", "fala"],
 		["KAICK", "PORRA, RESPONDE!", "fala"],
 		["MARLEY", "KAICK?!", "fala"],
@@ -585,7 +593,7 @@ const RECONCILIACAO: Array = [
 	"gameplay Etapa.RECOMPOR hoje diz 'Acha o Kaick na quadra da escola' e o rádio cita '...Kaick... quadra...': pelo roteiro novo, o destino imediato nasce da PLACA (Farol) e o encontro é NO FAROL. Ajustar falas/objetivo na integração; fio Barra/família permanece.",
 	"Etapas MERCADO/FIM saem como destino/fim do capítulo; entram caminho da subida (Cena 5), Farol ao longe (6), contaminados (7), tiros/encontro (8), suprimentos (9) e saída cooperativa + tela (10).",
 	"A vizinha do roteiro novo não tem nome; no jogo ela é a Dona Marta. Decidir na integração/com o usuário se continua Marta (provável reaproveitamento) — este módulo usa 'vizinha' como o roteiro.",
-	"'É PIETRO? ... AQUI É KAIQUE!' mantido como escrito; confirmar com o usuário se é intencional (nome dele) ou troca por Marley. Não alterar sem ele dizer.",
+	"'É MARLEY? ... AQUI É KAIQUE!' — usuário confirmou em 2026-12-17 que Pietro era engano e deve ser Marley; KAIQUE mantido como escrito.",
 	"Falas completas das Cenas 4, 8 e 9 estão no chat de 2026-12-16 21:58, não no arquivo-resumo: colar nos DIALOGOS marcados completo=false antes de fechar as cenas.",
 	"Área jogável do Farol não existe (só farol distante decorativo): construir praça/base do Farol, cobertura de carro (tiros), interior/área de suprimentos e saída bloqueada do Puzzle 7.",
 	"Combate/contaminação/Kaick acompanhando ainda não existem como sistemas: este módulo entrega estados/regras; IA, dano, navegação e animações são integração.",
@@ -609,6 +617,9 @@ var _sem_volta: bool = false
 var _concluido: bool = false
 var _dinamicos_usados: Dictionary = {}   # gatilho -> true (não repete)
 var _dinamicos_ultimo: Dictionary = {}   # gatilho -> instante (s)
+var _sistemas: RefCounted = null         # EstadoJogador (preguiçoso)
+var _grupo_contaminados: RefCounted = null  # GrupoAlerta da Cena 7
+var _contaminados: Array = []            # IAs da Cena 7
 
 
 static func etapa_por_id(id: String) -> Dictionary:
@@ -683,6 +694,9 @@ func reiniciar() -> void:
 	_concluido = false
 	_dinamicos_usados = {}
 	_dinamicos_ultimo = {}
+	_sistemas = null
+	_grupo_contaminados = null
+	_contaminados = []
 
 
 func etapa_id() -> String:
@@ -854,6 +868,7 @@ func escolher_vizinha(opcao: String) -> Dictionary:
 	_flags["escolha_vizinha"] = opcao
 	_flags["vizinha_entregue"] = entregue
 	escolha_registrada.emit(opcao)
+	sincronizar_sistemas()  # custo da escolha reflete no inventário real
 	_eventos_feitos.append("escolha_feita")
 	var r: Dictionary = _entrar_etapa(_etapa_i + 1)
 	(r["efeitos"] as Array).append("escolha_vizinha:" + opcao)
@@ -876,6 +891,16 @@ func atualizar_contaminacao(delta: float, exposicao_area: bool,
 		em_contato: bool) -> Dictionary:
 	# Contaminação simples: sobe por exposição/contato, desce devagar
 	# fora de exposição. Retorna nível + faixa/efeito pra HUD/corpo.
+	# Com os sistemas ligados, quem calcula é radiacao.gd (mesmas
+	# taxas de CONTAMINACAO + redução de máscara do inventário).
+	if _sistemas != null:
+		var r: Dictionary = _sistemas.radiacao.atualizar(delta, {
+			"taxa_ambiental": float(CONTAMINACAO["taxa_exposicao_area_por_s"])
+				if exposicao_area else 0.0,
+			"em_contato": em_contato,
+			"mascara_equipada": _sistemas.inventario.mascara_equipada()})
+		_contaminacao = float(r["nivel"])
+		return faixa_contaminacao()
 	var taxa: float = 0.0
 	if exposicao_area:
 		taxa += float(CONTAMINACAO["taxa_exposicao_area_por_s"])
@@ -1026,3 +1051,107 @@ func estado_resumo() -> String:
 	return "etapa=%s objetivo='%s' proximo='%s' escolha=%s contaminacao=%.1f kaick=%d sem_volta=%s concluido=%s" % [
 		etapa_id(), _objetivo, proximo_evento(), escolha_vizinha(),
 		_contaminacao, _kaick_estado, str(_sem_volta), str(_concluido)]
+
+
+# ------------------------------------------------------------------
+# IA + SISTEMAS (Frente B) — ligação com scripts/ia/ e
+# scripts/sistemas/. Aditivo: as 20 etapas, eventos e diálogos não
+# mudam. Integração: sistemas_jogador() uma vez, criar o encontro da
+# Cena 7 ao entrar em contaminados_encontro, atualizar_ia(delta, ctx)
+# por frame, e o avanço de etapa acontece sozinho pelos sinais da IA
+# (primeiro_contaminado_levantou / confronto_resolvido).
+# ------------------------------------------------------------------
+
+## Estado do jogador (saúde/radiação/inventário/interação), criado
+## preguiçosamente e semeado com o inventário atual do capítulo.
+func sistemas_jogador() -> RefCounted:
+	if _sistemas == null:
+		_sistemas = EstadoJogador.new()
+		for item: String in _inventario:
+			_sistemas.inventario.adicionar(item, int(_inventario[item]))
+		_sistemas.radiacao.definir_nivel(_contaminacao)
+	return _sistemas
+
+
+## Espelha o inventário do capítulo nos sistemas (ex.: depois da
+## escolha moral, o custo já saiu de _inventario; isto sincroniza).
+func sincronizar_sistemas() -> void:
+	if _sistemas == null:
+		return
+	for item: String in _inventario:
+		var atual: int = _sistemas.inventario.quantidade(item)
+		var alvo: int = int(_inventario[item])
+		if alvo > atual:
+			_sistemas.inventario.adicionar(item, alvo - atual)
+		elif alvo < atual:
+			_sistemas.inventario.remover(item, atual - alvo)
+
+
+## Cria o encontro da Cena 7: ~4 contaminados humanos em grupo. O
+## primeiro nasce SENTADO (roteiro: pede ajuda, "não chega perto",
+## levanta descontrolado com proximidade/lanterna); os demais patrulham
+## os waypoints dados (ou repousam). posicoes: Array[Vector3].
+## Retorna {grupo, contaminados}. Sinais da IA avançam a etapa:
+## primeiro a perseguir -> "primeiro_contaminado_levantou"; todos
+## neutralizados/fugidos (ou Marley escapou) -> "confronto_resolvido".
+func criar_encontro_contaminados(posicoes: Array,
+		seed_base: int = 7000, waypoints_por_contaminado: Array = []) -> Dictionary:
+	_grupo_contaminados = GrupoAlerta.new()
+	_contaminados = []
+	var qtd: int = mini(posicoes.size(),
+		int(CONTAMINADOS["quantidade_primeiro_confronto"]))
+	for i: int in qtd:
+		var params: Dictionary = {"seed": seed_base + i * 131,
+			"posicao": posicoes[i], "sentado": i == 0}
+		if i > 0 and i < waypoints_por_contaminado.size():
+			params["waypoints"] = waypoints_por_contaminado[i]
+		var ia: RefCounted = ContaminadoIA.new(params)
+		_grupo_contaminados.registrar(ia)
+		ia.estado_mudou.connect(_ao_contaminado_mudar_estado)
+		_contaminados.append(ia)
+	return {"grupo": _grupo_contaminados, "contaminados": _contaminados.duplicate()}
+
+
+func contaminados() -> Array:
+	return _contaminados.duplicate()
+
+
+func grupo_contaminados() -> RefCounted:
+	return _grupo_contaminados
+
+
+## Tique de IA do encontro + entrega de alertas do grupo. ctx é o
+## contexto de percepção do Marley (ver contaminado_ia.atualizar).
+## Retorna as saídas de cada contaminado (velocidade/estado/alerta).
+func atualizar_ia(delta: float, ctx: Dictionary) -> Array:
+	if _grupo_contaminados != null:
+		_grupo_contaminados.atualizar(delta)
+	var saidas: Array = []
+	for ia: RefCounted in _contaminados:
+		saidas.append(ia.atualizar(delta, ctx))
+	return saidas
+
+
+## Ruído do mundo pros contaminados do encontro (passo/tiro/queda).
+func ruido_para_contaminados(pos: Vector3, tipo: String, raio_m: float) -> void:
+	for ia: RefCounted in _contaminados:
+		ia.ouvir_ruido(pos, tipo, raio_m)
+
+
+## Confronto resolvido? (ninguém mais ativo ou Marley escapou)
+func confronto_resolvido(escapou: bool = false) -> bool:
+	if _contaminados.is_empty():
+		return false
+	if escapou:
+		return true
+	return _grupo_contaminados.ativos() == 0
+
+
+func _ao_contaminado_mudar_estado(_de: int, para: int) -> void:
+	if etapa_id() != "contaminados_encontro":
+		return
+	# Estado.PERSEGUIR = 4 em contaminado_ia.gd (primeiro a levantar).
+	if para == 4 and proximo_evento() == "primeiro_contaminado_levantou":
+		registrar_evento("primeiro_contaminado_levantou")
+	if proximo_evento() == "confronto_resolvido" and confronto_resolvido():
+		registrar_evento("confronto_resolvido", {"restantes": 0})

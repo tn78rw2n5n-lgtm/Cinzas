@@ -94,8 +94,8 @@ identidade → ator da Cena 8 em diante. (Tabela completa em
    Diálogos afetados estão marcados `"completo": false` com o resumo na
    lacuna; nenhuma fala foi inventada. Colar o texto do chat antes de
    fechar as cenas.
-2. **"É PIETRO? SE FOR, DIGA LOGO! AQUI É KAIQUE!"** mantido palavra por
-   palavra. Confirmar com o usuário se é intencional ou troca por Marley.
+2. **"É MARLEY? SE FOR, DIGA LOGO! AQUI É KAIQUE!"** — usuário confirmou
+   em 2026-12-17 que Pietro era engano; KAIQUE mantido como escrito.
 3. Nome da vizinha (Marta?) e consequência futura da escolha nos
    capítulos seguintes: a definir com o usuário; o estado já persiste.
 4. Sistemas que ainda não existem (só a lógica está aqui): área jogável

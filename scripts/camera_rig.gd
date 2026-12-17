@@ -7,10 +7,22 @@ extends Node3D
 ## fino), então a câmera não atravessa parede/canto/móvel nem entra no
 ## cenário pela quina; encurta rápido pra não clipar e RECUPERA suave
 ## (sem estalo) quando o caminho abre.
+##
+## Robustez (print do usuário: câmera dentro da geometria da vala):
+## 1) teleporte/corte de cena: a âncora NÃO desliza (lerp) através do
+##    cenário — distância grande da âncora pro alvo = snap imediato;
+## 2) impacto grande (girar rápido contra a parede): encurta no mesmo
+##    frame, sem os ~0,27m/frame de clip do move_toward antigo;
+## 3) varredura final da esfera da âncora até a posição calculada:
+##    mesmo com âncora atrasada/pitch extremo, a câmera nunca é
+##    posicionada dentro de geometria. Em espaço livre nada muda:
+##    mesmo braço, mesma altura, mesmo FOV.
 
 const COMPRIMENTO_BRACO: float = 2.15
 const RAIO_ESFERA: float = 0.24  # volume da câmera na varredura
 const COMPRIMENTO_MINIMO: float = 0.2
+const SNAP_ANCORA: float = 1.2  # acima disto é teleporte/corte, não andar
+const IMPACTO_IMEDIATO: float = 0.35  # encurtar mais que isto = já, sem clip
 
 var altura_ancora: float = 1.55
 var alvo: Node3D  # Marley
@@ -21,14 +33,16 @@ var _arrastando_mouse: bool = false
 var _braco: SpringArm3D
 var _camera: Camera3D
 var _comprimento: float = COMPRIMENTO_BRACO  # comprimento suavizado atual
+var _esfera: SphereShape3D
+var _params_varredura: PhysicsShapeQueryParameters3D
 
 
 func montar() -> void:
 	_braco = SpringArm3D.new()
 	_braco.spring_length = COMPRIMENTO_BRACO
-	var esfera := SphereShape3D.new()
-	esfera.radius = RAIO_ESFERA
-	_braco.shape = esfera
+	_esfera = SphereShape3D.new()
+	_esfera.radius = RAIO_ESFERA
+	_braco.shape = _esfera
 	# Com shape, quem segura a distância da parede é o raio da esfera
 	# (medido no Godot 4.3: margin não soma além da esfera); margin fica
 	# como folga extra caso a varredura caia pra raio.
@@ -78,19 +92,56 @@ func _girar(relativo: Vector2) -> void:
 
 
 func _process(delta: float) -> void:
-	if alvo == null or _braco == null:
+	if alvo == null or not is_instance_valid(alvo) or _braco == null:
 		return
 	var destino: Vector3 = alvo.global_position + Vector3.UP * altura_ancora
-	global_position = global_position.lerp(destino, clampf(delta * 14.0, 0.0, 1.0))
+	if global_position.distance_squared_to(destino) > SNAP_ANCORA * SNAP_ANCORA:
+		# Teleporte/corte: deslizar a âncora pelo cenário punha a
+		# câmera dentro da parede da vala por vários frames.
+		global_position = destino
+	else:
+		global_position = global_position.lerp(destino, clampf(delta * 14.0, 0.0, 1.0))
 	rotation = Vector3(_pitch, _yaw, 0.0)
 	# Colisão: encurta rápido (não clipa na parede), alonga suave
 	# (recuperação sem estalo quando sai do canto).
 	var desejado: float = clampf(_braco.get_hit_length(),
 		COMPRIMENTO_MINIMO, COMPRIMENTO_BRACO)
-	if desejado < _comprimento:
+	if desejado < _comprimento - IMPACTO_IMEDIATO:
+		_comprimento = desejado  # impacto: clipar é pior que o salto
+	elif desejado < _comprimento:
 		_comprimento = move_toward(_comprimento, desejado, delta * 16.0)
 	else:
 		# Delta limitado: um hitch de frame não vira estalo de recuperação.
 		_comprimento = lerpf(_comprimento, desejado,
 			1.0 - exp(-minf(delta, 0.018) * 3.2))
+	_camera.position = Vector3(0.0, 0.0, _comprimento)
+	_varredura_final()
+
+
+## Última linha de defesa: varre a esfera da câmera da âncora até a
+## posição final; se o caminho bate antes, puxa a câmera pra fração
+## segura. Cobre âncora ainda atrasada, pitch extremo e qualquer
+## divergência entre o braço e a posição suavizada. Sem obstáculo,
+## não toca em nada (enquadramento idêntico).
+func _varredura_final() -> void:
+	var de: Vector3 = global_position
+	var para: Vector3 = _camera.global_position
+	var movimento: Vector3 = para - de
+	if movimento.length() < 0.05:
+		return
+	if _params_varredura == null:
+		_params_varredura = PhysicsShapeQueryParameters3D.new()
+		_params_varredura.shape = _esfera
+		_params_varredura.collision_mask = 1
+		if alvo is CollisionObject3D:
+			_params_varredura.exclude = [(alvo as CollisionObject3D).get_rid()]
+	_params_varredura.transform = Transform3D(Basis.IDENTITY, de)
+	_params_varredura.motion = movimento
+	var fracoes: PackedFloat32Array = get_world_3d().direct_space_state \
+		.cast_motion(_params_varredura)
+	if fracoes.is_empty() or fracoes[0] >= 1.0:
+		return
+	# fracoes[0] = até onde a esfera vai sem tocar; encosta sem entrar.
+	var segura: float = maxf(fracoes[0] * movimento.length(), COMPRIMENTO_MINIMO * 0.5)
+	_comprimento = minf(_comprimento, segura)
 	_camera.position = Vector3(0.0, 0.0, _comprimento)

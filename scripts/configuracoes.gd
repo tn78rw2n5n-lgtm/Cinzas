@@ -38,7 +38,16 @@ extends Node
 
 signal qualidade_mudou(nivel: int)
 
+const Salvamento := preload("res://scripts/core/salvamento.gd")
+const Validacao := preload("res://scripts/core/validacao.gd")
+const Eventos := preload("res://scripts/core/eventos.gd")
+
+## Arquivo atual (JSON versionado + checksum + backup, via
+## core/salvamento.gd). CAMINHO é o formato antigo (ConfigFile): só é
+## lido pra migrar quem já tinha opções salvas; nunca mais é escrito.
+const CAMINHO_NOVO: String = "user://configuracoes.json"
 const CAMINHO: String = "user://configuracoes.cfg"
+const VERSAO_CONFIG: int = 1
 
 ## Alvo da Automática. 60 = suavidade primeiro (a escala cede antes do
 ## FPS); trocar pra 30 se o aparelho esquentar: a escala sobe e o jogo
@@ -63,12 +72,27 @@ var dificuldade: int = 1  # 0 Fácil, 1 Normal, 2 Difícil
 var qualidade: int = 3    # 0 Baixa, 1 Média, 2 Alta, 3 Automática
 var mostrar_fps: bool = false  # overlay de debug (otimizacao.gd lê)
 
+## Caminhos efetivos (variáveis, não const, pra teste poder redirecionar
+## sem tocar no arquivo real do jogador).
+var caminho_arquivo: String = CAMINHO_NOVO
+var caminho_legado: String = CAMINHO
+
+## Barramento tipado (core/eventos.gd) espelhando o sinal
+## qualidade_mudou: quem preferir assinar com validação de tipos usa
+## Config.eventos.assinar(&"qualidade_mudou", callable). O sinal
+## continua sendo a API principal — nada muda pra quem já ouve ele.
+var eventos: RefCounted = Eventos.new()
+
 var _nivel_auto: int = 1
 var _escala_auto: float = 0.85
 var _tempo_avaliacao: float = 0.0
 var _soma_delta: float = 0.0
 var _amostras: int = 0
 var _avaliacoes_com_folga: int = 0
+
+
+func _init() -> void:
+	eventos.definir_evento(&"qualidade_mudou", [TYPE_INT])
 
 
 func _ready() -> void:
@@ -82,23 +106,50 @@ func _ready() -> void:
 
 
 func carregar() -> void:
+	var resultado: Dictionary = Salvamento.carregar(caminho_arquivo, VERSAO_CONFIG)
+	if bool(resultado["ok"]):
+		_aplicar_dados(resultado["dados"])
+		return
+	# Sem arquivo novo válido: tenta o formato antigo (ConfigFile) e, se
+	# existir, migra na hora pro formato novo — opções do jogador não se
+	# perdem na troca de formato. Arquivo novo corrompido já caiu pro
+	# backup dentro do Salvamento; se nem backup prestou, legado é a
+	# última rede antes dos padrões.
 	var cfg := ConfigFile.new()
-	if cfg.load(CAMINHO) == OK:
-		sensibilidade = clampf(float(cfg.get_value("opcoes", "sensibilidade", sensibilidade)), 0.001, 0.02)
-		volume = clampf(float(cfg.get_value("opcoes", "volume", volume)), 0.0, 1.0)
-		dificuldade = clampi(int(cfg.get_value("opcoes", "dificuldade", dificuldade)), 0, 2)
-		qualidade = clampi(int(cfg.get_value("opcoes", "qualidade", qualidade)), 0, 3)
-		mostrar_fps = bool(cfg.get_value("opcoes", "mostrar_fps", mostrar_fps))
+	if cfg.load(caminho_legado) == OK:
+		_aplicar_dados({
+			"sensibilidade": cfg.get_value("opcoes", "sensibilidade", sensibilidade),
+			"volume": cfg.get_value("opcoes", "volume", volume),
+			"dificuldade": cfg.get_value("opcoes", "dificuldade", dificuldade),
+			"qualidade": cfg.get_value("opcoes", "qualidade", qualidade),
+			"mostrar_fps": cfg.get_value("opcoes", "mostrar_fps", mostrar_fps),
+		})
+		salvar()
+
+
+## Aplica um Dictionary de opções com validação de tipo e faixa
+## (core/validacao.gd): valor de tipo errado ou fora da faixa nunca
+## quebra a leitura, cai no padrão/limite.
+func _aplicar_dados(dados: Dictionary) -> void:
+	sensibilidade = Validacao.numero(dados, "sensibilidade", sensibilidade, 0.001, 0.02)
+	volume = Validacao.numero(dados, "volume", volume, 0.0, 1.0)
+	dificuldade = Validacao.inteiro(dados, "dificuldade", dificuldade, 0, 2)
+	qualidade = Validacao.inteiro(dados, "qualidade", qualidade, 0, 3)
+	mostrar_fps = Validacao.booleano(dados, "mostrar_fps", mostrar_fps)
 
 
 func salvar() -> void:
-	var cfg := ConfigFile.new()
-	cfg.set_value("opcoes", "sensibilidade", sensibilidade)
-	cfg.set_value("opcoes", "volume", volume)
-	cfg.set_value("opcoes", "dificuldade", dificuldade)
-	cfg.set_value("opcoes", "qualidade", qualidade)
-	cfg.set_value("opcoes", "mostrar_fps", mostrar_fps)
-	cfg.save(CAMINHO)
+	# Escrita atômica + backup + checksum (core/salvamento.gd). Falha de
+	# disco não pode derrubar o jogo: avisa e segue com o valor em memória.
+	var erro: Error = Salvamento.salvar(caminho_arquivo, {
+		"sensibilidade": sensibilidade,
+		"volume": volume,
+		"dificuldade": dificuldade,
+		"qualidade": qualidade,
+		"mostrar_fps": mostrar_fps,
+	}, VERSAO_CONFIG)
+	if erro != OK:
+		push_warning("Config: não conseguiu salvar opções (erro %d)" % erro)
 
 
 func aplicar_volume() -> void:
@@ -187,6 +238,7 @@ func aplicar_qualidade() -> void:
 		if n3 != null:
 			n3.visible = nivel > 0
 	qualidade_mudou.emit(nivel)
+	eventos.emitir(&"qualidade_mudou", [nivel])
 
 
 func _nivel_da_escala(escala: float) -> int:

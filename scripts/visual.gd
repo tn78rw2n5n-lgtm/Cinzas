@@ -24,6 +24,17 @@ static var _cache_materiais: Dictionary = {}
 static var _materiais_parallax: Array = []  # p/ ligar/desligar por qualidade
 static var _registro: Array = []  # [{nome, cull, parallax}] p/ auditoria (E)
 static var _nivel_textura: int = -1  # resolvido 1x a partir do Config
+static var _cache_malhas: Dictionary = {}  # grama/rocha/quad unitário
+static var _quad_unitario: QuadMesh
+
+
+## Quad 1x1 compartilhado: decal/feixe/quadro escalam o nó em vez de
+## criar um QuadMesh por tamanho (dezenas de malhas iguais no mundo).
+static func quad_unitario() -> QuadMesh:
+	if _quad_unitario == null:
+		_quad_unitario = QuadMesh.new()
+		_quad_unitario.size = Vector2.ONE
+	return _quad_unitario
 
 
 # ============================================================ QUALIDADE
@@ -85,32 +96,6 @@ static func _campo(tamanho: int, frequencia: float, semente: int,
 	return campo
 
 
-static func _borrar(campo: PackedFloat32Array, tamanho: int, raio: int) -> PackedFloat32Array:
-	# Box blur separavel com wrap (seamless).
-	var tmp := PackedFloat32Array()
-	tmp.resize(campo.size())
-	var saida := PackedFloat32Array()
-	saida.resize(campo.size())
-	var janela: float = float(raio * 2 + 1)
-	for y: int in tamanho:
-		var soma: float = 0.0
-		for k: int in range(-raio, raio + 1):
-			soma += campo[y * tamanho + ((k % tamanho) + tamanho) % tamanho]
-		for x: int in tamanho:
-			tmp[y * tamanho + x] = soma / janela
-			var sai: int = ((x - raio) % tamanho + tamanho) % tamanho
-			var entra: int = (x + raio + 1) % tamanho
-			soma += campo[y * tamanho + entra] - campo[y * tamanho + sai]
-	for x: int in tamanho:
-		var soma2: float = 0.0
-		for k: int in range(-raio, raio + 1):
-			soma2 += tmp[(((k % tamanho) + tamanho) % tamanho) * tamanho + x]
-		for y: int in tamanho:
-			saida[y * tamanho + x] = soma2 / janela
-			var sai2: int = ((y - raio) % tamanho + tamanho) % tamanho
-			var entra2: int = (y + raio + 1) % tamanho
-			soma2 += tmp[entra2 * tamanho + x] - tmp[sai2 * tamanho + x]
-	return saida
 
 
 static func _textura_de_dados(dados: PackedByteArray, tamanho: int, formato: int) -> ImageTexture:
@@ -563,12 +548,11 @@ static func decal(pai: Node, tipo: String, pos: Vector3, rot_graus: Vector3,
 	var mi := MeshInstance3D.new()
 	mi.name = "Decal_" + tipo
 	mi.set_meta("rotulo", "Decal_" + tipo)
-	var quad := QuadMesh.new()
-	quad.size = tamanho
-	mi.mesh = quad
+	mi.mesh = quad_unitario()
 	mi.material_override = material_decal(tipo, intensidade)
 	mi.position = pos
 	mi.rotation_degrees = rot_graus
+	mi.scale = Vector3(tamanho.x, tamanho.y, 1.0)
 	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	mi.visibility_range_end = faixa_visivel
 	mi.visibility_range_end_margin = 6.0
@@ -583,7 +567,7 @@ static func decal(pai: Node, tipo: String, pos: Vector3, rot_graus: Vector3,
 static func sombras_contato(pai: Node, nome: String, itens: Array, intensidade: float = 0.85) -> MultiMeshInstance3D:
 	var quad := QuadMesh.new()
 	quad.size = Vector2.ONE
-	quad.orientation = PlaneMesh.FACE_Y
+	quad.orientation = PlaneMesh.FACE_Y  # orientação própria: não é o unitário +Z
 	var mm := MultiMesh.new()
 	mm.transform_format = MultiMesh.TRANSFORM_3D
 	mm.mesh = quad
@@ -660,18 +644,21 @@ static func feixe(pai: Node, origem: Vector3, direcao: Vector3, comprimento: flo
 	lado = lado.normalized()
 	var frente: Vector3 = lado.cross(dir).normalized()
 	raiz.global_transform = Transform3D(Basis(lado, -dir, frente), origem)
-	for giro: float in [0.0, PI * 0.5]:
-		var mi := MeshInstance3D.new()
-		var quad := QuadMesh.new()
-		quad.size = Vector2(largura, comprimento)
-		mi.mesh = quad
-		var mat := ShaderMaterial.new()
+	var chave_feixe: String = "feixe|%s|%.3f" % [cor.to_html(), intensidade]
+	var mat: ShaderMaterial = _cache_materiais.get(chave_feixe) as ShaderMaterial
+	if mat == null:
+		mat = ShaderMaterial.new()
 		mat.shader = _shader_feixe
 		mat.set_shader_parameter("cor", cor)
 		mat.set_shader_parameter("intensidade", intensidade)
+		_cache_materiais[chave_feixe] = mat
+	for giro: float in [0.0, PI * 0.5]:
+		var mi := MeshInstance3D.new()
+		mi.mesh = quad_unitario()
 		mi.material_override = mat
 		mi.position = Vector3(0, -comprimento * 0.5, 0)
 		mi.rotation.y = giro
+		mi.scale = Vector3(largura, comprimento, 1.0)
 		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		mi.visibility_range_end = 55.0
 		mi.visibility_range_end_margin = 6.0
@@ -805,6 +792,9 @@ static func textura_grama() -> ImageTexture:
 
 ## Malha de grama: dois planos cruzados (X) com UV 0..1, base em y=0.
 static func malha_grama(largura: float = 0.55, altura: float = 0.42) -> ArrayMesh:
+	var chave_g: String = "grama|%.3f|%.3f" % [largura, altura]
+	if _cache_malhas.has(chave_g):
+		return _cache_malhas[chave_g] as ArrayMesh
 	var verts := PackedVector3Array()
 	var normais := PackedVector3Array()
 	var uvs := PackedVector2Array()
@@ -827,6 +817,7 @@ static func malha_grama(largura: float = 0.55, altura: float = 0.42) -> ArrayMes
 	arr[Mesh.ARRAY_TEX_UV] = uvs
 	var mesh := ArrayMesh.new()
 	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr)
+	_cache_malhas[chave_g] = mesh
 	return mesh
 
 
@@ -834,6 +825,9 @@ static func malha_grama(largura: float = 0.55, altura: float = 0.42) -> ArrayMes
 ## tessellation, que o Mobile nao tem): esfera segmentada com vertices
 ## empurrados e normais facetadas. Decorativo, sem colisor.
 static func malha_rocha(raio: float = 0.32, semente: int = 4242) -> ArrayMesh:
+	var chave_r: String = "rocha|%.3f|%d" % [raio, semente]
+	if _cache_malhas.has(chave_r):
+		return _cache_malhas[chave_r] as ArrayMesh
 	var seg: int = 7
 	var aneis: int = 4
 	var rng := RandomNumberGenerator.new()
@@ -879,6 +873,7 @@ static func malha_rocha(raio: float = 0.32, semente: int = 4242) -> ArrayMesh:
 	arr[Mesh.ARRAY_TEX_UV] = uvs
 	var mesh := ArrayMesh.new()
 	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arr)
+	_cache_malhas[chave_r] = mesh
 	return mesh
 
 

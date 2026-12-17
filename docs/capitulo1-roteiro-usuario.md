@@ -34,7 +34,7 @@ Câmera atrás e afasta. Farol de pé. MARLEY: "É… é ali." / "Tomara que ten
 Área comercial destruída. Homem sentado: "Me ajuda…" Olhos avermelhados, tremor, "Não… não chega perto…" Levanta descontrolado. MARLEY: "Ei! EI!" / "Fica longe!" Primeiro confronto, ~4 contaminados. Humanos, não zumbis: ferimentos, tremores, desorientação, respiração difícil, agressividade. Radiação ameaça ambiental/biológica; exposição aumenta contaminação; contato aumenta risco; interface de contaminação simples. Pós-confronto: MARLEY "Que merda…" tremor na mão, "O que tá acontecendo com essas pessoas…?" Outro contaminado batendo em porta gritando. MARLEY: "Eu só preciso chegar lá…"
 
 ## Cena 8 — Chegando ao Farol / Kaick
-Sinais de passagem humana. Tiros PÁ! PÁ! Marley abriga atrás de carro. DESCONHECIDO: "EI! QUEM É?!" MARLEY: "Vai se fuder!" DESCONHECIDO: "CALMA! CALMA!" / "É PIETRO? SE FOR, DIGA LOGO! AQUI É KAIQUE!" MARLEY: "…Kaick?" KAICK: "PORRA, RESPONDE!" MARLEY: "KAICK?!" Saem devagar, armas abaixadas. KAICK: "Caralho…" MARLEY: "Mano…" Abraço forte. Diálogo completo: achou que morreu, Marley todo fudido, primeiro sorriso, Kaick sozinho, ninguém da família/dos meninos, "pelo menos a gente tá vivo", procurar suprimento, "que bom que tu tá vivo".
+Sinais de passagem humana. Tiros PÁ! PÁ! Marley abriga atrás de carro. DESCONHECIDO: "EI! QUEM É?!" MARLEY: "Vai se fuder!" DESCONHECIDO: "CALMA! CALMA!" / "É MARLEY? SE FOR, DIGA LOGO! AQUI É KAIQUE!" MARLEY: "…Kaick?" KAICK: "PORRA, RESPONDE!" MARLEY: "KAICK?!" Saem devagar, armas abaixadas. KAICK: "Caralho…" MARLEY: "Mano…" Abraço forte. Diálogo completo: achou que morreu, Marley todo fudido, primeiro sorriso, Kaick sozinho, ninguém da família/dos meninos, "pelo menos a gente tá vivo", procurar suprimento, "que bom que tu tá vivo".
 
 ## Cena 9 — Procurando suprimentos
 Jogador controla Marley, Kaick acompanha. Caixas, enlatados, água, crafting, kit, munição, documentos. Foto caída: KAICK "Ô, Marley… Olha isso aqui." / "Se ainda tiver dono…" Diálogo opcional dinâmico de exploração (comida: "Divide aí, miserável" / "Amizade é isso, irmão").
@@ -46,4 +46,4 @@ TELA: CAPÍTULO 1 CONCLUÍDO / O FAROL / CAPÍTULO 2 / ATALAIA.
 ## Notas de reconciliação com o vigente
 - Destino do Capítulo 1 agora é o FAROL (placa/mapa), encontro com Kaick no Farol — substitui Mercado Ultra como primeiro grande destino e quadra como local do encontro, conforme este roteiro mais recente do usuário. Rádio do Amaric/Barra do prólogo permanece como fio da família.
 - Lanterna no peito, objetivo discreto, escolha moral com consequência, contaminados humanos, contaminação simples.
-- Nome "PIETRO" na fala do Kaick: manter como escrito? Confirmar com usuário se é intencional (nome dele) ou trocar por Marley. NÃO alterar sem ele dizer.
+- Nome na fala do Kaick: usuário confirmou em 2026-12-17 que é MARLEY (Pietro foi engano); KAIQUE mantido como escrito.

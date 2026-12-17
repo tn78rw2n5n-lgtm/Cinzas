@@ -294,3 +294,99 @@ comparando com o smoke da árvore anterior:
   −85% close / −90% distância média (mechas em vez de seno coerente,
   fade antes do Nyquist). Prewarm de movimento espalhado 1 som/frame
   (38 sons, inclui variações que antes sintetizavam em jogo).
+
+## Reengenharia Frente D (2026-12-17) — mundo/visual/otimização
+
+Posse: `otimizacao.gd`, `visual.gd`, `mundo.gd`, `construtor.gd`,
+`tecido.gd`. Método: cópia isolada do projeto (head 8d90d3f) em
+`/tmp`, antes/depois só com os arquivos da frente (outras frentes em
+paralelo não contaminam), Xvfb+opengl3, harness `medicao.tscn --
+otimizar sem-frames` + sonda por categoria (mundo × personagem) no
+estado real do gameplay. llvmpipe não é o iPhone 13: valem as
+contagens e os tempos relativos de CPU de script nesta VM.
+
+### Auditoria (antes)
+
+- Spawn/prólogo: personagens dominam — 255–270k dos ~305k tris
+  estimados; mundo é 304–370 draw calls / 50–64k tris (sem occlusion
+  culling no Mobile, detalhe atrás de parede desenhava).
+- Gameplay: 3.983 nós, 1.085 MeshInstance, 222 MultiMesh (4.679
+  instâncias), 729 materiais, 1.130 malhas únicas, 647 colisores/646
+  corpos, 14 omni + 3 direcionais (sol + 2 fills sem sombra),
+  10 sistemas de partículas. Build gameplay ~6,5s nesta VM (menu
+  ~0,83s quente); montar o mundo sozinho é fração disso.
+- Troca de era era hitch: `aplicar_era` 16–30ms + `reavaliar`
+  63–81ms (Xvfb) por troca — `aplicar_era` varria a subárvore de
+  cada nó de era (O(n²)) e a auditoria fazia 5 `find_children`
+  tipados + subida de árvore por malha pra detectar personagem.
+- `_process` do mundo: `set_process` + 2–3 `set("flag")` por NPC por
+  frame, `get_child` por pássaro, distância com raiz quadrada;
+  `otimizacao` duplicava e ordenava luzes com `global_position` no
+  comparador 4×/s. CPU total de script já era folgada — o ganho aqui
+  é alocação/wakeup, não FPS prometido.
+
+### O que mudou
+
+- **Interior de detalhe** (`otimizacao.gd`): MeshInstance pequeno
+  (<2,6m, faixa ≤80m) dentro de casa/mercado tem a faixa encolhida
+  pra 20m (via `visibility_range`, não `visible` — era/reavaliar não
+  brigam; faixa base guardada em meta). Fora de interior, nada muda.
+- **Auditoria em 1 passada** com memo de personagem, dedup de setor
+  O(1), backface com skip de material já decidido; luzes/LOD sem
+  alocação por avaliação (arrays reutilizados, `dist2`
+  pré-calculada), setores por distância ao quadrado. Relatório ganha
+  `auditoria_ms`.
+- **`aplicar_era` em 1 passada** herdando a decisão do ancestral de
+  era mais próximo (semântica idêntica: visible na raiz, colisão/
+  partícula seguem a era mais próxima, itens/porta/rádio forçados
+  depois como antes).
+- **Cache de primitivas** (`construtor.gd`): Box/Cylinder/Sphere/
+  CapsuleMesh e shapes compartilhados por assinatura; material de
+  lote com cor por instância 1 só (antes `duplicate()` por lote).
+- **Quad unitário compartilhado** (`visual.gd`): decal, feixe e
+  quadro escalam o nó; material de feixe cacheado por cor/
+  intensidade; `malha_grama`/`malha_rocha` cacheadas; `_borrar`
+  morto removido.
+- **Helpers no mundo**: `_luz_omni` (8 blocos → 1) e
+  `_particulas_esfera` (5 blocos → 1, valores idênticos; poeira de
+  3,5cm e poeira de feixe com esfera 5×3 em vez de 6×4). Fusão de
+  estáticos sem `duplicate()`/malha unitária por peça (cache por
+  assinatura). `_atualizar_vida`: flag só quando muda, `set_process`
+  só na transição, papel/folha/ave longe da câmera não atualiza
+  (posição é função do tempo, volta no lugar certo); exposição
+  recalcula alvo 10×/s. `tecido.gd`: uniforms/limites cacheados.
+
+### Depois (mesmos pontos)
+
+| ponto | antes → depois |
+|---|---|
+| menu Alta/Média/Baixa (draw/tris) | 450/97,6k, 430/82,7k, 345/61,2k — **idêntico** |
+| gameplay cena | nós 3.983→3.974; MeshInst 1.085→1.074; MultiMesh 222→224; materiais 729→632 (−13%); malhas únicas 1.130→643 (−43%); texturas 3,4MB iguais; build 6.493→6.153ms |
+| spawn, mundo (sonda, interior ativo) | draw 370→305 (−18%); tris 64.052→50.736 (−21%) |
+| prólogo, mundo (sonda) | draw 304→280 (−8%); tris 50.502→49.050 |
+| personagens spawn/prólogo (sonda) | 73 draw/255.006 tris e 123/269.922 — **idênticos** |
+| prólogo harness `medicao` Alta | draw 359→358; tris de sombra 26.109→25.869 |
+| troca de era | `aplicar_era` ~17–18ms; `reavaliar` 53–61ms (antes 63–81) com setores 152→675 |
+| colisores/luzes/partículas | 647 colisores iguais; 14 omni gerenciadas, ativas 2/4/6 por nível |
+
+Artefato declarado: no harness `medicao`, spawn/rua/mercado sobem
+(ex.: rua Alta 221→262 draw) porque o harness instancia uma **segunda**
+otimização sem interior registrado, que restaura as faixas
+encolhidas pela otimização do gameplay antes de medir. No estado
+real (sonda, uma otimização só, interior do gameplay ativo) o mundo
+cai nos dois pontos internos. Rua/mercado fora de interior não têm
+mudança de faixa por esta frente.
+
+### Riscos / só o aparelho confirma
+
+- Detalhe pequeno além de 20m some dentro de casa/mercado: pela
+  janela/porta vê-se rua e estrutura (não encolhida), não detalhe
+  <2,6m a 20m+; conferir no prólogo/spawn no iPhone se algum prop
+  narrativo pequeno longe faz falta — opt-out é `otim_isento` ou
+  faixa >80m no nó.
+- Malha/shape compartilhada pressupõe que ninguém muta a primitiva
+  depois de criada (verificado por grep nas frentes atuais;
+  material continua por instância).
+- FPS/calor reais, custo das 2 luzes direcionais de preenchimento e
+  dos ~255–270k tris de personagem no spawn/prólogo seguem sendo o
+  teto — isso é frente de personagens/LOD, não desta.
