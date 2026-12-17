@@ -9,10 +9,17 @@ extends RefCounted
 ## Direção de câmera (polimento): planos nomeados por cômodo, cortes secos
 ## entre quem fala no jantar/corredor, push-in/pull-back lentos dentro do
 ## plano (deriva) e FOV por plano. Nenhum plano atravessa parede/móvel:
-## layout da casa em mundo.gd — sala x<-1,2/z>-11,4 (sofá -2,9/-9,2, TV
-## -2,7/-7,9), divisórias x=-1,2 (z -15..-10,2) e z=-11,4 (x 0..4,4) com
-## vão em x<0, cozinha/mesa 3,1/-13,4, quarto x<-1,2/z<-10,2, porta da
-## frente -0,95/-7. Caminhos de atores passam pelo vão, nunca pela parede.
+## layout da casa em mundo.gd — sala z>-11,4 (sofá -2,9/-9,2 com braços
+## x -2,01..-1,75, TV -2,7/-7,9), divisórias x=-1,2 (z -15..-10,2) e
+## z=-11,4 (x 0..4,4) com vão em x<0, cozinha/mesa 3,1/-13,4 (geladeira
+## x 3,66..4,38/z -12,89..-12,21 e pia x 3,58../z -14,85..-13,75 comem
+## as cadeiras do lado leste — Amaric/Marquise sentam nas cabeceiras
+## norte/sul da mesa, cadeiras do mundo fora dos eletros), quarto x<-1,2/z<-10,2
+## (cama x -4,3..-2,8/z -14,95..-12,85: Marley fica na faixa livre
+## x -2,45..-2,3, NUNCA sobre a cama). Caminhos passam pelo vão e pela
+## frente do sofá, nunca por parede/móvel. Quem fala fica visível no
+## plano dele; Marquise serve em pé a oeste da mesa, senta no jantar e
+## levanta pra pia (como o roteiro diz).
 ##
 ## Cada passo: [duração_s, legenda, câmera_pos, câmera_alvo, ação,
 ## movimentos, opções]. Duração 0 = proporcional à legenda
@@ -34,26 +41,28 @@ extends RefCounted
 
 # Planos: [posição, alvo, fov]. Posições dentro dos cômodos, sem invadir
 # sofá (-2,9/-9,2), mesa (3,1/-13,4), pia/armário (x>3,5) nem divisórias.
-const TV_CLOSE: Array = [Vector3(-1.5, 1.32, -8.8), Vector3(-2.7, 1.03, -7.92), 40.0]
-const SALA_OTS: Array = [Vector3(-1.85, 1.52, -10.2), Vector3(-2.7, 1.0, -7.92), 44.0]
-const SALA_MEDIO: Array = [Vector3(-0.45, 1.42, -9.2), Vector3(-2.75, 0.92, -9.2), 46.0]
-const SALA_GERAL: Array = [Vector3(0.7, 2.05, -11.05), Vector3(-2.8, 0.85, -8.55), 50.0]
-const SALA_CELULAR: Array = [Vector3(-1.7, 1.32, -10.0), Vector3(-2.6, 0.92, -9.28), 38.0]
-const SALA_DOIS: Array = [Vector3(0.3, 1.58, -10.5), Vector3(-1.75, 1.0, -9.4), 46.0]
-const MARQUISE_SALA: Array = [Vector3(0.2, 1.52, -8.85), Vector3(-0.65, 1.32, -9.8), 42.0]
-const MARLEY_SALA: Array = [Vector3(-1.05, 1.3, -10.05), Vector3(-2.6, 0.95, -9.3), 40.0]
-const COZ_GERAL: Array = [Vector3(0.4, 1.95, -12.0), Vector3(3.05, 0.92, -13.4), 48.0]
-const COZ_MARLEY: Array = [Vector3(3.6, 1.48, -11.8), Vector3(2.32, 1.18, -12.58), 42.0]
-const COZ_AMARIC: Array = [Vector3(3.42, 1.36, -14.55), Vector3(3.15, 1.24, -12.78), 42.0]
-const COZ_JOSIAS: Array = [Vector3(4.0, 1.34, -13.6), Vector3(1.78, 1.14, -12.95), 42.0]
-const COZ_MARQUISE: Array = [Vector3(1.95, 1.55, -13.5), Vector3(3.68, 1.32, -12.32), 42.0]
-const COZ_DOIS_AJ: Array = [Vector3(3.62, 1.58, -14.55), Vector3(2.45, 1.08, -12.88), 46.0]
-const COZ_MARQUISE_PIA: Array = [Vector3(1.9, 1.52, -12.65), Vector3(3.58, 1.24, -13.92), 44.0]
-const CORREDOR_DOIS: Array = [Vector3(1.2, 1.62, -9.35), Vector3(-0.62, 1.24, -9.15), 46.0]
-const CORREDOR_AMARIC: Array = [Vector3(-0.02, 1.54, -9.75), Vector3(-0.72, 1.42, -8.38), 40.0]
-const CORREDOR_MARLEY: Array = [Vector3(-0.02, 1.54, -8.5), Vector3(-0.48, 1.46, -10.0), 40.0]
-const QUARTO_GERAL: Array = [Vector3(-1.62, 1.72, -11.35), Vector3(-3.05, 1.05, -13.45), 46.0]
-const QUARTO_CLOSE: Array = [Vector3(-2.05, 1.5, -12.15), Vector3(-2.98, 1.28, -13.2), 40.0]
+const TV_CLOSE: Array = [Vector3(-1.55, 1.35, -8.75), Vector3(-2.7, 1.05, -7.95), 40.0]
+const SALA_OTS: Array = [Vector3(-1.7, 1.55, -10.35), Vector3(-2.7, 1.0, -7.95), 44.0]
+const SALA_MEDIO: Array = [Vector3(-0.7, 1.5, -8.3), Vector3(-2.65, 1.0, -9.25), 46.0]
+const SALA_GERAL: Array = [Vector3(0.55, 2.0, -10.9), Vector3(-2.75, 0.85, -8.7), 50.0]
+const SALA_CELULAR: Array = [Vector3(-0.75, 1.58, -8.15), Vector3(-2.55, 1.22, -9.25), 46.0]
+const SALA_DOIS: Array = [Vector3(0.15, 1.6, -8.35), Vector3(-1.8, 1.05, -9.45), 46.0]
+const MARQUISE_SALA: Array = [Vector3(-2.15, 1.5, -10.3), Vector3(-1.0, 1.32, -9.35), 42.0]
+const MARLEY_SALA: Array = [Vector3(-0.55, 1.45, -8.55), Vector3(-2.6, 1.02, -9.3), 40.0]
+const SALA_BEIJO: Array = [Vector3(-2.9, 1.55, -10.6), Vector3(-1.35, 1.3, -9.0), 44.0]
+const COZ_GERAL: Array = [Vector3(0.2, 2.2, -13.4), Vector3(3.1, 0.9, -13.45), 52.0]
+const COZ_MARLEY: Array = [Vector3(3.3, 1.42, -13.55), Vector3(2.32, 1.22, -12.6), 42.0]
+const COZ_AMARIC: Array = [Vector3(2.5, 1.42, -13.95), Vector3(3.32, 1.28, -12.55), 42.0]
+const COZ_JOSIAS: Array = [Vector3(3.75, 1.5, -13.15), Vector3(2.3, 1.2, -14.3), 42.0]
+const COZ_MARQUISE: Array = [Vector3(3.6, 1.5, -13.25), Vector3(1.8, 1.25, -13.45), 42.0]
+const COZ_MARQUISE_SENTADA: Array = [Vector3(2.45, 1.52, -12.9), Vector3(3.32, 1.32, -14.15), 42.0]
+const COZ_DOIS_AJ: Array = [Vector3(1.15, 1.68, -12.15), Vector3(3.0, 1.05, -13.55), 48.0]
+const COZ_MARQUISE_PIA: Array = [Vector3(1.9, 1.55, -13.1), Vector3(3.32, 1.25, -14.3), 44.0]
+const CORREDOR_DOIS: Array = [Vector3(1.35, 1.7, -9.2), Vector3(-0.7, 1.3, -9.2), 48.0]
+const CORREDOR_AMARIC: Array = [Vector3(-0.02, 1.56, -9.8), Vector3(-0.85, 1.45, -8.55), 40.0]
+const CORREDOR_MARLEY: Array = [Vector3(-0.42, 1.58, -8.32), Vector3(-0.42, 1.42, -9.85), 40.0]
+const QUARTO_GERAL: Array = [Vector3(-1.45, 1.8, -10.95), Vector3(-2.7, 1.05, -13.35), 48.0]
+const QUARTO_CLOSE: Array = [Vector3(-1.35, 1.58, -11.85), Vector3(-2.35, 1.25, -13.2), 44.0]
 const ESCOMBROS_BAIXO: Array = [Vector3(1.35, 0.72, -9.65), Vector3(-0.05, 0.52, -11.0), 48.0]
 const ESCOMBROS_MEDIO: Array = [Vector3(1.85, 1.18, -9.15), Vector3(0.0, 0.68, -11.0), 46.0]
 
@@ -179,7 +188,7 @@ static func _p(duracao: float, legenda: String, plano: Array, acao: String = "",
 
 static func passos() -> Array:
 	return [
-		_p(2.8, "[TELA PRETA. Som de televisão ao fundo.]", TV_CLOSE, "abertura", [], {"corte": true, "deriva": Vector3(-0.1, -0.02, 0.08)}),
+		_p(2.8, "[TELA PRETA. Som de televisão ao fundo.]", TV_CLOSE, "abertura;anim:marley:olhar_tv", [], {"corte": true, "deriva": Vector3(-0.1, -0.02, 0.08)}),
 		_p(0.0, "JORNALISTA (TV): Boa noite. Interrompemos nossa programação para uma atualização sobre o agravamento do conflito entre Brasil e Estados Unidos.", TV_CLOSE, "", [], {"deriva": Vector3(-0.12, -0.02, 0.09)}),
 		_p(0.0, "JORNALISTA (TV): Nas últimas horas, a situação diplomática entre os dois países atingiu um novo nível de tensão. O governo brasileiro acusa os Estados Unidos de violação territorial, enquanto Washington afirma que novas medidas serão tomadas caso os ataques continuem.", TV_CLOSE, "", [], {"deriva": Vector3(-0.06, 0.01, 0.05)}),
 		_p(0.0, "JORNALISTA (TV): Organizações internacionais já demonstram preocupação com a possibilidade de uma escalada militar de proporções imprevisíveis. Especialistas alertam para o risco de utilização de armamentos de grande poder destrutivo.", SALA_OTS, "", [], {"corte": true}),
@@ -190,22 +199,22 @@ static func passos() -> Array:
 		_p(0.0, "MARQUISE: Marley!", SALA_MEDIO, "", [], {"corte": true}),
 		_p(0.0, "MARLEY: Já vou!", MARLEY_SALA, "", [], {"corte": true}),
 		_p(0.0, "MARQUISE: Você falou isso faz cinco minutos!", COZ_MARQUISE, "gesto:marquise:enfase", [], {"corte": true}),
-		_p(2.2, "MARLEY: Meu Deus…", MARLEY_SALA, "levantar_marley;gesto:marley:suspiro", [["marley", Vector3(0.2, 0, -9.8), -0.5, [], "olhar_caminho"]], {"corte": true}),
-		_p(3.4, "AMARIC: Olha quem resolveu aparecer.", COZ_GERAL, "sentar_jantar", [["marley", Vector3(2.3, 0, -12.55), 2.35, [Vector3(-0.5, 0, -10.9), Vector3(-0.45, 0, -12.3), Vector3(1.15, 0, -12.35)], "olhar_caminho"]], {"corte": true, "deriva": Vector3(0.35, -0.12, -0.25)}),
+		_p(2.2, "MARLEY: Meu Deus…", MARLEY_SALA, "levantar_marley;anim:marley:levantar_sofa;anim:marley:mexer_celular", [["marley", Vector3(0.15, 0, -10.15), 2.55, [Vector3(-2.35, 0, -8.45), Vector3(-1.55, 0, -8.6), Vector3(0.0, 0, -9.55)], "olhar_caminho"]], {"corte": true}),
+		_p(3.4, "AMARIC: Olha quem resolveu aparecer.", COZ_GERAL, "sentar_jantar", [["marley", Vector3(2.3, 0, -12.55), 2.39, [Vector3(-0.5, 0, -10.9), Vector3(-0.45, 0, -12.3), Vector3(1.15, 0, -12.35)], "olhar_caminho"], ["marquise", Vector3(1.75, 0, -13.55), 1.46, [], "olhar_caminho"]], {"corte": true, "deriva": Vector3(0.35, -0.12, -0.25)}),
 		_p(0.0, "MARLEY: Calma, pô. Tô aqui.", COZ_GERAL, "", [], {}),
-		_p(0.0, "JOSIAS: Esse menino, quando era pequeno, era o primeiro a sentar na mesa.", COZ_DOIS_AJ, "", [], {"corte": true}),
+		_p(0.0, "JOSIAS: Esse menino, quando era pequeno, era o primeiro a sentar na mesa.", COZ_DOIS_AJ, "anim:amaric:comer", [], {"corte": true}),
 		_p(0.0, "MARLEY: Vô, eu tava assistindo uma coisa.", COZ_MARLEY, "", [], {"corte": true}),
 		_p(0.0, "MARQUISE: Uma coisa muito importante, pelo visto. Tive que chamar umas três vezes.", COZ_MARQUISE, "gesto:marquise:enfase", [], {"corte": true}),
 		_p(0.0, "AMARIC: Deixa o menino. Deve estar resolvendo os problemas do país.", COZ_AMARIC, "", [], {"corte": true}),
-		_p(0.0, "MARLEY: Exatamente. Tô trabalhando pra melhorar o Brasil.", COZ_MARLEY, "", [], {"corte": true}),
+		_p(0.0, "MARLEY: Exatamente. Tô trabalhando pra melhorar o Brasil.", COZ_MARLEY, "anim:josias:comer", [], {"corte": true}),
 		_p(0.0, "JOSIAS: Então começa lavando os pratos depois.", COZ_JOSIAS, "", [], {"corte": true}),
 		_p(2.0, "[Amaric ri]", COZ_AMARIC, "risada:amaric", [], {"corte": true}),
 		_p(0.0, "MARLEY: Aí já é querer demais.", COZ_MARLEY, "", [], {"corte": true}),
-		_p(0.0, "MARQUISE: Vai querer mais arroz?", COZ_MARQUISE, "", [], {"corte": true}),
-		_p(0.0, "MARLEY: Quero.", COZ_MARLEY, "gesto:marquise:servir", [], {"corte": true}),
-		_p(0.0, "AMARIC: E aí, como foi o dia?", COZ_DOIS_AJ, "", [], {"corte": true}),
-		_p(0.0, "MARLEY: Foi tranquilo. Nada demais.", COZ_MARLEY, "", [], {"corte": true}),
-		_p(0.0, "AMARIC: Treinou hoje?", COZ_AMARIC, "", [], {"corte": true}),
+		_p(0.0, "MARQUISE: Vai querer mais arroz?", COZ_MARQUISE, "anim:marquise:servir_mesa", [], {"corte": true}),
+		_p(0.0, "MARLEY: Quero.", COZ_MARLEY, "anim:marquise:servir_mesa", [], {"corte": true}),
+		_p(0.0, "AMARIC: E aí, como foi o dia?", COZ_DOIS_AJ, "", [["marquise", Vector3(1.9, 0, -14.7), 1.57, [Vector3(1.82, 0, -13.95)], "olhar_caminho"]], {"corte": true}),
+		_p(0.0, "MARLEY: Foi tranquilo. Nada demais.", COZ_MARLEY, "marquise_senta_logo", [["marquise", Vector3(3.32, 0, -14.18), -0.27, [Vector3(2.6, 0, -14.72)], "olhar_caminho"]], {"corte": true}),
+		_p(0.0, "AMARIC: Treinou hoje?", COZ_AMARIC, "anim:marley:comer", [], {"corte": true}),
 		_p(0.0, "MARLEY: Não. Vou mais tarde.", COZ_MARLEY, "", [], {"corte": true}),
 		_p(0.0, "AMARIC: Mais tarde quando? Você fala isso todo dia.", COZ_AMARIC, "", [], {"corte": true}),
 		_p(0.0, "MARLEY: Hoje eu vou, pai. O Kaick tá me chamando.", COZ_MARLEY, "", [], {"corte": true}),
@@ -213,17 +222,17 @@ static func passos() -> Array:
 		_p(0.0, "MARLEY: É, vô.", COZ_MARLEY, "", [], {"corte": true}),
 		_p(0.0, "JOSIAS: Rapaz, vocês não cansam de ficar correndo pra lá e pra cá?", COZ_JOSIAS, "", [], {"corte": true}),
 		_p(0.0, "MARLEY: É treino, vô.", COZ_MARLEY, "", [], {"corte": true}),
-		_p(0.0, "JOSIAS: No meu tempo, treino era carregar saco de cimento. Quero ver vocês aguentarem.", COZ_JOSIAS, "gesto:josias:enfase", [], {"corte": true, "deriva": Vector3(0.22, -0.03, 0.05)}),
+		_p(0.0, "JOSIAS: No meu tempo, treino era carregar saco de cimento. Quero ver vocês aguentarem.", COZ_JOSIAS, "gesto:josias:enfase;anim:marquise:comer", [], {"corte": true, "deriva": Vector3(0.22, -0.03, 0.05)}),
 		_p(0.0, "AMARIC: Deixa ele, pai. Daqui a pouco o Marley vai querer carregar cimento também, só pra provar que consegue.", COZ_AMARIC, "", [], {"corte": true}),
 		_p(0.0, "MARLEY: Vocês dois tão muito engraçados hoje.", COZ_GERAL, "", [], {"corte": true}),
-		_p(0.0, "MARQUISE: Falando nisso, Marley, você viu que a conta de luz veio mais cara?", COZ_MARQUISE, "gesto:marquise:olhar", [], {"corte": true}),
+		_p(0.0, "MARQUISE: Falando nisso, Marley, você viu que a conta de luz veio mais cara?", COZ_MARQUISE_SENTADA, "gesto:marquise:olhar;anim:amaric:beber", [], {"corte": true}),
 		_p(0.0, "MARLEY: Não fui eu.", COZ_MARLEY, "", [], {"corte": true}),
-		_p(0.0, "MARQUISE: Ninguém falou que foi você.", COZ_MARQUISE, "", [], {"corte": true}),
+		_p(0.0, "MARQUISE: Ninguém falou que foi você.", COZ_MARQUISE_SENTADA, "", [], {"corte": true}),
 		_p(0.0, "AMARIC: Mas ele já se defendeu. Alguma coisa tem.", COZ_AMARIC, "", [], {"corte": true}),
 		_p(2.2, "[todos riem]", COZ_GERAL, "risada:todos", [], {"corte": true}),
 		_p(0.0, "MARLEY: É porque nessa casa tudo sobra pra mim.", COZ_MARLEY, "", [], {"corte": true}),
-		_p(0.0, "MARQUISE: Ah, claro. O injustiçado da família.", COZ_MARQUISE, "", [], {"corte": true}),
-		_p(0.0, "JOSIAS: Eu queria ver vocês reclamando de alguma coisa lá na roça, no meu tempo.", COZ_JOSIAS, "gesto:josias:beber", [], {"corte": true}),
+		_p(0.0, "MARQUISE: Ah, claro. O injustiçado da família.", COZ_MARQUISE_SENTADA, "", [], {"corte": true}),
+		_p(0.0, "JOSIAS: Eu queria ver vocês reclamando de alguma coisa lá na roça, no meu tempo.", COZ_JOSIAS, "anim:josias:beber", [], {"corte": true}),
 		_p(0.0, "AMARIC: Pai, lá no seu tempo nem televisão tinha.", COZ_AMARIC, "", [], {"corte": true}),
 		_p(0.0, "JOSIAS: E era muito melhor.", COZ_JOSIAS, "", [], {"corte": true}),
 		_p(0.0, "MARLEY: Então por que o senhor assiste televisão todo dia?", COZ_MARLEY, "", [], {"corte": true}),
@@ -233,14 +242,14 @@ static func passos() -> Array:
 		_p(0.0, "MARLEY: Não, pai. Lá vem.", COZ_MARLEY, "gesto:marley:suspiro", [], {"corte": true}),
 		_p(0.0, "AMARIC: Porque tava com um vírus.", COZ_AMARIC, "", [], {"corte": true}),
 		_p(2.6, "[Amaric ri da própria piada. Marley, sem expressão.]", COZ_GERAL, "risada:amaric", [], {"corte": true}),
-		_p(0.0, "MARLEY: Caramba, pai. Essa foi muito ruim.", COZ_MARLEY, "", [], {"corte": true}),
-		_p(0.0, "MARQUISE: Amaric, pelo amor de Deus…", COZ_MARQUISE, "gesto:marquise:suspiro", [], {"corte": true}),
+		_p(0.0, "MARLEY: Caramba, pai. Essa foi muito ruim.", COZ_MARLEY, "anim:josias:comer", [], {"corte": true}),
+		_p(0.0, "MARQUISE: Amaric, pelo amor de Deus…", COZ_MARQUISE_SENTADA, "gesto:marquise:suspiro", [], {"corte": true}),
 		_p(0.0, "JOSIAS: Eu já ouvi essa umas vinte vezes.", COZ_JOSIAS, "", [], {"corte": true}),
 		_p(0.0, "AMARIC: Mas continua boa.", COZ_AMARIC, "", [], {"corte": true}),
 		_p(0.0, "MARLEY: Boa pra quem, velho?", COZ_MARLEY, "", [], {"corte": true}),
 		_p(0.0, "AMARIC: Pra mim, que sou o dono da piada.", COZ_AMARIC, "", [], {"corte": true}),
-		_p(2.6, "[todos riem. Marquise levanta.]", COZ_GERAL, "risada:todos", [["marquise", Vector3(3.55, 0, -13.9), -0.86, [Vector3(3.85, 0, -13.1)], "olhar_caminho"]], {"corte": true}),
-		_p(0.0, "MARQUISE: Marley, quando terminar, deixa seu prato na pia, tá?", COZ_MARQUISE_PIA, "gesto:marquise:olhar", [], {"corte": true}),
+		_p(2.6, "[todos riem. Marquise levanta.]", COZ_GERAL, "marquise_levantar;risada:todos", [["marquise", Vector3(3.3, 0, -14.28), 1.35, [], "olhar_caminho"]], {"corte": true}),
+		_p(0.0, "MARQUISE: Marley, quando terminar, deixa seu prato na pia, tá?", COZ_MARQUISE_PIA, "anim:marquise:pegar_prato;anim:marquise:lavar_louca", [], {"corte": true}),
 		_p(0.0, "MARLEY: Tá bom.", COZ_MARLEY, "", [], {"corte": true}),
 		_p(0.0, "AMARIC: E não esquece de levar o do seu avô.", COZ_AMARIC, "", [], {"corte": true}),
 		_p(0.0, "JOSIAS: Eu consigo levar meu próprio prato, rapaz.", COZ_JOSIAS, "gesto:josias:enfase", [], {"corte": true}),
@@ -248,21 +257,21 @@ static func passos() -> Array:
 		_p(0.0, "MARLEY: Eu tô ouvindo, sabia?", COZ_MARLEY, "", [], {"corte": true}),
 		_p(0.0, "MARQUISE: Então aproveita e obedece.", COZ_MARQUISE_PIA, "", [], {"corte": true}),
 		_p(3.8, "[todos riem. A conversa baixa ao fundo, a família termina o jantar.]", COZ_GERAL, "risada:todos;fade_meio", [], {"corte": true, "deriva": Vector3(-0.55, 0.22, 0.45)}),
-		_p(3.2, "[Marley deitado no sofá, TV num programa qualquer. O celular vibra.]", SALA_GERAL, "cena_sofa;celular_vibra", [], {"corte": true}),
-		_p(0.0, "KAICK · WhatsApp\ntu vai colar hj?", SALA_CELULAR, "whats_recebe;gesto:marley:celular", [], {"corte": true, "deriva": Vector3(0.14, -0.03, 0.1)}),
-		_p(0.0, "MARLEY · WhatsApp\nvou sim", SALA_CELULAR, "whats_envia;gesto:marley:celular", [], {}),
+		_p(3.2, "[Marley deitado no sofá, TV num programa qualquer. O celular vibra.]", SALA_GERAL, "cena_sofa;celular_vibra;anim:marley:espreguicar;anim:marley:mexer_celular", [], {"corte": true}),
+		_p(0.0, "KAICK · WhatsApp\ntu vai colar hj?", SALA_CELULAR, "whats_recebe;anim:marley:digitar", [], {"corte": true, "deriva": Vector3(0.14, -0.03, 0.1)}),
+		_p(0.0, "MARLEY · WhatsApp\nvou sim", SALA_CELULAR, "whats_envia;anim:marley:digitar", [], {}),
 		_p(0.0, "KAICK · WhatsApp\naté agora nada kkkkk", SALA_MEDIO, "whats_recebe;gesto:marley:celular", [], {"corte": true}),
 		_p(0.0, "MARLEY · WhatsApp\ncalma doido", SALA_MEDIO, "whats_envia;gesto:marley:celular", [], {}),
 		_p(0.0, "KAICK · WhatsApp\njá tô esperando faz mó cota", SALA_CELULAR, "whats_recebe;gesto:marley:celular", [], {"corte": true}),
 		_p(0.0, "MARLEY · WhatsApp\nnem falei que tava indo ainda", SALA_CELULAR, "whats_envia;gesto:marley:celular", [], {}),
 		_p(0.0, "KAICK · WhatsApp\nentão vai logo", SALA_MEDIO, "whats_recebe;gesto:marley:celular", [], {"corte": true}),
 		_p(0.0, "MARLEY · WhatsApp\nvou me arrumar aqui", SALA_MEDIO, "whats_envia;gesto:marley:celular", [], {}),
-		_p(0.0, "KAICK · WhatsApp\ntraz a luva", SALA_CELULAR, "whats_recebe;gesto:marley:celular", [], {"corte": true}),
-		_p(0.0, "MARLEY · WhatsApp\ntá comigo", SALA_CELULAR, "whats_envia;gesto:marley:celular", [], {}),
-		_p(0.0, "KAICK · WhatsApp\ne vê se hoje tu não fica reclamando", SALA_MEDIO, "whats_recebe;gesto:marley:celular", [], {"corte": true}),
-		_p(0.0, "MARLEY · WhatsApp\nvai sonhando kkkkk", SALA_MEDIO, "whats_envia;gesto:marley:celular", [], {}),
-		_p(0.0, "KAICK · WhatsApp\nkkkkkkkk", SALA_CELULAR, "whats_recebe;gesto:marley:celular", [["marquise", Vector3(-0.55, 0, -10.6), -1.33, [Vector3(1.6, 0, -12.55), Vector3(-0.45, 0, -12.3)], "olhar_caminho"]], {"corte": true}),
-		_p(2.6, "[Marley sorri. Marquise aparece na entrada da sala.]", SALA_DOIS, "gesto:marley:enfase", [["marquise", Vector3(-0.6, 0, -9.8), -1.33, [], "olhar_caminho"]], {"corte": true}),
+		_p(0.0, "KAICK · WhatsApp\ntraz a luva", SALA_CELULAR, "whats_recebe;gesto:marley:celular", [["marquise", Vector3(1.9, 0, -14.7), -1.57, [Vector3(2.6, 0, -14.7)], "olhar_caminho"]], {"corte": true}),
+		_p(0.0, "MARLEY · WhatsApp\ntá comigo", SALA_CELULAR, "whats_envia;gesto:marley:celular", [["marquise", Vector3(-0.45, 0, -13.7), 3.14, [Vector3(0.4, 0, -14.65), Vector3(-0.45, 0, -14.45)], "olhar_caminho"]], {}),
+		_p(0.0, "KAICK · WhatsApp\ne vê se hoje tu não fica reclamando", SALA_MEDIO, "whats_recebe;gesto:marley:celular", [["marquise", Vector3(-0.5, 0, -11.2), 0.0, [], "olhar_caminho"]], {"corte": true}),
+		_p(0.0, "MARLEY · WhatsApp\nvai sonhando kkkkk", SALA_MEDIO, "whats_envia;gesto:marley:celular", [["marquise", Vector3(-0.62, 0, -10.4), 0.0, [], "olhar_caminho"]], {}),
+		_p(0.0, "KAICK · WhatsApp\nkkkkkkkk", SALA_CELULAR, "whats_recebe;gesto:marley:celular", [["marquise", Vector3(-0.7, 0, -9.95), -0.6, [], "olhar_caminho"]], {"corte": true}),
+		_p(2.6, "[Marley sorri. Marquise aparece na entrada da sala.]", SALA_DOIS, "gesto:marley:enfase", [["marquise", Vector3(-0.85, 0, -9.7), -1.35, [], "olhar_caminho"]], {"corte": true}),
 		_p(0.0, "MARQUISE: Vai sair?", MARQUISE_SALA, "", [], {"corte": true}),
 		_p(0.0, "MARLEY: Vou ali treinar com o Kaick.", MARLEY_SALA, "", [], {"corte": true}),
 		_p(0.0, "MARQUISE: Agora?", MARQUISE_SALA, "", [], {"corte": true}),
@@ -275,35 +284,35 @@ static func passos() -> Array:
 		_p(0.0, "MARQUISE: Marley…", MARQUISE_SALA, "gesto:marquise:olhar", [], {"corte": true}),
 		_p(0.0, "MARLEY: Tá bom, vou levar.", MARLEY_SALA, "", [], {"corte": true}),
 		_p(0.0, "MARQUISE: Seu pai tá lá fora. Vai falar com ele antes de sair.", SALA_DOIS, "", [], {"corte": true}),
-		_p(0.0, "MARLEY: Tá.", MARLEY_SALA, "", [["marquise", Vector3(-1.55, 0, -9.55), -1.45, [], "olhar_caminho"]], {"corte": true}),
-		_p(2.1, "[beijo rápido na cabeça dele]", SALA_DOIS, "gesto:marquise:beijo", [], {"corte": true}),
+		_p(0.0, "MARLEY: Tá.", SALA_DOIS, "levantar_marley", [["marley", Vector3(-1.72, 0, -8.78), 1.84, [Vector3(-2.3, 0, -8.45), Vector3(-1.95, 0, -8.55)], "olhar_caminho"], ["marquise", Vector3(-1.05, 0, -9.2), -1.15, [], "olhar_caminho"]], {"corte": true}),
+		_p(2.1, "[beijo rápido na cabeça dele]", SALA_BEIJO, "anim:marquise:beijar_cabeca;anim:marley:abracar", [], {"corte": true}),
 		_p(0.0, "MARQUISE: Te amo, viu?", MARQUISE_SALA, "", [], {"corte": true}),
-		_p(0.0, "MARLEY: Também te amo, mãe.", SALA_DOIS, "levantar_marley", [["marquise", Vector3(2.9, 0, -12.6), -2.5, [Vector3(-0.5, 0, -10.7), Vector3(-0.45, 0, -12.3), Vector3(1.4, 0, -12.5)], "olhar_caminho"], ["marley", Vector3(-1.55, 0, -9.35), 0.35, [], "olhar_caminho"]], {"corte": true}),
-		_p(0.0, "JORNALISTA (TV): …as autoridades ainda não descartam a possibilidade de uma intervenção militar direta nas próximas horas.", TV_CLOSE, "tv_tensao;gesto:marley:olhar", [], {"corte": true}),
-		_p(2.3, "[interferência na imagem]", TV_CLOSE, "tv_interferencia", [], {"deriva": Vector3(-0.08, 0.02, 0.06)}),
-		_p(0.0, "MARLEY: Que merda…", SALA_MEDIO, "passos_casa;amaric_porta", [["marley", Vector3(-0.45, 0, -9.95), 0.05, [Vector3(-0.85, 0, -9.5)], "olhar_caminho"]], {"corte": true}),
-		_p(0.0, "AMARIC: Vai sair, filho?", CORREDOR_DOIS, "", [["amaric", Vector3(-0.7, 0, -8.4), 3.14, [], "olhar_caminho"]], {"corte": true}),
+		_p(0.0, "MARLEY: Também te amo, mãe.", SALA_DOIS, "anim:marquise:abracar", [["marquise", Vector3(-0.45, 0, -11.55), 3.14, [Vector3(-0.55, 0, -10.55)], "olhar_caminho"], ["marley", Vector3(-1.55, 0, -9.35), -0.6, [], "olhar_caminho"]], {"corte": true}),
+		_p(0.0, "JORNALISTA (TV): …as autoridades ainda não descartam a possibilidade de uma intervenção militar direta nas próximas horas.", TV_CLOSE, "tv_tensao;gesto:marley:olhar", [["marquise", Vector3(0.65, 0, -12.42), 1.57, [Vector3(-0.45, 0, -12.3)], "olhar_caminho"]], {"corte": true}),
+		_p(2.3, "[interferência na imagem]", TV_CLOSE, "tv_interferencia", [["marquise", Vector3(1.82, 0, -12.85), 1.98, [Vector3(1.2, 0, -12.5)], "olhar_caminho"]], {"deriva": Vector3(-0.08, 0.02, 0.06)}),
+		_p(0.0, "MARLEY: Que merda…", SALA_MEDIO, "passos_casa;amaric_porta", [["marley", Vector3(-0.4, 0, -9.85), -0.2, [Vector3(-0.95, 0, -9.55)], "olhar_caminho"]], {"corte": true}),
+		_p(0.0, "AMARIC: Vai sair, filho?", CORREDOR_DOIS, "", [["amaric", Vector3(-0.85, 0, -8.55), 3.14, [], "olhar_caminho"]], {"corte": true}),
 		_p(0.0, "MARLEY: Vou, pai. Treinar com o Kaick.", CORREDOR_MARLEY, "", [], {"corte": true}),
 		_p(0.0, "AMARIC: Ah, tá. Vai com cuidado.", CORREDOR_AMARIC, "", [], {"corte": true}),
 		_p(0.0, "MARLEY: Pode deixar.", CORREDOR_MARLEY, "", [], {"corte": true}),
 		_p(0.0, "AMARIC: E não vai inventar de ficar brigando por aí, não.", CORREDOR_AMARIC, "gesto:amaric:enfase", [], {"corte": true}),
 		_p(0.0, "MARLEY: É treino, pai.", CORREDOR_MARLEY, "", [], {"corte": true}),
 		_p(0.0, "AMARIC: Eu sei. Tô falando mesmo assim.", CORREDOR_AMARIC, "", [], {"corte": true}),
-		_p(0.0, "MARLEY: Tá bom, pai.", CORREDOR_DOIS, "", [["marley", Vector3(-0.5, 0, -10.55), 3.14, [], "olhar_caminho"]], {"corte": true}),
-		_p(0.0, "AMARIC: Vai lá.", CORREDOR_AMARIC, "", [], {"corte": true}),
+		_p(0.0, "MARLEY: Tá bom, pai.", CORREDOR_DOIS, "", [["marley", Vector3(-0.42, 0, -10.05), -0.18, [], "olhar_caminho"]], {"corte": true}),
+		_p(0.0, "AMARIC: Vai lá.", CORREDOR_AMARIC, "anim:amaric:chamar", [], {"corte": true}),
 		_p(0.0, "AMARIC: Ô, Marley!", CORREDOR_AMARIC, "gesto:amaric:enfase", [], {}),
 		_p(0.0, "MARLEY: Oi?", CORREDOR_MARLEY, "gesto:marley:olhar", [], {"corte": true}),
 		_p(0.0, "AMARIC: Depois vê se me ajuda com aquele negócio lá de fora.", CORREDOR_AMARIC, "", [], {"corte": true}),
 		_p(0.0, "MARLEY: Que negócio?", CORREDOR_MARLEY, "", [], {"corte": true}),
 		_p(0.0, "AMARIC: Depois eu te mostro.", CORREDOR_AMARIC, "", [], {"corte": true}),
 		_p(0.0, "MARLEY: Tá bom.", CORREDOR_MARLEY, "", [], {"corte": true}),
-		_p(0.0, "AMARIC: E fecha a porta quando sair!", CORREDOR_DOIS, "", [["amaric", Vector3(-1.85, 0, -9.7), 0.15, [Vector3(-1.3, 0, -9.15)], "olhar_caminho"]], {"corte": true}),
-		_p(3.4, "MARLEY: Tá!", CORREDOR_AMARIC, "aviao", [["marley", Vector3(-2.95, 0, -13.15), 0.7, [Vector3(-0.9, 0, -9.9), Vector3(-1.65, 0, -10.0), Vector3(-2.25, 0, -11.9)], "olhar_caminho"]], {"corte": true}),
-		_p(3.4, "[som grave de avião, muito longe. Marley procura suas coisas no quarto.]", QUARTO_GERAL, "gesto:marley:enfase", [["marley", Vector3(-3.25, 0, -13.7), 2.6, [], "olhar_caminho"]], {"corte": true}),
-		_p(0.0, "KAICK · WhatsApp\ncadê tu, porra?", QUARTO_CLOSE, "celular;gesto:marley:celular", [["marley", Vector3(-2.95, 0, -13.15), 0.7, [], "olhar_caminho"]], {"corte": true}),
+		_p(0.0, "AMARIC: E fecha a porta quando sair!", CORREDOR_DOIS, "amaric_senta_logo;anim:amaric:pegar_controle", [["amaric", Vector3(-2.25, 0, -9.28), -0.31, [Vector3(-1.5, 0, -8.62), Vector3(-2.2, 0, -8.5)], "olhar_caminho"]], {"corte": true}),
+		_p(3.4, "MARLEY: Tá!", CORREDOR_DOIS, "aviao;anim:marley:abrir_porta", [["marley", Vector3(-2.3, 0, -12.95), -2.06, [Vector3(-0.9, 0, -9.95), Vector3(-1.75, 0, -10.15), Vector3(-2.05, 0, -11.6)], "olhar_caminho"]], {"corte": true}),
+		_p(3.4, "[som grave de avião, muito longe. Marley procura suas coisas no quarto.]", QUARTO_GERAL, "anim:marley:procurar_caixa;anim:marley:guardar_mochila", [["marley", Vector3(-2.42, 0, -13.75), -1.5, [Vector3(-2.45, 0, -13.35)], "olhar_caminho"]], {"corte": true}),
+		_p(0.0, "KAICK · WhatsApp\ncadê tu, porra?", QUARTO_CLOSE, "celular;anim:marley:mexer_celular;anim:marley:digitar", [["marley", Vector3(-2.3, 0, -13.1), 0.86, [Vector3(-2.42, 0, -13.3)], "olhar_caminho"]], {"corte": true}),
 		_p(2.4, "MARLEY · digitando…\njá tô indo kkkkk", QUARTO_CLOSE, "whats_envia;gesto:marley:celular", [], {"deriva": Vector3(0.1, -0.02, -0.12)}),
 		_p(3.6, "[antes de enviar… um som extremamente forte. Luz branca atravessa a janela.]", QUARTO_CLOSE, "pre_explosao", [], {"deriva": Vector3(0.05, -0.01, -0.06)}),
-		_p(1.9, "MARLEY: QUE PORRA É ESSA?!", QUARTO_CLOSE, "onda", [], {"deriva": Vector3(0.28, -0.34, 0.3)}),
+		_p(1.9, "MARLEY: QUE PORRA É ESSA?!", QUARTO_CLOSE, "onda;anim:marley:proteger_cabeca", [], {"deriva": Vector3(0.28, -0.34, 0.3)}),
 		_p(4.6, "[estrondo gigantesco. A casa cede. Imagem branca. O som some.]", QUARTO_CLOSE, "apagao", [], {}),
 		_p(3.6, "[zumbido agudo. A imagem volta fragmentada, poeira por tudo.]", ESCOMBROS_BAIXO, "zumbido", [], {"corte": true}),
 		_p(0.0, "MARLEY: Ah… ah…", ESCOMBROS_BAIXO, "", [], {"deriva": Vector3(0.1, 0.03, -0.12)}),

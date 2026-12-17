@@ -173,8 +173,8 @@ void vertex() {
 """
 
 const _FRAGMENT_COMUM: String = """
-uniform float sujeira = 0.3;
-uniform float desgaste = 0.25;
+uniform float sujeira = 0.06;
+uniform float desgaste = 0.12;
 uniform float rugosidade = 0.88;
 uniform vec4 cor_tinta : source_color = vec4(1.0);
 
@@ -228,19 +228,19 @@ void fragment() {
 	float sx = sin(uv_t.x * 6.28318);
 	float sy = sin(uv_t.y * 6.28318);
 	float tecido = sx * sy;
-	float brilho_trama = 1.0 + tecido * 0.07 * fade;
+	float brilho_trama = 1.0 + tecido * 0.022 * fade;
 	// Rib do fio dominante alternando por célula (xadrez do tecido).
 	vec2 celula = floor(uv_t);
 	float alterna = mod(celula.x + celula.y, 2.0);
-	brilho_trama += (mix(sx, sy, alterna) * 0.05) * fade;
+	brilho_trama += (mix(sx, sy, alterna) * 0.016) * fade;
 	base *= brilho_trama;
 
 	if (nivel > 0) {
 		// Relevo da trama via normal em espaço tangente.
-		vec3 nmap = vec3(0.5 + cos(uv_t.x * 6.28318) * 0.22 * fade,
-			0.5 + cos(uv_t.y * 6.28318) * 0.22 * fade, 1.0);
+		vec3 nmap = vec3(0.5 + cos(uv_t.x * 6.28318) * 0.07 * fade,
+			0.5 + cos(uv_t.y * 6.28318) * 0.07 * fade, 1.0);
 		NORMAL_MAP = normalize(nmap);
-		NORMAL_MAP_DEPTH = 0.6;
+		NORMAL_MAP_DEPTH = 0.26;
 	}
 
 	// Costura: isolinha de peso perto da borda vira linha de pontos
@@ -250,7 +250,7 @@ void fragment() {
 			* (1.0 - smoothstep(0.73, 0.81, v_peso));
 		float ponto = step(0.55, fract(UV.x * 160.0 + v_zona * 7.0));
 		float costura = banda * ponto * fade;
-		base *= 1.0 - costura * 0.22;
+		base *= 1.0 - costura * 0.13;
 		if (nivel > 1) {
 			NORMAL_MAP_DEPTH += costura * 0.5;
 		}
@@ -347,7 +347,7 @@ void fragment() {
 		// relevo acompanha — tecido amassado, não tubo liso.
 		float dobra = ruido(vec2(UV.x * 26.0, UV.y * 7.0) + zona * 4.7);
 		float vinco = smoothstep(0.58, 0.92, dobra);
-		base *= 1.0 - vinco * 0.13;
+		base *= 1.0 - vinco * 0.08;
 		if (nivel > 1) {
 			NORMAL_MAP_DEPTH += vinco * 0.35;
 		}
@@ -370,7 +370,7 @@ void fragment() {
 	ROUGHNESS = clamp(rugosidade + tecido * 0.04 * fade
 		+ sujeira_local * 0.15 - gasto * 0.1, 0.55, 1.0);
 	METALLIC = 0.0;
-	SPECULAR = 0.28;
+	SPECULAR = 0.15;
 }
 """
 
@@ -380,7 +380,7 @@ render_mode cull_disabled;
 """ + _VERTEX_COMUM + """
 uniform float escala_fio = 260.0;
 uniform float fio_no_u = 0.0;
-uniform float brilho = 0.6;
+uniform float brilho = 0.12;
 """ + _FRAGMENT_COMUM + """
 void fragment() {
 	vec3 base = v_cor.rgb * cor_tinta.rgb;
@@ -416,9 +416,9 @@ void fragment() {
 		hash21(vec2(id_fio + 1.0, v_zona * 17.0)),
 		smoothstep(0.2, 0.8, fract(uv_f.x)));
 	float perfil = sin(uv_f.x * 6.28318) * (0.30 + 0.70 * sorte);
-	float luz_fio = 1.0 + perfil * 0.10 * fade;
+	float luz_fio = 1.0 + perfil * 0.045 * fade;
 	// Mecha com luz própria + raiz mais escura, ponta mais clara.
-	luz_fio *= (0.76 + 0.46 * mecha) * (0.86 + 0.22 * v_peso);
+	luz_fio *= (0.87 + 0.24 * mecha) * (0.92 + 0.13 * v_peso);
 	base *= luz_fio;
 
 	if (nivel > 0) {
@@ -427,11 +427,11 @@ void fragment() {
 		// normal periódico era o maior gerador de listra especular.
 		// O y pela mecha inclina cada mecha um tico, quebrando a
 		// banda especular contínua ao longo do comprimento.
-		vec3 nmap = vec3(0.5 + cos(uv_f.x * 6.28318) * 0.13 * fade
+		vec3 nmap = vec3(0.5 + cos(uv_f.x * 6.28318) * 0.06 * fade
 				* (0.35 + 0.65 * sorte),
 			0.5 + (mecha - 0.5) * 0.12 * fade, 1.0);
 		NORMAL_MAP = normalize(nmap);
-		NORMAL_MAP_DEPTH = 0.55;
+		NORMAL_MAP_DEPTH = 0.28;
 	}
 
 	// Poeira sutil (cinzas de Aracaju) nas pontas, reaproveitando a
@@ -443,16 +443,16 @@ void fragment() {
 	ALBEDO = base;
 	// Rugosidade varia por fio/mecha, nunca pela fase do seno (fase
 	// na roughness = listra especular garantida em luz rasante).
-	ROUGHNESS = clamp(rugosidade + (sorte - 0.5) * 0.10 * fade
-		+ (mecha - 0.5) * 0.08 + poeira * 0.2, 0.25, 0.9);
+	ROUGHNESS = clamp(rugosidade + (sorte - 0.5) * 0.06 * fade
+		+ (mecha - 0.5) * 0.05 + poeira * 0.2, 0.58, 0.97);
 	METALLIC = 0.0;
-	SPECULAR = 0.36;
+	SPECULAR = 0.13;
 	// Brilho anisotrópico aproximado e barato: sheen de fresnel na cor
 	// do cabelo, modulado pela mecha pra não virar rim de plástico
 	// uniforme. Não é Kajiya-Kay: sem light() próprio, pra não
 	// perder ambiente/fog/sombra do projeto.
 	float fresnel = pow(1.0 - clamp(dot(NORMAL, VIEW), 0.0, 1.0), 3.0);
-	EMISSION = base * fresnel * brilho * 0.20 * (0.5 + 0.5 * mecha);
+	EMISSION = base * fresnel * brilho * 0.07 * (0.5 + 0.5 * mecha);
 }
 """
 
@@ -466,8 +466,8 @@ const _SHADER_PELE: String = """
 shader_type spatial;
 render_mode cull_back;
 uniform int nivel = 1;
-uniform float sujeira = 0.3;
-uniform float rugosidade = 0.66;
+uniform float sujeira = 0.05;
+uniform float rugosidade = 0.62;
 uniform float altura = 1.8;
 uniform float semente = 0.0;
 
@@ -502,7 +502,7 @@ void fragment() {
 	float by = v_cor.a * altura;
 	// Mancha larga de tom (sangue sob a pele não é uniforme).
 	float mancha = ruido(UV * 9.0 + semente);
-	base *= 0.96 + 0.07 * mancha;
+	base *= 0.988 + 0.024 * mancha;
 	float poro = 0.0;
 	float fade_poro = 0.0;
 	if (nivel > 0) {
@@ -512,13 +512,13 @@ void fragment() {
 			* clamp(1.1 - fwidth(uv_p.y) * 1.6, 0.0, 1.0);
 		poro = ruido(uv_p + semente * 7.0);
 		float poro2 = ruido(uv_p * 0.37 + 31.0);
-		base *= 1.0 - smoothstep(0.62, 0.95, poro) * 0.10 * fade_poro;
-		base *= 0.985 + 0.03 * poro2 * fade_poro;
+		base *= 1.0 - smoothstep(0.62, 0.95, poro) * 0.04 * fade_poro;
+		base *= 0.994 + 0.012 * poro2 * fade_poro;
 		// Relevo do poro em espaço tangente (tangente da malha).
-		vec3 nmap = vec3(0.5 + (poro - 0.5) * 0.30 * fade_poro,
-			0.5 + (poro2 - 0.5) * 0.30 * fade_poro, 1.0);
+		vec3 nmap = vec3(0.5 + (poro - 0.5) * 0.14 * fade_poro,
+			0.5 + (poro2 - 0.5) * 0.14 * fade_poro, 1.0);
 		NORMAL_MAP = normalize(nmap);
-		NORMAL_MAP_DEPTH = 0.45;
+		NORMAL_MAP_DEPTH = 0.22;
 	}
 	// Veia/tendão do antebraço e dorso da mão: estrias azuladas
 	// alongadas, só na faixa de altura do braço e longe do tronco.
@@ -528,7 +528,7 @@ void fragment() {
 			* smoothstep(0.20 * k, 0.26 * k, abs(v_local.x));
 		float estria = ruido(vec2(UV.x * 150.0 + UV.y * 40.0, UV.y * 18.0) + semente);
 		float veia = smoothstep(0.60, 0.88, estria) * faixa_braco;
-		base = mix(base, base * vec3(0.72, 0.78, 0.95), veia * 0.20);
+		base = mix(base, base * vec3(0.72, 0.78, 0.95), veia * 0.09);
 	}
 	// Sujeira de cinza: extremidades (mãos, pernas, pés) e pescoço.
 	float extremidade = (1.0 - smoothstep(0.30 * altura, 0.55 * altura, by))
@@ -541,15 +541,15 @@ void fragment() {
 	// Zona T (testa/nariz) mais oleosa; resto fosco com variação.
 	float zona_t = smoothstep(0.86 * altura, 0.92 * altura, by)
 		* (1.0 - smoothstep(0.05 * k, 0.09 * k, abs(v_local.x)));
-	ROUGHNESS = clamp(rugosidade - zona_t * 0.13
+	ROUGHNESS = clamp(rugosidade - zona_t * 0.07
 		+ (poro - 0.5) * 0.08 * fade_poro
 		+ sujeira_local * 0.25, 0.28, 0.95);
 	METALLIC = 0.0;
-	SPECULAR = 0.32;
+	SPECULAR = 0.23;
 	// SSS aproximado: borda quente contra a luz (orelha, nariz,
 	// dedo). Não é translucência de verdade — é o truque barato.
 	float fresnel = pow(1.0 - clamp(dot(NORMAL, VIEW), 0.0, 1.0), 3.0);
-	EMISSION = base * vec3(1.25, 0.55, 0.38) * fresnel * 0.10;
+	EMISSION = base * vec3(1.25, 0.55, 0.38) * fresnel * 0.06;
 }
 """
 
@@ -638,9 +638,9 @@ static func material_cabelo(opcoes: Dictionary = {}) -> ShaderMaterial:
 	if not opcoes.has("gap"):
 		mat.set_shader_parameter("gap", 0.006)
 	if not opcoes.has("rugosidade"):
-		mat.set_shader_parameter("rugosidade", 0.42)
+		mat.set_shader_parameter("rugosidade", 0.86)
 	if not opcoes.has("sujeira"):
-		mat.set_shader_parameter("sujeira", 0.25)
+		mat.set_shader_parameter("sujeira", 0.05)
 	_aplicar_opcoes(mat, opcoes)
 	return mat
 

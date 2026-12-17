@@ -11,6 +11,15 @@ extends RefCounted
 ## streams (repetir um som não sintetiza de novo). Loops fecham com
 ## crossfade de cauda — sem estalo nem buraco de volume na emenda.
 ##
+## Cidade viva (frente D): loops de ambiente por era/área (rua viva na
+## era antes; vento/estalos/rangidos e silêncio na era depois) + eventos
+## distantes agendados (cachorro, carro, bicicleta, crianças, pássaro,
+## chapa solta, escombro) e um controlador (criar_ambiente_cidade) com
+## crossfade sem clique, ducking sob diálogo e pré-aquecimento
+## incremental (um som por passo, nunca a fila inteira num frame).
+## Conversas/TV/crianças são sempre abafadas e ininteligíveis — presença
+## de gente, sem fingir dublagem.
+##
 ## Cache em disco (user://cache_audio): todos os sons daqui são
 ## determinísticos (sementes fixas; parâmetros — superfície, variação,
 ## tipo, evento — já vão na chave), então o PCM sintetizado uma vez é
@@ -28,12 +37,12 @@ const TAXA: int = 22050
 
 const VERSAO_CACHE_DISCO: int = 1
 const PASTA_CACHE_DISCO: String = "user://cache_audio"
-## Teto do cache em disco. O catálogo inteiro (todos os sons longos +
-## todas as combinações de passo/escalada) soma ~10MB; 12MB nunca poda
-## som legítimo, só segura arquivo obsoleto/órfão. Ao passar do teto,
-## poda os mais antigos, sons de movimento primeiro (ressintetizam
-## barato), até voltar a 90% do teto.
-const TETO_CACHE_DISCO: int = 12 * 1024 * 1024
+## Teto do cache em disco. O catálogo antigo somava ~10MB; a cidade
+## viva (8 loops de era/área + 13 eventos distantes) acrescenta ~6MB.
+## 18MB nunca poda som legítimo, só segura arquivo obsoleto/órfão. Ao
+## passar do teto, poda os mais antigos, sons de movimento primeiro
+## (ressintetizam barato), até voltar a 90% do teto.
+const TETO_CACHE_DISCO: int = 18 * 1024 * 1024
 ## Abaixo disso sintetizar é mais barato que abrir arquivo (o clique
 ## de UI tem 3KB e custa ~0,4ms): não vai pro disco.
 const MINIMO_CACHE_DISCO: int = 8192
@@ -1336,3 +1345,1401 @@ static func _sirene_impl() -> AudioStreamWAV:
 		fase += TAU * (720.0 + 260.0 * sin(TAU * 0.42 * t)) / float(TAXA)
 		amostras[i] = 0.07 * sin(fase)
 	return _wav(_fechar_loop(amostras, fade), true)
+
+
+# ------------------------------------------------------- cidade viva
+## Peças de síntese do ambiente urbano. Tudo determinístico (semente
+## fixa por som), mono 22050 Hz, render aditivo por janela pros
+## eventos (pássaro/latido/rangido só custam no trecho deles) e
+## envelope lento recalculado em bloco de 32 amostras nas camas.
+
+## Normaliza o loop final pra um RMS alvo com teto de pico: é o que
+## mantém o volume percebido consistente entre eras/áreas (o RMS da
+## era depois é menor de propósito — silêncio com valor — e o dB do
+## controlador compensa só parte disso).
+static func _normalizar_rms(amostras: PackedFloat32Array, rms_alvo: float, pico_max: float) -> void:
+	var soma: float = 0.0
+	var pico: float = 0.0
+	for i: int in amostras.size():
+		soma += amostras[i] * amostras[i]
+		pico = maxf(pico, absf(amostras[i]))
+	if soma <= 0.0 or pico <= 0.0:
+		return
+	var rms: float = sqrt(soma / float(amostras.size()))
+	var escala: float = minf(rms_alvo / rms, pico_max / pico)
+	for i: int in amostras.size():
+		amostras[i] *= escala
+
+
+## Fecha um evento único (sem loop): ataque curto e cauda longa até
+## zero — entrar/sair nunca estala, mesmo se o controlador cortar.
+static func _fechar_evento(amostras: PackedFloat32Array, pico_alvo: float) -> AudioStreamWAV:
+	var n: int = amostras.size()
+	var ataque_n: int = mini(n, int(0.008 * float(TAXA)))
+	var cauda_n: int = mini(n, int(0.09 * float(TAXA)))
+	var pico: float = 0.0
+	for i: int in n:
+		var ganho: float = 1.0
+		if i < ataque_n:
+			ganho = float(i) / float(maxi(ataque_n, 1))
+		if i >= n - cauda_n:
+			ganho *= float(n - 1 - i) / float(maxi(cauda_n, 1))
+		amostras[i] *= ganho
+		pico = maxf(pico, absf(amostras[i]))
+	if pico > 0.0:
+		var escala: float = pico_alvo / pico
+		for i: int in n:
+			amostras[i] *= escala
+	return _wav(amostras, false)
+
+
+## Eco curto de rua (parede do outro lado): cópia atrasada e fraca.
+## É o que vende "longe" no latido/carros sem precisar de reverb.
+static func _eco(amostras: PackedFloat32Array, atraso_s: float, ganho: float) -> void:
+	var atraso: int = int(atraso_s * float(TAXA))
+	for i: int in range(amostras.size() - 1, atraso, -1):
+		amostras[i] += amostras[i - atraso] * ganho
+
+
+## Cama de vento: grave filtrado + banda média + chiado de folha
+## (folha 0..1; era depois usa pouco — copa seca/poeira). Rajadas por
+## dois LFOs incomensuráveis. `portao` >= 0 liga os vales longos de
+## quase-silêncio da era depois (fase do portão).
+
+static func _somar_cama_vento(amostras: PackedFloat32Array, ganho: float,
+		folha: float, fase: float, rng: RandomNumberGenerator,
+		portao: float = -1.0) -> void:
+	var baixo: float = 0.0
+	var medio: float = 0.0
+	var rajada: float = 0.5
+	var anterior: float = 0.0
+	var primeiro: bool = true
+	for i: int in range(0, amostras.size(), 2):
+		if i % 32 == 0:
+			var t: float = float(i) / float(TAXA)
+			rajada = 0.42 + 0.58 * (0.5 + 0.5 * sin(TAU * 0.09 * t + fase)) \
+				* (0.55 + 0.45 * sin(TAU * 0.037 * t + fase * 2.3))
+			if portao >= 0.0:
+				var vale: float = 0.5 + 0.5 * sin(TAU * 0.062 * t + portao) \
+					* sin(TAU * 0.041 * t + portao * 1.7)
+				rajada *= 0.16 + 0.84 * pow(vale, 1.6)
+		var ruido: float = rng.randf() * 2.0 - 1.0
+		baixo += (ruido - baixo) * 0.024
+		medio += (ruido - medio) * 0.17
+		var valor: float = ganho * rajada * (baixo * 1.15 + (medio - baixo) * 0.5
+			+ (ruido - medio) * folha * 0.16 * rajada)
+		amostras[i] += valor
+		if i + 1 < amostras.size():
+			amostras[i + 1] += valor if primeiro else (anterior + valor) * 0.5
+		anterior = valor
+		primeiro = false
+
+## Trânsito muito longe: ronco grave com inchaços lentos (carro que
+## passa a duas quadras). Sem motor definido — é fundo de cidade.
+
+static func _somar_transito_longe(amostras: PackedFloat32Array, ganho: float,
+		fase: float, rng: RandomNumberGenerator) -> void:
+	var grave: float = 0.0
+	var inchaco: float = 0.4
+	var anterior: float = 0.0
+	for i: int in range(0, amostras.size(), 4):
+		if i % 32 == 0:
+			var t: float = float(i) / float(TAXA)
+			inchaco = 0.35 + 0.65 * pow(0.5 + 0.5 * sin(TAU * 0.05 * t + fase), 2.0)
+		grave += ((rng.randf() * 2.0 - 1.0) - grave) * 0.024
+		var valor: float = grave * ganho * inchaco
+		amostras[i] += valor
+		for k: int in range(1, 4):
+			if i + k < amostras.size():
+				amostras[i + k] += anterior + (valor - anterior) * float(k) * 0.25
+		anterior = valor
+
+## Um canto de pássaro: sílabas com glide de frequência e envelope
+## macio. tipo 0 = frase que sobe e desce, 1 = assobio descendente
+## (o solitário da era depois), 2 = trinado curto.
+static func _somar_passaro(amostras: PackedFloat32Array, inicio_s: float,
+		ganho: float, f_base: float, silabas: int, tipo: int,
+		rng: RandomNumberGenerator) -> void:
+	var quando: float = inicio_s
+	for s: int in silabas:
+		var dur: float = rng.randf_range(0.07, 0.13) if tipo != 2 else rng.randf_range(0.035, 0.055)
+		var inicio: int = int(quando * float(TAXA))
+		var dur_n: int = int(dur * float(TAXA))
+		var fase: float = 0.0
+		var f0: float = f_base * rng.randf_range(0.94, 1.08)
+		for j: int in dur_n:
+			var i: int = inicio + j
+			if i < 0 or i >= amostras.size():
+				continue
+			var u: float = float(j) / float(maxi(dur_n, 1))
+			var glide: float = 1.0
+			match tipo:
+				0:
+					glide = 1.0 + 0.28 * sin(PI * u) - 0.12 * u
+				1:
+					glide = 1.18 - 0.38 * u
+				_:
+					glide = 1.0 + 0.18 * sin(TAU * u)
+			fase += TAU * f0 * glide / float(TAXA)
+			var env: float = pow(sin(PI * u), 1.5)
+			amostras[i] += ganho * env * (sin(fase) + 0.16 * sin(fase * 2.0))
+		quando += dur + rng.randf_range(0.05, 0.13) * (0.5 if tipo == 2 else 1.0)
+
+
+## Um latido: fundamental que cai de tom, harmônicos com formante e
+## sopro. `abafado` 0..1 tira harmônico/sopro (cachorro atrás de
+## muro/portão — é assim que ele entra nos loops; o evento agendado
+## usa menos abafado e mais ganho).
+static func _somar_latido(amostras: PackedFloat32Array, inicio_s: float,
+		ganho: float, f_base: float, abafado: float,
+		rng: RandomNumberGenerator) -> void:
+	var dur: float = 0.3
+	var inicio: int = int(inicio_s * float(TAXA))
+	var dur_n: int = int(dur * float(TAXA))
+	var fase: float = 0.0
+	var sopro: float = 0.0
+	for j: int in dur_n:
+		var i: int = inicio + j
+		if i < 0 or i >= amostras.size():
+			continue
+		var t: float = float(j) / float(TAXA)
+		var u: float = t / dur
+		var f: float = f_base * (1.22 - 0.55 * pow(u, 0.7))
+		fase += TAU * f / float(TAXA)
+		sopro = lerpf(sopro, rng.randf() * 2.0 - 1.0, 0.3)
+		var env: float = clampf(t / 0.012, 0.0, 1.0) * exp(-t * 11.0)
+		var corpo: float = sin(fase) + 0.55 * (1.0 - abafado * 0.6) * sin(fase * 2.0) \
+			+ 0.4 * (1.0 - abafado * 0.75) * sin(fase * 3.0) \
+			+ 0.16 * (1.0 - abafado) * sin(fase * 4.7)
+		amostras[i] += ganho * env * (corpo + sopro * 0.35 * (1.0 - abafado * 0.7))
+
+
+## Voz humana abafada e ininteligível (vizinho no quintal, gente na
+## rua): prosódia e ritmo de fala sem nenhuma palavra — passa-baixa
+## forte (`alfa` pequeno) apaga a articulação. Nunca é dublagem.
+
+static func _somar_voz_abafada(amostras: PackedFloat32Array, ganho: float,
+		alfa: float, fase: float, f0: float, ritmo: float) -> void:
+	var filtrado: float = 0.0
+	var fase_voz: float = 0.0
+	var envelope: float = 0.0
+	var passo_fase: float = TAU * f0 / float(TAXA)
+	var alfa2: float = 2.0 * alfa - alfa * alfa  # passo de 2 amostras
+	var anterior: float = 0.0
+	for i: int in range(0, amostras.size(), 2):
+		if i % 64 == 0:
+			var t: float = float(i) / float(TAXA)
+			var ciclo: float = fmod(t + fase, 4.3)
+			var frase: float = clampf(ciclo / 0.22, 0.0, 1.0) \
+				* clampf((3.4 - ciclo) / 0.35, 0.0, 1.0)
+			var silaba: float = 0.5 + 0.5 * sin(TAU * ritmo * t + fase * 9.0
+				+ 1.6 * sin(TAU * 0.7 * t + fase))
+			envelope = ganho * frase * silaba \
+				* (0.72 + 0.28 * sin(TAU * 1.3 * t + fase * 4.0))
+			passo_fase = TAU * f0 * (1.0 + 0.13 * sin(TAU * 0.27 * t + fase)
+				+ 0.06 * sin(TAU * 1.7 * t)) / float(TAXA)
+		fase_voz += passo_fase * 2.0
+		var valor: float = 0.0
+		if envelope > 0.0001 or absf(filtrado) > 0.0005:
+			var fonte: float = sin(fase_voz) + 0.6 * sin(fase_voz * 2.0) \
+				+ 0.8 * sin(fase_voz * 4.0) + 0.35 * sin(fase_voz * 6.0)
+			filtrado += (fonte - filtrado) * alfa2
+			valor = filtrado * envelope
+		else:
+			filtrado = 0.0
+		amostras[i] += valor
+		if i + 1 < amostras.size():
+			amostras[i + 1] += (anterior + valor) * 0.5
+		anterior = valor
+
+## TV/rádio de janela vizinha: voz abafada + vinhetinha de notas
+## macias de vez em quando + zumbido de rede quase inaudível.
+static func _somar_tv_janela(amostras: PackedFloat32Array, ganho: float, fase: float) -> void:
+	_somar_voz_abafada(amostras, ganho, 0.05, fase, 118.0, 4.1)
+	var dur_total: float = float(amostras.size()) / float(TAXA)
+	var notas: Array = [659.0, 880.0, 740.0, 587.0]
+	var quando: float = 1.3 + fase
+	var indice: int = 0
+	while quando < dur_total - 0.4:
+		var inicio: int = int(quando * float(TAXA))
+		var dur_n: int = int(0.34 * float(TAXA))
+		var f: float = float(notas[indice % notas.size()])
+		for j: int in dur_n:
+			var i: int = inicio + j
+			if i < 0 or i >= amostras.size():
+				continue
+			var t: float = float(j) / float(TAXA)
+			var env: float = sin(PI * t / 0.34)
+			amostras[i] += ganho * 0.5 * env * env \
+				* (sin(TAU * f * t) + 0.25 * sin(TAU * f * 2.0 * t))
+		quando += 0.42 if indice % 4 != 3 else 5.6
+		indice += 1
+
+
+## Crianças longe: vozes agudas em rajadas curtas e excitadas, bem
+## abafadas — dá pra saber que são crianças brincando, não o que
+## dizem. `inicio_s`/`dur_s` delimitam a rajada dentro do buffer.
+
+static func _somar_criancas(amostras: PackedFloat32Array, inicio_s: float,
+		dur_s: float, ganho: float, rng: RandomNumberGenerator) -> void:
+	var vozes: Array = [[330.0, 0.0, 5.6], [392.0, 0.7, 6.4], [294.0, 1.5, 5.1]]
+	var filtrado: float = 0.0
+	var fases: Array = [0.0, 0.0, 0.0]
+	var inicio: int = int(inicio_s * float(TAXA))
+	var dur_n: int = int(dur_s * float(TAXA))
+	var envelope: float = 0.0
+	var anterior: float = 0.0
+	for j: int in range(0, dur_n, 2):
+		var i: int = inicio + j
+		if i < 0 or i >= amostras.size():
+			continue
+		var t: float = float(j) / float(TAXA)
+		if j % 32 == 0:
+			var u: float = t / dur_s
+			envelope = pow(sin(PI * clampf(u, 0.0, 1.0)), 1.4) \
+				* (0.55 + 0.45 * sin(TAU * 0.9 * t + 1.0))
+		var soma: float = 0.0
+		for v: int in vozes.size():
+			var voz: Array = vozes[v]
+			var local: float = t - float(voz[1])
+			if local < 0.0:
+				continue
+			var pulso: float = pow(maxf(sin(PI * fmod(local * float(voz[2]), 1.0)), 0.0), 2.0)
+			var janela: float = clampf(local / 0.15, 0.0, 1.0) \
+				* clampf((dur_s - float(voz[1]) - local) / 0.4, 0.0, 1.0)
+			fases[v] = float(fases[v]) + TAU * float(voz[0]) \
+				* (1.0 + 0.09 * sin(TAU * 2.2 * t + float(v))) * 2.0 / float(TAXA)
+			var f: float = float(fases[v])
+			soma += pulso * janela * (sin(f) + 0.45 * sin(f * 2.0) + 0.55 * sin(f * 3.0))
+		filtrado += ((soma + (rng.randf() * 2.0 - 1.0) * 0.05) - filtrado) * 0.088
+		var valor: float = filtrado * ganho * envelope
+		amostras[i] += valor
+		if i + 1 < amostras.size():
+			amostras[i + 1] += (anterior + valor) * 0.5
+		anterior = valor
+
+## Água do canal: ruído em banda média com borbulho lento e pingos
+## ocasionais. Serve pras duas eras (o canal continua correndo).
+
+static func _somar_agua(amostras: PackedFloat32Array, ganho: float,
+		fase: float, rng: RandomNumberGenerator) -> void:
+	var baixo: float = 0.0
+	var medio: float = 0.0
+	var borbulho: float = 0.6
+	var anterior: float = 0.0
+	for i: int in range(0, amostras.size(), 2):
+		if i % 32 == 0:
+			var t: float = float(i) / float(TAXA)
+			borbulho = 0.62 + 0.38 * sin(TAU * 0.23 * t + fase) \
+				* sin(TAU * 0.11 * t + fase * 3.1)
+		var ruido: float = rng.randf() * 2.0 - 1.0
+		baixo += (ruido - baixo) * 0.04
+		medio += (ruido - medio) * 0.29
+		var valor: float = ganho * borbulho * ((medio - baixo) * 0.9 + baixo * 0.35)
+		amostras[i] += valor
+		if i + 1 < amostras.size():
+			amostras[i + 1] += (anterior + valor) * 0.5
+		anterior = valor
+
+## Fogo/fumaça estalando: ronco grave baixo + estalos aleatórios
+## (micro-rajadas com decay rápido), alguns maiores e abafados.
+## `densidade` = estalos por segundo aprox.
+static func _somar_estalos_fogo(amostras: PackedFloat32Array, ganho: float,
+		densidade: float, rng: RandomNumberGenerator) -> void:
+	var dur_total: float = float(amostras.size()) / float(TAXA)
+	var ronco: float = 0.0
+	var folego: float = 0.5
+	var anterior: float = 0.0
+	for i: int in range(0, amostras.size(), 4):
+		if i % 64 == 0:
+			var t: float = float(i) / float(TAXA)
+			folego = 0.55 + 0.45 * sin(TAU * 0.07 * t + 0.8)
+		ronco += ((rng.randf() * 2.0 - 1.0) - ronco) * 0.04
+		var valor: float = ronco * ganho * 0.55 * folego
+		amostras[i] += valor
+		for k: int in range(1, 4):
+			if i + k < amostras.size():
+				amostras[i + k] += anterior + (valor - anterior) * float(k) * 0.25
+		anterior = valor
+	var quantidade: int = int(densidade * dur_total)
+	for k: int in quantidade:
+		var inicio: int = int(rng.randf() * dur_total * float(TAXA))
+		var grande: bool = rng.randf() < 0.14
+		var dur_n: int = int(rng.randf_range(0.004, 0.016) * float(TAXA)) \
+			* (3 if grande else 1)
+		var amp: float = ganho * rng.randf_range(0.25, 0.9) * (1.5 if grande else 1.0)
+		var suave: float = 0.0
+		var env: float = 1.0
+		var env_passo: float = exp(-1.0 / maxf(float(dur_n) * 0.32, 1.0))
+		for j: int in dur_n:
+			var i: int = inicio + j
+			env *= env_passo
+			if i < 0 or i >= amostras.size():
+				continue
+			var ruido: float = rng.randf() * 2.0 - 1.0
+			suave = lerpf(suave, ruido, 0.08 if grande else 0.45)
+			amostras[i] += amp * env * (suave if grande else ruido - suave * 0.5)
+
+
+## Rangido de estrutura/balanço: tom grave que desce com stick-slip
+## (a amplitude "gruda e solta" em pulsos) + raspagem. É o som da
+## casa/prédio assentando na era depois — e do balanço da quadra.
+static func _somar_rangido(amostras: PackedFloat32Array, inicio_s: float,
+		dur_s: float, ganho: float, f_base: float,
+		rng: RandomNumberGenerator) -> void:
+	var inicio: int = int(inicio_s * float(TAXA))
+	var dur_n: int = int(dur_s * float(TAXA))
+	var fase: float = 0.0
+	var raspagem: float = 0.0
+	var taxa_pulso: float = rng.randf_range(6.5, 10.5)
+	for j: int in dur_n:
+		var i: int = inicio + j
+		if i < 0 or i >= amostras.size():
+			continue
+		var t: float = float(j) / float(TAXA)
+		var u: float = t / dur_s
+		var f: float = f_base * (1.0 - 0.24 * u) * (1.0 + 0.05 * sin(TAU * 1.9 * t))
+		fase += TAU * f / float(TAXA)
+		raspagem = lerpf(raspagem, rng.randf() * 2.0 - 1.0, 0.18)
+		var gruda: float = pow(0.5 + 0.5 * sin(TAU * taxa_pulso * t
+			+ 1.8 * sin(TAU * 0.8 * t)), 3.0)
+		var env: float = pow(sin(PI * clampf(u, 0.0, 1.0)), 1.3)
+		var corpo: float = sin(fase) + 0.5 * sin(fase * 2.02) + 0.22 * sin(fase * 3.9)
+		amostras[i] += ganho * env * (corpo * (0.35 + 0.65 * gruda)
+			+ raspagem * 0.3 * gruda)
+
+
+## Chapa/placa solta no vento: parciais inarmônicos graves com
+## tremulação lenta desencontrada + sopro em banda. Incha e murcha.
+
+static func _somar_chapa(amostras: PackedFloat32Array, inicio_s: float,
+		dur_s: float, ganho: float, rng: RandomNumberGenerator) -> void:
+	var inicio: int = int(inicio_s * float(TAXA))
+	var dur_n: int = int(dur_s * float(TAXA))
+	var parciais: Array = [[173.0, 0.11, 1.0], [261.0, 0.17, 0.7],
+		[389.0, 0.23, 0.45], [527.0, 0.31, 0.28]]
+	var sopro: float = 0.0
+	var env: float = 0.0
+	var tremulas: Array = [1.0, 1.0, 1.0, 1.0]
+	var anterior: float = 0.0
+	for j: int in range(0, dur_n, 2):
+		var i: int = inicio + j
+		if i < 0 or i >= amostras.size():
+			continue
+		var t: float = float(j) / float(TAXA)
+		if j % 32 == 0:
+			var u: float = t / dur_s
+			env = pow(sin(PI * clampf(u, 0.0, 1.0)), 1.6) \
+				* (0.6 + 0.4 * sin(TAU * 0.4 * t + 0.5))
+			for p: int in parciais.size():
+				tremulas[p] = 0.55 + 0.45 * sin(TAU * float(parciais[p][1]) * t
+					+ float(parciais[p][0]) * 0.01)
+		sopro += ((rng.randf() * 2.0 - 1.0) - sopro) * 0.1
+		var soma: float = sopro * 0.35
+		var dobra: float = 0.6 * sin(TAU * 0.3 * t)
+		for p: int in parciais.size():
+			soma += float(parciais[p][2]) * float(tremulas[p]) \
+				* sin(TAU * float(parciais[p][0]) * t + dobra)
+		var valor: float = ganho * env * soma
+		amostras[i] += valor
+		if i + 1 < amostras.size():
+			amostras[i + 1] += (anterior + valor) * 0.5
+		anterior = valor
+
+## Gota caindo em poça/lata: plim curto que sobe de tom.
+static func _somar_gota(amostras: PackedFloat32Array, inicio_s: float,
+		ganho: float, f_base: float) -> void:
+	var inicio: int = int(inicio_s * float(TAXA))
+	var dur_n: int = int(0.14 * float(TAXA))
+	var fase: float = 0.0
+	for j: int in dur_n:
+		var i: int = inicio + j
+		if i < 0 or i >= amostras.size():
+			continue
+		var t: float = float(j) / float(TAXA)
+		fase += TAU * f_base * (1.0 + 1.1 * clampf(t / 0.05, 0.0, 1.0)) / float(TAXA)
+		amostras[i] += ganho * sin(fase) * exp(-t * 42.0) \
+			* clampf(t / 0.004, 0.0, 1.0)
+
+
+# ------------------------------------------- loops de era/área (bases)
+## Cada base é um loop fechado com crossfade de cauda e RMS
+## normalizado. O controlador mistura base + eventos agendados;
+## quem chama direto pode usar stream_ambiente(antes, area).
+
+static func _base_antes_rua() -> AudioStreamWAV:
+	# Rua viva de bairro: vento nas árvores, trânsito a duas quadras,
+	# pássaros, cachorro atrás do muro, vizinhos conversando sem dar
+	# pra entender, TV de janela e crianças longe no fim do loop.
+	var dur: float = 11.0
+	var fade: float = 1.0
+	var amostras := PackedFloat32Array()
+	amostras.resize(int((dur + fade) * float(TAXA)))
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 4101
+	_somar_cama_vento(amostras, 0.10, 0.75, 0.7, rng)
+	_somar_transito_longe(amostras, 0.055, 2.1, rng)
+	_somar_voz_abafada(amostras, 0.075, 0.03, 0.4, 126.0, 3.7)
+	_somar_voz_abafada(amostras, 0.055, 0.024, 2.6, 174.0, 4.3)
+	_somar_tv_janela(amostras, 0.05, 1.2)
+	_somar_passaro(amostras, 0.8, 0.055, 3200.0, 4, 0, rng)
+	_somar_passaro(amostras, 3.4, 0.04, 2750.0, 3, 0, rng)
+	_somar_passaro(amostras, 6.1, 0.06, 3550.0, 6, 2, rng)
+	_somar_passaro(amostras, 9.7, 0.045, 3050.0, 3, 0, rng)
+	_somar_latido(amostras, 4.6, 0.10, 372.0, 0.75, rng)
+	_somar_latido(amostras, 5.15, 0.085, 372.0, 0.75, rng)
+	_somar_criancas(amostras, 8.2, 2.8, 0.05, rng)
+	var fechado: PackedFloat32Array = _fechar_loop(amostras, fade)
+	_normalizar_rms(fechado, 0.048, 0.5)
+	return _wav(fechado, true)
+
+
+static func _base_antes_casa() -> AudioStreamWAV:
+	# Dentro de casa, a rua viva através da parede/janela: tudo mais
+	# abafado e baixo — camada pra somar sob sala/jantar do prólogo
+	# sem competir com TV e diálogo.
+	var dur: float = 10.0
+	var fade: float = 1.0
+	var amostras := PackedFloat32Array()
+	amostras.resize(int((dur + fade) * float(TAXA)))
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 4102
+	_somar_cama_vento(amostras, 0.05, 0.22, 1.9, rng)
+	_somar_transito_longe(amostras, 0.04, 0.6, rng)
+	_somar_voz_abafada(amostras, 0.055, 0.016, 1.1, 132.0, 3.5)
+	_somar_tv_janela(amostras, 0.035, 2.9)
+	_somar_passaro(amostras, 2.2, 0.028, 3100.0, 3, 0, rng)
+	_somar_passaro(amostras, 8.6, 0.024, 2850.0, 2, 0, rng)
+	_somar_latido(amostras, 6.4, 0.05, 355.0, 0.9, rng)
+	var fechado: PackedFloat32Array = _fechar_loop(amostras, fade)
+	_normalizar_rms(fechado, 0.038, 0.42)
+	return _wav(fechado, true)
+
+
+static func _base_antes_quadra() -> AudioStreamWAV:
+	# Quadra/praça viva: crianças brincando, pássaros nas árvores,
+	# cachorro solto, conversa de banco — menos trânsito que a rua.
+	var dur: float = 11.0
+	var fade: float = 1.0
+	var amostras := PackedFloat32Array()
+	amostras.resize(int((dur + fade) * float(TAXA)))
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 4103
+	_somar_cama_vento(amostras, 0.09, 0.9, 2.8, rng)
+	_somar_transito_longe(amostras, 0.03, 4.0, rng)
+	_somar_criancas(amostras, 0.6, 4.2, 0.085, rng)
+	_somar_criancas(amostras, 7.0, 3.4, 0.07, rng)
+	_somar_voz_abafada(amostras, 0.05, 0.028, 3.3, 148.0, 3.9)
+	_somar_passaro(amostras, 1.6, 0.06, 3350.0, 5, 0, rng)
+	_somar_passaro(amostras, 5.2, 0.05, 2900.0, 4, 2, rng)
+	_somar_passaro(amostras, 9.8, 0.055, 3150.0, 3, 0, rng)
+	_somar_latido(amostras, 6.8, 0.11, 398.0, 0.55, rng)
+	_somar_latido(amostras, 7.3, 0.09, 398.0, 0.55, rng)
+	var fechado: PackedFloat32Array = _fechar_loop(amostras, fade)
+	_normalizar_rms(fechado, 0.048, 0.5)
+	return _wav(fechado, true)
+
+
+static func _base_depois_rua() -> AudioStreamWAV:
+	# A mesma rua, morta: vento com vales de quase-silêncio, estalo
+	# esparso de fogo longe, um rangido, uma chapa e UM pássaro
+	# solitário por loop. Nada de gente, nada de trânsito.
+	var dur: float = 13.0
+	var fade: float = 1.2
+	var amostras := PackedFloat32Array()
+	amostras.resize(int((dur + fade) * float(TAXA)))
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 4201
+	_somar_cama_vento(amostras, 0.115, 0.14, 0.4, rng, 1.3)
+	_somar_estalos_fogo(amostras, 0.045, 2.2, rng)
+	_somar_chapa(amostras, 2.6, 3.4, 0.05, rng)
+	_somar_rangido(amostras, 7.1, 2.4, 0.065, 96.0, rng)
+	_somar_passaro(amostras, 10.4, 0.05, 2980.0, 2, 1, rng)
+	var fechado: PackedFloat32Array = _fechar_loop(amostras, fade)
+	_normalizar_rms(fechado, 0.030, 0.45)
+	return _wav(fechado, true)
+
+
+static func _base_depois_casa() -> AudioStreamWAV:
+	# Casa destruída por dentro: vento abafado com vales, assobio de
+	# fresta nas rajadas, estrutura rangendo, goteira e estalo raro.
+	var dur: float = 10.0
+	var fade: float = 1.0
+	var amostras := PackedFloat32Array()
+	amostras.resize(int((dur + fade) * float(TAXA)))
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 4202
+	_somar_cama_vento(amostras, 0.06, 0.06, 2.2, rng, 2.9)
+	_somar_estalos_fogo(amostras, 0.028, 1.4, rng)
+	# Assobio da fresta: tom fino que só aparece na rajada forte.
+	var fase_assobio: float = 0.0
+	var forca: float = 0.0
+	for i: int in amostras.size():
+		if i % 32 == 0:
+			var t: float = float(i) / float(TAXA)
+			forca = pow(maxf(sin(TAU * 0.062 * t + 2.9), 0.0), 3.0)
+		fase_assobio += TAU * (612.0 + 38.0 * sin(TAU * 0.5 * float(i) / float(TAXA))) / float(TAXA)
+		amostras[i] += 0.014 * forca * sin(fase_assobio)
+	_somar_rangido(amostras, 3.8, 2.8, 0.07, 84.0, rng)
+	_somar_rangido(amostras, 8.0, 1.9, 0.05, 104.0, rng)
+	_somar_gota(amostras, 1.7, 0.05, 820.0)
+	_somar_gota(amostras, 5.9, 0.04, 760.0)
+	_somar_gota(amostras, 9.3, 0.045, 880.0)
+	_somar_passaro(amostras, 7.6, 0.026, 3050.0, 2, 1, rng)
+	var fechado: PackedFloat32Array = _fechar_loop(amostras, fade)
+	_normalizar_rms(fechado, 0.026, 0.42)
+	return _wav(fechado, true)
+
+
+static func _base_depois_mercado() -> AudioStreamWAV:
+	# Mercado Ultra depois: fogo estalando entre as prateleiras,
+	# chapa do telhado, goteira em lata, vento preso no galpão.
+	var dur: float = 12.0
+	var fade: float = 1.1
+	var amostras := PackedFloat32Array()
+	amostras.resize(int((dur + fade) * float(TAXA)))
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 4203
+	_somar_cama_vento(amostras, 0.075, 0.08, 1.1, rng, 0.5)
+	_somar_estalos_fogo(amostras, 0.115, 7.5, rng)
+	_somar_chapa(amostras, 4.2, 3.8, 0.075, rng)
+	_somar_rangido(amostras, 9.2, 2.4, 0.06, 90.0, rng)
+	_somar_gota(amostras, 2.4, 0.055, 690.0)
+	_somar_gota(amostras, 8.1, 0.05, 640.0)
+	_somar_gota(amostras, 11.2, 0.045, 720.0)
+	_somar_passaro(amostras, 6.7, 0.03, 2920.0, 2, 1, rng)
+	var fechado: PackedFloat32Array = _fechar_loop(amostras, fade)
+	_normalizar_rms(fechado, 0.034, 0.48)
+	return _wav(fechado, true)
+
+
+static func _base_depois_canal() -> AudioStreamWAV:
+	# Canal depois: a água continua, o resto não. Vento, um pássaro
+	# ocasional e estalo muito esparso ao fundo.
+	var dur: float = 12.0
+	var fade: float = 1.1
+	var amostras := PackedFloat32Array()
+	amostras.resize(int((dur + fade) * float(TAXA)))
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 4204
+	_somar_agua(amostras, 0.105, 0.9, rng)
+	_somar_cama_vento(amostras, 0.08, 0.3, 3.4, rng, 4.1)
+	_somar_estalos_fogo(amostras, 0.022, 1.1, rng)
+	_somar_passaro(amostras, 3.9, 0.045, 3080.0, 2, 1, rng)
+	_somar_passaro(amostras, 9.6, 0.038, 2820.0, 3, 0, rng)
+	_somar_gota(amostras, 7.2, 0.04, 900.0)
+	var fechado: PackedFloat32Array = _fechar_loop(amostras, fade)
+	_normalizar_rms(fechado, 0.036, 0.45)
+	return _wav(fechado, true)
+
+
+static func _base_depois_quadra() -> AudioStreamWAV:
+	# Quadra depois: o balanço rangendo sozinho no vento onde as
+	# crianças estavam — o contraste é o som. Pássaro raro, chapa.
+	var dur: float = 12.0
+	var fade: float = 1.1
+	var amostras := PackedFloat32Array()
+	amostras.resize(int((dur + fade) * float(TAXA)))
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 4205
+	_somar_cama_vento(amostras, 0.105, 0.35, 5.0, rng, 2.0)
+	_somar_rangido(amostras, 1.8, 2.2, 0.075, 142.0, rng)
+	_somar_rangido(amostras, 6.4, 2.2, 0.07, 138.0, rng)
+	_somar_rangido(amostras, 9.6, 2.1, 0.065, 146.0, rng)
+	_ping(amostras, 3.1, 1180.0, 0.02, 26.0)
+	_ping(amostras, 7.7, 1090.0, 0.017, 26.0)
+	_somar_estalos_fogo(amostras, 0.03, 1.6, rng)
+	_somar_passaro(amostras, 8.2, 0.042, 2960.0, 2, 1, rng)
+	var fechado: PackedFloat32Array = _fechar_loop(amostras, fade)
+	_normalizar_rms(fechado, 0.030, 0.45)
+	return _wav(fechado, true)
+
+
+# ------------------------------------------ eventos distantes (únicos)
+## Sons de uma vez só que o controlador agenda com intervalos
+## aleatórios por era/área. Pico normalizado por som; o volume de
+## distância vem do dB da tabela de eventos (bem abaixo do diálogo).
+
+static func cachorro_longe(variacao: int = 0) -> AudioStreamWAV:
+	var var_n: int = clampi(variacao, 0, 1)
+	return _cacheado("ev_cachorro_%d" % var_n,
+		func() -> AudioStreamWAV: return _cachorro_longe_impl(var_n))
+
+
+static func _cachorro_longe_impl(variacao: int) -> AudioStreamWAV:
+	# Dois/três latidos de quintal com eco de rua. Tocar a ~-20 dB.
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 5100 + variacao * 37
+	var dur: float = 1.9 if variacao == 0 else 2.4
+	var amostras := PackedFloat32Array()
+	amostras.resize(int(dur * float(TAXA)))
+	var f: float = 368.0 if variacao == 0 else 424.0
+	_somar_latido(amostras, 0.05, 0.5, f, 0.35, rng)
+	_somar_latido(amostras, 0.58, 0.44, f * 1.03, 0.35, rng)
+	if variacao == 1:
+		_somar_latido(amostras, 1.28, 0.36, f * 0.97, 0.4, rng)
+	_eco(amostras, 0.17, 0.16)
+	return _fechar_evento(amostras, 0.55)
+
+
+static func carro_passando_longe(variacao: int = 0) -> AudioStreamWAV:
+	var var_n: int = clampi(variacao, 0, 1)
+	return _cacheado("ev_carro_%d" % var_n,
+		func() -> AudioStreamWAV: return _carro_passando_impl(var_n))
+
+
+static func _carro_passando_impl(variacao: int) -> AudioStreamWAV:
+	# Carro a uma quadra: aproxima, passa e some (envelope em sino),
+	# motor grave com doppler discreto e chiado de pneu no asfalto.
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 5200 + variacao * 41
+	var dur: float = 6.5
+	var amostras := PackedFloat32Array()
+	amostras.resize(int(dur * float(TAXA)))
+	var f_motor: float = 92.0 if variacao == 0 else 74.0
+	var fase: float = 0.0
+	var pneu: float = 0.0
+	var grave: float = 0.0
+	var env: float = 0.0
+	var doppler: float = 1.0
+	for i: int in amostras.size():
+		if i % 32 == 0:
+			var t: float = float(i) / float(TAXA)
+			var u: float = t / dur
+			env = pow(sin(PI * clampf(u, 0.0, 1.0)), 1.7)
+			doppler = lerpf(1.07, 0.93, smoothstep(0.38, 0.62, u))
+		var ruido: float = rng.randf() * 2.0 - 1.0
+		pneu = lerpf(pneu, ruido, 0.22)
+		grave = lerpf(grave, ruido, 0.008)
+		fase += TAU * f_motor * doppler / float(TAXA)
+		var motor: float = 0.55 * sin(fase) + 0.3 * sin(fase * 2.0) \
+			+ 0.14 * sin(fase * 3.0)
+		amostras[i] = env * (motor * 0.34 + (ruido - pneu) * 0.13 + grave * 0.3)
+	_eco(amostras, 0.21, 0.1)
+	return _fechar_evento(amostras, 0.5)
+
+
+static func bicicleta_longe() -> AudioStreamWAV:
+	return _cacheado("ev_bicicleta", _bicicleta_longe_impl)
+
+
+static func _bicicleta_longe_impl() -> AudioStreamWAV:
+	# Bicicleta passando: corrente/catraca em tiques, pneu fino e a
+	# campainha duas vezes no meio da passagem.
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 5300
+	var dur: float = 4.5
+	var amostras := PackedFloat32Array()
+	amostras.resize(int(dur * float(TAXA)))
+	var pneu: float = 0.0
+	var env: float = 0.0
+	for i: int in amostras.size():
+		if i % 32 == 0:
+			var t: float = float(i) / float(TAXA)
+			env = pow(sin(PI * clampf(t / dur, 0.0, 1.0)), 1.5)
+		var ruido: float = rng.randf() * 2.0 - 1.0
+		pneu = lerpf(pneu, ruido, 0.3)
+		amostras[i] = env * (ruido - pneu) * 0.05
+	# Catraca: tiques regulares cuja força segue a passagem.
+	var quando: float = 0.25
+	while quando < dur - 0.2:
+		var forca: float = pow(sin(PI * quando / dur), 1.5)
+		var inicio: int = int(quando * float(TAXA))
+		for j: int in int(0.012 * float(TAXA)):
+			var t: float = float(j) / float(TAXA)
+			amostras[inicio + j] += (rng.randf() * 2.0 - 1.0) \
+				* 0.13 * forca * exp(-t * 320.0)
+		quando += rng.randf_range(0.085, 0.115)
+	_ping(amostras, 1.9, 2093.0, 0.14, 16.0)
+	_ping(amostras, 2.32, 2093.0, 0.11, 16.0)
+	return _fechar_evento(amostras, 0.42)
+
+
+static func criancas_longe() -> AudioStreamWAV:
+	return _cacheado("ev_criancas", _criancas_longe_impl)
+
+
+static func _criancas_longe_impl() -> AudioStreamWAV:
+	# Rajada de brincadeira a meia quadra, sobre ar de rua baixinho.
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 5400
+	var dur: float = 5.0
+	var amostras := PackedFloat32Array()
+	amostras.resize(int(dur * float(TAXA)))
+	_somar_cama_vento(amostras, 0.035, 0.6, 1.4, rng)
+	_somar_criancas(amostras, 0.3, 4.3, 0.16, rng)
+	_eco(amostras, 0.19, 0.12)
+	return _fechar_evento(amostras, 0.45)
+
+
+static func passaro_perto(variacao: int = 0) -> AudioStreamWAV:
+	var var_n: int = clampi(variacao, 0, 1)
+	return _cacheado("ev_passaro_perto_%d" % var_n,
+		func() -> AudioStreamWAV: return _passaro_perto_impl(var_n))
+
+
+static func _passaro_perto_impl(variacao: int) -> AudioStreamWAV:
+	# Pássaro na árvore do quintal: frase clara sobre folha mexendo.
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 5500 + variacao * 53
+	var dur: float = 2.3
+	var amostras := PackedFloat32Array()
+	amostras.resize(int(dur * float(TAXA)))
+	_somar_cama_vento(amostras, 0.03, 0.9, 0.9, rng)
+	if variacao == 0:
+		_somar_passaro(amostras, 0.25, 0.34, 3380.0, 4, 0, rng)
+		_somar_passaro(amostras, 1.35, 0.27, 3180.0, 3, 0, rng)
+	else:
+		_somar_passaro(amostras, 0.3, 0.3, 2860.0, 7, 2, rng)
+		_somar_passaro(amostras, 1.5, 0.24, 3050.0, 2, 0, rng)
+	return _fechar_evento(amostras, 0.45)
+
+
+static func passaro_ocasional() -> AudioStreamWAV:
+	return _cacheado("ev_passaro_ocasional", _passaro_ocasional_impl)
+
+
+static func _passaro_ocasional_impl() -> AudioStreamWAV:
+	# O pássaro da era depois: duas notas descendentes e silêncio.
+	# Sozinho de propósito — não é coro, é sinal de que algo vive.
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 5600
+	var dur: float = 2.8
+	var amostras := PackedFloat32Array()
+	amostras.resize(int(dur * float(TAXA)))
+	_somar_cama_vento(amostras, 0.028, 0.12, 2.6, rng)
+	_somar_passaro(amostras, 0.55, 0.26, 3010.0, 2, 1, rng)
+	_eco(amostras, 0.23, 0.14)
+	return _fechar_evento(amostras, 0.38)
+
+
+static func rangido_estrutura(variacao: int = 0) -> AudioStreamWAV:
+	var var_n: int = clampi(variacao, 0, 1)
+	return _cacheado("ev_rangido_%d" % var_n,
+		func() -> AudioStreamWAV: return _rangido_estrutura_impl(var_n))
+
+
+static func _rangido_estrutura_impl(variacao: int) -> AudioStreamWAV:
+	# A estrutura assenta: rangido longo e, no fim, poeira/grão
+	# caindo. Tensão sem susto barato.
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 5700 + variacao * 61
+	var dur: float = 3.4
+	var amostras := PackedFloat32Array()
+	amostras.resize(int(dur * float(TAXA)))
+	_somar_rangido(amostras, 0.15, 2.5, 0.42, 88.0 if variacao == 0 else 117.0, rng)
+	_somar_graos(amostras, 2.3, 0.8, 0.05, 14, rng)
+	_eco(amostras, 0.16, 0.1)
+	return _fechar_evento(amostras, 0.5)
+
+
+static func chapa_solta() -> AudioStreamWAV:
+	return _cacheado("ev_chapa", _chapa_solta_impl)
+
+
+static func _chapa_solta_impl() -> AudioStreamWAV:
+	# Placa/telha solta batendo no vento: tremulação metálica com
+	# duas batidas secas quando a rajada pega.
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 5800
+	var dur: float = 3.9
+	var amostras := PackedFloat32Array()
+	amostras.resize(int(dur * float(TAXA)))
+	_somar_chapa(amostras, 0.1, 3.6, 0.34, rng)
+	_ping(amostras, 1.45, 337.0, 0.1, 13.0)
+	_ping(amostras, 2.7, 452.0, 0.08, 15.0)
+	_eco(amostras, 0.18, 0.12)
+	return _fechar_evento(amostras, 0.48)
+
+
+static func escombro_caindo() -> AudioStreamWAV:
+	return _cacheado("ev_escombro", _escombro_caindo_impl)
+
+
+static func _escombro_caindo_impl() -> AudioStreamWAV:
+	# Pedra/reboco despencando a alguns metros: grãos em cascata,
+	# baques abafados e a poeira assentando no fim.
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 5900
+	var dur: float = 2.5
+	var amostras := PackedFloat32Array()
+	amostras.resize(int(dur * float(TAXA)))
+	_somar_graos(amostras, 0.1, 1.1, 0.09, 26, rng)
+	_somar_impacto(amostras, 0.32, 0.3, 72.0, 24.0, 0.3, rng)
+	_somar_impacto(amostras, 0.78, 0.22, 64.0, 20.0, 0.24, rng)
+	_somar_arrasto(amostras, 1.1, 1.1, 0.05, 0.06, rng)
+	_eco(amostras, 0.2, 0.13)
+	return _fechar_evento(amostras, 0.5)
+
+
+# ------------------------------------- mapa era/área + pré-aquecimento
+## Áreas reconhecidas. Combinações sem loop próprio caem na mais
+## próxima (mercado antes = rua; canal antes = quadra; praça antes =
+## quadra, depois = rua — o menu mantém vento+grilos próprios).
+const AREAS_AMBIENTE: Array[String] = ["casa", "rua", "quadra",
+	"mercado", "canal", "praca"]
+
+
+static func normalizar_area_ambiente(antes: bool, area: String) -> String:
+	var a: String = area.to_lower()
+	if antes:
+		match a:
+			"casa", "rua", "quadra":
+				return a
+			"praca", "canal":
+				return "quadra"
+			_:
+				return "rua"
+	match a:
+		"casa", "rua", "quadra", "mercado", "canal":
+			return a
+		_:
+			return "rua"
+
+
+static func chave_ambiente(antes: bool, area: String) -> String:
+	return "amb_%s_%s" % ["antes" if antes else "depois",
+		normalizar_area_ambiente(antes, area)]
+
+
+## Loop base da era/área (cacheado em memória e disco).
+static func stream_ambiente(antes: bool, area: String) -> AudioStreamWAV:
+	match chave_ambiente(antes, area):
+		"amb_antes_casa":
+			return _cacheado("amb_antes_casa", _base_antes_casa)
+		"amb_antes_quadra":
+			return _cacheado("amb_antes_quadra", _base_antes_quadra)
+		"amb_depois_casa":
+			return _cacheado("amb_depois_casa", _base_depois_casa)
+		"amb_depois_mercado":
+			return _cacheado("amb_depois_mercado", _base_depois_mercado)
+		"amb_depois_canal":
+			return _cacheado("amb_depois_canal", _base_depois_canal)
+		"amb_depois_quadra":
+			return _cacheado("amb_depois_quadra", _base_depois_quadra)
+		"amb_depois_rua":
+			return _cacheado("amb_depois_rua", _base_depois_rua)
+		_:
+			return _cacheado("amb_antes_rua", _base_antes_rua)
+
+
+## Volume recomendado da base (o RMS já vem normalizado por era;
+## aqui é só o lugar dela na mixagem, abaixo do diálogo).
+static func volume_ambiente_db(antes: bool, area: String) -> float:
+	match chave_ambiente(antes, area):
+		"amb_antes_casa":
+			return -21.0
+		"amb_antes_quadra":
+			return -16.5
+		"amb_depois_casa":
+			return -20.0
+		"amb_depois_mercado":
+			return -16.0
+		"amb_depois_canal":
+			return -17.0
+		"amb_depois_quadra":
+			return -15.5
+		"amb_depois_rua":
+			return -15.0
+		_:
+			return -16.0
+
+
+## Eventos agendáveis da era/área:
+## [nome, espera_min_s, espera_max_s, volume_db]. Na era depois os
+## intervalos são longos de propósito — o silêncio entre eventos é
+## parte do desenho, não falta de som.
+static func eventos_ambiente(antes: bool, area: String) -> Array:
+	match chave_ambiente(antes, area):
+		"amb_antes_casa":
+			return [["passaro_perto", 14.0, 28.0, -24.0],
+				["cachorro_longe", 25.0, 55.0, -23.0],
+				["carro_passando_longe", 22.0, 48.0, -23.0]]
+		"amb_antes_quadra":
+			return [["passaro_perto", 7.0, 15.0, -20.0],
+				["criancas_longe", 12.0, 26.0, -20.0],
+				["cachorro_longe", 20.0, 45.0, -21.0],
+				["bicicleta_longe", 28.0, 55.0, -22.0]]
+		"amb_depois_casa":
+			return [["rangido_estrutura", 18.0, 40.0, -21.0],
+				["escombro_caindo", 35.0, 70.0, -24.0]]
+		"amb_depois_mercado":
+			return [["chapa_solta", 16.0, 34.0, -20.0],
+				["rangido_estrutura", 22.0, 48.0, -21.0],
+				["escombro_caindo", 26.0, 55.0, -22.0],
+				["passaro_ocasional", 35.0, 70.0, -25.0]]
+		"amb_depois_canal":
+			return [["passaro_ocasional", 20.0, 45.0, -22.0],
+				["rangido_estrutura", 30.0, 60.0, -23.0]]
+		"amb_depois_quadra":
+			return [["rangido_estrutura", 14.0, 30.0, -20.0],
+				["passaro_ocasional", 22.0, 50.0, -23.0],
+				["chapa_solta", 28.0, 55.0, -22.0]]
+		"amb_depois_rua":
+			return [["rangido_estrutura", 15.0, 36.0, -20.0],
+				["passaro_ocasional", 24.0, 55.0, -23.0],
+				["chapa_solta", 20.0, 45.0, -21.0],
+				["escombro_caindo", 28.0, 60.0, -22.0]]
+		_:
+			return [["passaro_perto", 8.0, 18.0, -21.0],
+				["cachorro_longe", 16.0, 38.0, -20.0],
+				["carro_passando_longe", 13.0, 30.0, -19.0],
+				["bicicleta_longe", 34.0, 68.0, -21.0],
+				["criancas_longe", 30.0, 58.0, -22.0]]
+
+
+## Stream de um evento pelo nome (com ou sem sufixo de variação:
+## "cachorro_longe", "cachorro_longe_1"). Nome desconhecido = null.
+static func stream_evento_ambiente(nome: String) -> AudioStreamWAV:
+	match nome:
+		"cachorro_longe", "cachorro_longe_0":
+			return cachorro_longe(0)
+		"cachorro_longe_1":
+			return cachorro_longe(1)
+		"carro_passando_longe", "carro_passando_longe_0":
+			return carro_passando_longe(0)
+		"carro_passando_longe_1":
+			return carro_passando_longe(1)
+		"bicicleta_longe":
+			return bicicleta_longe()
+		"criancas_longe":
+			return criancas_longe()
+		"passaro_perto", "passaro_perto_0":
+			return passaro_perto(0)
+		"passaro_perto_1":
+			return passaro_perto(1)
+		"passaro_ocasional":
+			return passaro_ocasional()
+		"rangido_estrutura", "rangido_estrutura_0":
+			return rangido_estrutura(0)
+		"rangido_estrutura_1":
+			return rangido_estrutura(1)
+		"chapa_solta":
+			return chapa_solta()
+		"escombro_caindo":
+			return escombro_caindo()
+	return null
+
+
+## Chaves de cache de um evento (todas as variações).
+static func _chaves_evento(nome: String) -> Array[String]:
+	match nome:
+		"cachorro_longe":
+			return ["ev_cachorro_0", "ev_cachorro_1"]
+		"carro_passando_longe":
+			return ["ev_carro_0", "ev_carro_1"]
+		"bicicleta_longe":
+			return ["ev_bicicleta"]
+		"criancas_longe":
+			return ["ev_criancas"]
+		"passaro_perto":
+			return ["ev_passaro_perto_0", "ev_passaro_perto_1"]
+		"passaro_ocasional":
+			return ["ev_passaro_ocasional"]
+		"rangido_estrutura":
+			return ["ev_rangido_0", "ev_rangido_1"]
+		"chapa_solta":
+			return ["ev_chapa"]
+		"escombro_caindo":
+			return ["ev_escombro"]
+	return []
+
+
+static func _sintetizar_chave(chave: String) -> void:
+	match chave:
+		"amb_antes_rua":
+			stream_ambiente(true, "rua")
+		"amb_antes_casa":
+			stream_ambiente(true, "casa")
+		"amb_antes_quadra":
+			stream_ambiente(true, "quadra")
+		"amb_depois_rua":
+			stream_ambiente(false, "rua")
+		"amb_depois_casa":
+			stream_ambiente(false, "casa")
+		"amb_depois_mercado":
+			stream_ambiente(false, "mercado")
+		"amb_depois_canal":
+			stream_ambiente(false, "canal")
+		"amb_depois_quadra":
+			stream_ambiente(false, "quadra")
+		"ev_cachorro_0":
+			cachorro_longe(0)
+		"ev_cachorro_1":
+			cachorro_longe(1)
+		"ev_carro_0":
+			carro_passando_longe(0)
+		"ev_carro_1":
+			carro_passando_longe(1)
+		"ev_bicicleta":
+			bicicleta_longe()
+		"ev_criancas":
+			criancas_longe()
+		"ev_passaro_perto_0":
+			passaro_perto(0)
+		"ev_passaro_perto_1":
+			passaro_perto(1)
+		"ev_passaro_ocasional":
+			passaro_ocasional()
+		"ev_rangido_0":
+			rangido_estrutura(0)
+		"ev_rangido_1":
+			rangido_estrutura(1)
+		"ev_chapa":
+			chapa_solta()
+		"ev_escombro":
+			escombro_caindo()
+
+
+## A base da era/área já está em memória (tocar não sintetiza)?
+static func ambiente_pronto(antes: bool, area: String) -> bool:
+	return _cache.has(chave_ambiente(antes, area))
+
+
+## Alguma variação do evento já está em memória?
+static func evento_ambiente_pronto(nome: String) -> bool:
+	var base: String = nome
+	if base.ends_with("_0") or base.ends_with("_1"):
+		base = base.substr(0, base.length() - 2)
+	for chave: String in _chaves_evento(base):
+		if _cache.has(chave):
+			return true
+	return false
+
+
+static var _fila_preaquecer: Array[String] = []
+
+
+static func _enfileirar_preaquecer(chave: String) -> void:
+	if chave != "" and not _cache.has(chave) \
+			and not _fila_preaquecer.has(chave):
+		_fila_preaquecer.append(chave)
+
+
+## Enfileira base + eventos da era/área pro pré-aquecimento (NÃO
+## sintetiza nada agora). Retorna quantos sons faltam na fila.
+## Chamar em momento calmo (menu, abertura do prólogo) e deixar o
+## controlador — ou preaquecer_ambiente_passo() no _process — drenar
+## um por vez: síntese fria de um loop custa dezenas de ms e não
+## pode cair no meio de um frame de gameplay.
+static func preaquecer_ambiente_cidade(antes: bool, area: String) -> int:
+	_enfileirar_preaquecer(chave_ambiente(antes, area))
+	for evento: Array in eventos_ambiente(antes, area):
+		for chave: String in _chaves_evento(String(evento[0])):
+			_enfileirar_preaquecer(chave)
+	return _fila_preaquecer.size()
+
+
+## Enfileira o catálogo inteiro da cidade viva (8 bases + 13
+## eventos). Pra drenar durante o menu/prólogo, um passo por vez.
+static func preaquecer_ambiente_tudo() -> int:
+	for antes: bool in [true, false]:
+		for area: String in AREAS_AMBIENTE:
+			preaquecer_ambiente_cidade(antes, area)
+	return _fila_preaquecer.size()
+
+
+## Sintetiza (ou lê do cache em disco) NO MÁXIMO um som da fila e
+## retorna quantos ainda faltam. Seguro chamar todo frame em momento
+## calmo; o controlador já chama espaçado por padrão.
+static func preaquecer_ambiente_passo() -> int:
+	while not _fila_preaquecer.is_empty():
+		var chave: String = _fila_preaquecer.pop_front()
+		if _cache.has(chave):
+			continue
+		_sintetizar_chave(chave)
+		break
+	return _fila_preaquecer.size()
+
+
+## Cria o controlador de ambiente da cidade (Node pra add_child).
+## Uso: var amb = Audio.criar_ambiente_cidade(); add_child(amb)
+##      amb.definir_era_area(true, "rua")   # era antes, na rua
+##      amb.definir_dialogo(true)           # ducking sob a fala
+##      amb.definir_era_area(false, "mercado")  # era depois
+##      amb.silenciar(true)                 # respiro pré-explosão
+static func criar_ambiente_cidade() -> Node:
+	var controlador := AmbienteCidade.new()
+	controlador.name = "AmbienteCidade"
+	controlador._audio = load("res://scripts/audio_sintetico.gd")
+	return controlador
+
+
+## Controlador da cidade viva: 3 tocadores de base (crossfade de
+## ganho em curva seno — sem clique e sem buraco no meio), pool de
+## 3 eventos agendados, ducking sob diálogo, intensidade/silêncio
+## suaves e pré-aquecimento espaçado. Trocar de era/área cancela a
+## agenda e apaga os eventos tocando: som da era antes (cachorro,
+## carro, crianças) NUNCA vaza pra era depois — se a base nova
+## ainda não estiver sintetizada numa troca de era, a antiga apaga
+## pra silêncio e a nova entra quando ficar pronta.
+class AmbienteCidade extends Node:
+	var _audio: GDScript
+	## Drena a fila de pré-aquecimento sozinho (1 som a cada 0,22s).
+	var preaquecer_automatico: bool = true
+
+	var _pronto: bool = false
+	var _tem_alvo: bool = false
+	var _antes: bool = true
+	var _area: String = "rua"
+	var _fade_desejado: float = -1.0
+	var _pendente: Dictionary = {}
+	var _bases: Array = []
+	var _tocando: Array = []
+	var _agenda: Array = []
+	var _dialogo: bool = false
+	var _duck: float = 1.0
+	var _duck_alvo: float = 1.0
+	var _intensidade: float = 1.0
+	var _master: float = 1.0
+	var _silencio: bool = false
+	var _silencio_fator: float = 1.0
+	var _preaquecer_t: float = 0.0
+	var _rng := RandomNumberGenerator.new()
+
+	func _ready() -> void:
+		_rng.randomize()
+		for i: int in 3:
+			var base := AudioStreamPlayer.new()
+			base.name = "Base%d" % i
+			base.volume_db = -60.0
+			add_child(base)
+			_bases.append({"player": base, "chave": "", "ganho": 0.0,
+				"alvo": 0.0, "db": -16.0, "velocidade": 0.4})
+		for i: int in 3:
+			var evento := AudioStreamPlayer.new()
+			evento.name = "Evento%d" % i
+			evento.volume_db = -60.0
+			add_child(evento)
+			evento.finished.connect(_ao_evento_terminar.bind(i))
+			_tocando.append({"player": evento, "chave": "", "ganho": 0.0,
+				"alvo": 0.0, "db": -20.0, "velocidade": 6.0})
+		_pronto = true
+		if _tem_alvo:
+			_tentar_aplicar(_fade_desejado, false)
+
+	## Liga/troca era+área com crossfade (fade_s < 0 = padrão: 2,8s
+	## entre áreas, 4s entre eras). Pode chamar antes do add_child.
+	func definir_era_area(antes: bool, area: String, fade_s: float = -1.0) -> void:
+		var area_n: String = String(_audio.call(
+			"normalizar_area_ambiente", antes, area))
+		var mudou_era: bool = _tem_alvo and antes != _antes
+		var mudou_area: bool = _tem_alvo and area_n != _area
+		_antes = antes
+		_area = area_n
+		_tem_alvo = true
+		_fade_desejado = fade_s
+		_audio.call("preaquecer_ambiente_cidade", antes, area_n)
+		if mudou_era or mudou_area:
+			_apagar_eventos(0.7)
+		_remontar_agenda()
+		if _pronto:
+			_tentar_aplicar(fade_s, mudou_era)
+
+	## Ducking sob diálogo/legenda: ataque rápido, volta lenta.
+	func definir_dialogo(ativo: bool, reducao_db: float = -7.0) -> void:
+		_dialogo = ativo
+		_duck_alvo = db_to_linear(reducao_db) if ativo else 1.0
+
+	## Intensidade geral 0..1 (ex.: 0,4 dentro de casa, 1 na rua).
+	func definir_intensidade(valor: float) -> void:
+		_intensidade = clampf(valor, 0.0, 1.0)
+
+	## Silêncio suave sem desligar o sistema (respiro pré-explosão,
+	## corte pra preto). Volta com fade ao desligar.
+	func silenciar(ativo: bool) -> void:
+		_silencio = ativo
+
+	## Desliga tudo com fade e limpa agenda/pendência.
+	func parar(fade_s: float = 1.2) -> void:
+		_tem_alvo = false
+		_pendente = {}
+		_agenda = []
+		for base: Dictionary in _bases:
+			base["alvo"] = 0.0
+			base["velocidade"] = 1.0 / maxf(fade_s, 0.1)
+		_apagar_eventos(maxf(fade_s, 0.1))
+
+	## Dispara um evento agora (ex.: cachorro ao passar no portão).
+	## Retorna false se o pool estiver cheio ou o nome não existir.
+	func tocar_evento(nome: String, volume_db: float = -20.0) -> bool:
+		if not _pronto:
+			return false
+		var stream: AudioStream = _audio.call("stream_evento_ambiente", nome)
+		if stream == null:
+			return false
+		for slot: Dictionary in _tocando:
+			if float(slot["alvo"]) > 0.0:
+				continue
+			var player := slot["player"] as AudioStreamPlayer
+			player.stream = stream
+			player.pitch_scale = _rng.randf_range(0.96, 1.04)
+			player.volume_db = -60.0
+			player.play()
+			slot["chave"] = nome
+			slot["ganho"] = 0.0
+			slot["alvo"] = 1.0
+			slot["db"] = volume_db
+			slot["velocidade"] = 6.0
+			return true
+		return false
+
+	func estado() -> Dictionary:
+		var ganho_base: float = 0.0
+		var chave_base: String = ""
+		for base: Dictionary in _bases:
+			if float(base["ganho"]) > ganho_base:
+				ganho_base = float(base["ganho"])
+				chave_base = String(base["chave"])
+		return {"antes": _antes, "area": _area, "tem_alvo": _tem_alvo,
+			"pendente": not _pendente.is_empty(), "dialogo": _dialogo,
+			"duck": _duck, "silencio": _silencio,
+			"chave_base": chave_base, "ganho_base": ganho_base,
+			"agenda": _agenda.size()}
+
+	func _tentar_aplicar(fade_s: float, mudou_era: bool) -> void:
+		var fade: float = fade_s
+		if fade < 0.0:
+			fade = 4.0 if mudou_era else 2.8
+		if bool(_audio.call("ambiente_pronto", _antes, _area)):
+			_pendente = {}
+			_crossfade_para(fade)
+		else:
+			_pendente = {"antes": _antes, "area": _area, "fade": fade}
+			if mudou_era:
+				# Sem vazamento: a era antiga apaga pra silêncio
+				# enquanto a nova sintetiza, em vez de continuar.
+				for base: Dictionary in _bases:
+					base["alvo"] = 0.0
+					base["velocidade"] = 1.0 / maxf(fade * 0.5, 0.3)
+
+	func _crossfade_para(fade_s: float) -> void:
+		var chave: String = String(_audio.call(
+			"chave_ambiente", _antes, _area))
+		var db: float = float(_audio.call(
+			"volume_ambiente_db", _antes, _area))
+		var velocidade: float = 1.0 / maxf(fade_s, 0.1)
+		var escolhido: Dictionary = {}
+		for base: Dictionary in _bases:
+			if String(base["chave"]) == chave:
+				escolhido = base
+		if escolhido.is_empty():
+			var menor: float = 2.0
+			for base: Dictionary in _bases:
+				if float(base["ganho"]) < menor:
+					menor = float(base["ganho"])
+					escolhido = base
+			var player := escolhido["player"] as AudioStreamPlayer
+			player.stream = _audio.call("stream_ambiente", _antes, _area)
+			player.pitch_scale = 1.0
+			player.play()
+			escolhido["chave"] = chave
+		for base: Dictionary in _bases:
+			base["velocidade"] = velocidade
+			if base == escolhido:
+				base["alvo"] = 1.0
+				base["db"] = db
+			else:
+				base["alvo"] = 0.0
+
+	func _remontar_agenda() -> void:
+		_agenda = []
+		if not _tem_alvo:
+			return
+		var eventos: Array = _audio.call("eventos_ambiente", _antes, _area)
+		for evento: Array in eventos:
+			var espera_min: float = float(evento[1])
+			var espera_max: float = float(evento[2])
+			_agenda.append({"nome": String(evento[0]),
+				"min": espera_min, "max": espera_max,
+				"db": float(evento[3]),
+				# Primeira espera mais curta: a cidade acorda logo
+				# ao entrar na área, sem disparar tudo de uma vez.
+				"restante": maxf(4.0, _rng.randf_range(
+					espera_min, espera_max) * 0.55)})
+
+	func _apagar_eventos(fade_s: float) -> void:
+		for slot: Dictionary in _tocando:
+			if float(slot["alvo"]) > 0.0:
+				slot["alvo"] = 0.0
+				slot["velocidade"] = 1.0 / maxf(fade_s, 0.1)
+
+	func _ao_evento_terminar(indice: int) -> void:
+		if indice < 0 or indice >= _tocando.size():
+			return
+		var slot: Dictionary = _tocando[indice]
+		slot["ganho"] = 0.0
+		slot["alvo"] = 0.0
+		slot["chave"] = ""
+
+	func _process(delta: float) -> void:
+		if not _pronto:
+			return
+		if preaquecer_automatico:
+			_preaquecer_t -= delta
+			if _preaquecer_t <= 0.0:
+				_preaquecer_t = 0.22
+				_audio.call("preaquecer_ambiente_passo")
+		if not _pendente.is_empty() and bool(_audio.call(
+				"ambiente_pronto", _antes, _area)):
+			var fade: float = float(_pendente.get("fade", 2.8))
+			_pendente = {}
+			_crossfade_para(fade)
+		# Fatores suaves: ducking entra rápido e sai devagar;
+		# silêncio fecha em ~0,25s sem clique e reabre devagar.
+		var taxa_duck: float = 5.0 if _duck_alvo < _duck else 1.6
+		_duck = move_toward(_duck, _duck_alvo, taxa_duck * delta)
+		_master = move_toward(_master, _intensidade, 1.8 * delta)
+		var alvo_silencio: float = 0.0 if _silencio else 1.0
+		var taxa_silencio: float = 4.5 if _silencio else 1.8
+		_silencio_fator = move_toward(_silencio_fator, alvo_silencio,
+			taxa_silencio * delta)
+		var fator: float = _duck * _master * _silencio_fator
+		for base: Dictionary in _bases:
+			var ganho: float = move_toward(float(base["ganho"]),
+				float(base["alvo"]), float(base["velocidade"]) * delta)
+			base["ganho"] = ganho
+			var player := base["player"] as AudioStreamPlayer
+			if ganho <= 0.001 and float(base["alvo"]) <= 0.0:
+				if player.playing:
+					player.stop()
+				base["chave"] = ""
+				continue
+			if not player.playing and ganho > 0.001:
+				player.play()
+			var curva: float = sin(clampf(ganho, 0.0, 1.0) * PI * 0.5)
+			player.volume_db = float(base["db"]) \
+				+ linear_to_db(maxf(curva * fator, 0.0001))
+		for slot: Dictionary in _tocando:
+			var ganho_ev: float = move_toward(float(slot["ganho"]),
+				float(slot["alvo"]), float(slot["velocidade"]) * delta)
+			slot["ganho"] = ganho_ev
+			var player_ev := slot["player"] as AudioStreamPlayer
+			if ganho_ev <= 0.001 and float(slot["alvo"]) <= 0.0:
+				if player_ev.playing:
+					player_ev.stop()
+				slot["chave"] = ""
+				continue
+			player_ev.volume_db = float(slot["db"]) \
+				+ linear_to_db(maxf(ganho_ev * fator, 0.0001))
+		if not _tem_alvo or _silencio or _intensidade <= 0.02:
+			return
+		for item: Dictionary in _agenda:
+			item["restante"] = float(item["restante"]) - delta
+			if float(item["restante"]) > 0.0:
+				continue
+			var nome: String = String(item["nome"])
+			if _dialogo:
+				# Evento não pisa na fala: espera o diálogo acabar.
+				item["restante"] = _rng.randf_range(3.0, 6.0)
+			elif not bool(_audio.call("evento_ambiente_pronto", nome)):
+				_audio.call("preaquecer_ambiente_cidade", _antes, _area)
+				item["restante"] = 2.0
+			else:
+				var variante: String = nome
+				if nome in ["cachorro_longe", "carro_passando_longe",
+						"passaro_perto", "rangido_estrutura"]:
+					variante = "%s_%d" % [nome, _rng.randi_range(0, 1)]
+				tocar_evento(variante, float(item["db"]))
+				item["restante"] = _rng.randf_range(
+					float(item["min"]), float(item["max"]))

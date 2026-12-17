@@ -21,6 +21,7 @@ const Audio := preload("res://scripts/audio_sintetico.gd")
 const Prologo := preload("res://scripts/prologo.gd")
 const C := preload("res://scripts/construtor.gd")
 const Otimizacao := preload("res://scripts/otimizacao.gd")
+const Capitulo1 := preload("res://scripts/capitulo1.gd")
 
 enum Etapa { PROLOGO, ESCOMBROS, PERTENCES, RADIO, RECOMPOR, PORTA, ATRAVESSAR, VOZ, RESGATE, MERCADO, FIM }
 
@@ -85,7 +86,47 @@ var _agendadas: Array = []
 var _fade_vel: float = 0.55
 var _flash_espera: float = 0.0
 var _tv_flicker_t: float = 0.0
+# Encenação (correção visual): celular fino com tela acesa preso à mão
+# direita do Marley (osso pulso_d) ou pousado na mesa do jantar;
+# animações nomeadas com fallback p/ gesto.
+var _celular: Node3D
+var _celular_modo: String = "mao"  # "mao" | "mesa"
+var _celular_tela_mat: StandardMaterial3D
+var _celular_brilho: float = 0.0
+var _celular_transicao: float = 1.0
+var _celular_de: Transform3D
+var _esqueleto_marley: Skeleton3D
+var _gesto_celular_t: float = 0.0
+var _anim_parar_em: Dictionary = {}  # ator -> s restantes p/ parar_animacao()
+const SENTADO_Y: float = 0.06  # compensa bacia sentada afundada no assento
+const CELULAR_MESA_POS := Vector3(2.8, 0.758, -12.92)
+# Animação nomeada (frente de personagens) -> gesto atual equivalente,
+# usado só se a API de animações ainda não existir no personagem.
+const ANIM_FALLBACK: Dictionary = {
+	"levantar_sofa": "suspiro", "sentar_sofa": "suspiro",
+	"deitar_sofa": "suspiro", "levantar_mesa": "suspiro",
+	"sentar_mesa": "suspiro", "deitar_cama": "suspiro",
+	"levantar_cama": "suspiro", "espreguicar": "suspiro",
+	"proteger_cabeca": "suspiro", "comer": "beber", "beber": "beber",
+	"mexer_celular": "celular", "digitar": "celular",
+	"servir_mesa": "servir",
+	"beijar_cabeca": "beijo", "abracar": "beijo",
+	"procurar_caixa": "olhar", "olhar_tv": "olhar",
+	"abrir_porta": "enfase",
+	"desligar_tv": "enfase", "pegar_prato": "enfase",
+	"lavar_louca": "enfase", "guardar_mochila": "enfase",
+	"pegar_controle": "enfase", "chamar": "enfase",
+}
 var _tv_malha: MeshInstance3D
+# Ambiente da cidade viva (frente D): era/área + ducking sob diálogo.
+var _ambiente_cidade: Node
+var _area_audio: String = ""
+var _dialogo_audio: bool = false
+# Capítulo 1 "O Farol" (frente E) em modo sombra: instanciado e
+# alimentado pelos marcos que já existem (escombros/itens), sem tomar
+# HUD/diálogos da sequência atual (Mercado Ultra) — a reconciliação
+# de destino (Farol) é rodada futura; ver docs/capitulo1-integracao.md.
+var _capitulo1: RefCounted
 var _tv_material_original: Material
 var _otim: Node
 
@@ -118,7 +159,7 @@ func _ready() -> void:
 		"camisa": Color(0.31, 0.36, 0.41), "calca": Color(0.24, 0.27, 0.36),
 		"cabelo": Color(0.09, 0.06, 0.04), "olhos": Color(0.12, 0.32, 0.16),
 		"cavanhaque": true, "volume": 1.05, "estilo_cabelo": "social",
-		"idade": 0.12, "etnia_afr": 0.35, "etnia_asi": 0.1,
+		"idade": 0.12, "etnia_afr": 0.35, "etnia_asi": 0.1, "era": "antes",
 		"lod": "perto" if Config.nivel_atual() >= 1 else "medio",
 	})
 	corpo.set("agachado", true)  # acorda soterrado, se arrastando
@@ -191,6 +232,24 @@ func _montar_audio() -> void:
 	_chiado.stream = Audio.chiado_radio()
 	_chiado.volume_db = -16.0
 	add_child(_chiado)
+	# Cidade viva: loops por era/área + eventos distantes, com
+	# crossfade e ducking. Pré-aquece as bases do prólogo e do
+	# pós-bomba em segundo plano (1 som a cada 0,22s, sem engasgo).
+	_ambiente_cidade = Audio.criar_ambiente_cidade()
+	add_child(_ambiente_cidade)
+	Audio.preaquecer_ambiente_cidade(true, "casa")
+	Audio.preaquecer_ambiente_cidade(false, "casa")
+
+
+## Liga era/área do ambiente da cidade (só chama em mudança).
+func _audio_era_area(antes: bool, area: String, intensidade: float = 1.0) -> void:
+	if _ambiente_cidade == null:
+		return
+	var chave: String = ("antes:" if antes else "depois:") + area
+	if chave != _area_audio:
+		_area_audio = chave
+		_ambiente_cidade.call("definir_era_area", antes, area)
+	_ambiente_cidade.call("definir_intensidade", intensidade)
 
 
 func _montar_marta() -> void:
@@ -201,7 +260,7 @@ func _montar_marta() -> void:
 	add_child(_marta)
 	_marta.montar({
 		"altura": 1.58, "pele": Color(0.62, 0.44, 0.34), "feminino": true,
-		"camisa": Color(0.55, 0.4, 0.42), "calca": Color(0.36, 0.3, 0.38),
+		"camisa": Color(0.55, 0.4, 0.42), "calca": Color(0.36, 0.3, 0.38), "era": "depois",
 		"cabelo": Color(0.45, 0.42, 0.4), "largura": 1.12, "idade": 0.72,
 	})
 	_marta.set("agachado", true)  # presa sob a viga
@@ -225,6 +284,9 @@ func _montar_contaminado() -> void:
 
 # ---------------------------------------------------------------- prólogo
 func _ator(nome: String, pos: Vector3, rot_y: float, opcoes: Dictionary) -> Node3D:
+	# Família/vizinho do prólogo: era antes, pele e roupa limpas.
+	if not opcoes.has("era") and not opcoes.has("sujeira"):
+		opcoes["era"] = "antes"
 	var corpo: Node3D = PersonagemScript.new()
 	corpo.name = nome
 	corpo.position = pos
@@ -236,19 +298,19 @@ func _ator(nome: String, pos: Vector3, rot_y: float, opcoes: Dictionary) -> Node
 
 
 func _montar_familia() -> void:
-	_ator("Amaric", Vector3(3.15, 0, -12.75), 3.14, {
+	_ator("Amaric", Vector3(3.32, SENTADO_Y, -12.52), -2.9, {
 		"altura": 1.88, "pele": Color(0.47, 0.32, 0.23), "largura": 1.28,
 		"barriga": 0.09, "barba": true, "volume": 1.3, "estilo_cabelo": "curto", "calcado": "bota",
 		"camisa": Color(0.42, 0.36, 0.26), "calca": Color(0.3, 0.28, 0.24),
 		"cabelo": Color(0.05, 0.04, 0.03), "olhos": Color(0.1, 0.07, 0.05), "idade": 0.55, "etnia_afr": 0.9, "etnia_asi": 0.0,
 	})
-	_ator("Marquise", Vector3(3.7, 0, -12.3), -0.9, {
+	_ator("Marquise", Vector3(1.82, 0, -12.85), 1.98, {
 		"altura": 1.58, "pele": Color(0.82, 0.64, 0.52), "feminino": true,
 		"largura": 1.14, "barriga": 0.015, "volume": 1.16, "estilo_cabelo": "comprido",
-		"camisa": Color(0.72, 0.5, 0.42), "calca": Color(0.4, 0.36, 0.44),
+		"camisa": Color(0.24, 0.46, 0.43), "calca": Color(0.4, 0.36, 0.44), "estampa": true,
 		"cabelo": Color(0.76, 0.60, 0.33), "olhos": Color(0.14, 0.36, 0.18), "idade": 0.5, "etnia_afr": 0.15,
 	})
-	var josias: Node3D = _ator("Josias", Vector3(1.7, 0, -12.9), 1.35, {
+	var josias: Node3D = _ator("Josias", Vector3(2.35, SENTADO_Y, -14.25), 0.72, {
 		"altura": 1.7, "pele": Color(0.5, 0.34, 0.24), "largura": 0.82,
 		"barba": true, "volume": 0.84, "estilo_cabelo": "grisalho", "postura": 0.55, "botoes": true,
 		"camisa": Color(0.62, 0.6, 0.54), "calca": Color(0.36, 0.34, 0.3),
@@ -261,13 +323,141 @@ func _montar_familia() -> void:
 		"cabelo": Color(0.08, 0.06, 0.04), "lod": "longe",
 	})
 	_atores["marley"] = _marley
-	# Celular na mão do Marley durante o prólogo (some depois da bomba).
-	var celular: Node3D = C.caixa(_marley, "CelularMarley", Vector3(0.3, 0.98, 0.22), Vector3(0.075, 0.15, 0.02), Color(0.08, 0.08, 0.1), false, Vector3(-18, 0, 0), 0.3, 0.4, 0.7)
-	celular.name = "CelularMarley"
+	# Cadeiras das cabeceiras são do mundo (corrigidas na integração:
+	# saíram de dentro da geladeira/pia pros lugares de Amaric e
+	# Marquise) — sem cadeira duplicada do diretor.
+	_montar_celular()
 	_atores["marta"] = _marta
 	# Marta/vizinho não estão no roteiro do prólogo: só depois da bomba.
 	_marta.visible = false
 	(_atores["vizinho"] as Node3D).visible = false
+
+
+## Celular fino (7,2x14,8x0,9cm) com tela acesa e conversa simples
+## (cabeçalho verde + balões), câmera atrás e botão lateral. O
+## transform é dirigido por _atualizar_celular: preso à mão direita
+## (osso pulso_d + dedos) ou pousado de tela pra cima na mesa.
+func _montar_celular() -> void:
+	_celular = Node3D.new()
+	_celular.name = "CelularMarley"
+	add_child(_celular)
+	C.caixa(_celular, "CorpoCelular", Vector3.ZERO, Vector3(0.072, 0.148, 0.009), Color(0.05, 0.05, 0.07), false, Vector3.ZERO, 0.3, 0.5)
+	var tela: Node3D = C.caixa(_celular, "TelaCelular", Vector3(0, 0, 0.0052), Vector3(0.064, 0.136, 0.002), Color(0.72, 0.82, 0.88), false, Vector3.ZERO, 0.2, 0.0, 1.15)
+	for no: Node in tela.find_children("*", "MeshInstance3D", true, false):
+		var mi := no as MeshInstance3D
+		if mi.material_override != null:
+			mi.material_override = mi.material_override.duplicate()
+			_celular_tela_mat = mi.material_override as StandardMaterial3D
+	C.caixa(_celular, "CabecalhoChat", Vector3(0, 0.057, 0.0068), Vector3(0.064, 0.021, 0.0012), Color(0.05, 0.42, 0.36), false, Vector3.ZERO, 0.4, 0.0, 0.75)
+	C.caixa(_celular, "BalaoChat1", Vector3(-0.011, 0.033, 0.0068), Vector3(0.04, 0.017, 0.0012), Color(0.92, 0.93, 0.92), false, Vector3.ZERO, 0.5, 0.0, 0.8)
+	C.caixa(_celular, "BalaoChat2", Vector3(0.011, 0.009, 0.0068), Vector3(0.04, 0.017, 0.0012), Color(0.62, 0.88, 0.66), false, Vector3.ZERO, 0.5, 0.0, 0.8)
+	C.caixa(_celular, "BalaoChat3", Vector3(-0.011, -0.015, 0.0068), Vector3(0.04, 0.017, 0.0012), Color(0.92, 0.93, 0.92), false, Vector3.ZERO, 0.5, 0.0, 0.8)
+	C.caixa(_celular, "BalaoChat4", Vector3(0.011, -0.039, 0.0068), Vector3(0.04, 0.017, 0.0012), Color(0.62, 0.88, 0.66), false, Vector3.ZERO, 0.5, 0.0, 0.8)
+	C.caixa(_celular, "CampoTextoChat", Vector3(0, -0.061, 0.0068), Vector3(0.056, 0.013, 0.0012), Color(0.95, 0.95, 0.94), false, Vector3.ZERO, 0.5, 0.0, 0.7)
+	C.cilindro(_celular, "CameraCelular", Vector3(-0.022, 0.057, -0.0052), 0.007, 0.007, 0.002, Color(0.1, 0.12, 0.2), false, Vector3(90, 0, 0), 12, 0.25)
+	C.caixa(_celular, "BotaoLateral", Vector3(0.037, 0.028, 0), Vector3(0.003, 0.03, 0.006), Color(0.16, 0.16, 0.2), false, Vector3.ZERO, 0.35, 0.5)
+
+
+## Corpo animado de um ator (Marley mora dentro do player).
+func _corpo_de(nome: String) -> Node:
+	if nome == "marley":
+		return _marley.get_node_or_null("CorpoMarley")
+	return _atores.get(nome)
+
+
+## Senta/levanta com o ajuste de altura do assento (bacia sentada do
+## personagem fica em 0,46 e afundava no assento de 0,48/sofá 0,50;
+## +6cm põe o quadril no assento sem flutuar o pé de forma visível).
+func _sentar_ator(nome: String, sentado: bool) -> void:
+	var corpo: Node = _corpo_de(nome)
+	if corpo != null:
+		corpo.set("sentado", sentado)
+	var ator: Node3D = _marley if nome == "marley" else _atores.get(nome)
+	if ator != null:
+		ator.position.y = SENTADO_Y if sentado else 0.0
+
+
+## Animação nomeada da cutscene (API da frente de personagens:
+## tocar_animacao(nome) -> bool, parar_animacao()). Nome que a API
+## não conhece (servir_mesa, beijar_cabeca, olhar_tv...) cai pro
+## gesto equivalente de hoje — nunca quebra nem congela o ator.
+## Cíclicas (comer/digitar) e transições que seguram pose ganham
+## parar_animacao() agendado pra pose voltar ao estado do diretor.
+func _animacao(nome: String, anim: String) -> void:
+	var corpo: Node = _corpo_de(nome)
+	if corpo != null and corpo.has_method("tocar_animacao"):
+		if bool(corpo.call("tocar_animacao", anim)):
+			var dur: float = 4.0
+			match anim:
+				"comer", "beber":
+					dur = 5.0
+				"digitar", "mexer_celular":
+					dur = 3.0
+				"sentar_mesa", "levantar_mesa", "sentar_sofa", "levantar_sofa", "abracar":
+					dur = 3.0
+			_anim_parar_em[nome] = dur
+			return
+	var gesto: String = String(ANIM_FALLBACK.get(anim, ""))
+	if gesto != "":
+		_gesto(nome, gesto, 2.4 if gesto == "celular" else 1.6)
+
+
+## Celular acompanha a mão direita de verdade: origem do pulso +
+## direção dos dedos (osso medio_d) + normal da palma (indicador x
+## mindinho). Na mesa, pousa de tela pra cima ao lado do prato, com
+## transição curta da mão pra mesa (sem teleporte/caixa flutuando).
+func _atualizar_celular(delta: float) -> void:
+	if _celular == null or not _celular.visible:
+		return
+	_celular_brilho = maxf(0.0, _celular_brilho - delta * 1.4)
+	if _celular_tela_mat != null:
+		_celular_tela_mat.emission_energy_multiplier = 1.15 + _celular_brilho * 1.6
+	if _celular_modo == "mesa":
+		var alvo := Transform3D(Basis.from_euler(Vector3(-PI * 0.5, 0.0, 0.35)), CELULAR_MESA_POS)
+		if _celular_transicao < 1.0:
+			_celular_transicao = minf(1.0, _celular_transicao + delta / 0.45)
+			var k: float = _celular_transicao
+			k = k * k * (3.0 - 2.0 * k)
+			_celular.global_transform = _celular_de.interpolate_with(alvo, k)
+		else:
+			_celular.global_transform = alvo
+		return
+	var corpo: Node = _corpo_de("marley")
+	if corpo == null:
+		return
+	if _esqueleto_marley == null or not is_instance_valid(_esqueleto_marley) \
+			or not _esqueleto_marley.is_inside_tree():
+		_esqueleto_marley = null
+		for no: Node in corpo.find_children("*", "Skeleton3D", true, false):
+			_esqueleto_marley = no as Skeleton3D
+			break
+		if _esqueleto_marley == null:
+			return
+	var esc: Skeleton3D = _esqueleto_marley
+	var i_pulso: int = esc.find_bone("pulso_d")
+	var i_medio: int = esc.find_bone("medio_d")
+	var i_ind: int = esc.find_bone("indicador_d")
+	var i_min: int = esc.find_bone("mindinho_d")
+	if i_pulso < 0 or i_medio < 0 or i_ind < 0 or i_min < 0:
+		return
+	var base: Transform3D = esc.global_transform
+	var p_pulso: Vector3 = (base * esc.get_bone_global_pose(i_pulso)).origin
+	var p_medio: Vector3 = (base * esc.get_bone_global_pose(i_medio)).origin
+	var p_ind: Vector3 = (base * esc.get_bone_global_pose(i_ind)).origin
+	var p_min: Vector3 = (base * esc.get_bone_global_pose(i_min)).origin
+	var cima: Vector3 = (p_medio - p_pulso)
+	if cima.length() < 0.01:
+		return
+	cima = cima.normalized()
+	var lado: Vector3 = (p_ind - p_min)
+	if lado.length() < 0.005:
+		return
+	var normal: Vector3 = lado.normalized().cross(cima).normalized()
+	var eixo_x: Vector3 = cima.cross(normal).normalized()
+	normal = eixo_x.cross(cima).normalized()
+	_celular.global_transform = Transform3D(
+		Basis(eixo_x, cima, normal),
+		p_pulso + cima * 0.062 + normal * 0.016)
 
 
 func _iniciar_prologo() -> void:
@@ -275,8 +465,24 @@ func _iniciar_prologo() -> void:
 	if _otim != null:
 		_otim.call("reavaliar")
 	_marley.set_physics_process(false)
-	_marley.position = Vector3(-2.6, 0, -9.3)
+	_marley.position = Vector3(-2.6, SENTADO_Y, -9.3)
 	_marley.rotation.y = 0.15
+	# Encenação inicial sempre a mesma (replay/skip não vazam estado):
+	# família à mesa, Marquise servindo em pé a oeste, celular na mão.
+	(_atores["amaric"] as Node3D).position = Vector3(3.32, SENTADO_Y, -12.52)
+	(_atores["amaric"] as Node3D).rotation = Vector3(0, -2.9, 0)
+	(_atores["josias"] as Node3D).position = Vector3(2.35, SENTADO_Y, -14.25)
+	(_atores["josias"] as Node3D).rotation = Vector3(0, 0.72, 0)
+	(_atores["marquise"] as Node3D).position = Vector3(1.82, 0, -12.85)
+	(_atores["marquise"] as Node3D).rotation = Vector3(0, 1.98, 0)
+	(_atores["marquise"] as Node3D).set("sentado", false)
+	for nome_fam: String in ["amaric", "marquise", "josias"]:
+		(_atores[nome_fam] as Node3D).visible = true
+	_celular_modo = "mao"
+	_celular_transicao = 1.0
+	if _celular != null:
+		_celular.visible = true
+		_atualizar_celular(0.016)  # já nasce na mão, sem frame na origem
 	_fade_atual = 1.0
 	_fade_alvo = 1.0
 	_marley.get_node("CorpoMarley").set("agachado", false)
@@ -289,6 +495,10 @@ func _iniciar_prologo() -> void:
 	_hud.definir_letterbox(true)
 	_hud.definir_objetivo("")
 	_hud.mostrar_interagir("Pular ▸")
+	# Cidade viva lá fora, abafada pelas paredes, sob a TV.
+	_audio_era_area(true, "casa", 0.45)
+	if _ambiente_cidade != null:
+		_ambiente_cidade.call("silenciar", false)
 	# Tela preta com som de televisão ao fundo (roteiro), não vento.
 	_som_ambiente.stream = Audio.tv_noticias()
 	_som_ambiente.volume_db = -12.0
@@ -350,8 +560,13 @@ func _proximo_passo() -> void:
 		for j: int in range(1, pontos.size()):
 			total += (pontos[j] as Vector3).distance_to(pontos[j - 1])
 		var olhar_caminho: bool = mov.size() > 4 and String(mov[4]) == "olhar_caminho"
-		_movimentos.append([ator, pontos, ator.rotation.y, float(mov[2]), olhar_caminho, total])
-		ator.set("velocidade_visual", clampf(total / maxf(_duracao_atual, 0.1), 0.9, 2.3) if total > 0.3 else 0.0)
+		_movimentos.append([ator, pontos, ator.rotation.y, float(mov[2]), olhar_caminho, total, String(mov[0])])
+		# velocidade_visual mora no CORPO animado: no Marley o ator é o
+		# player (physics desligado no prólogo) e setar nele não animava
+		# perna nenhuma — ele deslizava pela casa.
+		var corpo_mov: Node = _corpo_de(String(mov[0]))
+		if corpo_mov != null:
+			corpo_mov.set("velocidade_visual", clampf(total / maxf(_duracao_atual, 0.1), 0.9, 2.3) if total > 0.3 else 0.0)
 	# Ação pode encadear várias com ";".
 	for acao: String in String(passo[4]).split(";", false):
 		_acao_prologo(acao)
@@ -385,13 +600,28 @@ func _atualizar_falante(legenda: String) -> void:
 			falante = nome
 	var todos_riem: bool = "todos riem" in legenda
 	for nome: String in ["marley", "amaric", "marquise", "josias"]:
-		var corpo: Node = _marley.get_node_or_null("CorpoMarley") if nome == "marley" else _atores.get(nome)
+		var corpo: Node = _corpo_de(nome)
 		if corpo == null:
 			continue
 		corpo.set("falando", nome == falante)
-		corpo.set("gesticulando", nome == falante and nome != "marley")
+		# Marley também gesticula falando — menos sentado no sofá com
+		# o celular na mão (aí o gesto celular manda nos braços).
+		var marley_sentado: bool = nome == "marley" and bool(corpo.get("sentado"))
+		corpo.set("gesticulando", nome == falante and not marley_sentado)
 		corpo.set("rindo", todos_riem or (("ri]" in legenda or "ri da própria" in legenda) and nome == "amaric"))
 		corpo.set("gestos_idle", nome != "josias")
+		# Olhar: ouvintes olham pra quem fala; quem fala olha pro
+		# Marley (ou pra mesa, se é o Marley falando no jantar).
+		var ator: Node3D = _marley if nome == "marley" else _atores.get(nome)
+		var alvo_nome: String = falante
+		if alvo_nome == "" or alvo_nome == nome:
+			alvo_nome = "marley" if nome != "marley" else "amaric"
+		var alvo: Node3D = _marley if alvo_nome == "marley" else _atores.get(alvo_nome)
+		if ator != null and alvo != null and ator != alvo:
+			var dir_alvo: Vector3 = alvo.global_position - ator.global_position
+			var yaw_alvo: float = atan2(dir_alvo.x, dir_alvo.z)
+			var desvio: float = clampf(wrapf(yaw_alvo - ator.rotation.y, -PI, PI), -0.55, 0.55)
+			corpo.set("olhar_desvio", Vector2(desvio, 0.04))
 
 func _acao_prologo(acao: String) -> void:
 	# Gestos e risadas têm sintaxe própria: "gesto:<ator>:<tipo>".
@@ -399,6 +629,11 @@ func _acao_prologo(acao: String) -> void:
 		var partes: PackedStringArray = acao.split(":")
 		if partes.size() == 3:
 			_gesto(partes[1], partes[2])
+		return
+	if acao.begins_with("anim:"):
+		var partes_anim: PackedStringArray = acao.split(":")
+		if partes_anim.size() == 3:
+			_animacao(partes_anim[1], partes_anim[2])
 		return
 	if acao.begins_with("risada:"):
 		var quem: String = acao.trim_prefix("risada:")
@@ -412,14 +647,13 @@ func _acao_prologo(acao: String) -> void:
 		return
 	match acao:
 		"abertura", "sentar_marley":
-			# Família já posta: Amaric/Josias sentados à mesa (de frente
-			# pra ela), Marquise servindo; Marley no sofá. Fade lento.
-			_marley.get_node("CorpoMarley").set("sentado", true)
-			(_atores["amaric"] as Node3D).set("sentado", true)
-			(_atores["amaric"] as Node3D).rotation.y = 3.14
-			(_atores["josias"] as Node3D).set("sentado", true)
-			(_atores["josias"] as Node3D).rotation.y = 1.95
-			(_atores["marquise"] as Node3D).rotation.y = -2.5
+			# Família já posta: Amaric/Josias sentados à mesa nas
+			# cadeiras deles, Marquise servindo em pé a oeste da mesa
+			# (longe da geladeira), Marley no sofá. Fade lento.
+			_sentar_ator("marley", true)
+			_sentar_ator("amaric", true)
+			_sentar_ator("josias", true)
+			_sentar_ator("marquise", false)
 			_fade_vel = 0.32
 			_fade_alvo = 0.0
 			_som_ambiente.stream = Audio.tv_noticias()
@@ -428,23 +662,50 @@ func _acao_prologo(acao: String) -> void:
 		"tv_baixa":
 			_som_ambiente.volume_db = -17.0
 		"levantar_marley":
-			_marley.get_node("CorpoMarley").set("sentado", false)
+			_sentar_ator("marley", false)
 		"sentar_jantar":
 			_som_ambiente.stream = Audio.jantar()
 			_som_ambiente.volume_db = -9.0
 			_som_ambiente.play()
-			(_atores["amaric"] as Node3D).set("sentado", true)
-			(_atores["josias"] as Node3D).set("sentado", true)
-			# Marley senta ao chegar na cadeira, não andando agachado.
+			_sentar_ator("amaric", true)
+			_sentar_ator("josias", true)
+			# Marley senta ao chegar na cadeira, não andando agachado;
+			# o celular pousa na mesa ao lado do prato no mesmo instante.
+			_agendar(2.75, "anim_marley_sentar_mesa")
 			_agendar(2.9, "sentar_marley_cadeira")
+			_agendar(2.9, "celular_mesa")
+		"anim_marley_sentar_mesa":
+			_animacao("marley", "sentar_mesa")
 		"sentar_marley_cadeira":
-			_marley.get_node("CorpoMarley").set("sentado", true)
+			_sentar_ator("marley", true)
+		"celular_mesa":
+			if _celular != null:
+				_celular_de = _celular.global_transform
+			_celular_transicao = 0.0
+			_celular_modo = "mesa"
+		"marquise_senta_logo":
+			_agendar(1.35, "marquise_sentar")
+		"marquise_sentar":
+			_animacao("marquise", "sentar_mesa")
+			_sentar_ator("marquise", true)
+		"marquise_levantar":
+			_animacao("marquise", "levantar_mesa")
+			_sentar_ator("marquise", false)
+		"amaric_senta_logo":
+			_agendar(1.45, "amaric_sentar_sofa")
+		"amaric_sentar_sofa":
+			_animacao("amaric", "sentar_sofa")
+			_sentar_ator("amaric", true)
 		"cena_sofa":
 			# Corte com fade: Marley já deitado no sofá, TV qualquer +
 			# ventilador + grilos. Família fica na cozinha (fora de quadro).
-			_marley.position = Vector3(-2.6, 0, -9.3)
+			_marley.position = Vector3(-2.6, SENTADO_Y, -9.3)
 			_marley.rotation = Vector3(0.0, 0.15, 0.0)
-			_marley.get_node("CorpoMarley").set("sentado", true)
+			_sentar_ator("marley", true)
+			_celular_modo = "mao"
+			_celular_transicao = 1.0
+			_atualizar_celular(0.016)
+			_animacao("marley", "deitar_sofa")
 			_fade_vel = 0.7
 			_fade_alvo = 0.0
 			_som_ambiente.stream = Audio.ambiente_sala()
@@ -454,12 +715,14 @@ func _acao_prologo(acao: String) -> void:
 			_fade_vel = 0.8
 			_fade_alvo = 0.55
 		"whats_recebe":
+			_celular_brilho = 1.0
 			_tocar_extra(Audio.celular_notificacao(), -15.0)
 		"whats_envia":
 			_tocar_extra(Audio.celular_tecla(), -18.0)
 		"celular_vibra":
 			_tocar_extra(Audio.celular_vibra(), -12.0)
 		"celular":
+			_celular_brilho = 1.0
 			_tocar_extra(Audio.celular_notificacao(), -11.0)
 		"tv_tensao":
 			# TV volta ao noticiário, volume baixo; tensão discreta entra.
@@ -478,13 +741,16 @@ func _acao_prologo(acao: String) -> void:
 			amaric.position = Vector3(-0.95, 0, -7.55)
 			amaric.rotation.y = PI
 			amaric.set("agachado", false)
+			_sentar_ator("amaric", false)
+			_animacao("amaric", "abrir_porta")
 			_som_camada.volume_db = -27.0
 		"passos_casa":
 			_tocar_extra(Audio.passos_casa(), -14.0)
 		"levantar_todos":
-			_marley.get_node("CorpoMarley").set("sentado", false)
-			(_atores["amaric"] as Node3D).set("sentado", false)
-			(_atores["josias"] as Node3D).set("sentado", false)
+			_sentar_ator("marley", false)
+			_sentar_ator("amaric", false)
+			_sentar_ator("josias", false)
+			_sentar_ator("marquise", false)
 		"tv":
 			_fade_alvo = 0.0
 		"preto":
@@ -507,6 +773,8 @@ func _acao_prologo(acao: String) -> void:
 			_som_ambiente.stop()
 			_som_camada.stop()
 			_som_extra.stop()
+			if _ambiente_cidade != null:
+				_ambiente_cidade.call("silenciar", true)
 			Audio.explosao()  # pré-sintetiza no silêncio, sem engasgo no clarão
 			_agendar(1.35, "explosao")
 		"explosao":
@@ -531,6 +799,12 @@ func _acao_prologo(acao: String) -> void:
 			_mundo.aplicar_era(false)
 			if _otim != null:
 				_otim.call("reavaliar")
+			# Sob o preto: Marley ganha poeira de cinza (era depois) e
+			# a cidade troca pra era depois — sem vazamento da viva.
+			_marley.get_node("CorpoMarley").call("definir_era", "depois")
+			_audio_era_area(false, "casa", 0.5)
+			if _ambiente_cidade != null:
+				_ambiente_cidade.call("silenciar", false)
 			_esconder_familia()
 			_marley.position = _mundo.pos_spawn
 			_marley.rotation = Vector3(0.0, PI * 0.5, 0.0)
@@ -559,6 +833,8 @@ func _agendar(segundos: float, acao: String) -> void:
 ## (não depende de API nova do personagem; se ele ganhar "gesto_pedido",
 ## recebe o pedido via set() e pode assumir a animação fina).
 func _gesto(nome: String, tipo: String, duracao: float = 1.6) -> void:
+	if tipo == "celular":
+		duracao = maxf(duracao, 2.8)  # segura o celular a fala inteira
 	var ator: Node3D = _marley if nome == "marley" else _atores.get(nome)
 	if ator == null:
 		return
@@ -610,7 +886,7 @@ func _gestos_aplicar(delta: float) -> void:
 				pos += frente * 0.2 * env
 				rot.x = 0.16 * env
 			"beijo":
-				pos += frente * 0.34 * env
+				pos += frente * 0.42 * env
 				pos.y -= 0.13 * env
 				rot.x = 0.22 * env
 			"beber":
@@ -665,9 +941,8 @@ func _tocar_extra(stream: AudioStream, volume_db: float) -> void:
 
 
 func _esconder_familia() -> void:
-	var celular: Node = _marley.get_node_or_null("CelularMarley")
-	if celular != null:
-		(celular as Node3D).visible = false
+	if _celular != null:
+		_celular.visible = false
 	for nome: String in ["amaric", "marquise", "josias", "vizinho"]:
 		var ator: Node3D = _atores.get(nome)
 		if ator != null:
@@ -730,8 +1005,27 @@ func _processar_prologo(delta: float) -> void:
 			ator.position = pontos[pontos.size() - 1]
 			ator.rotation.y = lerp_angle(float(mov[2]), float(mov[3]), suave)
 		if k >= 1.0:
-			ator.set("velocidade_visual", 0.0)
+			var corpo_parado: Node = _corpo_de(String(mov[6])) if mov.size() > 6 else null
+			if corpo_parado != null:
+				corpo_parado.set("velocidade_visual", 0.0)
 	_gestos_aplicar(delta)
+	_atualizar_celular(delta)
+	# WhatsApp: mantém as duas mãos no celular entre uma mensagem e
+	# outra (o gesto do personagem dura 1,7s; sem renovar, os braços
+	# caíam no meio da conversa e o celular ficava solto na mão).
+	for nome_anim: String in _anim_parar_em.keys():
+		_anim_parar_em[nome_anim] = float(_anim_parar_em[nome_anim]) - delta
+		if float(_anim_parar_em[nome_anim]) <= 0.0:
+			_anim_parar_em.erase(nome_anim)
+			var corpo_anim: Node = _corpo_de(nome_anim)
+			if corpo_anim != null and corpo_anim.has_method("parar_animacao"):
+				corpo_anim.call("parar_animacao")
+	_gesto_celular_t -= delta
+	if _passo_i >= 0 and _passo_i < _passos.size() \
+			and Prologo.eh_whatsapp(String(_passos[_passo_i][1])) \
+			and _gesto_celular_t <= 0.0:
+		_gesto_celular_t = 2.6
+		_animacao("marley", "digitar")
 	# Fim da exibição: a legenda sai (fade no HUD), a boca para e o
 	# plano respira no silêncio pelo intervalo antes da próxima fala.
 	if not _em_intervalo_prologo and _prologo_t >= duracao:
@@ -770,6 +1064,13 @@ func _terminar_prologo() -> void:
 	_gestos_remover()
 	_gestos.clear()
 	_agendadas.clear()
+	# Pular no meio de uma animação cíclica (digitar/comer) não pode
+	# deixar a pose presa no gameplay.
+	_anim_parar_em.clear()
+	for nome_anim: String in ["marley", "amaric", "marquise", "josias"]:
+		var corpo_anim: Node = _corpo_de(nome_anim)
+		if corpo_anim != null and corpo_anim.has_method("parar_animacao"):
+			corpo_anim.call("parar_animacao")
 	_som_camada.stop()
 	_som_extra.stop()
 	_tv_flicker_t = 0.0
@@ -782,9 +1083,17 @@ func _terminar_prologo() -> void:
 		_otim.call("reavaliar")
 	_esconder_familia()
 	_som_ambiente.stop()
-	_som_ambiente.stream = Audio.vento()
-	_som_ambiente.volume_db = -15.0
-	_som_ambiente.play()
+	# Pós-bomba: quem manda no ambiente é a cidade viva (era depois,
+	# vento/estalos/silêncio) — sem loop de vento duplicado por cima.
+	# No Pular, a troca de era e a sujeira do Marley acontecem aqui.
+	_marley.get_node("CorpoMarley").call("definir_era", "depois")
+	_audio_era_area(false, "casa", 0.55)
+	if _ambiente_cidade != null:
+		_ambiente_cidade.call("silenciar", false)
+	# Capítulo 1 em modo sombra (ver declaração): começa junto com o
+	# gameplay e recebe os marcos existentes; não muda objetivo/HUD.
+	_capitulo1 = Capitulo1.new()
+	_capitulo1.call("iniciar", {})
 	_marley.position = _mundo.pos_spawn
 	_marley.rotation = Vector3(0.0, PI * 0.5, 0.0)
 	_marley.velocity = Vector3.ZERO
@@ -805,7 +1114,8 @@ func _terminar_prologo() -> void:
 		_cam_cut.queue_free()
 		_cam_cut = null
 	_atualizar_falante("")
-	_marley.get_node("CorpoMarley").set("sentado", false)
+	_sentar_ator("marley", false)
+	_marley.position.y = 0.0
 	_etapa = Etapa.ESCOMBROS
 	_hud.definir_objetivo("Sai dos escombros.")
 	_dizer([["MARLEY: (tossindo) ...Mãe? Pai? ...Alguém?", 4.0]])
@@ -989,6 +1299,9 @@ func _interagir() -> void:
 		return
 	match _interacao_atual:
 		"escombros":
+			if _capitulo1 != null:
+				_capitulo1.call("registrar_evento", "escombros_afastados")
+				_capitulo1.call("registrar_evento", "controle_assumido")
 			_mundo.escombros_spawn.visible = false
 			_marley.get_node("CorpoMarley").set("agachado", false)
 			_etapa = Etapa.PERTENCES
@@ -1012,6 +1325,8 @@ func _interagir() -> void:
 
 func _pegar_item(id: String) -> void:
 	_pertences[id] = true
+	if _capitulo1 != null and id == "garrafa":
+		_capitulo1.call("adicionar_item", "agua", 1)
 	var item: Node3D = _mundo.itens[id]
 	item.visible = false
 	if id == "mochila":
@@ -1153,8 +1468,27 @@ func _process(delta: float) -> void:
 		frente = frente.normalized()
 		_mundo.porta.global_position = _marley.global_position + frente * 0.62 + Vector3(0, -0.12, 0)
 		_mundo.porta.rotation = Vector3(-0.12, _marley.rotation.y, 0.0)
+	# Ducking do ambiente sob diálogo: fala na tela abaixa a cidade,
+	# intervalo respira com ela de volta.
+	var dialogo_agora: bool = _fala_ativa or \
+			(_etapa == Etapa.PROLOGO and not _em_intervalo_prologo)
+	if dialogo_agora != _dialogo_audio:
+		_dialogo_audio = dialogo_agora
+		if _ambiente_cidade != null:
+			_ambiente_cidade.call("definir_dialogo", dialogo_agora)
 	# Gatilhos da sequência.
 	var pos: Vector3 = _marley.global_position
+	# Área do ambiente segue o Marley no pós-bomba (casa/rua/mercado/
+	# canal); crossfade só em mudança de área.
+	if _etapa != Etapa.PROLOGO:
+		var area: String = "rua"
+		if pos.x > -5.5 and pos.x < 5.5 and pos.z < -6.0 and pos.z > -16.0:
+			area = "casa"
+		elif pos.x > 28.0:
+			area = "mercado"
+		elif pos.z > 16.0 or pos.z < -18.0:
+			area = "canal"
+		_audio_era_area(false, area, 0.55 if area == "casa" else 1.0)
 	if _etapa == Etapa.RADIO and not _em_cutscene and _mundo.radio != null and _distancia_de(_mundo.radio.global_position) < 1.9:
 		_iniciar_radio()
 	if _etapa == Etapa.ATRAVESSAR and pos.x > 16.2:

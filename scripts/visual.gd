@@ -161,7 +161,7 @@ static func conjunto(tipo: String) -> Dictionary:
 			"madeira":
 				row_aux[k] = 1.0 if k % (tamanho / 4) < 2 else 0.0
 			"ceramica":
-				col_aux[k] = 1.0 if k % (tamanho / 4) < 3 else 0.0
+				col_aux[k] = 1.0 if k % (tamanho / 4) < 1 else 0.0
 				row_aux[k] = col_aux[k]
 	for y: int in tamanho:
 		var v: float = float(y) / float(tamanho)
@@ -184,40 +184,49 @@ static func conjunto(tipo: String) -> Dictionary:
 					# Agregado fino + remendos escuros + rachaduras (ridged).
 					var rachadura: float = smoothstep(0.93, 0.995, 1.0 - absf(md * 2.0 - 1.0))
 					h = 0.5 + (f - 0.5) * 0.55 + (ce - 0.5) * 0.3 - rachadura * 0.45
-					tom = 0.55 + f * 0.42 + (b - 0.5) * 0.3 - rachadura * 0.4
-					tom *= 0.82 + 0.36 * smoothstep(0.35, 0.75, b)  # remendo
+					tom = 0.64 + f * 0.26 + (b - 0.5) * 0.18 - rachadura * 0.32
+					tom *= 0.9 + 0.18 * smoothstep(0.35, 0.75, b)  # remendo
 					rug = 0.97 - f * 0.08
 				"concreto", "calcada":
 					# Poros (celular invertido), manchas, juntas na calcada.
-					var poro: float = smoothstep(0.8, 0.97, ce)
-					h = 0.58 + (md - 0.5) * 0.3 + (f - 0.5) * 0.22 - poro * 0.4
-					tom = 0.84 + (b - 0.5) * 0.3 + (f - 0.5) * 0.18 - poro * 0.22
-					tom *= 0.86 + 0.28 * smoothstep(0.3, 0.8, md)  # umidade/mancha
+					var poro: float = smoothstep(0.88, 0.98, ce)
+					h = 0.58 + (md - 0.5) * 0.2 + (f - 0.5) * 0.1 - poro * 0.3
+					tom = 0.9 + (b - 0.5) * 0.17 + (f - 0.5) * 0.08 - poro * 0.14
+					tom *= 0.93 + 0.13 * smoothstep(0.3, 0.8, md)  # umidade/mancha
 					rug = 0.95 - poro * 0.1
 					if tipo == "calcada":
 						var junta: float = maxf(col_aux[x], row_aux[y])
 						h -= junta * 0.3
-						tom *= 1.0 - junta * 0.28
+						tom *= 1.0 - junta * 0.2
 				"reboco":
-					# Reboco sujo: blotches, fio de rachadura, descascamento
-					# (degrau de altura + tijolo/concreto escuro por baixo).
-					var descasca: float = smoothstep(0.78, 0.86, b + (md - 0.5) * 0.18)
-					var fio: float = smoothstep(0.965, 0.998, 1.0 - absf(medio[i] * 2.0 - 1.0))
-					h = 0.62 + (md - 0.5) * 0.16 + (f - 0.5) * 0.1 - descasca * 0.38 - fio * 0.2
-					tom = 0.92 + (b - 0.5) * 0.16 + (f - 0.5) * 0.09
-					tom = lerpf(tom, 0.64 + f * 0.16, descasca)
-					tom *= 1.0 - fio * 0.5
-					tom *= 0.92 + 0.16 * smoothstep(0.25, 0.75, md)  # sujeira
-					rug = 0.96
+					# Reboco pintado de casa brasileira: tinta quase lisa,
+					# variacao so em mancha grande e MUITO sutil. O salpico
+					# tipo granito (campo fino + normal forte) foi removido
+					# a pedido do usuario; dano da era depois vem dos
+					# decals (fuligem/rachadura/descascado), nao daqui.
+					var descasca: float = smoothstep(0.88, 0.97, b + (md - 0.5) * 0.12)
+					var fio: float = smoothstep(0.986, 0.999, 1.0 - absf(medio[i] * 2.0 - 1.0))
+					h = 0.6 + (md - 0.5) * 0.06 + (f - 0.5) * 0.025 - descasca * 0.22 - fio * 0.12
+					tom = 0.965 + (b - 0.5) * 0.07 + (f - 0.5) * 0.025
+					tom = lerpf(tom, 0.88 + f * 0.05, descasca * 0.55)
+					tom *= 1.0 - fio * 0.28
+					tom *= 0.975 + 0.045 * smoothstep(0.25, 0.75, md)
+					rug = 0.94
+				"tinta":
+					# Parede interna pintada: lisa de verdade. So respira
+					# em escala grande (+-2%), sem grao, sem fio, sem mancha.
+					h = 0.55 + (md - 0.5) * 0.035
+					tom = 0.985 + (b - 0.5) * 0.035 + (md - 0.5) * 0.02
+					rug = 0.92
 				"madeira":
 					# Fibra: aneis senoidais deformados por ruido + nos.
-					var fibra: float = 0.5 + 0.5 * sin((u * 26.0 + (md - 0.5) * 3.2) * TAU)
+					var fibra: float = 0.5 + 0.5 * sin((u * 17.0 + (md - 0.5) * 3.2) * TAU)
 					var no_madeira: float = smoothstep(0.78, 0.95, ce)
-					h = 0.55 + (fibra - 0.5) * 0.3 + (f - 0.5) * 0.18 - no_madeira * 0.25
-					tom = 0.72 + fibra * 0.38 + (b - 0.5) * 0.3 - no_madeira * 0.3
+					h = 0.55 + (fibra - 0.5) * 0.16 + (f - 0.5) * 0.07 - no_madeira * 0.16
+					tom = 0.9 + fibra * 0.13 + (b - 0.5) * 0.1 - no_madeira * 0.14
 					if row_aux[y] > 0.0:  # junta entre tabuas
-						h -= 0.45
-						tom *= 0.55
+						h -= 0.22
+						tom *= 0.74
 					rug = 0.88 - fibra * 0.1
 				"metal_ferrugem":
 					# Chapa pintada/gasta + ferrugem alaranjada aspera.
@@ -228,7 +237,7 @@ static func conjunto(tipo: String) -> Dictionary:
 					cr = lerpf(lerpf(0.78, 0.52, ferrugem), 0.35, mistura_f)
 					cg = lerpf(lerpf(0.8, 0.26, ferrugem), 0.18, mistura_f)
 					cb = lerpf(lerpf(0.82, 0.13, ferrugem), 0.1, mistura_f)
-					var brilho_m: float = 0.85 + f * 0.3 + risco * 0.25
+					var brilho_m: float = 0.93 + f * 0.14 + risco * 0.15
 					cr *= brilho_m
 					cg *= brilho_m
 					cb *= brilho_m
@@ -239,7 +248,7 @@ static func conjunto(tipo: String) -> Dictionary:
 					var canal: float = 0.5 + 0.5 * sin(u * TAU * 6.0)
 					var fileira: float = fmod(v * 4.0, 1.0)
 					h = 0.35 + canal * 0.45 + smoothstep(0.85, 1.0, fileira) * 0.2 + (f - 0.5) * 0.15
-					tom = 0.82 + canal * 0.2 + (b - 0.5) * 0.28
+					tom = 0.9 + canal * 0.13 + (b - 0.5) * 0.15
 					tom *= 1.0 - smoothstep(0.85, 1.0, fileira) * 0.2  # sombra da fileira
 					var musgo: float = smoothstep(0.62, 0.85, md) * 0.5
 					cr = lerpf(tom, 0.3, musgo)
@@ -248,25 +257,25 @@ static func conjunto(tipo: String) -> Dictionary:
 					rug = 0.94
 				"terra", "pedra":
 					var pedra_c: float = smoothstep(0.45, 0.8, ce)
-					h = 0.45 + (md - 0.5) * 0.5 + (f - 0.5) * 0.3 + pedra_c * 0.25
-					tom = 0.6 + md * 0.32 + (f - 0.5) * 0.22
-					tom *= 0.85 + 0.3 * smoothstep(0.3, 0.8, b)
+					h = 0.45 + (md - 0.5) * 0.36 + (f - 0.5) * 0.16 + pedra_c * 0.2
+					tom = 0.7 + md * 0.22 + (f - 0.5) * 0.11
+					tom *= 0.92 + 0.15 * smoothstep(0.3, 0.8, b)
 					rug = 0.99
 				"tecido":
-					var trama: float = 0.5 + 0.5 * sin(u * TAU * 48.0) * sin(v * TAU * 48.0)
-					h = 0.5 + (trama - 0.5) * 0.25 + (md - 0.5) * 0.2
-					tom = 0.82 + trama * 0.2 + (b - 0.5) * 0.35  # mancha/desbotado
+					var trama: float = 0.5 + 0.5 * sin(u * TAU * 30.0) * sin(v * TAU * 30.0)
+					h = 0.5 + (trama - 0.5) * 0.045 + (md - 0.5) * 0.06
+					tom = 0.97 + trama * 0.03 + (b - 0.5) * 0.06  # desbotado leve
 					rug = 1.0
 				"ceramica":
 					# Piso ceramico: placas 4x4, rejunte, trinca e sujeira.
 					var rejunte: float = maxf(col_aux[x], row_aux[y])
 					var placa: float = float(((x >> 5) * 7 + (y >> 5) * 13) % 5) / 5.0
-					var trinca: float = smoothstep(0.96, 0.998, 1.0 - absf(b * 2.0 - 1.0))
-					h = 0.66 + (f - 0.5) * 0.1 - rejunte * 0.5 - trinca * 0.25
-					tom = 0.9 + placa * 0.12 + (f - 0.5) * 0.14
-					tom = lerpf(tom, 0.58, rejunte)
-					tom *= (1.0 - trinca * 0.45) * (0.88 + 0.24 * smoothstep(0.3, 0.8, md))
-					rug = lerpf(0.38 + f * 0.25, 0.95, rejunte)
+					var trinca: float = smoothstep(0.986, 0.999, 1.0 - absf(b * 2.0 - 1.0))
+					h = 0.66 + (f - 0.5) * 0.02 - rejunte * 0.12 - trinca * 0.1
+					tom = 0.96 + placa * 0.03 + (f - 0.5) * 0.02
+					tom = lerpf(tom, 0.88, rejunte)
+					tom *= (1.0 - trinca * 0.28) * (0.95 + 0.09 * smoothstep(0.3, 0.8, md))
+					rug = lerpf(0.34 + f * 0.14, 0.92, rejunte)
 				"folhagem":
 					# Massa de folhas: celulas = tufos, variacao verde seca.
 					var tufo: float = ce
@@ -282,11 +291,11 @@ static func conjunto(tipo: String) -> Dictionary:
 				"tronco":
 					var casca: float = 0.5 + 0.5 * sin((u * 18.0 + (md - 0.5) * 4.0) * TAU)
 					h = 0.45 + casca * 0.4 + (f - 0.5) * 0.25
-					tom = 0.6 + casca * 0.45 + (b - 0.5) * 0.3
+					tom = 0.7 + casca * 0.32 + (b - 0.5) * 0.17
 					rug = 0.99
 				_:  # generico (parede/tecido liso): sujeira suave
-					h = 0.58 + (md - 0.5) * 0.25 + (f - 0.5) * 0.18
-					tom = 0.9 + (b - 0.5) * 0.24 + (f - 0.5) * 0.14
+					h = 0.56 + (md - 0.5) * 0.1 + (f - 0.5) * 0.05
+					tom = 0.965 + (b - 0.5) * 0.08 + (f - 0.5) * 0.035
 					rug = 0.95
 			altura[i] = clampf(h, 0.0, 1.0)
 			if cr < 0.0:
@@ -305,7 +314,27 @@ static func conjunto(tipo: String) -> Dictionary:
 	var alt_bytes := PackedByteArray()
 	if com_altura:
 		alt_bytes.resize(tamanho * tamanho)
-	var forca: float = 1.7
+	# Forca da normal e do AO assado por superficie: parede pintada
+	# e tecido sao lisos (o 1.7 global era metade do granito);
+	# asfalto/pedra mantem relevo, mas sem exagero.
+	var forca: float = 1.3
+	var escala_cavidade: float = 2.2
+	match tipo:
+		"tinta":
+			forca = 0.2
+			escala_cavidade = 0.4
+		"reboco", "generico":
+			forca = 0.35
+			escala_cavidade = 0.9
+		"tecido":
+			forca = 0.38
+			escala_cavidade = 0.8
+		"madeira":
+			forca = 0.7
+			escala_cavidade = 1.4
+		"ceramica":
+			forca = 0.35
+			escala_cavidade = 0.7
 	for y: int in tamanho:
 		var y_cima: int = ((y - 1 + tamanho) % tamanho) * tamanho
 		var y_baixo: int = ((y + 1) % tamanho) * tamanho
@@ -316,7 +345,7 @@ static func conjunto(tipo: String) -> Dictionary:
 			var xr: float = altura[y_meio + ((x + 1) % tamanho)]
 			var yu: float = altura[y_cima + x]
 			var yd: float = altura[y_baixo + x]
-			var cavidade: float = clampf(((xl + xr + yu + yd) * 0.25 - altura[i]) * 3.2, 0.0, 0.72)
+			var cavidade: float = clampf(((xl + xr + yu + yd) * 0.25 - altura[i]) * escala_cavidade, 0.0, 0.6)
 			orm[i * 3] = int((1.0 - cavidade) * 255.0)
 			var nx: float = (xl - xr) * forca
 			var ny: float = (yd - yu) * forca
@@ -356,7 +385,15 @@ static func material_superficie(tipo: String, cor: Color, escala_uv: float = 2.0
 	m.albedo_texture = conj["albedo"]
 	m.normal_enabled = true
 	m.normal_texture = conj["normal"]
-	m.normal_scale = 0.6
+	match tipo:
+		"tinta":
+			m.normal_scale = 0.12
+		"reboco", "generico", "tecido", "ceramica":
+			m.normal_scale = 0.3
+		"madeira":
+			m.normal_scale = 0.42
+		_:
+			m.normal_scale = 0.55
 	m.roughness = rugosidade_base
 	m.roughness_texture = conj["orm"]
 	m.roughness_texture_channel = BaseMaterial3D.TEXTURE_CHANNEL_GREEN
@@ -366,7 +403,15 @@ static func material_superficie(tipo: String, cor: Color, escala_uv: float = 2.0
 	m.ao_enabled = true
 	m.ao_texture = conj["orm"]
 	m.ao_texture_channel = BaseMaterial3D.TEXTURE_CHANNEL_RED
-	m.ao_light_affect = 0.85
+	match tipo:
+		"tinta":
+			m.ao_light_affect = 0.15
+		"reboco", "generico", "tecido":
+			m.ao_light_affect = 0.35
+		"madeira", "ceramica":
+			m.ao_light_affect = 0.5
+		_:
+			m.ao_light_affect = 0.7
 	m.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
 	if triplanar:
 		m.uv1_triplanar = true
@@ -932,3 +977,258 @@ static func bytes_texturas_estimados() -> int:
 					Image.FORMAT_RG8: bpp = 2
 			total += int(float(tex.get_width() * tex.get_height() * bpp) * 1.333)
 	return total
+
+# ============================================================ IMAGENS
+## Quadros/fotos/poster e tela de TV desenhados em codigo (sem asset
+## binario): cena simples mas reconhecivel — paisagem, familia, farol —
+## em vez de retangulo colorido vazio. Sem grao/ruido (o usuario pediu
+## parede lisa; quadro tambem nao salpica).
+
+static func _seg_dist(p: Vector2, a: Vector2, b: Vector2) -> float:
+	var ab: Vector2 = b - a
+	var t: float = clampf((p - a).dot(ab) / maxf(ab.length_squared(), 0.0001), 0.0, 1.0)
+	return (p - (a + ab * t)).length()
+
+
+static func _elipse(p: Vector2, centro: Vector2, raios: Vector2) -> float:
+	var d: Vector2 = (p - centro) / raios
+	return d.length()
+
+
+static func _retangulo(p: Vector2, centro: Vector2, metade: Vector2) -> bool:
+	return absf(p.x - centro.x) < metade.x and absf(p.y - centro.y) < metade.y
+
+
+## Textura de quadro por tipo: praia, familia, farol, campo, retrato, poster.
+static func textura_quadro(tipo: String) -> ImageTexture:
+	var chave: String = "quadro|" + tipo
+	if _cache_texturas.has(chave):
+		return _cache_texturas[chave]
+	var retrato: bool = tipo in ["poster", "retrato"]
+	var largura: int = 120 if retrato else 160
+	var altura: int = 160 if retrato else 120
+	var dados := PackedByteArray()
+	dados.resize(largura * altura * 3)
+	for y: int in altura:
+		var v: float = float(y) / float(altura)
+		for x: int in largura:
+			var u: float = float(x) / float(largura)
+			var p := Vector2(u, v)
+			var cor := Color(0.8, 0.78, 0.72)
+			match tipo:
+				"praia":
+					if v < 0.44:
+						cor = Color(0.45, 0.68, 0.88).lerp(Color(0.92, 0.86, 0.66), v / 0.44)
+					elif v < 0.72:
+						cor = Color(0.16, 0.52, 0.6).lerp(Color(0.35, 0.72, 0.72), (v - 0.44) / 0.28)
+						if sin(u * 90.0 + v * 160.0) > 0.92:
+							cor = cor.lerp(Color.WHITE, 0.5)
+					else:
+						cor = Color(0.9, 0.8, 0.58).lerp(Color(0.82, 0.68, 0.44), (v - 0.72) / 0.28)
+					if _elipse(p, Vector2(0.73, 0.26), Vector2(0.075, 0.1)) < 1.0:
+						cor = Color(0.98, 0.85, 0.45)
+					# Coqueiro torto a esquerda (tronco curvo + palmas).
+					var tronco: float = _seg_dist(p, Vector2(0.16, 1.0), Vector2(0.24, 0.34))
+					if tronco < 0.016:
+						cor = Color(0.32, 0.24, 0.16)
+					for ang: float in [-2.6, -2.0, -1.35, -0.7, -0.15]:
+						var ponta := Vector2(0.24, 0.34) + Vector2(cos(ang), sin(ang) * 0.7) * 0.17
+						if _seg_dist(p, Vector2(0.24, 0.34), ponta) < 0.012:
+							cor = Color(0.16, 0.42, 0.2)
+				"familia":
+					cor = Color(0.74, 0.62, 0.48).lerp(Color(0.62, 0.5, 0.38), v)
+					if _retangulo(p, Vector2(0.82, 0.3), Vector2(0.13, 0.24)):
+						cor = Color(0.75, 0.84, 0.88)
+					if v > 0.82:
+						cor = Color(0.5, 0.38, 0.26)
+					var pessoas: Array = [
+						[0.24, 0.42, Color(0.55, 0.4, 0.3), Color(0.25, 0.38, 0.58), Color(0.1, 0.08, 0.06)],
+						[0.44, 0.36, Color(0.68, 0.5, 0.38), Color(0.72, 0.36, 0.3), Color(0.16, 0.1, 0.07)],
+						[0.62, 0.5, Color(0.62, 0.46, 0.34), Color(0.32, 0.52, 0.36), Color(0.09, 0.07, 0.05)],
+						[0.79, 0.4, Color(0.5, 0.37, 0.28), Color(0.78, 0.68, 0.48), Color(0.55, 0.53, 0.5)],
+					]
+					for pessoa: Array in pessoas:
+						var cx: float = pessoa[0]
+						var topo: float = pessoa[1]
+						# Ombros/tronco, cabeca e cabelo (cap so no topo).
+						if _elipse(p, Vector2(cx, topo + 0.34), Vector2(0.098, 0.21)) < 1.0 and v > topo + 0.13:
+							cor = pessoa[3]
+						if _elipse(p, Vector2(cx, topo), Vector2(0.062, 0.098)) < 1.0:
+							cor = pessoa[2]
+						if _elipse(p, Vector2(cx, topo - 0.032), Vector2(0.066, 0.08)) < 1.0 and v < topo - 0.01:
+							cor = pessoa[4]
+				"farol":
+					cor = Color(0.16, 0.2, 0.42).lerp(Color(0.92, 0.55, 0.32), clampf(v / 0.62, 0.0, 1.0))
+					if v > 0.68:
+						cor = Color(0.12, 0.3, 0.42).lerp(Color(0.2, 0.42, 0.5), (v - 0.68) / 0.32)
+					var estrela: float = fposmod(sin(float(x * 37 + y * 91)) * 43758.5, 1.0)
+					if v < 0.4 and estrela > 0.997:
+						cor = Color(0.95, 0.95, 0.9)
+					# Feixe de luz pra direita.
+					if u > 0.34 and absf(v - (0.3 + (u - 0.34) * 0.16)) < 0.02 + (u - 0.34) * 0.09:
+						cor = cor.lerp(Color(1.0, 0.9, 0.6), 0.45)
+					# Torre afunilada com faixas vermelhas/brancas.
+					if v > 0.3 and v < 0.82:
+						var meia: float = lerpf(0.035, 0.065, (v - 0.3) / 0.52)
+						if absf(u - 0.3) < meia:
+							cor = Color(0.85, 0.3, 0.24) if int(v * 9.0) % 2 == 0 else Color(0.93, 0.9, 0.84)
+					if _retangulo(p, Vector2(0.3, 0.27), Vector2(0.045, 0.04)):
+						cor = Color(1.0, 0.88, 0.5)
+					if _elipse(p, Vector2(0.3, 0.86), Vector2(0.2, 0.09)) < 1.0:
+						cor = Color(0.2, 0.18, 0.16)
+				"campo":
+					cor = Color(0.55, 0.75, 0.9).lerp(Color(0.88, 0.9, 0.78), clampf(v / 0.5, 0.0, 1.0))
+					var morro1: float = 0.52 + sin(u * 5.0) * 0.05
+					var morro2: float = 0.68 + sin(u * 4.0 + 2.0) * 0.045
+					if v > morro2:
+						cor = Color(0.34, 0.58, 0.28)
+					elif v > morro1:
+						cor = Color(0.45, 0.66, 0.34)
+					if _elipse(p, Vector2(0.16, 0.2), Vector2(0.06, 0.08)) < 1.0:
+						cor = Color(0.98, 0.86, 0.48)
+					# Casinha com telhado e arvore.
+					if _retangulo(p, Vector2(0.66, 0.72), Vector2(0.09, 0.09)):
+						cor = Color(0.92, 0.86, 0.72)
+					if v > 0.56 and v < 0.65 and absf(u - 0.66) < (0.65 - v) * 1.5:
+						cor = Color(0.72, 0.34, 0.22)
+					if _retangulo(p, Vector2(0.66, 0.76), Vector2(0.025, 0.05)):
+						cor = Color(0.4, 0.28, 0.18)
+					if _seg_dist(p, Vector2(0.3, 0.86), Vector2(0.3, 0.6)) < 0.014:
+						cor = Color(0.36, 0.26, 0.17)
+					for centro_copa: Vector2 in [Vector2(0.3, 0.5), Vector2(0.22, 0.58), Vector2(0.38, 0.58)]:
+						if _elipse(p, centro_copa, Vector2(0.09, 0.12)) < 1.0:
+							cor = Color(0.22, 0.5, 0.24)
+				"retrato":
+					cor = Color(0.24, 0.42, 0.46).lerp(Color(0.16, 0.3, 0.36), v)
+					if _elipse(p, Vector2(0.5, 0.46), Vector2(0.2, 0.36)) < 1.0:
+						cor = Color(0.2, 0.13, 0.09)  # cabelo comprido
+					if _elipse(p, Vector2(0.5, 0.94), Vector2(0.3, 0.26)) < 1.0:
+						cor = Color(0.62, 0.3, 0.34)  # vestido
+					if _elipse(p, Vector2(0.5, 0.42), Vector2(0.125, 0.19)) < 1.0:
+						cor = Color(0.72, 0.54, 0.42)  # rosto
+					if _elipse(p, Vector2(0.5, 0.3), Vector2(0.14, 0.13)) < 1.0 and v < 0.36:
+						cor = Color(0.2, 0.13, 0.09)
+				_:  # poster
+					cor = Color(0.1, 0.14, 0.3).lerp(Color(0.3, 0.2, 0.42), v)
+					if _elipse(p, Vector2(0.5, 0.44), Vector2(0.24, 0.32)) < 1.0:
+						cor = Color(0.95, 0.58, 0.26)
+					var montanha: float = 0.78 - absf(u - 0.3) * 0.55
+					var montanha2: float = 0.84 - absf(u - 0.72) * 0.6
+					if v > minf(montanha, montanha2):
+						cor = Color(0.12, 0.16, 0.26)
+					if v > 0.9:
+						cor = Color(0.85, 0.72, 0.3) if int(u * 12.0) % 2 == 0 else Color(0.6, 0.24, 0.24)
+			var i: int = (y * largura + x) * 3
+			dados[i] = int(clampf(cor.r, 0.0, 1.0) * 255.0)
+			dados[i + 1] = int(clampf(cor.g, 0.0, 1.0) * 255.0)
+			dados[i + 2] = int(clampf(cor.b, 0.0, 1.0) * 255.0)
+	var img := Image.create_from_data(largura, altura, false, Image.FORMAT_RGB8, dados)
+	img.generate_mipmaps()
+	var tex := ImageTexture.create_from_image(img)
+	_cache_texturas[chave] = tex
+	return tex
+
+
+## Material de imagem (quadro/foto/poster/tela): albedo + emissao leve
+## da mesma imagem pra cena ler no escuro sem virar lampada.
+static func material_imagem(tex: Texture2D, energia: float = 0.14, rugosidade: float = 0.55, so_emissao: bool = false) -> StandardMaterial3D:
+	var chave: String = "imagem|%d|%.2f|%.2f|%s" % [tex.get_rid().get_id(), energia, rugosidade, so_emissao]
+	if _cache_materiais.has(chave):
+		return _cache_materiais[chave]
+	var m := StandardMaterial3D.new()
+	m.albedo_texture = tex
+	if so_emissao:
+		m.albedo_color = Color.BLACK
+	m.roughness = rugosidade
+	m.emission_enabled = true
+	# MULTIPLY: o padrao ADD soma a cor branca por cima da imagem
+	# (tela de TV branca, quadro lavado nas capturas).
+	m.emission_operator = BaseMaterial3D.EMISSION_OP_MULTIPLY
+	m.emission = Color.WHITE
+	m.emission_texture = tex
+	m.emission_energy_multiplier = energia
+	m.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
+	_cache_materiais[chave] = m
+	_registrar("imagem", m, false)
+	return m
+
+
+static func material_quadro(tipo: String) -> StandardMaterial3D:
+	return material_imagem(textura_quadro(tipo), 0.05, 0.5)
+
+
+## Tela do noticiario desenhada: estudio, mapa e apresentador de terno
+## (ombros, camisa, gravata, cabelo) — nao mais esfera-ovo. A tarja e
+## os textos AO VIVO/manchete continuam em geometria por cima.
+static func textura_tv() -> ImageTexture:
+	var chave: String = "tela_tv"
+	if _cache_texturas.has(chave):
+		return _cache_texturas[chave]
+	var largura: int = 256
+	var altura: int = 160
+	var dados := PackedByteArray()
+	dados.resize(largura * altura * 3)
+	for y: int in altura:
+		var v: float = float(y) / float(altura)
+		for x: int in largura:
+			var u: float = float(x) / float(largura)
+			var p := Vector2(u, v)
+			# Estudio: gradiente azul + paineis verticais de luz.
+			var cor: Color = Color(0.1, 0.2, 0.45).lerp(Color(0.2, 0.38, 0.68), 1.0 - v)
+			if int(u * 14.0) % 3 == 0:
+				cor = cor.lerp(Color(0.45, 0.65, 0.95), 0.35)
+			if v > 0.84:
+				cor = Color(0.08, 0.14, 0.32)
+			# Painel do mapa a direita com massa de terra.
+			if _retangulo(p, Vector2(0.76, 0.38), Vector2(0.19, 0.26)):
+				cor = Color(0.16, 0.34, 0.55)
+				for massa: Array in [[0.7, 0.3, 0.09, 0.13], [0.8, 0.42, 0.11, 0.15], [0.73, 0.52, 0.07, 0.09]]:
+					if _elipse(p, Vector2(massa[0], massa[1]), Vector2(massa[2], massa[3])) < 1.0:
+						cor = Color(0.35, 0.62, 0.38)
+				if _elipse(p, Vector2(0.83, 0.47), Vector2(0.02, 0.03)) < 1.0:
+					cor = Color(0.9, 0.3, 0.22)
+			# Apresentador a esquerda: terno, camisa, gravata, rosto.
+			var cx: float = 0.3
+			if v > 0.52:
+				var meia_ombro: float = lerpf(0.13, 0.21, clampf((v - 0.52) / 0.48, 0.0, 1.0))
+				if absf(u - cx) < meia_ombro:
+					cor = Color(0.1, 0.12, 0.22)
+				if absf(u - cx) < lerpf(0.055, 0.015, clampf((v - 0.52) / 0.3, 0.0, 1.0)) and v < 0.84:
+					cor = Color(0.92, 0.92, 0.9)
+				if absf(u - cx) < 0.014 and v > 0.55 and v < 0.86:
+					cor = Color(0.68, 0.16, 0.18)
+			if _retangulo(p, Vector2(cx, 0.5), Vector2(0.028, 0.045)):
+				cor = Color(0.66, 0.48, 0.36)
+			for lado_orelha: float in [-1.0, 1.0]:
+				if _elipse(p, Vector2(cx + lado_orelha * 0.062, 0.36), Vector2(0.014, 0.028)) < 1.0:
+					cor = Color(0.72, 0.53, 0.4)
+			if _elipse(p, Vector2(cx, 0.35), Vector2(0.062, 0.115)) < 1.0:
+				cor = Color(0.78, 0.58, 0.44)
+				# Sombra suave de um lado do rosto (volume sem grao).
+				if u > cx + 0.03:
+					cor = cor.darkened(0.12)
+			if _elipse(p, Vector2(cx, 0.265), Vector2(0.066, 0.075)) < 1.0 and v < 0.315:
+				cor = Color(0.14, 0.11, 0.09)
+			for lado_olho: float in [-1.0, 1.0]:
+				if _elipse(p, Vector2(cx + lado_olho * 0.026, 0.36), Vector2(0.008, 0.011)) < 1.0:
+					cor = Color(0.12, 0.1, 0.09)
+				if _seg_dist(p, Vector2(cx + lado_olho * 0.04, 0.335), Vector2(cx + lado_olho * 0.014, 0.33)) < 0.006:
+					cor = Color(0.2, 0.15, 0.12)
+			if _seg_dist(p, Vector2(cx - 0.02, 0.435), Vector2(cx + 0.02, 0.435)) < 0.006:
+				cor = Color(0.55, 0.34, 0.28)
+			# Pilula vermelha atras do texto AO VIVO (canto superior).
+			if _retangulo(p, Vector2(0.145, 0.085), Vector2(0.115, 0.055)):
+				cor = Color(0.78, 0.14, 0.12)
+			var i: int = (y * largura + x) * 3
+			dados[i] = int(clampf(cor.r, 0.0, 1.0) * 255.0)
+			dados[i + 1] = int(clampf(cor.g, 0.0, 1.0) * 255.0)
+			dados[i + 2] = int(clampf(cor.b, 0.0, 1.0) * 255.0)
+	var img := Image.create_from_data(largura, altura, false, Image.FORMAT_RGB8, dados)
+	img.generate_mipmaps()
+	var tex := ImageTexture.create_from_image(img)
+	_cache_texturas[chave] = tex
+	return tex
+
+
+static func material_tela_tv() -> StandardMaterial3D:
+	return material_imagem(textura_tv(), 0.95, 0.35, true)

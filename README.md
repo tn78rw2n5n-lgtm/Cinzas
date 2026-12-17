@@ -177,7 +177,7 @@ encontrar **Kaick**.
 ## Controles
 
 - **Analógico esquerdo** (toque e arraste na metade esquerda): andar.
-  Segurar a direção por **1,5s** ativa corrida (sem sistema de fôlego).
+  Segurar a direção por **1,25s** ativa corrida (sem sistema de fôlego).
 - **Arraste na metade direita**: câmera (sem zoom manual).
 - **Botão "Interagir"** aparece perto do que dá pra usar.
 - Teclado/mouse (teste): WASD/setas anda, arrastar com botão direito gira
@@ -194,7 +194,10 @@ encontrar **Kaick**.
   `camera_rig.gd`, `hud.gd`, `configuracoes.gd` (opções + qualidade
   adaptativa), `otimizacao.gd` (culling/LOD/orçamento),
   `visual.gd` (ambiente/grading/feixes), `audio_sintetico.gd`,
-  `construtor.gd` (primitivas com colisão + materiais PBR).
+  `construtor.gd` (primitivas com colisão + materiais PBR),
+  `prologo.gd` (roteiro/direção do prólogo) e `capitulo1.gd`
+  (Capítulo 1 "O Farol": máquina de 20 etapas do roteiro novo,
+  ligada em modo sombra — ver docs/capitulo1-integracao.md).
 - `assets/` — `corpo_humano.json`: corpo MakeHuman CC0 em texto
   (1,7 MB); binários futuros vão pelo Git LFS do Xogot Pro.
 - `audio/` — gravações reais futuras (dublagem/trilha); hoje é síntese.
@@ -320,3 +323,79 @@ Nenhum bug de regressão encontrado nesta passada — diálogos e
 câmera intocados. FPS, calor, som e visual final só o iPhone 13
 confirma. Atualizar no Xogot Pro: testar o pull direto no painel
 Git; se abrir vazio, apagar o projeto e clonar de novo.
+
+## Correção visual, cidade viva e animações (2026-12-16, entrega 00:30)
+
+Rodada de correção a partir dos prints do autor, em seis frentes
+integradas numa publicação só:
+
+- **Personagens**: cabelo fosco sem cara de capacete (rugosidade alta,
+  fio fino, sheen mínimo por estilo); pele limpa na era antes e poeira
+  de cinza na era depois (opção `era` em `montar`, ligada no prólogo e
+  trocada sob o preto do apagão com `definir_era`); blusa da Marquise
+  verde-azulada estampada (guarda anti-cor-de-pele no corpo: camisa
+  perto do tom da pele gira o matiz e ganha estampa); trama de roupa
+  sutil sem moiré; triângulos de perto ~146 mil → ~80 mil.
+- **Animações de verdade**: a causa do "sem animação" era amplitude
+  minúscula + clamp de delta + FPS; corrigido e medido por diff de
+  frame. `tocar_animacao(nome)` com 30 ações (caminhar, correr,
+  mancar, sentar/levantar sofá e mesa, comer, beber, desligar_tv,
+  deitar/levantar cama, mexer_celular, digitar, abrir_porta, abracar,
+  tapinha_ombro, rastejar, tossir, empurrar, puxar, subir_corda,
+  passar_apertado, mirar_arma, abaixar_arma, procurar_caixa,
+  guardar_mochila, segurar_lanterna, chamar, sentar_chao_exausto),
+  24 chamadas pela encenação do prólogo com fallback pra gesto.
+- **Casa**: paredes de tinta lisa (sem granito), quadros com imagem,
+  móveis reconhecíveis, travessa de jantar refeita, luz quente sem
+  laranja, TV com apresentador; cadeiras das cabeceiras fora da
+  geladeira/pia (estavam dentro dos eletros).
+- **Encenação**: Marley fora da cama, Marquise fora da geladeira,
+  caminhos sem atravessar parede/móvel, celular fino com tela acesa
+  preso à mão/mesa; causa do deslize sem animar perna era
+  `velocidade_visual` setada no player em vez do corpo — corrigido.
+  Diálogos intactos: 136 passos, ~6min37 sem pular.
+- **Cidade viva**: 7 vizinhos com rotina na era antes (conversa,
+  varrer, regar, compras, passeio, vitrine), 4 sobreviventes tensos
+  na era depois, cachorro caramelo nas duas eras, placas do bairro.
+  NPC longe sem sombra, LOD longe e some na qualidade Baixa.
+- **Áudio da cidade**: loops de ambiente por era/área
+  (antes: casa/rua/quadra; depois: casa/rua/quadra/mercado/canal) +
+  eventos distantes (cachorro, carro, bicicleta, crianças, pássaro,
+  chapa, escombro), crossfade sem clique, ducking sob diálogo,
+  silêncio antes da explosão e troca de era sem vazamento do som da
+  cidade viva pro pós-bomba. Pré-aquecimento no menu e no prólogo
+  (síntese espaçada, sem engasgo).
+- **Capítulo 1 "O Farol"** (roteiro novo do autor): módulo
+  `scripts/capitulo1.gd` com máquina de 20 etapas, diálogos como
+  dados, escolha moral da vizinha, contaminação e Kaick acompanhando
+  — testado 37/37. Ligado em **modo sombra** (instancia e recebe os
+  marcos existentes) sem quebrar a sequência atual até o Mercado
+  Ultra; destino Farol/placa/área jogável é a reconciliação da
+  próxima rodada (docs/capitulo1-integracao.md). Falas completas das
+  Cenas 4/8/9 ainda não estão no arquivo do roteiro — lacunas
+  marcadas, nenhuma fala inventada.
+- **Correr** ativa segurando a direção por **1,25s** (antes 1,5s),
+  medido no quadro 75 a 60 fps; sem sistema de fôlego.
+
+### QA da integração (headless + Xvfb, Godot 4.3)
+
+Harness sobre a árvore integrada, **43/43 PASS**, zero erro de script:
+
+- Menu com pré-aquecimento do ambiente; 30 animações disponíveis e
+  todas tocando via `tocar_animacao`; capítulo 1 com dados válidos e
+  playthrough completo nos ramos ajudar/recusar até `concluido`.
+- Prólogo **sem pular** até os escombros (119 legendas distintas na
+  tela), Marley limpo na era antes (sujeira 0,05) e sujo pós-bomba
+  (0,42), áudio antes/casa com ducking sob diálogo e troca pra era
+  depois sem vazamento; capítulo 1 em sombra iniciado.
+- Sequência completa até o Mercado Ultra (pertences → rádio →
+  recomposição → porta/ponte → voz → resgate → contaminado em
+  suspense → FIM), área de áudio acompanhando (casa→rua→mercado).
+- Física (cai e pousa no piso), escalada real em caixa de 1,0 m
+  (detecta médio, sobe e termina no topo), qualidade
+  Baixa/Média/Alta/Automática em sequência, reinício sem vazar
+  estado e pular o prólogo caindo nos escombros já na era depois.
+
+FPS, calor, som e visual final só o iPhone 13 confirma. Capturas da
+rodada em `correcao-visual-capturas/final/` no workspace do autor
+(fora do repo).

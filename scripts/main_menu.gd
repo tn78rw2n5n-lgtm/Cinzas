@@ -1859,6 +1859,15 @@ func _montar_audio() -> void:
 	_clique = AudioStreamPlayer.new()
 	_clique.stream = Audio.clique()
 	add_child(_clique)
+	# Pré-aquece o ambiente da cidade viva enquanto o jogador está no
+	# menu: controlador sem alvo (silencioso) só drena a fila de
+	# síntese 1 som a cada 0,22s — prólogo e pós-bomba nascem prontos.
+	var preaquecer: Node = Audio.criar_ambiente_cidade()
+	preaquecer.name = "PreaquecerAmbienteCidade"
+	add_child(preaquecer)
+	Audio.preaquecer_ambiente_cidade(true, "casa")
+	Audio.preaquecer_ambiente_cidade(false, "casa")
+	Audio.preaquecer_ambiente_cidade(false, "rua")
 
 
 

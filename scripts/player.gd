@@ -1,7 +1,7 @@
 extends CharacterBody3D
 ## Marley — movimento terceira pessoa + física corrigida + escalada (climb).
 ## Analógico esquerdo (touch) ou WASD; correr após segurar a direção por
-## 1,5s, SEM sistema de fôlego. Andar 1,45 m/s, correr 3,15 m/s. Ferido
+## 1,25s, SEM sistema de fôlego. Andar 1,45 m/s, correr 3,15 m/s. Ferido
 ## manca e anda mais devagar; carregando a porta também reduz o ritmo.
 ## Frente do personagem = +Z. Origem do corpo = pés (cápsula r=0,34 h=1,9).
 ##
@@ -33,7 +33,7 @@ signal passo_dado(superficie: String, velocidade: float, lado: int)
 
 const VELOCIDADE_ANDAR: float = 1.45
 const VELOCIDADE_CORRER: float = 3.15
-const TEMPO_PARA_CORRER: float = 1.5
+const TEMPO_PARA_CORRER: float = 1.25  # segurar a direção por 1,25s ativa a corrida
 
 const ALTURA_DEGRAU_MAX: float = 0.36  # step-up automático até aqui
 const ALTURA_AGACHADO: float = 1.28

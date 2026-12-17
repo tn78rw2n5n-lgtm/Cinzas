@@ -15,7 +15,7 @@ static var _cache_texturas: Dictionary = {}
 
 
 ## Textura procedural (ruído) gerada em código — sem asset binário.
-## Devolve tons de cinza em volta de 0,72 pra multiplicar pela cor do
+## Devolve tons de cinza em volta de 0,86 pra multiplicar pela cor do
 ## material (asfalto rachado, concreto, parede suja, terra).
 static func textura_ruido(escala: float, contraste: float) -> NoiseTexture2D:
 	var chave: String = "%.2f|%.2f" % [escala, contraste]
@@ -27,8 +27,8 @@ static func textura_ruido(escala: float, contraste: float) -> NoiseTexture2D:
 	ruido.fractal_octaves = 4
 	ruido.seed = 1612
 	var rampa := Gradient.new()
-	var escuro: float = clampf(0.72 - contraste, 0.15, 0.95)
-	var claro: float = clampf(0.72 + contraste, 0.2, 1.0)
+	var escuro: float = clampf(0.86 - contraste * 0.35, 0.55, 0.95)
+	var claro: float = clampf(0.86 + contraste * 0.3, 0.6, 1.0)
 	rampa.set_color(0, Color(escuro, escuro, escuro))
 	rampa.set_color(1, Color(claro, claro, claro))
 	var tex := NoiseTexture2D.new()
@@ -45,11 +45,11 @@ static func textura_ruido(escala: float, contraste: float) -> NoiseTexture2D:
 ## visual.gd (normal + AO assado + roughness variando), mesmo contrato.
 ## `escala_ruido` vira escala de UV; `contraste` é absorvido pelo padrão.
 static func material_texturizado(cor: Color, escala_ruido: float, contraste: float, rugosidade: float = 0.95) -> StandardMaterial3D:
-	var uv: float = clampf(1.1 + escala_ruido * 2.4, 1.2, 4.0)
+	var uv: float = clampf(0.8 + escala_ruido * 1.1, 0.9, 2.0)
 	return Visual.material_superficie("generico", cor, uv, false, false, rugosidade)
 
 
-## Material de superfície nomeada (asfalto/concreto/reboco/madeira/
+## Material de superfície nomeada (tinta/asfalto/concreto/reboco/madeira/
 ## metal_ferrugem/telha/terra/tecido/ceramica/folhagem/tronco/vidro).
 ## Superfícies grandes usam triplanar (sem esticar a textura na caixa de
 ## 40m); pisos próximos ganham parallax (heightmap, fora na Baixa).
@@ -57,15 +57,19 @@ static func material_superficie(tipo: String, cor: Color, tamanho: Vector3) -> S
 	if tipo == "vidro":
 		return Visual.material_vidro(cor)
 	var maior: float = maxf(tamanho.x, maxf(tamanho.y, tamanho.z))
+	if tipo == "tinta":
+		# Parede interna pintada: repeticao larga, variacao quase
+		# invisivel. Triplanar aqui so custava amostra por pixel.
+		return Visual.material_superficie(tipo, cor, clampf(maior / 3.2, 0.8, 2.2), false, false)
 	var tipos_triplanar: Array = ["asfalto", "concreto", "calcada", "reboco", "terra", "pedra", "telha"]
 	var tipos_parallax: Array = ["ceramica", "calcada", "concreto"]
 	if tipo in tipos_parallax and tamanho.y <= 0.35 and maior <= 14.0:
 		# Piso próximo: UV proporcional ao tamanho real + parallax.
-		var uv_piso: float = clampf(maior / 2.0, 1.0, 16.0)
+		var uv_piso: float = clampf(maior / 1.5, 1.0, 16.0)
 		return Visual.material_superficie(tipo, cor, uv_piso, false, true)
 	if tipo in tipos_triplanar and maior > 2.4:
-		# Escala triplanar em metros locais: 1 repetição a cada ~1,4m.
-		return Visual.material_superficie(tipo, cor, 0.72, true, false)
+		# Escala triplanar em metros locais: 1 repetição a cada ~2m
+		return Visual.material_superficie(tipo, cor, 0.5, true, false)
 	var uv: float = clampf(maior / 1.6, 1.0, 3.5)
 	return Visual.material_superficie(tipo, cor, uv, false, false)
 
@@ -151,14 +155,14 @@ static func cilindro(pai: Node, nome: String, pos: Vector3, raio_topo: float, ra
 	return raiz
 
 
-static func esfera(pai: Node, nome: String, pos: Vector3, raio: float, cor: Color, escala: Vector3 = Vector3.ONE, colisao: bool = false, rugosidade: float = 0.95, superficie: String = "") -> Node3D:
+static func esfera(pai: Node, nome: String, pos: Vector3, raio: float, cor: Color, escala: Vector3 = Vector3.ONE, colisao: bool = false, rugosidade: float = 0.95, superficie: String = "", segmentos: int = 18) -> Node3D:
 	var raiz: Node3D = _base(pai, nome, pos, Vector3.ZERO, colisao)
 	raiz.scale = escala
 	var mesh := SphereMesh.new()
 	mesh.radius = raio
 	mesh.height = raio * 2.0
-	mesh.radial_segments = 18
-	mesh.rings = 12
+	mesh.radial_segments = segmentos
+	mesh.rings = maxi(4, segmentos * 2 / 3)
 	var mi_esf: MeshInstance3D = _malha(raiz, mesh, cor, rugosidade, 0.0, 0.0)
 	if superficie != "":
 		mi_esf.material_override = material_superficie(superficie, cor, Vector3.ONE * raio * 2.0)
@@ -171,15 +175,23 @@ static func esfera(pai: Node, nome: String, pos: Vector3, raio: float, cor: Colo
 	return raiz
 
 
-static func capsula(pai: Node, nome: String, pos: Vector3, raio: float, altura: float, cor: Color, rot_graus: Vector3 = Vector3.ZERO, rugosidade: float = 0.85) -> Node3D:
+static func capsula(pai: Node, nome: String, pos: Vector3, raio: float, altura: float, cor: Color, rot_graus: Vector3 = Vector3.ZERO, rugosidade: float = 0.85, segmentos: int = 14) -> Node3D:
 	var raiz: Node3D = _base(pai, nome, pos, rot_graus, false)
 	var mesh := CapsuleMesh.new()
 	mesh.radius = raio
 	mesh.height = altura
-	mesh.radial_segments = 14
-	mesh.rings = 6
+	mesh.radial_segments = segmentos
+	mesh.rings = maxi(3, segmentos / 2)
 	_malha(raiz, mesh, cor, rugosidade, 0.0, 0.0)
 	return raiz
+
+
+## Troca o material da primeira MeshInstance3D de um prop criado
+## pelas primitivas acima (quadro com imagem, tela de TV etc.).
+static func definir_material(no: Node, mat: Material) -> void:
+	for filho: Node in no.find_children("*", "MeshInstance3D", true, false):
+		(filho as MeshInstance3D).material_override = mat
+		return
 
 
 static func placa(pai: Node, texto: String, pos: Vector3, rot_y_graus: float, tamanho_fonte: int = 96, cor: Color = Color(0.92, 0.9, 0.85), fundo: Color = Color(0.12, 0.2, 0.32)) -> Node3D:
