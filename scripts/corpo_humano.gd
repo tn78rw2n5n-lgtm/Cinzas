@@ -658,8 +658,8 @@ static func _ruido_cabelo(p: Vector3, estilo: String, k: float) -> float:
 
 
 static func _ruido_barba(p: Vector3, k: float) -> float:
-	return k * (0.0016 * sin(p.x * 95.0 + p.y * 45.0)
-		+ 0.0008 * sin(p.x * 170.0 - p.y * 80.0))
+	return k * (0.0010 * sin(p.x * 170.0 + p.y * 75.0)
+		+ 0.0005 * sin(p.x * 360.0 - p.y * 170.0))
 
 
 ## Deslocamento fino do LOD perto, função só da posição (duplicados
@@ -1462,13 +1462,19 @@ static func _fio(base: Color, p: Vector3, mistura_pele: float,
 		altura: float = 1.8) -> Color:
 	var angulo: float = atan2(p.x, p.z)
 	if estilo == "beard" or estilo == "goatee":
-		var mecha_b: float = 0.5 + 0.5 * sin(p.x * 90.0 + p.y * 35.0)
-		var fio_b: float = 0.5 + 0.5 * sin(p.x * 260.0 - p.y * 140.0)
-		var nb: float = 0.78 + 0.38 * mecha_b + 0.12 * (fio_b - 0.5)
-		var cb := Color(base.r * nb + 0.014, base.g * nb + 0.011,
-			base.b * nb + 0.009)
-		cb = cb.lerp(Color(0.62, 0.60, 0.58),
-			clampf(mecha_b - 0.86, 0.0, 1.0) * 0.55)
+		# Fio fino descendo (periodo ~7mm) + mecha media discreta.
+		# A versao antiga tinha faixa larga de 7cm com mancha
+		# cinza: no close o cavanhaque lia como borrao pintado.
+		var mecha_b: float = 0.5 + 0.5 * sin(p.x * 210.0 + p.y * 60.0
+			+ sin(p.y * 90.0) * 1.5)
+		var fio_b: float = 0.5 + 0.5 * sin(p.x * 880.0 + p.y * 320.0
+			+ sin(p.x * 150.0) * 2.0)
+		var nb: float = 0.90 + 0.16 * mecha_b + 0.10 * (fio_b - 0.5)
+		var cb := Color(base.r * nb + 0.010, base.g * nb + 0.008,
+			base.b * nb + 0.006)
+		# Fios claros esparsos (nao mancha): so onde o fio fino pega.
+		cb = cb.lerp(Color(0.55, 0.52, 0.49),
+			clampf(fio_b - 0.93, 0.0, 1.0) * 1.6)
 		return cb.lerp(pele, mistura_pele) if mistura_pele > 0.0 else cb
 	var mecha: float = 0.5 + 0.5 * sin(angulo * 6.0 + p.y * 16.0
 		+ sin(angulo * 3.0) * 1.6)
@@ -1618,7 +1624,7 @@ static func _cor_camada(ctx: Dictionary, nome: String, v: int,
 			if str(ctx["estilo"]) == "grisalho":
 				base_barba = base_barba.darkened(0.22)
 			return _fio(base_barba, p,
-				0.18 + pow(peso_tecido, 1.5) * 0.42, ctx["pele"] as Color,
+				0.08 + pow(peso_tecido, 1.5) * 0.52, ctx["pele"] as Color,
 				nome, altura)
 	return Color.WHITE
 
@@ -1784,6 +1790,7 @@ static func montar(opcoes: Dictionary) -> Dictionary:
 		oculos])
 	var meshes: Dictionary = {}
 	var olho_real := Vector3.ZERO  # derivado da malha, guardado no cache
+	var pos_corpo_cache := PackedVector3Array()  # pos c/ morphs (ancora unha)
 	var tris: Dictionary = {"corpo": 0, "roupa": 0, "cabelo": 0}
 	var sombra_mesh: Mesh = null
 	var tris_sombra: int = 0
@@ -1803,6 +1810,8 @@ static func montar(opcoes: Dictionary) -> Dictionary:
 		min_y = float(guardado["min_y"])
 		altura_real = float(guardado["altura_real"])
 		olho_real = guardado.get("olho_real", Vector3.ZERO) as Vector3
+		pos_corpo_cache = guardado.get("pos_corpo",
+			PackedVector3Array()) as PackedVector3Array
 	else:
 		_cache_falhas += 1
 		# ----- morphs de identidade (sexo/idade/músculo/peso/etnia) -----
@@ -1924,7 +1933,7 @@ static func montar(opcoes: Dictionary) -> Dictionary:
 				var nome_barba: String = "beard" if barba else "goatee"
 				(partes["cabelo"] as Array).append(
 					[_camada(ctx, nome_barba, 4.0,
-					1.10 if barba else 1.18, 1), nome_barba, "barba"])
+					0.95 if barba else 0.82, 3), nome_barba, "barba"])
 		for categoria: String in partes:
 			var lista: Array = partes[categoria] as Array
 			if lista.is_empty():
@@ -1988,7 +1997,7 @@ static func montar(opcoes: Dictionary) -> Dictionary:
 			"tris": tris.duplicate(), "sombra_mesh": sombra_mesh,
 			"tris_sombra": tris_sombra, "escala": s, "min_y": min_y,
 			"altura_real": altura_real, "tris_entrada": tris_entrada,
-			"olho_real": olho_real}
+			"olho_real": olho_real, "pos_corpo": pos_v}
 		_cache_tris += tris_entrada
 		while _cache_tris > CACHE_TRIS_MAX and _cache_malhas.size() > 1:
 			var velha: String = str(_cache_malhas.keys()[0])
@@ -2441,10 +2450,14 @@ static func montar(opcoes: Dictionary) -> Dictionary:
 			Vector3(0.0, 0.220 * s, -0.120 * s), Vector3(1.0, 0.9, 1.0))
 		coque_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
 		malhas.append(coque_mi)
-	# Unhas: malha única com skinning nos ossos dos dedos (1 draw
-	# call). Placa achatada no dorso da ponta de cada dedo — mão sem
-	# unha lia como luva no close.
-	if detalhe_rosto:
+	# Unhas 3D DESLIGADAS: as juntas dos dedos do JSON nao seguem
+	# os morphs de identidade (a malha anda ~8cm em Z no morph
+	# masculino, a junta nao), entao qualquer placa rigida com
+	# skinning descola na pose e vira pontinho solto ao lado do
+	# dedo. A unha vive pintada na ponta em _cor_pele (dorso +-X),
+	# que acompanha a malha em qualquer pose. Reativar so com
+	# juntas de dedo derivadas da malha com morph.
+	if false and detalhe_rosto:
 		var seg_unha: int = 8 if lod == "perto" else 6
 		var aneis_unha: int = 5 if lod == "perto" else 4
 		var pos_u := PackedVector3Array()
@@ -2469,42 +2482,92 @@ static func montar(opcoes: Dictionary) -> Dictionary:
 				if comp_dedo < 0.001:
 					continue
 				dir_dedo = dir_dedo / comp_dedo
-				var dorso := Vector3(sinal_u * 0.45, 0.08, 0.85 if fi_u > 0 else 0.55)
+				# Pose base: dedos p/ baixo, palma p/ dentro (coxa),
+				# dorso p/ FORA (+-X). O vetor antigo (frente +Z)
+				# punha a unha na lateral do dedo: pontinho solto.
+				var dorso := Vector3(sinal_u * 0.55, 0.10, 0.82) \
+					if fi_u == 0 else Vector3(sinal_u * 0.96, 0.05, 0.10)
 				dorso = (dorso - dir_dedo * dorso.dot(dir_dedo)).normalized()
 				var lado_dedo: Vector3 = dir_dedo.cross(dorso).normalized()
 				# Centro ancorado nos vértices reais da ponta (peso do
 				# osso meio): a junta do JSON não acompanha morph/pose
 				# e a unha flutuava ao lado do dedo.
+				# Posicao COM morphs de identidade (a crua do JSON
+				# nao acompanha volume/musculo e a unha descolava).
 				var pos_base_u: PackedFloat32Array = d["pos"] as PackedFloat32Array
 				var skin_idx_u: PackedByteArray = d["skin_idx"] as PackedByteArray
 				var skin_w_u: PackedByteArray = d["skin_w"] as PackedByteArray
 				var soma_ponta := Vector3.ZERO
 				var qtd_ponta: int = 0
 				var proj_max: float = -1e9
+				var ponta_pts: Array[Vector3] = []
 				for v_u: int in nv:
 					if int(skin_idx_u[v_u * 4]) != osso_meio \
 							or int(skin_w_u[v_u * 4]) < 100:
 						continue
-					var pv := Vector3(pos_base_u[v_u * 3] * s,
+					var pv: Vector3 = pos_corpo_cache[v_u] \
+						if pos_corpo_cache.size() == nv else Vector3(
+						pos_base_u[v_u * 3] * s,
 						(pos_base_u[v_u * 3 + 1] - min_y) * s,
 						pos_base_u[v_u * 3 + 2] * s)
+					ponta_pts.append(pv)
 					proj_max = maxf(proj_max, pv.dot(dir_dedo))
-				for v_u2: int in nv:
-					if int(skin_idx_u[v_u2 * 4]) != osso_meio \
-							or int(skin_w_u[v_u2 * 4]) < 100:
-						continue
-					var pv2 := Vector3(pos_base_u[v_u2 * 3] * s,
-						(pos_base_u[v_u2 * 3 + 1] - min_y) * s,
-						pos_base_u[v_u2 * 3 + 2] * s)
-					if pv2.dot(dir_dedo) > proj_max - 0.016 * s:
+				for pv2: Vector3 in ponta_pts:
+					if pv2.dot(dir_dedo) > proj_max - 0.012 * s:
 						soma_ponta += pv2
 						qtd_ponta += 1
 				var centro_unha: Vector3 = p_meio + dir_dedo * comp_dedo * 0.4
 				if qtd_ponta > 0:
-					centro_unha = soma_ponta / float(qtd_ponta) \
-						- dir_dedo * 0.004 * s + dorso * -0.0008 * s
-				var raio_u: float = (0.0070 if fi_u == 0 else 0.0060) * s
-				var raio_v: float = (0.0046 if fi_u == 0 else 0.0039) * s
+					var centro_ponta: Vector3 = soma_ponta / float(qtd_ponta)
+					# Raio real do dedo na ponta: a placa senta no
+					# dorso (centro do dedo + dorso*raio), meio
+					# embutida, em vez de flutuar ao lado.
+					var raio_dedo: float = 0.004 * s
+					for pv3: Vector3 in ponta_pts:
+						if pv3.dot(dir_dedo) > proj_max - 0.012 * s:
+							var rel3: Vector3 = pv3 - centro_ponta
+							raio_dedo = maxf(raio_dedo,
+								(rel3 - dir_dedo * rel3.dot(dir_dedo)).length())
+					raio_dedo = clampf(raio_dedo, 0.004 * s, 0.0085 * s)
+					centro_unha = centro_ponta - dir_dedo * 0.0015 * s \
+						+ dorso * raio_dedo * 0.80
+				# Pesos = media dos pesos reais dos vertices da
+				# ponta: a junta do JSON nao coincide com a malha e
+				# peso fixo no osso meio fazia a unha orbitar o
+				# centro errado na pose (pontinho solto ao lado).
+				var peso_acc: Dictionary = {}
+				for v_w: int in nv:
+					if int(skin_idx_u[v_w * 4]) != osso_meio \
+							or int(skin_w_u[v_w * 4]) < 100:
+						continue
+					var pv_w: Vector3 = pos_corpo_cache[v_w] \
+						if pos_corpo_cache.size() == nv else Vector3.ZERO
+					if pv_w.dot(dir_dedo) <= proj_max - 0.012 * s:
+						continue
+					for j_w: int in 4:
+						var o_w: int = int(skin_idx_u[v_w * 4 + j_w])
+						peso_acc[o_w] = float(peso_acc.get(o_w, 0.0)) \
+							+ float(skin_w_u[v_w * 4 + j_w])
+				var pares_w: Array = []
+				for o_w2: int in peso_acc:
+					pares_w.append([float(peso_acc[o_w2]), o_w2])
+				pares_w.sort_custom(func(a: Array, b: Array) -> bool: \
+					return float(a[0]) > float(b[0]))
+				var soma_w: float = 0.0
+				for j_w2: int in mini(4, pares_w.size()):
+					soma_w += float(pares_w[j_w2][0])
+				var ossos_unha := PackedInt32Array([osso_meio, osso_meio,
+					osso_meio, osso_meio])
+				var pesos_unha := PackedFloat32Array([1.0, 0.0, 0.0, 0.0])
+				if soma_w > 0.0:
+					for j_w3: int in 4:
+						if j_w3 < pares_w.size():
+							ossos_unha[j_w3] = int(pares_w[j_w3][1])
+							pesos_unha[j_w3] = float(pares_w[j_w3][0]) / soma_w
+						else:
+							pesos_unha[j_w3] = 0.0
+				var raio_u: float = (0.0060 if fi_u == 0 else 0.0052) * s
+				var raio_v: float = (0.0038 if fi_u == 0 else 0.0032) * s
 				var vi_u: int = pos_u.size()
 				for anel: int in aneis_unha + 1:
 					var phi: float = PI * float(anel) / float(aneis_unha)
@@ -2512,17 +2575,15 @@ static func montar(opcoes: Dictionary) -> Dictionary:
 						var teta: float = TAU * float(seg_i) / float(seg_unha)
 						var local_u: Vector3 = dir_dedo * (cos(phi) * raio_u) \
 							+ lado_dedo * (sin(phi) * cos(teta) * raio_v) \
-							+ dorso * (sin(phi) * sin(teta) * 0.0019 * s)
+							+ dorso * (sin(phi) * sin(teta) * 0.0012 * s)
 						pos_u.append(centro_unha + local_u)
 						var cu: Color = cor_unha
 						cu.a = clampf(centro_unha.y / altura, 0.0, 1.0)
 						cor_u.append(cu)
 						uv_u.append(Vector2.ZERO)
 						uv2_u.append(Vector2.ZERO)
-						ossos_u.append_array(PackedInt32Array(
-							[osso_meio, osso_base, osso_meio, osso_meio]))
-						pesos_u.append_array(PackedFloat32Array(
-							[0.85, 0.15, 0.0, 0.0]))
+						ossos_u.append_array(ossos_unha)
+						pesos_u.append_array(pesos_unha)
 				for anel2: int in aneis_unha:
 					for seg2: int in seg_unha:
 						var a_u: int = vi_u + anel2 * (seg_unha + 1) + seg2
@@ -2651,8 +2712,10 @@ static func _cor_pele(ctx: Dictionary, v: int, contaminado: bool) -> Color:
 	# Unha, nó dos dedos, tendão e sujeira de mão/antebraço.
 	var nrm_v: Vector3 = (ctx["nor"] as PackedVector3Array)[v]
 	if osso_v >= 15:
+		# Dorso do dedo na pose base aponta p/ fora (+-X, palma p/
+		# dentro); usar nrm.z pintava a unha na lateral do dedo.
 		var unha: float = clampf((altura * 0.390 - p.y) / (0.018 * k),
-			0.0, 1.0) * clampf(nrm_v.z * 3.0, 0.0, 1.0) \
+			0.0, 1.0) * clampf((absf(nrm_v.x) - 0.20) * 2.4, 0.0, 1.0) \
 			* clampf(1.0 - absf(nrm_v.y + 0.15) * 1.6, 0.0, 1.0)
 		if unha > 0.0:
 			c = c.lerp(Color(0.88, 0.74, 0.68), unha * 0.80)

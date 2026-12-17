@@ -275,3 +275,22 @@ encontrar **Kaick**.
   Josias/Kaick perto 142,9–146,6 mil. Harness 5 identidades × 3
   LODs sem falha; menu e gameplay headless sem erro de script.
   FPS/calor/visual final só o iPhone 13 confirma.
+
+## Reta final (21:30) — unhas soltas e cavanhaque
+
+- Pontinhos de unha ao lado dos dedos: causa raiz é que as juntas
+  dos dedos do JSON não seguem os morphs de identidade (a malha
+  anda ~8 cm em Z no morph masculino, a junta não), então a placa
+  de unha 3D com skinning descolava na pose. Placa desligada; a
+  unha vive pintada na ponta do dedo em `_cor_pele`, agora no
+  dorso certo (±X, palma p/ dentro na pose base — antes usava a
+  normal frontal e pintava a lateral). Capturas de mão lado/frente
+  conferidas sem pontinhos.
+- Cavanhaque/bigode lendo como mancha: fio fino vertical
+  (~7 mm) sem a faixa larga com mancha cinza, menos contraste,
+  borda mais plumeada, camada mais perto da pele (gap 0,82) e
+  mais suavizada; relevo mais fino. Ainda é camada procedural —
+  no close extremo não é fio de verdade.
+- Testes: 5 identidades × LODs montando sem erro (Marley perto
+  138,1 mil tris), menu e gameplay headless sem erro de script.
+  Diálogos e câmera intocados.
