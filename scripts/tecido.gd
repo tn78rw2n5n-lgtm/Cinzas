@@ -366,7 +366,7 @@ void fragment() {
 	float gasto = desgaste * v_peso * v_peso * smoothstep(0.5, 0.9, n1);
 	base = mix(base, base * 1.35 + vec3(0.05), clamp(gasto, 0.0, 0.5));
 
-	ALBEDO = base;
+	ALBEDO = base * 1.24 + vec3(0.012);
 	ROUGHNESS = clamp(rugosidade + tecido * 0.04 * fade
 		+ sujeira_local * 0.15 - gasto * 0.1, 0.55, 1.0);
 	METALLIC = 0.0;
@@ -418,7 +418,7 @@ void fragment() {
 	float perfil = sin(uv_f.x * 6.28318) * (0.30 + 0.70 * sorte);
 	float luz_fio = 1.0 + perfil * 0.045 * fade;
 	// Mecha com luz própria + raiz mais escura, ponta mais clara.
-	luz_fio *= (0.87 + 0.24 * mecha) * (0.92 + 0.13 * v_peso);
+	luz_fio *= (0.92 + 0.34 * mecha) * (0.92 + 0.13 * v_peso);
 	base *= luz_fio;
 
 	if (nivel > 0) {
@@ -440,19 +440,19 @@ void fragment() {
 		* (0.3 + 0.7 * v_peso);
 	base = mix(base, vec3(0.42, 0.39, 0.35), clamp(poeira, 0.0, 0.45));
 
-	ALBEDO = base;
+	ALBEDO = base * 1.26 + vec3(0.010);
 	// Rugosidade varia por fio/mecha, nunca pela fase do seno (fase
 	// na roughness = listra especular garantida em luz rasante).
 	ROUGHNESS = clamp(rugosidade + (sorte - 0.5) * 0.06 * fade
 		+ (mecha - 0.5) * 0.05 + poeira * 0.2, 0.58, 0.97);
 	METALLIC = 0.0;
-	SPECULAR = 0.13;
+	SPECULAR = 0.12;
 	// Brilho anisotrópico aproximado e barato: sheen de fresnel na cor
 	// do cabelo, modulado pela mecha pra não virar rim de plástico
 	// uniforme. Não é Kajiya-Kay: sem light() próprio, pra não
 	// perder ambiente/fog/sombra do projeto.
 	float fresnel = pow(1.0 - clamp(dot(NORMAL, VIEW), 0.0, 1.0), 3.0);
-	EMISSION = base * fresnel * brilho * 0.07 * (0.5 + 0.5 * mecha);
+	EMISSION = base * fresnel * brilho * 0.16 * (0.5 + 0.5 * mecha);
 }
 """
 
@@ -537,7 +537,7 @@ void fragment() {
 	float sujeira_local = sujeira * clamp(extremidade, 0.0, 1.0)
 		* smoothstep(0.45, 0.9, ruido(UV * 13.0 + semente * 3.0));
 	base = mix(base, vec3(0.30, 0.27, 0.23), clamp(sujeira_local, 0.0, 0.42));
-	ALBEDO = base;
+	ALBEDO = base * 1.14 + vec3(0.006);
 	// Zona T (testa/nariz) mais oleosa; resto fosco com variação.
 	float zona_t = smoothstep(0.86 * altura, 0.92 * altura, by)
 		* (1.0 - smoothstep(0.05 * k, 0.09 * k, abs(v_local.x)));

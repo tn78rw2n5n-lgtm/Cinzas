@@ -399,3 +399,35 @@ Harness sobre a árvore integrada, **43/43 PASS**, zero erro de script:
 FPS, calor, som e visual final só o iPhone 13 confirma. Capturas da
 rodada em `correcao-visual-capturas/final/` no workspace do autor
 (fora do repo).
+
+## Polimento final (entrega 00:30, 2026-12-17)
+
+- QA de regressão completo headless: 145 verificações PASS, zero erro
+  de script (menu, prólogo sem pular 6min37, sequência até o Mercado
+  Ultra, 30 animações mudando pose de verdade, Capítulo 1 nos ramos
+  ajudar/recusar, física/climb nas 3 alturas, correr a 1,25s medido
+  no frame 74, cidade viva, áudio, 4 qualidades, reinício sem vazar).
+- Draw calls rua (estimativa do harness, Alta): antes 261/49k tris,
+  depois 323/89k — rua depois −15% draw e −12% tris vs. a medição
+  anterior do doc, mesmo com a cidade viva (que custa 62 draw/18k
+  tris no frustum; fundir superfícies do NPC/cachorro é o próximo
+  ganho). NPCs/cachorro animados com diff medido, sem vazamento de
+  era nem de áudio; animações com diff de frame confirmado.
+- Capturas nos enquadramentos dos prints: a escuridão era fade da
+  captura, mas a silhueta era real (albedo linear + fill fraco).
+  Corrigido: plafons/fill/ambiente/exposição da era antes, albedo de
+  roupa/cabelo levantado, cabelo menos fosco com mecha legível.
+- Identidade do Marley pelas referências do autor (forma, sem foto
+  como textura, sem boné/logo): pele morena clara bronzeada, olhos
+  castanho-esverdeados estreitos/caídos, sobrancelha grossa contínua
+  rente à testa, lábios cheios sem dente aparecendo, bigode fino,
+  cavanhaque em faixa no queixo, franja ondulada irregular, laterais
+  curtas, físico atlético enxuto, camisa azul-marinho legível.
+- Bug do sofá: animação nomeada apagava a queda do sentado na raiz
+  (Marley empoleirado); corrigido, celular na palma com dedos
+  fechando. Grisalho do Josias fosco (sem metálico), camisa do
+  Amaric sem virar silhueta.
+- Residuais honestos: cabelo ainda lê massa com pouca mecha no close
+  lateral e mancha sobre a orelha; cavanhaque ainda fragmentado no
+  close extremo; semelhança fina com a referência ainda não é
+  retrato. FPS/calor/visual final só o iPhone 13 confirma.

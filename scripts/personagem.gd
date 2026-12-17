@@ -177,22 +177,25 @@ func montar(opcoes: Dictionary) -> void:
 	# Cabelo fosco de verdade: rugosidade alta, sheen mínimo, fio fino.
 	# O brilho anterior lia capacete de plástico / grisalho prateado.
 	var fio_escala: float = 560.0
-	var cab_rugosidade: float = 0.88
-	var cab_brilho: float = 0.08
+	# Social (Marley): fosco demais lia silhueta preta no close lateral
+	# (capturas polimento-0030); sheen contido separa mecha sem plástico.
+	var cab_rugosidade: float = 0.76
+	var cab_brilho: float = 0.20
 	match estilo_cab:
 		"cacheado":
 			fio_escala = 460.0
 			cab_rugosidade = 0.86
 		"comprido":
 			fio_escala = 620.0
-			cab_rugosidade = 0.80
-			cab_brilho = 0.14
+			cab_rugosidade = 0.70
+			cab_brilho = 0.24
 		"curto", "coque":
 			fio_escala = 520.0
-			cab_rugosidade = 0.88
+			cab_rugosidade = 0.82
+			cab_brilho = 0.14
 		"grisalho":
 			fio_escala = 560.0
-			cab_rugosidade = 0.94
+			cab_rugosidade = 0.95
 			cab_brilho = 0.03
 	_mat_cabelo = Tecido.material_cabelo({
 		"nivel": nivel, "semente": semente + 3.1,
@@ -226,7 +229,7 @@ func definir_era(era: String) -> void:
 		"altura": _altura})
 	_mat_cabelo = Tecido.material_cabelo({
 		"nivel": nivel, "semente": semente + 3.1,
-		"rugosidade": 0.88, "brilho": 0.08,
+		"rugosidade": 0.76, "brilho": 0.20,
 		"escala_fio": 560.0, "sujeira": _sujeira * 0.35,
 		"amplitude": 0.03, "fio_no_u": true})
 	_reconstruir()
@@ -251,6 +254,16 @@ func _reconstruir() -> void:
 	# Mesma sujeira do tecido na pele (mãos/antebraço/rosto): pós-bomba
 	# quem chama passa "sujeira" alta e ganha poeira + arranhão leve.
 	op["sujeira_pele"] = _sujeira
+	# Identidade do Marley (referência fotográfica do usuário, forma —
+	# nunca textura): cavanhaque + social + jovem só ele tem no elenco.
+	# corpo_humano usa p/ pele morena clara, olhos castanho-esverdeados,
+	# sobrancelha grossa, lábios cheios, franja ondulada e físico enxuto.
+	if bool(op.get("cavanhaque", false)) \
+			and str(op.get("estilo_cabelo", "")) == "social" \
+			and float(op.get("idade", 0.15)) <= 0.2:
+		op["identidade"] = "marley"
+		if not op.has("ombros"):
+			op["ombros"] = 1.06
 	op["material_roupa"] = _mat_roupa
 	op["material_cabelo"] = _mat_cabelo
 	op["material_pele"] = _mat_pele
@@ -706,7 +719,13 @@ func _process(delta_bruto: float) -> void:
 					pose_anim[nome_a] as Vector3, peso_anim)
 			else:
 				pose[nome_a] = (pose_anim[nome_a] as Vector3) * peso_anim
-		raiz_pos = raiz_pos.lerp(anim["raiz"] as Vector3, peso_anim)
+		var raiz_anim: Vector3 = anim["raiz"] as Vector3
+		raiz_pos = raiz_pos.lerp(raiz_anim, peso_anim)
+		# Anim sem queda de assento (mexer_celular, comer...) nao pode
+		# apagar o drop do sentado: perna sentada + bacia em pe =
+		# empoleirado no sofa. So sentar_* codifica a queda na raiz.
+		if raiz_anim.y > -0.2 and _p_sentado > 0.01:
+			raiz_pos.y -= _p_sentado * maxf(bacia_y - 0.46, 0.2) * peso_anim
 		if _boca != null and _anim_boca != "":
 			var boca_y: float = _boca.scale.y
 			match _anim_boca:
@@ -738,6 +757,8 @@ func _process(delta_bruto: float) -> void:
 		fechar = maxf(fechar, 0.9)
 	if _gesto_dir_tipo == "celular" and _gesto_dir_t < _gesto_dir_dur:
 		fechar = maxf(fechar, 0.65)
+	if _anim_nome in ["mexer_celular", "digitar"]:
+		fechar = maxf(fechar, 0.65 * _anim_peso)
 	_fechar_dedos(fechar)
 	if _raiz != null:
 		_raiz.position = raiz_pos

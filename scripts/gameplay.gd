@@ -457,7 +457,7 @@ func _atualizar_celular(delta: float) -> void:
 	normal = eixo_x.cross(cima).normalized()
 	_celular.global_transform = Transform3D(
 		Basis(eixo_x, cima, normal),
-		p_pulso + cima * 0.062 + normal * 0.016)
+		p_pulso + cima * 0.034 + normal * 0.011)
 
 
 func _iniciar_prologo() -> void:

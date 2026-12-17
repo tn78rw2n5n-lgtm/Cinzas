@@ -1452,14 +1452,14 @@ func aplicar_era(antes: bool) -> void:
 		_ventilador.rotation.x = 0.0 if antes else deg_to_rad(7.0)
 		_ventilador.rotation.z = 0.0 if antes else deg_to_rad(4.0)
 	if _luz_casa != null:
-		_luz_casa.light_energy = 0.18 if antes else 0.7
+		_luz_casa.light_energy = 0.40 if antes else 0.7
 	if _env != null:
 		_env.fog_enabled = not antes
 		# Antes: ambiente quente neutro (rebote de parede clara), nao
 		# o azul do ceu noturno sujando a pele; depois: ceu manda.
-		_env.ambient_light_energy = 0.66 if antes else 0.58
+		_env.ambient_light_energy = 0.80 if antes else 0.58
 		_env.ambient_light_sky_contribution = 0.3 if antes else 0.85
-		_env.ambient_light_color = Color(0.58, 0.54, 0.5)
+		_env.ambient_light_color = Color(0.60, 0.58, 0.55)
 		# Antes: cor natural de casa a noite, sem laranja saturado e
 		# sem contraste esmagando rosto; depois: dessaturado.
 		_env.adjustment_saturation = 0.92 if antes else 0.82
@@ -1467,7 +1467,7 @@ func aplicar_era(antes: bool) -> void:
 		_env.adjustment_brightness = 1.03 if antes else 1.0
 		_env.glow_intensity = 0.16 if antes else 0.25
 		_env.glow_bloom = 0.015 if antes else 0.03
-	_exposicao_atual = 1.07 if antes else 1.0
+	_exposicao_atual = 1.12 if antes else 1.0
 	if _luz_fria != null:
 		_luz_fria.light_energy = 0.16 if antes else 0.22  # luar frio contido no prologo
 	if _luz_rebote != null:
@@ -1609,7 +1609,7 @@ func _era_antes_props() -> void:
 		var luz_noite := OmniLight3D.new()
 		luz_noite.position = pos_luz
 		luz_noite.light_color = Color(1.0, 0.92, 0.82)
-		luz_noite.light_energy = 0.66
+		luz_noite.light_energy = 0.88
 		luz_noite.omni_range = 6.2
 		luz_noite.omni_attenuation = 1.35
 		_antes(luz_noite)
@@ -1633,7 +1633,7 @@ func _era_antes_props() -> void:
 		var fill := OmniLight3D.new()
 		fill.position = pos_fill
 		fill.light_color = Color(1.0, 0.95, 0.9)
-		fill.light_energy = 0.16
+		fill.light_energy = 0.58
 		fill.omni_range = 4.2
 		fill.omni_attenuation = 1.5
 		_antes(fill)
