@@ -223,24 +223,24 @@ void fragment() {
 	// Fade antes do Nyquist (0,5 ciclo/px), como no cabelo: o fator
 	// antigo (0,55) deixava metade do contraste a 1 ciclo/px e a
 	// trama virava moiré cintilante a distância média.
-	float fade = clamp(1.0 - fwidth(uv_t.x) * 0.85, 0.0, 1.0)
-		* clamp(1.0 - fwidth(uv_t.y) * 0.85, 0.0, 1.0);
+	float fade = clamp(1.0 - fwidth(uv_t.x) * 1.25, 0.0, 1.0)
+		* clamp(1.0 - fwidth(uv_t.y) * 1.25, 0.0, 1.0);
 	float sx = sin(uv_t.x * 6.28318);
 	float sy = sin(uv_t.y * 6.28318);
 	float tecido = sx * sy;
-	float brilho_trama = 1.0 + tecido * 0.022 * fade;
+	float brilho_trama = 1.0 + tecido * 0.011 * fade;
 	// Rib do fio dominante alternando por célula (xadrez do tecido).
 	vec2 celula = floor(uv_t);
 	float alterna = mod(celula.x + celula.y, 2.0);
-	brilho_trama += (mix(sx, sy, alterna) * 0.016) * fade;
+	brilho_trama += (mix(sx, sy, alterna) * 0.007) * fade;
 	base *= brilho_trama;
 
 	if (nivel > 0) {
 		// Relevo da trama via normal em espaço tangente.
-		vec3 nmap = vec3(0.5 + cos(uv_t.x * 6.28318) * 0.07 * fade,
-			0.5 + cos(uv_t.y * 6.28318) * 0.07 * fade, 1.0);
+		vec3 nmap = vec3(0.5 + cos(uv_t.x * 6.28318) * 0.045 * fade,
+			0.5 + cos(uv_t.y * 6.28318) * 0.045 * fade, 1.0);
 		NORMAL_MAP = normalize(nmap);
-		NORMAL_MAP_DEPTH = 0.26;
+		NORMAL_MAP_DEPTH = 0.13;
 	}
 
 	// Costura: isolinha de peso perto da borda vira linha de pontos
@@ -250,7 +250,7 @@ void fragment() {
 			* (1.0 - smoothstep(0.73, 0.81, v_peso));
 		float ponto = step(0.55, fract(UV.x * 160.0 + v_zona * 7.0));
 		float costura = banda * ponto * fade;
-		base *= 1.0 - costura * 0.13;
+		base *= 1.0 - costura * 0.08;
 		if (nivel > 1) {
 			NORMAL_MAP_DEPTH += costura * 0.5;
 		}
@@ -266,8 +266,8 @@ void fragment() {
 		float banda_borda = smoothstep(0.80, 0.96, v_peso);
 		if (zona > 0.5 && zona < 1.5) {
 			// Gola canelada: banda na borda alta (pescoço), rib vertical.
-			float gola = banda_borda
-				* smoothstep(0.76 * altura, 0.83 * altura, by);
+			float gola = smoothstep(0.62, 0.92, v_peso)
+				* smoothstep(0.74 * altura, 0.82 * altura, by);
 			float rib = 0.92 + 0.08 * sin(atan(lp.x, lp.z) * 90.0);
 			base *= mix(1.0, 0.78 * rib, gola);
 			// Punho da manga e barra: banda mais escura + costura dupla.
@@ -289,20 +289,20 @@ void fragment() {
 				abs(abs(lp.x) - 0.205 * k)))
 				* smoothstep(0.68 * altura, 0.76 * altura, by)
 				* step(0.5, fract(by * 300.0));
-			base *= 1.0 - cava * 0.30;
+			base *= 1.0 - cava * 0.08;
 			// Pala das costas + costura central (o que a câmera vê).
 			float pala = (1.0 - smoothstep(0.003, 0.009,
 				abs(by - 0.775 * altura)))
 				* smoothstep(-0.02 * k, -0.07 * k, lp.z)
 				* step(0.45, fract(lp.x * 320.0));
-			base *= 1.0 - pala * 0.32;
+			base *= 1.0 - pala * 0.16;
 		} else if (zona > 1.5 && zona < 2.5) {
 			// Braguilha: costura vertical central + curva.
 			float brag = (1.0 - smoothstep(0.003, 0.008, abs(lp.x - 0.012 * k)))
 				* smoothstep(0.44 * altura, 0.48 * altura, by)
 				* (1.0 - smoothstep(0.53 * altura, 0.565 * altura, by))
 				* frente * step(0.45, fract(by * 320.0));
-			base *= 1.0 - brag * 0.38;
+			base *= 1.0 - brag * 0.20;
 			// Bolsos frontais diagonais.
 			float diag = abs(abs(lp.x) - (0.155 * k
 				- (by - 0.47 * altura) * 0.55));
@@ -310,7 +310,7 @@ void fragment() {
 				* smoothstep(0.465 * altura, 0.49 * altura, by)
 				* (1.0 - smoothstep(0.535 * altura, 0.56 * altura, by))
 				* frente * step(0.45, fract((lp.x + by) * 300.0));
-			base *= 1.0 - bolso_f * 0.38;
+			base *= 1.0 - bolso_f * 0.20;
 			// Bolsos traseiros retangulares.
 			float atras = smoothstep(-0.02 * k, -0.07 * k, lp.z);
 			float bolso_t = bolso(vec2(abs(lp.x), by),
@@ -366,7 +366,7 @@ void fragment() {
 	float gasto = desgaste * v_peso * v_peso * smoothstep(0.5, 0.9, n1);
 	base = mix(base, base * 1.35 + vec3(0.05), clamp(gasto, 0.0, 0.5));
 
-	ALBEDO = base * 1.24 + vec3(0.012);
+	ALBEDO = base * 1.09 + vec3(0.008);
 	ROUGHNESS = clamp(rugosidade + tecido * 0.04 * fade
 		+ sujeira_local * 0.15 - gasto * 0.1, 0.55, 1.0);
 	METALLIC = 0.0;
@@ -416,9 +416,9 @@ void fragment() {
 		hash21(vec2(id_fio + 1.0, v_zona * 17.0)),
 		smoothstep(0.2, 0.8, fract(uv_f.x)));
 	float perfil = sin(uv_f.x * 6.28318) * (0.30 + 0.70 * sorte);
-	float luz_fio = 1.0 + perfil * 0.045 * fade;
+	float luz_fio = 1.0 + perfil * 0.032 * fade;
 	// Mecha com luz própria + raiz mais escura, ponta mais clara.
-	luz_fio *= (0.92 + 0.34 * mecha) * (0.92 + 0.13 * v_peso);
+	luz_fio *= (0.95 + 0.24 * mecha) * (0.94 + 0.10 * v_peso);
 	base *= luz_fio;
 
 	if (nivel > 0) {
@@ -431,7 +431,7 @@ void fragment() {
 				* (0.35 + 0.65 * sorte),
 			0.5 + (mecha - 0.5) * 0.12 * fade, 1.0);
 		NORMAL_MAP = normalize(nmap);
-		NORMAL_MAP_DEPTH = 0.28;
+		NORMAL_MAP_DEPTH = 0.18;
 	}
 
 	// Poeira sutil (cinzas de Aracaju) nas pontas, reaproveitando a
@@ -440,7 +440,7 @@ void fragment() {
 		* (0.3 + 0.7 * v_peso);
 	base = mix(base, vec3(0.42, 0.39, 0.35), clamp(poeira, 0.0, 0.45));
 
-	ALBEDO = base * 1.26 + vec3(0.010);
+	ALBEDO = base * 1.12 + vec3(0.008);
 	// Rugosidade varia por fio/mecha, nunca pela fase do seno (fase
 	// na roughness = listra especular garantida em luz rasante).
 	ROUGHNESS = clamp(rugosidade + (sorte - 0.5) * 0.06 * fade
@@ -452,7 +452,7 @@ void fragment() {
 	// uniforme. Não é Kajiya-Kay: sem light() próprio, pra não
 	// perder ambiente/fog/sombra do projeto.
 	float fresnel = pow(1.0 - clamp(dot(NORMAL, VIEW), 0.0, 1.0), 3.0);
-	EMISSION = base * fresnel * brilho * 0.16 * (0.5 + 0.5 * mecha);
+	EMISSION = base * fresnel * brilho * 0.09 * (0.5 + 0.5 * mecha);
 }
 """
 
@@ -498,11 +498,13 @@ float ruido(vec2 p) {
 
 void fragment() {
 	vec3 base = v_cor.rgb;
+	// Dessatura um tico: sob luz quente de casa a pele lia laranja.
+	base = mix(base, vec3(dot(base, vec3(0.333))), 0.10);
 	float k = altura / 1.8;
 	float by = v_cor.a * altura;
 	// Mancha larga de tom (sangue sob a pele não é uniforme).
 	float mancha = ruido(UV * 9.0 + semente);
-	base *= 0.988 + 0.024 * mancha;
+	base *= 0.993 + 0.014 * mancha;
 	float poro = 0.0;
 	float fade_poro = 0.0;
 	if (nivel > 0) {
@@ -512,13 +514,13 @@ void fragment() {
 			* clamp(1.1 - fwidth(uv_p.y) * 1.6, 0.0, 1.0);
 		poro = ruido(uv_p + semente * 7.0);
 		float poro2 = ruido(uv_p * 0.37 + 31.0);
-		base *= 1.0 - smoothstep(0.62, 0.95, poro) * 0.04 * fade_poro;
+		base *= 1.0 - smoothstep(0.62, 0.95, poro) * 0.022 * fade_poro;
 		base *= 0.994 + 0.012 * poro2 * fade_poro;
 		// Relevo do poro em espaço tangente (tangente da malha).
 		vec3 nmap = vec3(0.5 + (poro - 0.5) * 0.14 * fade_poro,
 			0.5 + (poro2 - 0.5) * 0.14 * fade_poro, 1.0);
 		NORMAL_MAP = normalize(nmap);
-		NORMAL_MAP_DEPTH = 0.22;
+		NORMAL_MAP_DEPTH = 0.12;
 	}
 	// Veia/tendão do antebraço e dorso da mão: estrias azuladas
 	// alongadas, só na faixa de altura do braço e longe do tronco.
@@ -537,7 +539,7 @@ void fragment() {
 	float sujeira_local = sujeira * clamp(extremidade, 0.0, 1.0)
 		* smoothstep(0.45, 0.9, ruido(UV * 13.0 + semente * 3.0));
 	base = mix(base, vec3(0.30, 0.27, 0.23), clamp(sujeira_local, 0.0, 0.42));
-	ALBEDO = base * 1.14 + vec3(0.006);
+	ALBEDO = base * 1.04 + vec3(0.004);
 	// Zona T (testa/nariz) mais oleosa; resto fosco com variação.
 	float zona_t = smoothstep(0.86 * altura, 0.92 * altura, by)
 		* (1.0 - smoothstep(0.05 * k, 0.09 * k, abs(v_local.x)));
@@ -545,11 +547,11 @@ void fragment() {
 		+ (poro - 0.5) * 0.08 * fade_poro
 		+ sujeira_local * 0.25, 0.28, 0.95);
 	METALLIC = 0.0;
-	SPECULAR = 0.23;
+	SPECULAR = 0.18;
 	// SSS aproximado: borda quente contra a luz (orelha, nariz,
 	// dedo). Não é translucência de verdade — é o truque barato.
 	float fresnel = pow(1.0 - clamp(dot(NORMAL, VIEW), 0.0, 1.0), 3.0);
-	EMISSION = base * vec3(1.25, 0.55, 0.38) * fresnel * 0.06;
+	EMISSION = base * vec3(1.15, 0.55, 0.40) * fresnel * 0.032;
 }
 """
 
@@ -602,10 +604,14 @@ static func _aplicar_opcoes(mat: ShaderMaterial, opcoes: Dictionary) -> void:
 		elif nome == "nivel":
 			mat.set_shader_parameter(nome, clampi(int(opcoes[chave]), 0, 2))
 		elif nome in ["escala_trama", "escala_fio"]:
-			# Escala absurda (0, negativa, 1e9) quebra o fade por
-			# fwidth e a precisão do seno: listra/moiré garantidos.
+			# A UV da malha é o corpo INTEIRO em 0..1 (não atlas de
+			# peça): escala 680 = fio de ~2mm que a 2m já aliasa e
+			# lia como trama de rede nos prints do aparelho. O valor
+			# de quem chama é remapeado p/ a faixa que a UV sustenta
+			# (trama ~240, fio ~210 no teto) sem mudar a API.
+			var teto: float = 240.0 if nome == "escala_trama" else 210.0
 			mat.set_shader_parameter(nome,
-				clampf(float(opcoes[chave]), 20.0, 2400.0))
+				clampf(float(opcoes[chave]) * 0.36, 60.0, teto))
 		elif nome == "semente":
 			mat.set_shader_parameter(nome,
 				clampf(float(opcoes[chave]), -1000.0, 1000.0))

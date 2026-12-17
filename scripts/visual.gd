@@ -169,14 +169,14 @@ static func conjunto(tipo: String) -> Dictionary:
 					# Agregado fino + remendos escuros + rachaduras (ridged).
 					var rachadura: float = smoothstep(0.93, 0.995, 1.0 - absf(md * 2.0 - 1.0))
 					h = 0.5 + (f - 0.5) * 0.55 + (ce - 0.5) * 0.3 - rachadura * 0.45
-					tom = 0.64 + f * 0.26 + (b - 0.5) * 0.18 - rachadura * 0.32
+					tom = 0.7 + f * 0.13 + (b - 0.5) * 0.2 - rachadura * 0.32
 					tom *= 0.9 + 0.18 * smoothstep(0.35, 0.75, b)  # remendo
 					rug = 0.97 - f * 0.08
 				"concreto", "calcada":
 					# Poros (celular invertido), manchas, juntas na calcada.
-					var poro: float = smoothstep(0.88, 0.98, ce)
-					h = 0.58 + (md - 0.5) * 0.2 + (f - 0.5) * 0.1 - poro * 0.3
-					tom = 0.9 + (b - 0.5) * 0.17 + (f - 0.5) * 0.08 - poro * 0.14
+					var poro: float = smoothstep(0.94, 0.995, ce)
+					h = 0.58 + (md - 0.5) * 0.16 + (f - 0.5) * 0.07 - poro * 0.14
+					tom = 0.94 + (b - 0.5) * 0.13 + (f - 0.5) * 0.035 - poro * 0.05
 					tom *= 0.93 + 0.13 * smoothstep(0.3, 0.8, md)  # umidade/mancha
 					rug = 0.95 - poro * 0.1
 					if tipo == "calcada":
@@ -1227,3 +1227,66 @@ static func textura_tv() -> ImageTexture:
 
 static func material_tela_tv() -> StandardMaterial3D:
 	return material_imagem(textura_tv(), 0.95, 0.35, true)
+
+
+# ============================================================ FOLHAS (cards)
+## Textura de aglomerado de folhas (alpha) p/ cards de copa profissional:
+## ~240 elipses sobrepostas em tons de verde com sombra no miolo e luz na
+## borda — a silhueta recortada do alpha-scissor substitui a "bola de
+## massinha" das copas esféricas. 256² RGBA, gerada 1x e cacheada.
+static func textura_folhas() -> ImageTexture:
+	var chave: String = "folhas_alpha"
+	if _cache_texturas.has(chave):
+		return _cache_texturas[chave]
+	var tamanho: int = 256
+	var dados := PackedByteArray()
+	dados.resize(tamanho * tamanho * 4)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 20261217
+	# Folhas de tras pra frente: escuras e grandes primeiro, claras e
+	# menores por cima (profundidade dentro do proprio card).
+	for folha: int in 260:
+		var t: float = float(folha) / 260.0
+		var ang: float = rng.randf() * TAU
+		var raio_c: float = pow(rng.randf(), 0.6) * 0.42
+		var cx: float = 0.5 + cos(ang) * raio_c
+		var cy: float = 0.5 + sin(ang) * raio_c * 0.92
+		var rx: float = rng.randf_range(0.035, 0.085) * (1.15 - t * 0.4)
+		var ry: float = rx * rng.randf_range(0.45, 0.7)
+		var giro: float = rng.randf() * PI
+		var cos_g: float = cos(giro)
+		var sin_g: float = sin(giro)
+		var luz: float = 0.72 + t * 0.85 + rng.randf_range(-0.1, 0.2)
+		var seco: float = rng.randf() * 0.35
+		var cr: float = clampf(lerpf(0.13, 0.42, seco) * luz, 0.0, 1.0)
+		var cg: float = clampf(lerpf(0.3, 0.44, seco) * luz, 0.0, 1.0)
+		var cb: float = clampf(lerpf(0.1, 0.16, seco) * luz, 0.0, 1.0)
+		var x0: int = maxi(0, int((cx - rx * 1.4) * float(tamanho)))
+		var x1: int = mini(tamanho - 1, int((cx + rx * 1.4) * float(tamanho)))
+		var y0: int = maxi(0, int((cy - rx * 1.4) * float(tamanho)))
+		var y1: int = mini(tamanho - 1, int((cy + rx * 1.4) * float(tamanho)))
+		for y: int in range(y0, y1 + 1):
+			for x: int in range(x0, x1 + 1):
+				var dx: float = float(x) / float(tamanho) - cx
+				var dy: float = float(y) / float(tamanho) - cy
+				var lx: float = dx * cos_g + dy * sin_g
+				var ly: float = -dx * sin_g + dy * cos_g
+				var d: float = (lx * lx) / (rx * rx) + (ly * ly) / (ry * ry)
+				if d < 1.0:
+					var i: int = (y * tamanho + x) * 4
+					var borda: float = 0.82 + 0.18 * (1.0 - d)
+					dados[i] = int(cr * borda * 255.0)
+					dados[i + 1] = int(cg * borda * 255.0)
+					dados[i + 2] = int(cb * borda * 255.0)
+					dados[i + 3] = 255
+	var tex: ImageTexture = _textura_de_dados(dados, tamanho, Image.FORMAT_RGBA8)
+	_cache_texturas[chave] = tex
+	return tex
+
+
+## Material dos cards de copa: vento por shader + alpha-scissor + cor de
+## vertice (cada card com seu tom). altura_ref = y local onde o balanco
+## satura (copa inteira balanca, tronco nao usa este material).
+static func material_folhas(altura_ref: float = 2.0, forca: float = 0.045) -> ShaderMaterial:
+	return material_vento("folhagem", Color.WHITE, forca, altura_ref, 1.0, 0.4,
+		textura_folhas(), false)

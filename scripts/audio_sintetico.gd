@@ -1347,6 +1347,281 @@ static func _sirene_impl() -> AudioStreamWAV:
 	return _wav(_fechar_loop(amostras, fade), true)
 
 
+# ------------------------------------------- interação / combate / IA
+## Sons curtos da integração (Frente H): pegar/empurrar/porta, faca,
+## tiros (armas do inventário; escassez é do sistema, o som só existe),
+## contaminado alertando/atacando/ferido e o Marley levando dano.
+## Tudo ruído filtrado + corpo grave — respiração e impacto, nenhuma
+## voz fingida. Determinísticos e cacheados como o resto.
+
+static func _ruido_filtrado(amostras: PackedFloat32Array, inicio_s: float,
+		dur_s: float, ganho: float, alfa: float, semente: int,
+		ataque_s: float = 0.01) -> void:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = semente
+	var inicio: int = int(inicio_s * float(TAXA))
+	var total: int = int(dur_s * float(TAXA))
+	var suave: float = 0.0
+	for j: int in total:
+		var i: int = inicio + j
+		if i < 0 or i >= amostras.size():
+			continue
+		var t: float = float(j) / float(TAXA)
+		suave = lerpf(suave, rng.randf() * 2.0 - 1.0, alfa)
+		var env: float = minf(t / maxf(ataque_s, 0.001), 1.0) \
+			* pow(1.0 - float(j) / float(maxi(total, 1)), 1.6)
+		amostras[i] += suave * ganho * env
+
+
+static func _corpo_grave(amostras: PackedFloat32Array, inicio_s: float,
+		freq: float, ganho: float, decay: float) -> void:
+	var inicio: int = int(inicio_s * float(TAXA))
+	var total: int = int(float(TAXA) * minf(0.8, 4.0 / decay))
+	var fase: float = 0.0
+	for j: int in total:
+		var i: int = inicio + j
+		if i < 0 or i >= amostras.size():
+			continue
+		var t: float = float(j) / float(TAXA)
+		# Pitch cai com o impacto (baque, não nota).
+		fase += TAU * freq * exp(-t * 6.0) / float(TAXA)
+		amostras[i] += ganho * sin(fase) * exp(-t * decay)
+
+
+static func _novo(dur_s: float) -> PackedFloat32Array:
+	var amostras := PackedFloat32Array()
+	amostras.resize(int(dur_s * float(TAXA)))
+	return amostras
+
+
+## Pegar item: tecido/ziper curto + toque surdo do objeto na mochila.
+static func interagir_pegar() -> AudioStreamWAV:
+	return _cacheado("interagir_pegar", _interagir_pegar_impl)
+
+
+static func _interagir_pegar_impl() -> AudioStreamWAV:
+	var amostras := _novo(0.42)
+	_ruido_filtrado(amostras, 0.0, 0.22, 0.20, 0.45, 4101, 0.03)
+	_ruido_filtrado(amostras, 0.16, 0.10, 0.12, 0.7, 4102, 0.005)
+	_corpo_grave(amostras, 0.20, 120.0, 0.16, 14.0)
+	return _finalizar(amostras)
+
+
+## Empurrar escombro/viga: arrasto grave com grãos caindo.
+static func interagir_empurrar() -> AudioStreamWAV:
+	return _cacheado("interagir_empurrar", _interagir_empurrar_impl)
+
+
+static func _interagir_empurrar_impl() -> AudioStreamWAV:
+	var amostras := _novo(1.1)
+	_ruido_filtrado(amostras, 0.0, 0.85, 0.30, 0.06, 4201, 0.12)
+	_ruido_filtrado(amostras, 0.35, 0.5, 0.14, 0.35, 4202, 0.08)
+	_corpo_grave(amostras, 0.7, 64.0, 0.22, 7.0)
+	return _finalizar(amostras)
+
+
+## Porta de madeira carregada/apoiada: rangido + batida oca.
+static func porta_madeira() -> AudioStreamWAV:
+	return _cacheado("porta_madeira", _porta_madeira_impl)
+
+
+static func _porta_madeira_impl() -> AudioStreamWAV:
+	var amostras := _novo(0.9)
+	var fase: float = 0.0
+	for i: int in amostras.size():
+		var t: float = float(i) / float(TAXA)
+		if t < 0.55:
+			fase += TAU * (190.0 + 90.0 * sin(TAU * 2.3 * t)) / float(TAXA)
+			amostras[i] += 0.05 * sin(fase) * sin(PI * t / 0.55)
+	_ruido_filtrado(amostras, 0.02, 0.4, 0.08, 0.2, 4301, 0.05)
+	_corpo_grave(amostras, 0.58, 95.0, 0.30, 10.0)
+	_ruido_filtrado(amostras, 0.58, 0.12, 0.16, 0.3, 4302, 0.004)
+	return _finalizar(amostras)
+
+
+## Golpe de faca no ar: whoosh curto descendente (silencioso por design).
+static func faca_golpe() -> AudioStreamWAV:
+	return _cacheado("faca_golpe", _faca_golpe_impl)
+
+
+static func _faca_golpe_impl() -> AudioStreamWAV:
+	var amostras := _novo(0.28)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 4401
+	var suave: float = 0.0
+	for i: int in amostras.size():
+		var t: float = float(i) / float(TAXA)
+		var k: float = t / 0.28
+		# Alfa varre de agudo pra grave: lâmina cortando o ar.
+		suave = lerpf(suave, rng.randf() * 2.0 - 1.0, lerpf(0.85, 0.15, k))
+		amostras[i] = suave * 0.22 * sin(PI * k)
+	return _finalizar(amostras)
+
+
+## Impacto em corpo (faca que acerta, empurrão): baque surdo sem gore.
+static func impacto_corpo() -> AudioStreamWAV:
+	return _cacheado("impacto_corpo", _impacto_corpo_impl)
+
+
+static func _impacto_corpo_impl() -> AudioStreamWAV:
+	var amostras := _novo(0.4)
+	_corpo_grave(amostras, 0.0, 82.0, 0.42, 12.0)
+	_ruido_filtrado(amostras, 0.0, 0.14, 0.18, 0.18, 4501, 0.004)
+	return _finalizar(amostras)
+
+
+## Tiro de pistola 9mm: estalo + corpo + eco curto de rua.
+static func tiro_pistola() -> AudioStreamWAV:
+	return _cacheado("tiro_pistola", _tiro_pistola_impl)
+
+
+static func _tiro_pistola_impl() -> AudioStreamWAV:
+	var amostras := _novo(0.85)
+	_ruido_filtrado(amostras, 0.0, 0.09, 0.85, 0.9, 4601, 0.001)
+	_corpo_grave(amostras, 0.0, 140.0, 0.5, 22.0)
+	_ruido_filtrado(amostras, 0.16, 0.4, 0.10, 0.25, 4602, 0.01)
+	_ruido_filtrado(amostras, 0.34, 0.35, 0.05, 0.18, 4603, 0.01)
+	return _finalizar(amostras)
+
+
+## Tiro de espingarda: mais grave, mais largo, eco mais longo.
+static func tiro_espingarda() -> AudioStreamWAV:
+	return _cacheado("tiro_espingarda", _tiro_espingarda_impl)
+
+
+static func _tiro_espingarda_impl() -> AudioStreamWAV:
+	var amostras := _novo(1.2)
+	_ruido_filtrado(amostras, 0.0, 0.16, 0.9, 0.55, 4701, 0.001)
+	_corpo_grave(amostras, 0.0, 88.0, 0.65, 14.0)
+	_ruido_filtrado(amostras, 0.22, 0.6, 0.12, 0.2, 4702, 0.01)
+	_ruido_filtrado(amostras, 0.5, 0.5, 0.06, 0.14, 4703, 0.01)
+	return _finalizar(amostras)
+
+
+## Recarga: cliques metálicos secos (pente/fora/dentro).
+static func recarga_arma() -> AudioStreamWAV:
+	return _cacheado("recarga_arma", _recarga_arma_impl)
+
+
+static func _recarga_arma_impl() -> AudioStreamWAV:
+	var amostras := _novo(1.5)
+	_ping(amostras, 0.05, 2100.0, 0.10, 55.0)
+	_ruido_filtrado(amostras, 0.3, 0.08, 0.10, 0.6, 4801, 0.003)
+	_ping(amostras, 0.85, 1500.0, 0.12, 48.0)
+	_corpo_grave(amostras, 1.15, 180.0, 0.14, 26.0)
+	_ping(amostras, 1.15, 2600.0, 0.09, 60.0)
+	return _finalizar(amostras)
+
+
+## Contaminado percebeu algo: respiração presa + grunhido grave curto.
+## Humano alterado, não monstro: sem grito, sem rugido de zumbi.
+static func contaminado_alerta(variacao: int = 0) -> AudioStreamWAV:
+	return _cacheado("contaminado_alerta_%d" % (variacao % 2),
+		func() -> AudioStreamWAV: return _contaminado_alerta_impl(variacao % 2))
+
+
+static func _contaminado_alerta_impl(variacao: int) -> AudioStreamWAV:
+	var amostras := _novo(0.9)
+	var base: float = 98.0 if variacao == 0 else 87.0
+	_ruido_filtrado(amostras, 0.0, 0.35, 0.16, 0.12, 4901 + variacao, 0.08)
+	var fase: float = 0.0
+	for i: int in amostras.size():
+		var t: float = float(i) / float(TAXA)
+		if t > 0.3:
+			var k: float = (t - 0.3) / 0.6
+			fase += TAU * base * (1.0 + 0.18 * sin(PI * k)) / float(TAXA)
+			amostras[i] += 0.13 * sin(fase) * sin(PI * k) \
+				+ 0.05 * sin(fase * 2.02) * sin(PI * k)
+	return _finalizar(amostras)
+
+
+## Contaminado ataca (telegraph): avanço respirado + golpe no ar.
+static func contaminado_ataque() -> AudioStreamWAV:
+	return _cacheado("contaminado_ataque", _contaminado_ataque_impl)
+
+
+static func _contaminado_ataque_impl() -> AudioStreamWAV:
+	var amostras := _novo(0.75)
+	_ruido_filtrado(amostras, 0.0, 0.4, 0.20, 0.14, 5001, 0.15)
+	_ruido_filtrado(amostras, 0.42, 0.22, 0.26, 0.5, 5002, 0.02)
+	_corpo_grave(amostras, 0.5, 74.0, 0.2, 11.0)
+	return _finalizar(amostras)
+
+
+## Contaminado ferido recuando: dor abafada, respiração quebrada.
+static func contaminado_ferido() -> AudioStreamWAV:
+	return _cacheado("contaminado_ferido", _contaminado_ferido_impl)
+
+
+static func _contaminado_ferido_impl() -> AudioStreamWAV:
+	var amostras := _novo(1.0)
+	_ruido_filtrado(amostras, 0.0, 0.3, 0.22, 0.2, 5101, 0.02)
+	_ruido_filtrado(amostras, 0.42, 0.45, 0.13, 0.1, 5102, 0.1)
+	var fase: float = 0.0
+	for i: int in amostras.size():
+		var t: float = float(i) / float(TAXA)
+		if t < 0.4:
+			fase += TAU * 130.0 * exp(-t * 2.2) / float(TAXA)
+			amostras[i] += 0.09 * sin(fase) * sin(PI * t / 0.4)
+	return _finalizar(amostras)
+
+
+## Marley leva dano: respiração cortada + tosse seca (sem voz fingida).
+static func dano_marley() -> AudioStreamWAV:
+	return _cacheado("dano_marley", _dano_marley_impl)
+
+
+static func _dano_marley_impl() -> AudioStreamWAV:
+	var amostras := _novo(0.8)
+	_ruido_filtrado(amostras, 0.0, 0.16, 0.30, 0.3, 5201, 0.008)
+	_ruido_filtrado(amostras, 0.22, 0.13, 0.22, 0.24, 5202, 0.006)
+	_ruido_filtrado(amostras, 0.45, 0.3, 0.10, 0.12, 5203, 0.06)
+	return _finalizar(amostras)
+
+
+## Clique da lanterna de peito (liga/desliga, mesmo som).
+static func lanterna_clique() -> AudioStreamWAV:
+	return _cacheado("lanterna_clique", _lanterna_clique_impl)
+
+
+static func _lanterna_clique_impl() -> AudioStreamWAV:
+	var amostras := _novo(0.14)
+	_ping(amostras, 0.0, 3200.0, 0.10, 80.0)
+	_ruido_filtrado(amostras, 0.0, 0.03, 0.14, 0.8, 5301, 0.001)
+	_ping(amostras, 0.055, 2100.0, 0.08, 70.0)
+	return _finalizar(amostras)
+
+
+## Checkpoint salvo: harmônico de corda discreto (ré, mesma família do
+## violino do menu) — confirma sem virar fanfarra de videogame.
+static func nota_checkpoint() -> AudioStreamWAV:
+	return _cacheado("nota_checkpoint", _nota_checkpoint_impl)
+
+
+static func _nota_checkpoint_impl() -> AudioStreamWAV:
+	var amostras := _novo(1.6)
+	var freq: float = _freq(-19.0)  # ré4 abaixo do lá4
+	for i: int in amostras.size():
+		var t: float = float(i) / float(TAXA)
+		var env: float = minf(t / 0.04, 1.0) * exp(-t * 2.4)
+		amostras[i] = env * (0.10 * sin(TAU * freq * t)
+			+ 0.045 * sin(TAU * freq * 2.0 * t)
+			+ 0.018 * sin(TAU * freq * 3.01 * t))
+	return _finalizar(amostras)
+
+
+## Pré-aquece os sons de integração (1 chamada fora do caminho quente:
+## fim do prólogo) pra nenhum golpe sintetizar no meio do confronto.
+static func preaquecer_integracao() -> int:
+	var sons: Array = [interagir_pegar(), interagir_empurrar(),
+		porta_madeira(), faca_golpe(), impacto_corpo(), tiro_pistola(),
+		tiro_espingarda(), recarga_arma(), contaminado_alerta(0),
+		contaminado_alerta(1), contaminado_ataque(),
+		contaminado_ferido(), dano_marley(), lanterna_clique(),
+		nota_checkpoint()]
+	return sons.size()
+
+
 # ------------------------------------------------------- cidade viva
 ## Peças de síntese do ambiente urbano. Tudo determinístico (semente
 ## fixa por som), mono 22050 Hz, render aditivo por janela pros
@@ -2743,3 +3018,61 @@ class AmbienteCidade extends Node:
 				tocar_evento(variante, float(item["db"]))
 				item["restante"] = _rng.randf_range(
 					float(item["min"]), float(item["max"]))
+
+
+## Pool de sons posicionais (AudioStreamPlayer3D): contaminado, tiro,
+## impacto e interação soam DE ONDE acontecem, com atenuação inversa e
+## teto de distância — longe some, perto assusta. 8 vozes em rodízio,
+## sem alocar player por evento (iPhone 13). Quem cria é o gameplay:
+##   var sons := Audio.criar_sons_espaciais(); add_child(sons)
+##   sons.call("tocar", Audio.contaminado_alerta(), pos, -8.0)
+static func criar_sons_espaciais() -> Node3D:
+	var pool := SonsEspaciais.new()
+	pool.name = "SonsEspaciais"
+	return pool
+
+
+class SonsEspaciais extends Node3D:
+	const VOZES: int = 8
+	var _players: Array[AudioStreamPlayer3D] = []
+	var _proximo: int = 0
+	var _tocados: int = 0
+
+	func _ready() -> void:
+		for i: int in VOZES:
+			var p := AudioStreamPlayer3D.new()
+			p.name = "Voz%d" % i
+			p.attenuation_model = AudioStreamPlayer3D.ATTENUATION_INVERSE_DISTANCE
+			p.unit_size = 2.2
+			p.max_distance = 34.0
+			p.max_db = 0.0
+			add_child(p)
+			_players.append(p)
+
+	## Toca [param stream] na posição do mundo. Retorna false sem stream.
+	func tocar(stream: AudioStream, posicao: Vector3,
+			volume_db: float = -8.0, alcance_m: float = 34.0) -> bool:
+		if stream == null or _players.is_empty():
+			return false
+		var p: AudioStreamPlayer3D = _players[_proximo]
+		_proximo = (_proximo + 1) % _players.size()
+		p.global_position = posicao
+		p.stream = stream
+		p.volume_db = volume_db
+		p.max_distance = alcance_m
+		p.pitch_scale = randf_range(0.97, 1.03)
+		p.play()
+		_tocados += 1
+		return true
+
+	func parar_todos() -> void:
+		for p: AudioStreamPlayer3D in _players:
+			p.stop()
+
+	func estado() -> Dictionary:
+		var ativos: int = 0
+		for p: AudioStreamPlayer3D in _players:
+			if p.playing:
+				ativos += 1
+		return {"vozes": _players.size(), "ativos": ativos,
+			"tocados": _tocados}

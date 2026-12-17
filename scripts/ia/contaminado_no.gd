@@ -161,7 +161,8 @@ func _linha_visao_livre() -> bool:
 	var query := PhysicsRayQueryParameters3D.create(de, para)
 	query.exclude = [get_rid()]
 	if _alvo is CollisionObject3D:
-		query.exclude.append((_alvo as CollisionObject3D).get_rid())
+		# PackedArray em propriedade é cópia: append não escreve de volta.
+		query.exclude = [get_rid(), (_alvo as CollisionObject3D).get_rid()]
 	var resultado: Dictionary = get_world_3d().direct_space_state \
 		.intersect_ray(query)
 	return resultado.is_empty()

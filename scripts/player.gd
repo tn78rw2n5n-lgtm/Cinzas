@@ -148,6 +148,11 @@ var _cache_teto_resultado: bool = false
 
 # Cache curto da detecção (gameplay pode chamar todo frame pro prompt).
 var _vel_visual: float = 0.0  # velocidade_visual com blend (sem corte seco)
+var _vel_local_visual: Vector2 = Vector2.ZERO  # x lateral, y frente
+var _yaw_vel: float = 0.0  # velocidade angular com inércia (rad/s)
+var _yaw_anterior: float = 0.0
+var _embalo: float = 0.0  # rampa de aceleração (peso na arrancada)
+var _terreno_suave: Vector2 = Vector2.ZERO
 # Params de query reutilizados: shape/ray query alocava objeto + array
 # de exclusão a cada chamada (várias por frame de física).
 var _params_forma: PhysicsShapeQueryParameters3D
@@ -1049,12 +1054,17 @@ func _integrar_velocidade(delta: float, entrada: Vector2, desejo: Vector3) -> vo
 	var atual_xz := Vector3(velocity.x, 0.0, velocity.z)
 	var taxa: float
 	if alvo_xz.length() < 0.05:
-		taxa = 15.0  # soltou: para onde o pé está
+		taxa = 15.0  # soltou: para onde o pé está (parada medida)
+		_embalo = 0.0
 	elif atual_xz.length() < alvo_xz.length() \
 			and atual_xz.normalized().dot(alvo_xz.normalized()) > 0.7:
-		taxa = 6.5  # arrancada/embalo na mesma direção
+		# Arrancada com peso: a aceleração rampa em ~0,18s em vez de
+		# nascer cheia (jerk). Velocidade máxima e parada intactas.
+		_embalo = minf(_embalo + delta * 5.5, 1.0)
+		taxa = 6.5 * (0.42 + 0.58 * _embalo)
 	else:
 		taxa = 12.0  # virada ou redução: responde sem deslizar
+		_embalo = maxf(_embalo - delta * 3.0, 0.0)
 	atual_xz = atual_xz.move_toward(alvo_xz, delta * taxa)
 	velocity.x = atual_xz.x
 	velocity.z = atual_xz.z
@@ -1070,9 +1080,32 @@ func _integrar_velocidade(delta: float, entrada: Vector2, desejo: Vector3) -> vo
 
 
 func _virar_para(desejo: Vector3, delta: float) -> void:
-	if desejo.length() > 0.1:
-		var alvo_yaw: float = atan2(desejo.x, desejo.z)
-		rotation.y = lerp_angle(rotation.y, alvo_yaw, clampf(delta * 8.0, 0.0, 1.0))
+	# Virada com inércia angular: parado gira rápido no lugar,
+	# correndo vira em arco (teto cai com a velocidade) — o corpo
+	# inclina pra dentro via taxa_curva no personagem. Sem fôlego,
+	# sem mudar velocidade máxima nem a regra dos 1,25s.
+	if desejo.length() <= 0.1:
+		_yaw_vel = move_toward(_yaw_vel, 0.0, delta * 22.0)
+		return
+	var alvo_yaw: float = atan2(desejo.x, desejo.z)
+	var diff: float = wrapf(alvo_yaw - rotation.y, -PI, PI)
+	var vel_xz: float = Vector2(velocity.x, velocity.z).length()
+	# Na reversão a velocidade passa por ~0, mas a intenção continua
+	# sendo correr: o teto usa a maior entre velocidade real e pedida,
+	# senão o corpo gira no lugar a 7 rad/s no meio da curva.
+	var vel_pedida: float = desejo.length() \
+		* (VELOCIDADE_CORRER if correndo else VELOCIDADE_ANDAR) * 0.85
+	var teto: float = lerpf(7.0, 3.4,
+		clampf(maxf(vel_xz, vel_pedida) / VELOCIDADE_CORRER, 0.0, 1.0))
+	if agachado_forcado:
+		teto = minf(teto, 4.2)
+	var yaw_alvo: float = clampf(diff * 11.0, -teto, teto)
+	_yaw_vel = move_toward(_yaw_vel, yaw_alvo, delta * 30.0)
+	var passo: float = _yaw_vel * delta
+	if absf(passo) > absf(diff) and absf(diff) < 0.06:
+		passo = diff
+		_yaw_vel = 0.0
+	rotation.y = wrapf(rotation.y + passo, -PI, PI)
 
 
 func _projetar_parede() -> void:
@@ -1109,6 +1142,11 @@ func _pos_movimento(delta: float) -> void:
 			superficie_atual, _variacao_som),
 			clampf(-13.0 + forca_pouso * 0.7, -11.0, -5.0))
 		_distancia_passo = 0.0
+		# Pouso pesado vira impacto no corpo (tronco/cabeça absorvem).
+		if personagem != null and is_instance_valid(personagem) \
+				and personagem.has_method("aplicar_impacto"):
+			personagem.call("aplicar_impacto", Vector2(0.0, 1.0),
+				clampf((forca_pouso - 3.0) / 4.0, 0.3, 1.6))
 	if no_chao and _estava_no_chao:
 		var dy: float = global_position.y - _y_anterior
 		if dy < -0.045 and dy > -0.5:
@@ -1210,6 +1248,33 @@ func _atualizar_personagem(velocidade_visual: float, delta: float) -> void:
 	# O personagem ainda suaviza por dentro (pesos _p_*); aqui só
 	# se garante que a ENTRADA dele é contínua.
 	personagem.set("velocidade_visual", _vel_visual)
+	# Direcional + curva + terreno: durante a virada o corpo anda de
+	# lado/recua de verdade na animação; rampa/escada inclina o pé.
+	var local_alvo := Vector2.ZERO
+	if not escalando:
+		var vel_real: Vector3 = get_real_velocity()
+		vel_real.y = 0.0
+		local_alvo = Vector2(vel_real.dot(global_basis.x),
+			vel_real.dot(global_basis.z))
+	var taxa_local: float = 14.0 \
+		if local_alvo.length() > _vel_local_visual.length() else 11.0
+	_vel_local_visual = _vel_local_visual.move_toward(local_alvo,
+		delta * taxa_local)
+	personagem.set("velocidade_local", _vel_local_visual)
+	if delta > 0.0001:
+		personagem.set("taxa_curva",
+			wrapf(rotation.y - _yaw_anterior, -PI, PI) / delta)
+	_yaw_anterior = rotation.y
+	var terreno_alvo := Vector2.ZERO
+	if is_on_floor():
+		var normal: Vector3 = get_floor_normal()
+		terreno_alvo = Vector2(
+			-asin(clampf(normal.dot(global_basis.z), -1.0, 1.0)),
+			asin(clampf(normal.dot(global_basis.x), -1.0, 1.0)))
+	_terreno_suave = _terreno_suave.lerp(terreno_alvo,
+		1.0 - exp(-delta * 8.0))
+	personagem.set("inclinacao_terreno", _terreno_suave)
+	personagem.set("dor", 0.4 if ferido else 0.0)
 	if _ultimo_mancando != int(ferido):
 		_ultimo_mancando = int(ferido)
 		personagem.set("mancando", ferido)

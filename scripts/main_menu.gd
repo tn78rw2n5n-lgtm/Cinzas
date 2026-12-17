@@ -27,8 +27,8 @@ var _cache_disco_pronto: bool = false
 
 ## Centro da praça/rotatória (base do farol).
 const PF := Vector3(5.0, 0.0, -13.0)
-const CAM_BASE := Vector3(-9.8, 4.7, 17.8)
-const CAM_ALVO := Vector3(3.6, 6.4, -12.0)
+const CAM_BASE := Vector3(-9.2, 6.5, 16.6)
+const CAM_ALVO := Vector3(7.6, 6.1, -12.0)
 
 var _rng := RandomNumberGenerator.new()
 var _tempo: float = 0.0
@@ -99,7 +99,7 @@ func _montar_ambiente() -> void:
 	env.background_mode = Environment.BG_SKY
 	env.sky = ceu
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
-	env.ambient_light_energy = 0.4
+	env.ambient_light_energy = 0.54
 	env.reflected_light_source = Environment.REFLECTION_SOURCE_SKY
 	# Neblina atmosférica em profundidade (sem volumetria de Forward+:
 	# o Mobile não tem; a profundidade vem do fog + feixe com shader).
@@ -136,7 +136,7 @@ func _montar_ambiente() -> void:
 	sol.name = "Sol"
 	sol.rotation_degrees = Vector3(-17.0, -50.0, 0.0)
 	sol.light_color = Color(1.0, 0.7, 0.48)
-	sol.light_energy = 1.02
+	sol.light_energy = 1.16
 	sol.shadow_enabled = true
 	sol.directional_shadow_max_distance = 80.0
 	# Camera do menu e fixa: sombra ortogonal de passe unico cobre a praca
@@ -673,12 +673,12 @@ func _montar_praca() -> void:
 	# Meio-fio pintado (branco/amarelo gasto) e faixa tracejada da rotatória.
 	for i: int in 64:
 		var ang: float = TAU * float(i) / 64.0
-		var pos: Vector3 = PF + Vector3(cos(ang) * 17.35, 0.1, sin(ang) * 17.35)
-		var cor: Color = Color(0.72, 0.7, 0.64) if i % 2 == 0 else Color(0.62, 0.48, 0.16)
+		var pos: Vector3 = PF + Vector3(cos(ang) * 17.35, 0.07, sin(ang) * 17.35)
+		var cor: Color = Color(0.62, 0.6, 0.55) if i % 2 == 0 else Color(0.55, 0.44, 0.2)
 		if _rng.randf() < 0.22:
 			cor = cor.darkened(0.45)  # pintura comida pela explosão/tempo
 		_instanciar("meio_fio",
-			Transform3D(Basis(Vector3.UP, -ang).scaled(Vector3(0.34, 0.2, 1.62)), pos), cor, true)
+			Transform3D(Basis(Vector3.UP, -ang).scaled(Vector3(0.3, 0.13, 1.55)), pos), cor, true)
 	for i: int in 40:
 		if i % 2 == 1:
 			continue
@@ -755,6 +755,7 @@ func _montar_praca() -> void:
 			_instanciar("rachadura", Transform3D(
 				Basis(Vector3.UP, -dir_ang).scaled(Vector3(0.46, 0.012, 0.045)), pos))
 
+	_montar_praca_cores()
 	_montar_bancos_e_luminarias(calcada)
 	_montar_arvores_praca()
 	_montar_placa_praca(concreto)
@@ -776,6 +777,137 @@ func _montar_praca() -> void:
 		Vector3(88, 0, 24), 12)
 	_cilindro(self, "ConePe", Vector3(19.8, 0.33, -2.5), 0.05, 0.2, 0.62, cone_mat,
 		Vector3(4, 0, -6), 12)
+
+
+func _montar_praca_cores() -> void:
+	# Praca das fotos do usuario: aneis concentricos amarelo/laranja/
+	# vermelho ao redor da base do farol, caminhos azuis sinuosos sobre
+	# o passeio de pedra, pergolado vermelho com banco, ciclovia
+	# vermelha da avenida em primeiro plano e vegetacao densa ao redor
+	# (mais volume/camadas sem poluir o menu limpo).
+	var piso := C.Malha.new()
+	# Disco de pedra maior sob os aneis (a praca real e pavimentada).
+	piso.cilindro(PF + Vector3(0, 0.4, 0), 8.7, 8.85, 0.18,
+		Color(0.55, 0.52, 0.47), 44)
+	piso.anel(PF + Vector3(0, 0.5, 0), 4.35, 5.45, Color(0.66, 0.2, 0.13), 52, 0.22, _rng)
+	piso.anel(PF + Vector3(0, 0.505, 0), 5.45, 6.55, Color(0.82, 0.42, 0.13), 52, 0.2, _rng)
+	piso.anel(PF + Vector3(0, 0.51, 0), 6.55, 7.85, Color(0.88, 0.66, 0.16), 52, 0.2, _rng)
+	piso.anel(PF + Vector3(0, 0.495, 0), 3.55, 4.35, Color(0.3, 0.29, 0.27), 44, 0.25, _rng)
+	# Caminhos azuis sinuosos (fitas de quads seguindo curva suave).
+	for cfg: Array in [[0.55, 1.0], [3.6, -1.0]]:
+		var ang_base: float = float(cfg[0])
+		var curva_sinal: float = float(cfg[1])
+		var anterior_esq := Vector3.ZERO
+		var anterior_dir := Vector3.ZERO
+		for passo: int in 15:
+			var t: float = float(passo) / 14.0
+			var r: float = lerpf(7.6, 15.6, t)
+			var ang: float = ang_base + sin(t * 2.6) * 0.16 * curva_sinal
+			var centro_p: Vector3 = PF + Vector3(cos(ang) * r, 0.47, sin(ang) * r)
+			var tangente := Vector3(-sin(ang), 0, cos(ang))
+			var esq: Vector3 = centro_p - tangente * 0.85
+			var dir_p: Vector3 = centro_p + tangente * 0.85
+			if passo > 0:
+				var cor_azul: Color = Color(0.24, 0.44, 0.62).darkened(
+					_rng.randf() * 0.18)
+				piso.quad(anterior_esq, anterior_dir, dir_p, esq, cor_azul)
+			anterior_esq = esq
+			anterior_dir = dir_p
+	var piso_mi: MeshInstance3D = piso.fechar("PracaCores",
+		C.material_vertice("calcada", 0.94))
+	piso_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(piso_mi)
+
+	# Pergolado vermelho (fotos): pilares, vigas, ripas, banco e
+	# bougainvillea por cima.
+	var perg := C.Malha.new()
+	var cor_vermelho := Color(0.58, 0.16, 0.12)
+	var centro_perg: Vector3 = PF + Vector3(cos(2.72) * 11.6, 0.37, sin(2.72) * 11.6)
+	var base_perg := Basis(Vector3.UP, -2.72 + PI * 0.5)
+	for px: float in [-2.6, 0.0, 2.6]:
+		for pz: float in [-1.5, 1.5]:
+			var p_base: Vector3 = centro_perg + base_perg * Vector3(px, 0, pz)
+			perg.viga(p_base, p_base + Vector3(0, 2.7, 0), 0.09, cor_vermelho, 7)
+			perg.caixa(p_base + Vector3(0, 0.12, 0), Vector3(0.42, 0.24, 0.42),
+				Color(0.5, 0.48, 0.44), base_perg)
+	for pz2: float in [-1.5, 1.5]:
+		perg.viga(centro_perg + base_perg * Vector3(-3.1, 2.78, pz2),
+			centro_perg + base_perg * Vector3(3.1, 2.78, pz2), 0.08, cor_vermelho, 6)
+	for ripa: int in 11:
+		var rx: float = -3.0 + float(ripa) * 0.6
+		perg.caixa(centro_perg + base_perg * Vector3(rx, 2.94, 0),
+			Vector3(0.14, 0.09, 3.9), cor_vermelho.darkened(0.08), base_perg)
+	# Banco de concreto sob o pergolado + mesa.
+	perg.caixa(centro_perg + Vector3(0, 0.48, 0), Vector3(2.6, 0.14, 0.6),
+		Color(0.56, 0.53, 0.48), base_perg)
+	for lado_b: float in [-1.05, 1.05]:
+		perg.caixa(centro_perg + base_perg * Vector3(lado_b, 0.22, 0),
+			Vector3(0.24, 0.44, 0.55), Color(0.5, 0.47, 0.43), base_perg)
+	# Bougainvillea: massas de folha/flor sobre as ripas.
+	for k: int in 7:
+		var pos_b: Vector3 = centro_perg + base_perg * Vector3(
+			_rng.randf_range(-2.8, 2.8), 3.15 + _rng.randf() * 0.35,
+			_rng.randf_range(-1.6, 1.6))
+		var cor_b: Color = Color(0.62, 0.2, 0.34) if k % 2 == 0 else Color(0.18, 0.36, 0.15)
+		perg.esfera(pos_b, _rng.randf_range(0.55, 0.95), cor_b,
+			Vector3(1.25, 0.55, 1.1), 10, 7)
+	add_child(perg.fechar("PergoladoVermelho", C.material_vertice("generico", 0.9)))
+
+	# Ciclovia vermelha da avenida (primeiro plano, fotos da Murilo):
+	# faixa, meio-fio e tracejado branco.
+	var ciclovia := C.Malha.new()
+	ciclovia.caixa(Vector3(2, 0.045, 14.9), Vector3(96, 0.05, 2.3),
+		Color(0.52, 0.2, 0.16))
+	ciclovia.caixa(Vector3(2, 0.09, 13.68), Vector3(96, 0.16, 0.22),
+		Color(0.6, 0.58, 0.54))
+	ciclovia.caixa(Vector3(2, 0.09, 16.12), Vector3(96, 0.16, 0.22),
+		Color(0.6, 0.58, 0.54))
+	for i: int in 22:
+		ciclovia.caixa(Vector3(-42.0 + float(i) * 4.2, 0.085, 14.9),
+			Vector3(1.7, 0.02, 0.16), Color(0.8, 0.78, 0.7))
+	var cic_mi: MeshInstance3D = ciclovia.fechar("CicloviaAvenida",
+		C.material_vertice("asfalto", 0.95))
+	cic_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(cic_mi)
+
+	# Vegetacao densa ao redor: fileira de arvores atras da praca e nas
+	# laterais + arbustos fundidos (1 draw) + morro verde ao fundo.
+	for i: int in 13:
+		var x: float = -40.0 + float(i) * 6.8 + _rng.randf_range(-1.2, 1.2)
+		_arvore(Vector3(x, 0, -27.5 + _rng.randf_range(-1.6, 1.6)),
+			"flamboyant" if i % 5 == 2 else "copa", _rng.randf_range(1.15, 1.5))
+	for pos_lat: Array in [[-27.0, -8.0], [-30.0, 4.0], [33.0, -10.0], [36.0, 3.0]]:
+		_arvore(Vector3(float(pos_lat[0]), 0, float(pos_lat[1])), "copa",
+			_rng.randf_range(1.2, 1.45))
+	var arbustos := C.Malha.new()
+	for i: int in 90:
+		var ang_a: float = _rng.randf() * TAU
+		var r_a: float = _rng.randf_range(16.5, 21.5)
+		var pos_a: Vector3 = PF + Vector3(cos(ang_a) * r_a, 0.32, sin(ang_a) * r_a)
+		if pos_a.z > PF.z + 6.0:
+			continue  # arbusto so no fundo/laterais, nao na frente da camera
+		arbustos.esfera(pos_a, _rng.randf_range(0.5, 1.05),
+			Color(0.55, 0.8, 0.5).darkened(_rng.randf() * 0.3),
+			Vector3(1.2, 0.72, 1.1), 8, 6)
+	for i: int in 40:
+		var pos_a2 := Vector3(_rng.randf_range(-42, 44), 0.3, _rng.randf_range(-30.5, -25.5))
+		arbustos.esfera(pos_a2, _rng.randf_range(0.6, 1.2),
+			Color(0.52, 0.78, 0.48).darkened(_rng.randf() * 0.3),
+			Vector3(1.25, 0.75, 1.1), 8, 6)
+	add_child(arbustos.fechar("ArbustosPraca", C.material_vertice("folhagem", 0.98)))
+	# Morro/mata ao fundo (camada de profundidade atras dos predios).
+	var morro := C.Malha.new()
+	for i: int in 7:
+		morro.esfera(Vector3(-72.0 + float(i) * 24.0, -3.0, -96.0 - float(i % 2) * 10.0),
+			26.0, Color(0.42, 0.62, 0.42), Vector3(1.15, 0.34, 0.6), 12, 8)
+	var morro_mi: MeshInstance3D = morro.fechar("MorroFundo",
+		C.material_vertice("folhagem", 1.0), false)
+	morro_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(morro_mi)
+	# Moldura de primeiro plano: copa grande a esquerda da camera e
+	# coqueiro a direita (volume sem tapar o farol).
+	_arvore(Vector3(-17.5, 0, 11.5), "copa", 1.55)
+	_arvore(Vector3(27.5, 0, 10.5), "coqueiro", 1.3)
 
 
 func _montar_bancos_e_luminarias(_calcada: StandardMaterial3D) -> void:
@@ -872,7 +1004,7 @@ func _montar_arvores_praca() -> void:
 		var r: float = float(item[1])
 		var tipo: String = String(item[2])
 		var pos: Vector3 = PF + Vector3(cos(ang) * r, 0.36, sin(ang) * r)
-		_arvore(pos, tipo, _rng.randf_range(0.9, 1.25))
+		_arvore(pos, tipo, _rng.randf_range(0.8, 1.05))
 	# Moldura lateral fora da ilha (primeiro plano, sem tapar o farol).
 	_arvore(Vector3(-19.5, 0.0, -3.0), "copa", 1.35)
 	_arvore(Vector3(28.5, 0.0, 1.5), "coqueiro", 1.15)
@@ -880,84 +1012,16 @@ func _montar_arvores_praca() -> void:
 
 
 func _arvore(pos: Vector3, tipo: String, escala: float) -> void:
-	var tronco_mat: StandardMaterial3D = _material("casca",
-		Color(0.14, 0.1, 0.07), Color(0.26, 0.19, 0.13), Color(0.4, 0.31, 0.22),
-		0.14, 79, Vector2(2.0, 3.0), 0.98, 0.0, 2.0)
-	var arvore := Node3D.new()
-	arvore.name = "ArvorePraca"
+	# Modelo profissional do construtor: tronco com galhos + copa de
+	# cards de folhas (vento no shader). Copa registrada p/ balanco.
+	var modelo: Dictionary = C.modelo_arvore(tipo, _rng.randi_range(1, 99999),
+		tipo != "morta", escala)
+	var arvore := modelo["raiz"] as Node3D
 	arvore.position = pos
-	arvore.scale = Vector3.ONE * escala
 	arvore.rotation_degrees = Vector3(0, _rng.randf_range(0, 360), 0)
 	add_child(arvore)
-	if tipo == "coqueiro":
-		# Tronco curvo em segmentos + leque de palmas caindo.
-		var p := Vector3.ZERO
-		var inclinacao: float = _rng.randf_range(4.0, 9.0)
-		for k: int in 5:
-			var seg_pos: Vector3 = p + Vector3(sin(deg_to_rad(inclinacao)) * float(k) * 0.55,
-				0.75 + float(k) * 1.35, 0)
-			_cilindro(arvore, "TroncoCoqueiro", seg_pos, 0.13, 0.17, 1.5, tronco_mat,
-				Vector3(0, 0, -inclinacao), 8)
-			p = seg_pos
-		var copa := Node3D.new()
-		copa.name = "Copa"
-		copa.position = p + Vector3(0.35, 0.85, 0)
-		arvore.add_child(copa)
-		var palma_mat: StandardMaterial3D = _material("palma",
-			Color(0.04, 0.1, 0.04), Color(0.08, 0.19, 0.07), Color(0.18, 0.3, 0.11),
-			0.18, 83, Vector2(3.0, 1.0), 0.95, 0.0, 0.8)
-		for k: int in 9:
-			var ang: float = TAU * float(k) / 9.0
-			var folha := Node3D.new()
-			folha.rotation_degrees = Vector3(0, -rad_to_deg(ang), 0)
-			copa.add_child(folha)
-			_caixa(folha, "Palma", Vector3(1.05, 0.3, 0), Vector3(2.2, 0.05, 0.72),
-				palma_mat, Vector3(0, 0, -16))
-			_caixa(folha, "PalmaPonta", Vector3(2.15, -0.18, 0), Vector3(1.0, 0.04, 0.44),
-				palma_mat, Vector3(0, 0, -42))
-		for k: int in 3:
-			_esfera(copa, "Coco", Vector3(_rng.randf_range(-0.3, 0.3), -0.28, _rng.randf_range(-0.3, 0.3)), 0.14, tronco_mat, Vector3.ONE, 8)
-		_copas.append({"no": copa, "fase": _rng.randf() * TAU, "amp": 0.045})
-		return
-	# Tronco com galhos.
-	_cilindro(arvore, "Tronco", Vector3(0, 1.5, 0), 0.17, 0.3, 3.0, tronco_mat,
-		Vector3(_rng.randf_range(-3, 3), 0, _rng.randf_range(-3, 3)), 9)
-	for k: int in 4:
-		var ang: float = TAU * float(k) / 4.0 + _rng.randf_range(-0.4, 0.4)
-		_cilindro(arvore, "Galho", Vector3(cos(ang) * 0.75, 3.35, sin(ang) * 0.75),
-			0.05, 0.11, 1.9, tronco_mat,
-			Vector3(sin(ang) * 48.0, 0, -cos(ang) * 48.0), 7)
-	if tipo == "morta":
-		# Galhos secos retorcidos, sem copa.
-		for k: int in 5:
-			var ang2: float = _rng.randf() * TAU
-			_cilindro(arvore, "GalhoSeco",
-				Vector3(cos(ang2) * 1.15, 4.15 + _rng.randf_range(-0.3, 0.5), sin(ang2) * 1.15),
-				0.015, 0.05, 1.7, tronco_mat,
-				Vector3(sin(ang2) * 62.0, 0, -cos(ang2) * 62.0), 6)
-		return
-	var copa2 := Node3D.new()
-	copa2.name = "Copa"
-	copa2.position = Vector3(0, 3.6, 0)
-	arvore.add_child(copa2)
-	var tons: Array = [
-		[Color(0.04, 0.1, 0.04), Color(0.09, 0.2, 0.07), Color(0.2, 0.32, 0.12)],
-		[Color(0.06, 0.12, 0.04), Color(0.13, 0.24, 0.08), Color(0.3, 0.38, 0.13)],
-		[Color(0.1, 0.13, 0.05), Color(0.2, 0.27, 0.1), Color(0.38, 0.4, 0.15)],
-	]
-	var tom: Array = tons[_rng.randi() % tons.size()]
-	var folha_mat2: StandardMaterial3D = _material("copa_" + str(_rng.randi() % 3),
-		tom[0] as Color, tom[1] as Color, tom[2] as Color,
-		0.2, 89, Vector2(3.0, 3.0), 0.98, 0.0, 1.6)
-	for k: int in 6:
-		var ang3: float = TAU * float(k) / 6.0
-		var raio: float = _rng.randf_range(1.15, 1.75)
-		_esfera(copa2, "Folhagem",
-			Vector3(cos(ang3) * _rng.randf_range(0.95, 1.5), _rng.randf_range(0.25, 1.25), sin(ang3) * _rng.randf_range(0.95, 1.5)),
-			raio, folha_mat2, Vector3(_rng.randf_range(1.0, 1.35), _rng.randf_range(0.62, 0.92), _rng.randf_range(1.0, 1.35)), 13)
-	_esfera(copa2, "FolhagemTopo", Vector3(0, 1.55, 0), 1.65, folha_mat2,
-		Vector3(1.2, 0.82, 1.2), 13)
-	_copas.append({"no": copa2, "fase": _rng.randf() * TAU, "amp": 0.028})
+	_copas.append({"no": modelo["copa"], "fase": _rng.randf() * TAU,
+		"amp": 0.04 if tipo == "coqueiro" else 0.026})
 
 
 func _montar_placa_praca(concreto: StandardMaterial3D) -> void:
@@ -967,37 +1031,25 @@ func _montar_placa_praca(concreto: StandardMaterial3D) -> void:
 		_cilindro(self, "PePlaca", pos + Vector3(lado * cos(deg_to_rad(-16.0)), 0.65,
 			-lado * sin(deg_to_rad(-16.0))), 0.045, 0.045, 1.3,
 			_mat_simples(Color(0.3, 0.32, 0.34), 0.45, 0.6), Vector3(0, 0, 2.5), 8)
-	C.placa(self, "Praça Tenente Domingues Fontes", pos + Vector3(0, 1.5, 0), -16.0, 54,
+	C.placa(self, String(C.NOMES["praca_farol"]), pos + Vector3(0, 1.5, 0), -16.0, 54,
 		Color(0.93, 0.9, 0.82), Color(0.1, 0.22, 0.3))
 	_caixa(self, "BasePlaca", pos + Vector3(0, 0.1, 0), Vector3(3.6, 0.2, 0.7), concreto,
 		Vector3(0, -16, 0))
 
 
 func _montar_carro_queimado() -> void:
-	# Carro queimado abandonado na rotatória (história sem texto).
-	var carro := Node3D.new()
-	carro.name = "CarroQueimado"
+	# Carros modelo do construtor: queimado na rotatoria (historia sem
+	# texto) + hatch inteiro abandonado do outro lado (volume/primeiro
+	# plano), roda solta encostada no meio-fio.
+	var carro: Node3D = C.modelo_carro(Color(0.4, 0.4, 0.42), true, 0.85, 41)
 	carro.position = Vector3(23.5, 0.02, -3.5)
-	carro.rotation_degrees = Vector3(0, -38, 0)
+	carro.rotation_degrees = Vector3(0, -38, 1.5)
 	add_child(carro)
-	var lataria: StandardMaterial3D = _material("carro_queimado",
-		Color(0.05, 0.045, 0.04), Color(0.16, 0.12, 0.1), Color(0.34, 0.2, 0.12),
-		0.09, 97, Vector2(3.0, 2.0), 0.72, 0.45, 1.3)
-	_caixa(carro, "Carroceria", Vector3(0, 0.55, 0), Vector3(4.1, 0.62, 1.75), lataria)
-	_caixa(carro, "Cabine", Vector3(-0.25, 1.08, 0), Vector3(2.1, 0.55, 1.6), lataria)
-	_caixa(carro, "VidroQuebrado", Vector3(-0.25, 1.1, 0.82), Vector3(1.9, 0.42, 0.04),
-		_mat_simples(Color(0.06, 0.07, 0.09), 0.35, 0.4))
-	_caixa(carro, "CapoAberto", Vector3(1.85, 0.95, 0), Vector3(1.15, 0.06, 1.6), lataria,
-		Vector3(0, 0, 34))
-	_caixa(carro, "PortaAberta", Vector3(0.35, 0.62, 1.25), Vector3(1.05, 0.85, 0.06), lataria,
-		Vector3(0, -52, 0))
+	var carro2: Node3D = C.modelo_carro(Color(0.62, 0.63, 0.65), false, 0.55, 42)
+	carro2.position = Vector3(-19.5, 0.02, 8.5)
+	carro2.rotation_degrees = Vector3(0, 168, 0)
+	add_child(carro2)
 	var pneu: StandardMaterial3D = _mat_simples(Color(0.05, 0.05, 0.055), 0.95)
-	for px: float in [-1.35, 1.35]:
-		for pz: float in [-0.82, 0.82]:
-			if px > 0.0 and pz > 0.0:
-				continue  # roda arrancada
-			_cilindro(carro, "Roda", Vector3(px, 0.34, pz), 0.34, 0.34, 0.24, pneu,
-				Vector3(90, 0, 0), 14)
 	_cilindro(self, "RodaSolta", Vector3(20.6, 0.34, 0.8), 0.34, 0.34, 0.24, pneu,
 		Vector3(90, 20, 0), 14)
 
@@ -1044,134 +1096,40 @@ func _montar_postes_fios() -> void:
 
 # ============================================================ O FAROL
 func _montar_farol() -> void:
-	# Ferro fundido com faixas preto/branco e ferrugem escorrendo: albedo
-	# em 3 tons (tinta -> sujeira -> ferrugem), metalicidade parcial e
-	# roughness variando (ferrugem áspera, ferro liso).
-	var ferro_branco: StandardMaterial3D = _material("farol_branco",
-		Color(0.58, 0.45, 0.34), Color(0.8, 0.76, 0.68), Color(0.9, 0.87, 0.8),
-		0.055, 103, Vector2(2.2, 1.5), 0.62, 0.38, 1.5)
-	var ferro_preto: StandardMaterial3D = _material("farol_preto",
-		Color(0.04, 0.04, 0.05), Color(0.1, 0.1, 0.11), Color(0.3, 0.19, 0.12),
-		0.055, 107, Vector2(2.2, 1.5), 0.58, 0.45, 1.5)
-	var ferro_escuro: StandardMaterial3D = _material("ferro_escuro",
-		Color(0.06, 0.06, 0.07), Color(0.15, 0.14, 0.15), Color(0.3, 0.2, 0.14),
-		0.1, 109, Vector2(2.0, 2.0), 0.55, 0.55, 1.2)
-	var concreto: StandardMaterial3D = _material("concreto",
-		Color(0.34, 0.33, 0.31), Color(0.5, 0.48, 0.45), Color(0.64, 0.62, 0.58),
-		0.06, 53, Vector2(6.0, 6.0), 0.95, 0.0, 1.9)
-
-	var farol := Node3D.new()
-	farol.name = "Farol"
+	# Farol REAL das fotos do usuario (01:09): trelica metalica preta/
+	# branca sobre pernas, tambor cilindrico branco elevado, coluna
+	# central, galeria e cupula branca — modelo fundido do construtor
+	# (5 draws). Destruido: inclinacao leve + contraventos faltando.
+	# Feixe/vento/violino aprovados intactos.
+	var modelo: Dictionary = C.modelo_farol(17.5, 0.42, 7)
+	var farol := modelo["raiz"] as Node3D
 	farol.position = PF + Vector3(0, 0.47, 0)
-	farol.rotation_degrees = Vector3(1.4, 12.0, -2.2)
+	farol.rotation_degrees = Vector3(0.8, 12.0, -1.5)
 	add_child(farol)
-	# Pedestal octogonal + degraus + porta de ferro entreaberta.
-	_cilindro(farol, "Pedestal", Vector3(0, 0.55, 0), 2.6, 3.0, 1.1, concreto, Vector3.ZERO, 8)
-	_cilindro(farol, "Degrau", Vector3(0, 0.1, 2.9), 1.1, 1.25, 0.22, concreto, Vector3.ZERO, 8)
-	_caixa(farol, "PortaFarol", Vector3(0.32, 1.55, 1.86), Vector3(0.85, 1.9, 0.09),
-		ferro_escuro, Vector3(0, -24, 0))
-	_caixa(farol, "VaoPorta", Vector3(-0.08, 1.55, 1.8), Vector3(0.8, 1.9, 0.06),
-		_mat_simples(Color(0.03, 0.03, 0.035), 1.0))
-	# Torre octogonal em faixas, afunilando; anéis de rebite entre faixas
-	# e janelinhas de escada subindo em espiral.
-	var alturas: Array = [3.1, 2.9, 2.7, 2.45, 2.15, 1.65]
-	var y: float = 1.1
-	for i: int in alturas.size():
-		var h: float = float(alturas[i])
-		var r_base: float = lerpf(1.8, 1.02, float(i) / float(alturas.size()))
-		var r_topo: float = lerpf(1.8, 1.02, float(i + 1) / float(alturas.size()))
-		var mat: StandardMaterial3D = ferro_branco if i % 2 == 0 else ferro_preto
-		var inclinacao := Vector3.ZERO
-		var desloc := Vector3.ZERO
-		if i == alturas.size() - 1:
-			inclinacao = Vector3(4.5, 0.0, 7.5)  # trecho final quebrado/torto
-			desloc = Vector3(0.14, 0.05, 0)
-		_cilindro(farol, "Faixa%d" % i, desloc + Vector3(0, y + h * 0.5, 0),
-			r_topo, r_base, h, mat, inclinacao, 8)
-		_cilindro(farol, "AnelRebite", Vector3(0, y + 0.07, 0), r_base + 0.045,
-			r_base + 0.045, 0.14, ferro_escuro, Vector3.ZERO, 8)
-		if i > 0 and i < 5:
-			var ang_j: float = 0.7 + float(i) * 1.15
-			var rj: float = lerpf(1.8, 1.02, (float(i) + 0.5) / float(alturas.size()))
-			_caixa(farol, "JanelaEscada",
-				Vector3(cos(ang_j) * rj, y + h * 0.55, sin(ang_j) * rj),
-				Vector3(0.34, 0.62, 0.07), _mat_simples(Color(0.05, 0.06, 0.08), 0.4, 0.3),
-				Vector3(0, -rad_to_deg(ang_j) + 90.0, 0))
-		y += h
-	# Lascas do topo quebrado.
-	for k: int in 5:
-		var ang_l: float = _rng.randf() * TAU
-		_caixa(farol, "LascaTopo",
-			Vector3(cos(ang_l) * 0.85 + 0.3, y - 0.12, sin(ang_l) * 0.85),
-			Vector3(0.3, _rng.randf_range(0.25, 0.6), 0.08),
-			ferro_branco if k % 2 == 0 else ferro_preto,
-			Vector3(_rng.randf_range(-24, 24), _rng.randf_range(0, 180), _rng.randf_range(-24, 24)))
-	# Galeria com gradil torto + lanterna: montantes, vidro quente aceso,
-	# lâmpada, telhado de cobre enferrujado e para-raios entortado.
-	var topo := Node3D.new()
-	topo.name = "TopoFarol"
-	topo.position = Vector3(0.42, y + 0.1, 0)
-	topo.rotation_degrees = Vector3(3.0, 0.0, 6.5)
-	farol.add_child(topo)
-	_cilindro(topo, "Galeria", Vector3(0, 0.12, 0), 1.42, 1.3, 0.24, ferro_escuro, Vector3.ZERO, 8)
-	for k: int in 12:
-		var ang_g: float = TAU * float(k) / 12.0
-		if k == 3 or k == 4:
-			continue  # trecho do gradil arrancado
-		_cilindro(topo, "Gradil", Vector3(cos(ang_g) * 1.32, 0.62, sin(ang_g) * 1.32),
-			0.022, 0.022, 0.78, ferro_escuro, Vector3.ZERO, 6)
-	var corrimao := TorusMesh.new()
-	corrimao.inner_radius = 1.29
-	corrimao.outer_radius = 1.35
-	corrimao.rings = 28
-	corrimao.ring_segments = 6
-	var corr_mi := MeshInstance3D.new()
-	corr_mi.name = "Corrimao"
-	corr_mi.mesh = corrimao
-	corr_mi.material_override = ferro_escuro
-	corr_mi.position = Vector3(0, 1.0, 0)
-	topo.add_child(corr_mi)
-	for k: int in 8:
-		var ang_m: float = TAU * float(k) / 8.0
-		_caixa(topo, "MontanteLanterna",
-			Vector3(cos(ang_m) * 0.78, 1.05, sin(ang_m) * 0.78),
-			Vector3(0.09, 1.5, 0.09), ferro_escuro, Vector3(0, -rad_to_deg(ang_m), 0))
-	var vidro_lanterna := StandardMaterial3D.new()
-	vidro_lanterna.albedo_color = Color(1.0, 0.84, 0.55, 0.5)
-	vidro_lanterna.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	vidro_lanterna.emission_enabled = true
-	vidro_lanterna.emission = Color(1.0, 0.78, 0.45)
-	vidro_lanterna.emission_energy_multiplier = 1.35
-	vidro_lanterna.roughness = 0.25
-	_cilindro(topo, "VidroLanterna", Vector3(0, 1.05, 0), 0.74, 0.8, 1.42, vidro_lanterna,
-		Vector3.ZERO, 8)
-	_lampada_farol_mat = StandardMaterial3D.new()
-	_lampada_farol_mat.albedo_color = Color(1.0, 0.92, 0.72)
-	_lampada_farol_mat.emission_enabled = true
-	_lampada_farol_mat.emission = Color(1.0, 0.87, 0.6)
-	_lampada_farol_mat.emission_energy_multiplier = 3.4
-	_esfera(topo, "Lampada", Vector3(0, 1.05, 0), 0.4, _lampada_farol_mat, Vector3.ONE, 16)
-	var cobre: StandardMaterial3D = _material("cobre_enferrujado",
-		Color(0.14, 0.2, 0.18), Color(0.3, 0.42, 0.38), Color(0.45, 0.3, 0.18),
-		0.1, 113, Vector2(3.0, 1.5), 0.6, 0.5, 1.1)
-	_cilindro(topo, "TelhadoLanterna", Vector3(0.06, 2.12, 0), 0.1, 1.02, 0.78, cobre,
-		Vector3(5, 0, 9), 8)
-	_esfera(topo, "EsferaTopo", Vector3(0.12, 2.58, 0), 0.13, cobre, Vector3.ONE, 10)
-	_cilindro(topo, "ParaRaios", Vector3(0.2, 3.05, 0), 0.012, 0.025, 1.0, ferro_escuro,
-		Vector3(0, 0, -13), 6)
-	# Halo da lâmpada (billboard aditivo) — respira com a cintilação.
-	var halo_mi: MeshInstance3D = _halo(topo, Vector3(0, 1.05, 0), 4.6,
+	_lampada_farol_mat = modelo["lampada_mat"] as StandardMaterial3D
+	var altura_lanterna: float = float(modelo["altura_lanterna"])
+	var halo_mi: MeshInstance3D = _halo(farol, Vector3(0, altura_lanterna, 0), 4.6,
 		Color(1.0, 0.85, 0.58, 0.5))
 	_glow_farol_mat = halo_mi.material_override as StandardMaterial3D
 
-	# Pedaço da torre caído no gramado + escombros ao redor da base.
-	_cilindro(self, "PedacoFarol", PF + Vector3(6.4, 0.95, 4.6), 0.95, 1.1, 3.6,
-		ferro_branco, Vector3(87, 28, 0), 8)
-	_cilindro(self, "PedacoFarol2", PF + Vector3(-5.6, 0.6, 6.2), 0.7, 0.82, 2.2,
-		ferro_preto, Vector3(84, -40, 0), 8)
+	# Trecho de trelica caido no gramado + escombros ao redor da base.
+	var trecho := C.Malha.new()
+	var cor_trecho := Color(0.12, 0.12, 0.13)
+	for i: int in 4:
+		var ang_t: float = TAU * float(i) / 4.0
+		trecho.viga(Vector3(cos(ang_t) * 0.85, 0, sin(ang_t) * 0.85),
+			Vector3(cos(ang_t) * 0.6, 3.4, sin(ang_t) * 0.6), 0.06, cor_trecho, 6)
+		var ang_t2: float = TAU * float(i + 1) / 4.0
+		trecho.viga(Vector3(cos(ang_t) * 0.85, 0.1, sin(ang_t) * 0.85),
+			Vector3(cos(ang_t2) * 0.62, 3.3, sin(ang_t2) * 0.62), 0.035, cor_trecho, 5)
+	var trecho_mi: MeshInstance3D = trecho.fechar("TrechoTrelicaCaido",
+		C.material_vertice("metal_ferrugem", 0.55, 0.5))
+	trecho_mi.position = PF + Vector3(7.6, 0.75, 5.2)
+	trecho_mi.rotation_degrees = Vector3(84, 28, 0)
+	add_child(trecho_mi)
 	for k: int in 26:
 		var ang_e: float = _rng.randf() * TAU
-		var r_e: float = _rng.randf_range(3.6, 9.5)
+		var r_e: float = _rng.randf_range(4.2, 10.5)
 		var tam: float = _rng.randf_range(0.3, 1.15)
 		_instanciar("pedra", Transform3D(
 			Basis.from_euler(Vector3(deg_to_rad(_rng.randf_range(-16, 16)),
@@ -1180,7 +1138,7 @@ func _montar_farol() -> void:
 			PF + Vector3(cos(ang_e) * r_e, 0.42 + tam * 0.16, sin(ang_e) * r_e)),
 			Color(0.5, 0.48, 0.45).darkened(_rng.randf_range(0.0, 0.35)), true)
 
-	_montar_feixe(y)
+	_montar_feixe(altura_lanterna - 1.15)
 
 
 func _shader_feixe() -> Shader:
@@ -1327,6 +1285,14 @@ func _montar_predios() -> void:
 	_torre(Vector3(36, 0, -66), 29.0, 23.0, false)
 	_torre(Vector3(-52, 0, -58), 16.0, 17.0, false)
 	_torre(Vector3(55, 0, -60), 18.0, 18.0, false)
+	# Torres altas das fotos flanqueando a praca: branco/azul a direita,
+	# verde/branco atras, bege a esquerda (mais volume e escala real).
+	_torre(Vector3(41, 0, -41), 34.0, 17.0, false,
+		Color(0.78, 0.79, 0.78), Color(0.13, 0.3, 0.52))
+	_torre(Vector3(24, 0, -56), 30.0, 21.0, false,
+		Color(0.8, 0.81, 0.79), Color(0.16, 0.44, 0.3))
+	_torre(Vector3(-41, 0, -40), 29.0, 16.0, false,
+		Color(0.72, 0.68, 0.6), Color(0.42, 0.4, 0.36))
 
 
 func _janela_mundo(base: Basis, origem: Vector3, local: Vector3, escala: Vector3,
@@ -1497,7 +1463,8 @@ func _bloco(pos: Vector3, rot_y: float, cor: Color, dano: float) -> void:
 		_tv_materiais.append(tv_mat)
 
 
-func _torre(pos: Vector3, altura: float, largura: float, com_aviacao: bool) -> void:
+func _torre(pos: Vector3, altura: float, largura: float, com_aviacao: bool,
+		cor_base: Color = Color(0.24, 0.27, 0.34), cor_faixa: Color = Color(0.16, 0.3, 0.48)) -> void:
 	var profundidade: float = 12.0
 	var rot_y: float = _rng.randf_range(-4.0, 4.0)
 	var base := Basis(Vector3.UP, deg_to_rad(rot_y))
@@ -1506,8 +1473,8 @@ func _torre(pos: Vector3, altura: float, largura: float, com_aviacao: bool) -> v
 	torre.position = pos
 	torre.basis = base
 	add_child(torre)
-	var tom: float = _rng.randf_range(0.0, 0.08)
-	var corpo_cor := Color(0.2 + tom, 0.23 + tom, 0.3 + tom)
+	var tom: float = _rng.randf_range(0.0, 0.05)
+	var corpo_cor: Color = cor_base.lightened(tom)
 	# Torre de fundo a ~65-85m: idem fachada, 128²/frequência dobrada.
 	var fachada: StandardMaterial3D = _material("torre_" + str(int(pos.x)),
 		corpo_cor.darkened(0.35), corpo_cor, corpo_cor.lightened(0.16),
@@ -1516,6 +1483,17 @@ func _torre(pos: Vector3, altura: float, largura: float, com_aviacao: bool) -> v
 		Vector3(largura, altura, profundidade), fachada)
 	_caixa(torre, "TopoTorre", Vector3(0, altura + 0.5, 0),
 		Vector3(largura * 0.55, 1.0, profundidade * 0.6), fachada)
+	# Faixas verticais de cor (torres branco/azul e verde/branco das
+	# fotos) + fileiras de sacada: volume na fachada sem custo alto.
+	var faixa_mat: StandardMaterial3D = _material("faixa_" + cor_faixa.to_html(false),
+		cor_faixa.darkened(0.25), cor_faixa, cor_faixa.lightened(0.12),
+		0.07, 145, Vector2(1.2, 5.0), 0.9, 0.0, 0.9, 128)
+	for fx: float in [-0.36, 0.0, 0.36]:
+		_caixa(torre, "FaixaTorre", Vector3(fx * largura, altura * 0.5,
+			profundidade * 0.5 + 0.06), Vector3(largura * 0.17, altura, 0.14), faixa_mat)
+	for andar_f: int in int(altura / 3.0):
+		_janela_mundo(base, pos, Vector3(0, 1.05 + float(andar_f) * 3.0,
+			profundidade * 0.5 + 0.28), Vector3(largura * 0.92, 0.14, 0.55), "sacada")
 	# Grade de janelas esparsa: maioria escura, algumas acesas (gente ficou).
 	var andares: int = int(altura / 3.0)
 	var colunas: int = int(largura / 2.4)
@@ -1566,13 +1544,14 @@ func _casa_baixa(pos: Vector3, rot_y: float, cor: Color, dano: float) -> void:
 		Color(0.22, 0.11, 0.08), Color(0.4, 0.21, 0.14), Color(0.55, 0.33, 0.22),
 		0.17, 157, Vector2(5.0, 3.0), 0.9, 0.0, 1.7)
 	_caixa(casa, "CorpoCasa", Vector3(0, 2.1, 0), Vector3(9.0, 4.2, 7.0), parede)
-	# Telhado de telha (prisma do construtor, material trocado depois).
-	var telhado: Node3D = C.telhado(casa, "TelhadoCasa", Vector3(0, 4.2, 0),
-		9.7, 2.0, 7.7, Color(0.5, 0.26, 0.16), false, Vector3(0, 0, dano * 2.5))
-	for filho: Node in telhado.get_children():
-		var mi := filho as MeshInstance3D
-		if mi != null:
-			mi.material_override = telha
+	# Telhado ceramico de 4 aguas com beiral/cumeeira (kit do construtor).
+	var telhado_malha := C.Malha.new()
+	telhado_malha.telhado_quatro_aguas(Vector3(0, 4.2, 0), 9.0, 7.0, 2.1,
+		Color(0.52, 0.27, 0.17), Color(0.62, 0.34, 0.22), 0.6)
+	var telhado_mi: MeshInstance3D = telhado_malha.fechar("TelhadoCasa",
+		C.material_vertice("telha", 0.92))
+	telhado_mi.rotation_degrees = Vector3(0, 0, dano * 2.5)
+	casa.add_child(telhado_mi)
 	_caixa(casa, "PortaCasa", Vector3(-2.4, 1.15, 3.54), Vector3(1.05, 2.3, 0.08),
 		_mat_simples(Color(0.2, 0.14, 0.1), 0.8))
 	for jx: float in [0.6, 3.1]:
