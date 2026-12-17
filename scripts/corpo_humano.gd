@@ -1141,7 +1141,7 @@ static func _camada(ctx: Dictionary, nome: String, zona: float,
 				var ang6: float = atan2(p6.x, p6.z)
 				var onda_borda: float = 0.5 + 0.5 * sin(ang6 * 31.0
 					+ p6.y * 47.0 + sin(ang6 * 13.0) * 2.0)
-				var forca: float = 0.15 if nome == "hair" else 0.14
+				var forca: float = 0.15 if nome == "hair" else 0.07
 				p6 -= nor_corpo[v8] * gaps[li6] * forca * borda * onda_borda
 				if nome == "hair" and p6.z > 0.035 * k_cab \
 						and p6.y > altura * 0.855:
@@ -1152,7 +1152,7 @@ static func _camada(ctx: Dictionary, nome: String, zona: float,
 				if nome == "hair" and absf(p6.x) > 0.058 * k_cab \
 						and p6.y > altura * 0.825 \
 						and p6.y < altura * 0.915 and p6.z > -0.03 * k_cab:
-					p6.y -= 0.011 * k_cab * borda  # costeleta
+					p6.y -= 0.006 * k_cab * borda  # costeleta curta (sem mancha sobre a orelha)
 				if nome == "long" and p6.y < altura * 0.80:
 					# Pontas do comprido em comprimentos diferentes.
 					p6.y += sin(ang6 * 23.0 + 1.7) * 0.014 * k_cab \
@@ -1175,7 +1175,7 @@ static func _camada(ctx: Dictionary, nome: String, zona: float,
 					p6.z += 0.0025 * k_cab * tecido[li6]
 				if tecido[li6] > 0.45 and absf(p6.x) > 0.058 * k_cab \
 						and p6.z > -0.020 * k_cab and p6.z < 0.045 * k_cab:
-					p6.y -= 0.008 * k_cab * tecido[li6]
+					p6.y -= 0.004 * k_cab * tecido[li6]
 				if str(ctx.get("identidade", "")) == "marley":
 					# Referência: ondulado médio, franja irregular caindo
 					# na testa, volume no topo, laterais curtas com orelha
@@ -1191,6 +1191,16 @@ static func _camada(ctx: Dictionary, nome: String, zona: float,
 						# Lateral curta: encosta e sobe, liberando a orelha.
 						p6 = p6.lerp(pos_corpo[v8], 0.20)
 						p6.y += 0.004 * k_cab
+			if nome == "hair" and absf(p6.x) > 0.052 * k_cab \
+					and p6.y > altura * 0.838 and p6.y < altura * 0.905 \
+					and p6.z > -0.045 * k_cab and p6.z < 0.035 * k_cab:
+				# Zona da orelha: a camada encosta na pele e sobe —
+				# sem isto vira mancha preta flutuando sobre a orelha
+				# no close lateral (print do aparelho).
+				var zona_orelha: float = clampf((absf(p6.x) - 0.052 * k_cab)
+					/ (0.018 * k_cab), 0.0, 1.0)
+				p6 = p6.lerp(pos_corpo[v8], 0.90 * zona_orelha)
+				p6.y += 0.006 * k_cab * zona_orelha
 			if nome == "beard" or nome == "goatee":
 				# Boca livre: a camada recua na linha dos lábios (o
 				# bigode fica acima, o cavanhaque abaixo) em vez de
@@ -1258,7 +1268,7 @@ static func _camada(ctx: Dictionary, nome: String, zona: float,
 	# (barra/manga/gola/linha do cabelo/cavanhaque) vertices vizinhos
 	# com ossos dominantes diferentes alternavam na pose e a borda
 	# virava serrilha de dentes. Mistura com a vizinhanca e renormaliza.
-	for passe_peso: int in 3:
+	for passe_peso: int in 2:
 		var ossos_n := PackedInt32Array()
 		ossos_n.resize(n * 4)
 		var pesos_n := PackedFloat32Array()
@@ -1500,10 +1510,10 @@ static func _fio(base: Color, p: Vector3, mistura_pele: float,
 			+ sin(p.y * 90.0) * 1.5)
 		var fio_b: float = 0.5 + 0.5 * sin(p.x * 880.0 + p.y * 320.0
 			+ sin(p.x * 150.0) * 2.0)
-		var nb: float = 0.94 + 0.10 * mecha_b + 0.06 * (fio_b - 0.5)
+		var nb: float = 0.96 + 0.06 * mecha_b + 0.04 * (fio_b - 0.5)
 		# Base levantada um tico: cavanhaque/barba nao leem mancha preta.
-		var cb := Color(base.r * nb + 0.040, base.g * nb + 0.032,
-			base.b * nb + 0.017)
+		var cb := Color(base.r * nb + 0.055, base.g * nb + 0.045,
+			base.b * nb + 0.026)
 		# Fios claros esparsos (nao mancha): so onde o fio fino pega.
 		cb = cb.lerp(Color(0.52, 0.50, 0.47),
 			clampf(fio_b - 0.97, 0.0, 1.0) * 0.8)
@@ -1511,12 +1521,12 @@ static func _fio(base: Color, p: Vector3, mistura_pele: float,
 	var mecha: float = 0.5 + 0.5 * sin(angulo * 6.0 + p.y * 16.0
 		+ sin(angulo * 3.0) * 1.6)
 	var fio: float = 0.5 + 0.5 * sin(angulo * 46.0 + p.y * 60.0)
-	var n: float = 0.82 + 0.32 * mecha + 0.07 * (fio - 0.5)
+	var n: float = 0.78 + 0.44 * mecha + 0.09 * (fio - 0.5)
 	var c := Color(base.r * n, base.g * n, base.b * n)
 	if base.get_luminance() < 0.2:
 		# Cabelo preto puro + linear = silhueta; levanta um tico quente
 		# (como já fazia a barba) p/ mecha existir sob luz de casa.
-		c = Color(c.r + 0.030, c.g + 0.024, c.b + 0.018)
+		c = Color(c.r + 0.046, c.g + 0.037, c.b + 0.027)
 	var brilho: Color = base.lerp(Color(1.0, 0.94, 0.82), 0.38)
 	var mecha2: float = mecha * mecha
 	c = c.lerp(brilho, mecha2 * mecha2 * (0.04 if estilo == "grisalho" else 0.17))
@@ -1664,9 +1674,14 @@ static func _cor_camada(ctx: Dictionary, nome: String, v: int,
 				pluma = 0.42
 			elif estilo_c == "comprido":
 				pluma = 0.38
-			return _fio(ctx["cabelo"] as Color, p,
-				pow(peso_tecido, 1.5) * pluma, ctx["pele"] as Color,
-				estilo_c, altura)
+			var mistura_cab: float = pow(peso_tecido, 1.5) * pluma
+			if absf(p.x) > 0.052 * k and p.y > altura * 0.838 \
+					and p.y < altura * 0.905 and p.z > -0.045 * k \
+					and p.z < 0.035 * k:
+				# Sobre a orelha o fio some na pele (sem mancha).
+				mistura_cab = maxf(mistura_cab, 0.85)
+			return _fio(ctx["cabelo"] as Color, p, mistura_cab,
+				ctx["pele"] as Color, estilo_c, altura)
 		"beard", "goatee":
 			var base_barba: Color = ctx["cabelo"] as Color
 			if str(ctx["estilo"]) == "grisalho":
@@ -1674,7 +1689,7 @@ static func _cor_camada(ctx: Dictionary, nome: String, v: int,
 			else:
 				base_barba = base_barba.lerp(Color(0.24, 0.19, 0.16), 0.42)
 			return _fio(base_barba, p,
-				0.12 + pow(peso_tecido, 1.5) * 0.55, ctx["pele"] as Color,
+				0.38 + pow(peso_tecido, 1.5) * 0.45, ctx["pele"] as Color,
 				nome, altura)
 	return Color.WHITE
 

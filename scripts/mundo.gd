@@ -2924,6 +2924,111 @@ func _vida_cidade() -> void:
 	_coluna_fumaca(Vector3(53.0, 6.0, -29.0), Color(0.22, 0.2, 0.19, 0.18), 16, 3.0, false)
 
 
+## Funde primitivas estáticas de um grupo animado (olho, boca, cabeça
+## do cachorro, perna) numa malha só com cor por vértice: 1 draw call
+## por grupo em vez de 1 por peça, preservando o pivô que anima
+## (piscar, boca, trote). Cidade viva: NPC 11->5, cachorro 20->7.
+var _mat_fundido: StandardMaterial3D
+
+func _fundir_grupo(pai: Node3D, alvos: Array) -> void:
+	if alvos.is_empty():
+		return
+	if _mat_fundido == null:
+		_mat_fundido = StandardMaterial3D.new()
+		_mat_fundido.vertex_color_use_as_albedo = true
+		_mat_fundido.roughness = 0.9
+	var verts := PackedVector3Array()
+	var norms := PackedVector3Array()
+	var cores := PackedColorArray()
+	var uvs := PackedVector2Array()
+	var idx := PackedInt32Array()
+	for alvo_v: Variant in alvos:
+		var alvo: Node = alvo_v as Node
+		if alvo == null:
+			continue
+		var mis: Array = []
+		if alvo is MeshInstance3D:
+			mis.append(alvo)
+		mis.append_array(alvo.find_children("*", "MeshInstance3D", true, false))
+		for mi_v: Variant in mis:
+			var mi: MeshInstance3D = mi_v as MeshInstance3D
+			if mi.mesh == null:
+				continue
+			# Transform relativo pai -> mi pela cadeia local.
+			var rel := Transform3D.IDENTITY
+			var cadeia: Array = []
+			var atual: Node = mi
+			while atual != null and atual != pai:
+				cadeia.append(atual)
+				atual = atual.get_parent()
+			for ci: int in range(cadeia.size() - 1, -1, -1):
+				rel = rel * (cadeia[ci] as Node3D).transform
+			var cor_base := Color.WHITE
+			var mat: Material = mi.material_override
+			if mat is StandardMaterial3D:
+				cor_base = (mat as StandardMaterial3D).albedo_color
+			for sup: int in mi.mesh.get_surface_count():
+				var arr: Array = mi.mesh.surface_get_arrays(sup)
+				var pv: PackedVector3Array = arr[Mesh.ARRAY_VERTEX]
+				var pn: PackedVector3Array = arr[Mesh.ARRAY_NORMAL] \
+					if arr[Mesh.ARRAY_NORMAL] != null else PackedVector3Array()
+				var pc: PackedColorArray = arr[Mesh.ARRAY_COLOR] \
+					if arr[Mesh.ARRAY_COLOR] != null else PackedColorArray()
+				var pu: PackedVector2Array = arr[Mesh.ARRAY_TEX_UV] \
+					if arr[Mesh.ARRAY_TEX_UV] != null else PackedVector2Array()
+				var pi: PackedInt32Array = arr[Mesh.ARRAY_INDEX] \
+					if arr[Mesh.ARRAY_INDEX] != null else PackedInt32Array()
+				var base_i: int = verts.size()
+				var nb: Basis = rel.basis.orthonormalized()
+				for vi: int in pv.size():
+					verts.append(rel * pv[vi])
+					norms.append((nb * pn[vi]).normalized()
+						if vi < pn.size() else Vector3.UP)
+					cores.append(cor_base * pc[vi] if vi < pc.size()
+						else cor_base)
+					uvs.append(pu[vi] if vi < pu.size() else Vector2.ZERO)
+				if pi.is_empty():
+					for vi2: int in pv.size():
+						idx.append(base_i + vi2)
+				else:
+					for ii: int in pi.size():
+						idx.append(base_i + pi[ii])
+	if verts.is_empty():
+		return
+	var arrays: Array = []
+	arrays.resize(Mesh.ARRAY_MAX)
+	arrays[Mesh.ARRAY_VERTEX] = verts
+	arrays[Mesh.ARRAY_NORMAL] = norms
+	arrays[Mesh.ARRAY_COLOR] = cores
+	arrays[Mesh.ARRAY_TEX_UV] = uvs
+	arrays[Mesh.ARRAY_INDEX] = idx
+	var malha := ArrayMesh.new()
+	malha.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+	var fundida := MeshInstance3D.new()
+	fundida.name = "Fundido"
+	fundida.mesh = malha
+	fundida.material_override = _mat_fundido
+	fundida.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	pai.add_child(fundida)
+	for alvo_v2: Variant in alvos:
+		(alvo_v2 as Node).queue_free()
+
+
+func _fundir_rosto_npc(no: Node3D) -> void:
+	var anexo: Node = no.find_child("CabecaAnexo", true, false)
+	if anexo == null:
+		return
+	for grupo: String in ["OlhoE", "OlhoD", "Boca"]:
+		var g: Node = anexo.find_child(grupo, false, false)
+		if g != null:
+			_fundir_grupo(g as Node3D, g.get_children())
+	var sobr: Array = []
+	for nome_s: String in ["SobrancelhaE", "SobrancelhaD"]:
+		var sn: Node = anexo.find_child(nome_s, false, false)
+		if sn != null:
+			sobr.append(sn)
+	_fundir_grupo(anexo as Node3D, sobr)
+
 func _vizinho(era_antes_viz: bool, opcoes: Dictionary, pos: Vector3, rot_y: float,
 		rotina: String, pontos: Array, velocidade: float, extra: bool) -> Node3D:
 	var no: Node3D = Personagem.new()
@@ -2936,6 +3041,7 @@ func _vizinho(era_antes_viz: bool, opcoes: Dictionary, pos: Vector3, rot_y: floa
 	op["lod"] = "longe"
 	op["sujeira"] = 0.1 if era_antes_viz else 0.78
 	no.call("montar", op)
+	_fundir_rosto_npc(no)
 	for malha_npc: Node in no.find_children("*", "MeshInstance3D", true, false):
 		(malha_npc as MeshInstance3D).cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		(malha_npc as MeshInstance3D).visibility_range_end = 62.0
@@ -2996,6 +3102,18 @@ func _montar_cachorro() -> void:
 	rabo.position = Vector3(0, 0.52, -0.38)
 	corpo.add_child(rabo)
 	C.capsula(rabo, "CaudaCachorro", Vector3(0, 0.13, -0.1), 0.035, 0.38, caramelo_esc, Vector3(-38, 0, 0), 0.95, 10)
+	# Fusão por grupo animado: corpo/cabeça/pernas/rabo = 7 draws.
+	_fundir_grupo(corpo, [corpo.get_node("TroncoCachorro"),
+		corpo.get_node("PeitoCachorro"), corpo.get_node("QuadrilCachorro"),
+		corpo.get_node("ColeiraCachorro")])
+	_fundir_grupo(cabeca, cabeca.get_children())
+	for pivo_f: Node3D in pernas:
+		_fundir_grupo(pivo_f, pivo_f.get_children())
+	_fundir_grupo(rabo, rabo.get_children())
+	for malha_cao: Node in raiz.find_children("*", "MeshInstance3D", true, false):
+		(malha_cao as MeshInstance3D).cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		(malha_cao as MeshInstance3D).visibility_range_end = 62.0
+		(malha_cao as MeshInstance3D).visibility_range_end_margin = 6.0
 	_cachorro = {"no": raiz, "corpo": corpo, "cabeca": cabeca, "pernas": pernas,
 		"rabo": rabo, "idx": 0, "espera": 0.0, "fase_passo": 0.0,
 		"pontos_antes": [Vector3(-6.5, 0.12, -1.7), Vector3(6.0, 0.12, -1.7),

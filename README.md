@@ -431,3 +431,22 @@ rodada em `correcao-visual-capturas/final/` no workspace do autor
   lateral e mancha sobre a orelha; cavanhaque ainda fragmentado no
   close extremo; semelhança fina com a referência ainda não é
   retrato. FPS/calor/visual final só o iPhone 13 confirma.
+
+### Reta final (antes das 00:30, 2026-12-17)
+
+- Cabelo close lateral: zona da orelha encosta na pele, sobe e
+  esmaece pra pele (sem mancha preta flutuando); costeleta mais
+  curta; mecha com mais contraste/lift no lateral. Cavanhaque:
+  borda mais suave, menos contraste de fio, base levantada e mais
+  mistura com a pele — menos fragmento/mancha no close extremo.
+  Residual honesto: cabelo ainda é camada sólida e o cavanhaque
+  ainda lê fragmentado no close frontal extremo das capturas.
+- Fusão de superfícies da cidade viva (cor por vértice, pivô
+  animado preservado): rosto do NPC 10->4 peças (olho fundido por
+  olho, sobrancelhas juntas, boca junta; piscar/boca intactos) e
+  cachorro 20->7 (corpo/cabeça/pernas/rabo). Medido headless:
+  MeshInstances da cena 1164->1085, NPC 123->63, cachorro 20->7.
+- Build do gameplay (headless, VM): 8,31s -> 7,88s com 2 passes
+  de suavização de pesos de skinning (era 3). Mundo ~2,8s e
+  família ~3,7s seguem dominando; FPS/calor/visual final só o
+  iPhone 13 confirma.
