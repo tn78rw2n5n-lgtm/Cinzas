@@ -294,3 +294,29 @@ encontrar **Kaick**.
 - Testes: 5 identidades × LODs montando sem erro (Marley perto
   138,1 mil tris), menu e gameplay headless sem erro de script.
   Diálogos e câmera intocados.
+
+## QA final de regressão (entrega 21:30, 2026-12-16)
+
+Harness headless (Godot 4.3) sobre o head publicado, **34/34 PASS**,
+zero erros de script:
+
+- Menu carrega e roda; gameplay monta Marley + mundo.
+- Prólogo **sem pular** até os escombros (136 passos, duração
+  397,4 s ≈ 6min37; intervalo mínimo entre falas 0,35 s).
+- Sequência completa: escombros → pertences (mochila/faca/garrafa/
+  foto) → rádio + recomposição → porta/ponte → atravessar → voz →
+  resgate da Dona Marta → Mercado Ultra, com o contaminado ativando
+  em suspense no caminho → FIM.
+- Escalada nas 3 alturas (pequeno 0,55 m / médio 1,0 m / grande
+  1,6 m): detecção com tipo certo, execução e término no topo.
+- Física: parede bloqueia sem atravessar (parou na face + raio da
+  cápsula), sem afundar/flutuar.
+- Qualidade Baixa/Média/Alta/Automática aplicadas em sequência sem
+  quebrar a cena.
+- Reinício da cena volta ao prólogo sem vazar estado (pertences e
+  contaminado limpos); pular o prólogo cai nos escombros.
+
+Nenhum bug de regressão encontrado nesta passada — diálogos e
+câmera intocados. FPS, calor, som e visual final só o iPhone 13
+confirma. Atualizar no Xogot Pro: testar o pull direto no painel
+Git; se abrir vazio, apagar o projeto e clonar de novo.
