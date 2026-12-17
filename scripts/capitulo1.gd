@@ -46,6 +46,7 @@ extends RefCounted
 const ContaminadoIA := preload("res://scripts/ia/contaminado_ia.gd")
 const GrupoAlerta := preload("res://scripts/ia/grupo_alerta.gd")
 const EstadoJogador := preload("res://scripts/sistemas/estado_jogador.gd")
+const Validacao := preload("res://scripts/core/validacao.gd")
 
 signal etapa_mudou(de: String, para: String)
 signal objetivo_mudou(texto: String)
@@ -57,17 +58,17 @@ enum Etapa {
 	ESCOMBROS_SAIDA,        # Cena 1 — saindo dos escombros
 	PLACA_FAROLANDIA,       # Cena 2 — placa + mapa; objetivo: Farol
 	CAMINHO_RUA,            # Cena 3 — rua estreita até o bloqueio
-	PUZZLE_VIGA,            # Cena 3 — Puzzle 1: viga sobre escombros
-	PUZZLE_CARRO_JANELA,    # Cena 3 — Puzzle 2: carro -> capô -> janela
 	VIZINHA_VOZ,            # Cena 4 — corredor escuro, toc toc, voz
 	VIZINHA_RESGATE,        # Cena 4 — Puzzle 3: tirar destroços/puxar
 	VIZINHA_ESCOLHA,        # Cena 4 — escolha moral (consequência)
-	PUZZLE_CORDA,           # Cena 5 — Puzzle 4: subir pela corda
-	PASSAGEM_ESTREITA,      # Cena 5 — Puzzle 5: sem volta (concreto cai)
-	ULTIMO_OBSTACULO,       # Cena 5 — Puzzle 6: estrutura metálica
-	FAROL_AO_LONGE,         # Cena 6 — Farol de pé, câmera afasta
 	CONTAMINADOS_ENCONTRO,  # Cena 7 — primeiro confronto, ~4 humanos
 	CONTAMINADOS_POS,       # Cena 7 — tremor, outro batendo na porta
+	PUZZLE_VIGA,            # Cena 3 — Puzzle 1: viga na avenida do farol
+	PUZZLE_CARRO_JANELA,    # Cena 3 — Puzzle 2: carro -> capô -> janela
+	PUZZLE_CORDA,           # Cena 5 — Puzzle 4: corda sobre o Canal 4
+	ULTIMO_OBSTACULO,       # Cena 5 — Puzzle 6: alambrado tombado
+	PASSAGEM_ESTREITA,      # Cena 5 — Puzzle 5: sem volta (concreto cai)
+	FAROL_AO_LONGE,         # Cena 6 — Farol de pé, câmera afasta
 	CHEGADA_TIROS,          # Cena 8 — tiros, abrigo atrás do carro
 	ENCONTRO_KAICK,         # Cena 8 — reconhecimento, abraço, diálogo
 	SUPRIMENTOS_KAICK,      # Cena 9 — Kaick acompanha, exploração
@@ -103,7 +104,14 @@ enum EstadoContaminado {
 	FUGINDO,       # alternativa de resolução sem confronto total
 }
 
-## Sequência vigente do capítulo, na ordem do roteiro. Campos:
+## Sequência vigente do capítulo, RECONCILIADA com a geografia
+## construída (Frente I): casa -> placa -> porta-ponte/vão -> vizinha
+## -> escolha -> área comercial/contaminados (Mercado Ultra como
+## cenário, não destino) -> limite leste -> avenida do farol (viga
+## z17, carro z20,8, corda Canal 4, alambrado, passagem estreita)
+## -> praça do Farol. As cenas/falas/puzzles são os do roteiro; só a
+## ORDEM das etapas segue o mapa jogável (contaminados antes da
+## subida norte, alambrado antes da fenda). Campos:
 ## id/cena/titulo; objetivo = texto discreto pro HUD ("" = mantém o
 ## anterior; o HUD só mostra em mudança de objetivo); entrada =
 ## gatilho que a integração usa pra começar a etapa; eventos =
@@ -131,18 +139,6 @@ const ETAPAS: Array = [
 		"eventos": ["chegou_ao_bloqueio"],
 		"dialogos": ["cena3_rua"],
 		"reaproveita": "rua destruída existente; vento/ambiente de audio_sintetico (vento())"},
-	{"id": "puzzle_viga", "cena": 3, "titulo": "Puzzle 1 — a viga",
-		"objetivo": "", "checkpoint": true, "sem_volta": false, "puzzle": "viga",
-		"entrada": "passagem bloqueada por escombros; viga de madeira por perto, sem marcador",
-		"eventos": ["viga_pegada", "viga_escorregou", "viga_posicionada", "atravessou_viga"],
-		"dialogos": ["cena3_viga"],
-		"reaproveita": "mecânica da porta-ponte existente (gameplay _apoiar_ponte, mundo.pos_vao): pegar/carregar/apoiar/atravessar"},
-	{"id": "puzzle_carro_janela", "cena": 3, "titulo": "Puzzle 2 — o carro e a janela",
-		"objetivo": "", "checkpoint": true, "sem_volta": false, "puzzle": "carro_janela",
-		"entrada": "rua sem saída física; janela alta de casa como única passagem",
-		"eventos": ["carro_arrastado", "subiu_no_capo", "entrou_pela_janela", "sala_examinada"],
-		"dialogos": ["cena3_carro"],
-		"reaproveita": "escalada contextual existente (player); novo: carro arrastável + interior revirado (fotos, TV caída, relógio parado)"},
 	{"id": "vizinha_voz", "cena": 4, "titulo": "A vizinha — a voz",
 		"objetivo": "", "checkpoint": false, "sem_volta": false, "puzzle": "",
 		"entrada": "corredor escuro, lanterna no peito; som de toc toc",
@@ -161,30 +157,6 @@ const ETAPAS: Array = [
 		"eventos": ["escolha_feita"],
 		"dialogos": ["cena4_escolha_ajudar", "cena4_escolha_recusar"],
 		"reaproveita": "novo: UI de escolha + itens comida/kit médico (hoje só mochila/faca/garrafa/foto existem)"},
-	{"id": "puzzle_corda", "cena": 5, "titulo": "Puzzle 4 — a corda",
-		"objetivo": "", "checkpoint": true, "sem_volta": false, "puzzle": "corda",
-		"entrada": "estrutura alta no caminho da subida; corda pendurada, sem marcador",
-		"eventos": ["corda_alcancada", "subiu_pela_corda"],
-		"dialogos": ["cena5_corda"],
-		"reaproveita": "escalada existente; novo: animação/câmera perto na corda, esforço/dor"},
-	{"id": "passagem_estreita", "cena": 5, "titulo": "Puzzle 5 — passagem estreita",
-		"objetivo": "", "checkpoint": true, "sem_volta": true, "puzzle": "passagem_estreita",
-		"entrada": "madeira bloqueando vão apertado; mover a madeira abre o espaço",
-		"eventos": ["madeira_movida", "atravessou_estreito", "concreto_caiu_atras"],
-		"dialogos": ["cena5_estreita"],
-		"reaproveita": "squeeze/passagem estreita já especificado; novo: queda de concreto selando a volta (físico)"},
-	{"id": "ultimo_obstaculo", "cena": 5, "titulo": "Puzzle 6 — o último obstáculo",
-		"objetivo": "", "checkpoint": false, "sem_volta": false, "puzzle": "ultimo_obstaculo",
-		"entrada": "estrutura metálica e viga até plataforma; vento e mar ao longe, silêncio relativo",
-		"eventos": ["atravessou_estrutura", "chegou_plataforma"],
-		"dialogos": [],
-		"reaproveita": "novo: plataforma mirante; áudio vento/mar (vento() existente)"},
-	{"id": "farol_ao_longe", "cena": 6, "titulo": "O Farol ao longe",
-		"objetivo": "", "checkpoint": true, "sem_volta": false, "puzzle": "",
-		"entrada": "câmera atrás do Marley e afasta; Farol de pé ao longe (cutscene curta, controle devolvido)",
-		"eventos": ["viu_farol"],
-		"dialogos": ["cena6_farol"],
-		"reaproveita": "mundo._farol_distante (63,0,33) como destino visual; câmera cinematográfica existente"},
 	{"id": "contaminados_encontro", "cena": 7, "titulo": "Os contaminados",
 		"objetivo": "", "checkpoint": true, "sem_volta": false, "puzzle": "",
 		"entrada": "área comercial destruída; homem sentado pede ajuda (olhos avermelhados, tremor)",
@@ -197,6 +169,42 @@ const ETAPAS: Array = [
 		"eventos": ["seguiu_pro_farol"],
 		"dialogos": ["cena7_pos"],
 		"reaproveita": "áudio de contaminado existente ao fundo; contaminação simples ativa (ver CONTAMINACAO)"},
+	{"id": "puzzle_viga", "cena": 3, "titulo": "Puzzle 1 — a viga",
+		"objetivo": "", "checkpoint": true, "sem_volta": false, "puzzle": "viga",
+		"entrada": "passagem bloqueada por escombros; viga de madeira por perto, sem marcador",
+		"eventos": ["viga_pegada", "viga_escorregou", "viga_posicionada", "atravessou_viga"],
+		"dialogos": ["cena3_viga"],
+		"reaproveita": "mecânica da porta-ponte existente (gameplay _apoiar_ponte, mundo.pos_vao): pegar/carregar/apoiar/atravessar"},
+	{"id": "puzzle_carro_janela", "cena": 3, "titulo": "Puzzle 2 — o carro e a janela",
+		"objetivo": "", "checkpoint": true, "sem_volta": false, "puzzle": "carro_janela",
+		"entrada": "rua sem saída física; janela alta de casa como única passagem",
+		"eventos": ["carro_arrastado", "subiu_no_capo", "entrou_pela_janela", "sala_examinada"],
+		"dialogos": ["cena3_carro"],
+		"reaproveita": "escalada contextual existente (player); novo: carro arrastável + interior revirado (fotos, TV caída, relógio parado)"},
+	{"id": "puzzle_corda", "cena": 5, "titulo": "Puzzle 4 — a corda",
+		"objetivo": "", "checkpoint": true, "sem_volta": false, "puzzle": "corda",
+		"entrada": "estrutura alta no caminho da subida; corda pendurada, sem marcador",
+		"eventos": ["corda_alcancada", "subiu_pela_corda"],
+		"dialogos": ["cena5_corda"],
+		"reaproveita": "escalada existente; novo: animação/câmera perto na corda, esforço/dor"},
+	{"id": "ultimo_obstaculo", "cena": 5, "titulo": "Puzzle 6 — o último obstáculo",
+		"objetivo": "", "checkpoint": false, "sem_volta": false, "puzzle": "ultimo_obstaculo",
+		"entrada": "estrutura metálica e viga até plataforma; vento e mar ao longe, silêncio relativo",
+		"eventos": ["atravessou_estrutura", "chegou_plataforma"],
+		"dialogos": [],
+		"reaproveita": "novo: plataforma mirante; áudio vento/mar (vento() existente)"},
+	{"id": "passagem_estreita", "cena": 5, "titulo": "Puzzle 5 — passagem estreita",
+		"objetivo": "", "checkpoint": true, "sem_volta": true, "puzzle": "passagem_estreita",
+		"entrada": "madeira bloqueando vão apertado; mover a madeira abre o espaço",
+		"eventos": ["madeira_movida", "atravessou_estreito", "concreto_caiu_atras"],
+		"dialogos": ["cena5_estreita"],
+		"reaproveita": "squeeze/passagem estreita já especificado; novo: queda de concreto selando a volta (físico)"},
+	{"id": "farol_ao_longe", "cena": 6, "titulo": "O Farol ao longe",
+		"objetivo": "", "checkpoint": true, "sem_volta": false, "puzzle": "",
+		"entrada": "câmera atrás do Marley e afasta; Farol de pé ao longe (cutscene curta, controle devolvido)",
+		"eventos": ["viu_farol"],
+		"dialogos": ["cena6_farol"],
+		"reaproveita": "mundo._farol_distante (63,0,33) como destino visual; câmera cinematográfica existente"},
 	{"id": "chegada_tiros", "cena": 8, "titulo": "Chegando ao Farol — tiros",
 		"objetivo": "", "checkpoint": true, "sem_volta": false, "puzzle": "",
 		"entrada": "sinais de passagem humana perto do Farol; tiros PÁ! PÁ!; Marley se abriga atrás de carro",
@@ -516,9 +524,19 @@ const LANTERNA_PEITO: Dictionary = {
 const KAICK: Dictionary = {
 	"distancia_seguir_m": 2.2,       # distância de conversa atrás/ao lado
 	"distancia_esperar_m": 1.2,      # abaixo disso, para (não empurra Marley)
+	"distancia_separacao_m": 1.15,   # raio mínimo Kaick<->Marley (não cola/atravessa)
 	"distancia_correr_m": 6.0,       # acima disso, corre pra alcançar
+	"distancia_parar_correr_m": 3.2, # histerese: só volta a andar abaixo disso
 	"distancia_reposicionar_m": 18.0, # longe e fora de vista: reposiciona discreto (nunca na frente da câmera)
+	"distancia_preso_reposicionar_m": 10.0, # preso + longe + fora de vista também reposiciona
+	"preso_para_reposicionar_s": 2.5,
 	"marley_parado_para_esperar_s": 2.5,
+	# Velocidades casadas com o Marley (player: anda 1,45 / corre 3,15):
+	# a integração soma a velocidade dele com um termo de aproximação
+	# proporcional ao atraso, com estes tetos — sem elástico visível.
+	"velocidade_andar_max": 2.1,
+	"velocidade_correr_max": 3.65,
+	"velocidade_explorar_max": 1.15,
 	"estados": ["ausente", "escondido", "revelado", "seguindo", "esperando",
 		"explorando", "cooperando", "aguardando_ajuda", "saindo"],
 	"dialogo_dinamico": {
@@ -605,21 +623,24 @@ const RECONCILIACAO: Array = [
 # ------------------------------------------------------------------
 
 var _etapa_i: int = -1  # índice em ETAPAS; -1 = não iniciado
-var _eventos_feitos: Array = []  # eventos já cumpridos na etapa atual
+var _eventos_feitos: Array[String] = []  # cumpridos na etapa atual
 var _objetivo: String = ""
-var _escolha: int = EscolhaVizinha.INDEFINIDA
+var _escolha: EscolhaVizinha = EscolhaVizinha.INDEFINIDA
 var _flags: Dictionary = {}
 var _inventario: Dictionary = {"comida": 0, "kit_medico": 0, "agua": 0,
 	"municao": 0, "documentos": 0}
 var _contaminacao: float = 0.0
-var _kaick_estado: int = EstadoKaick.AUSENTE
+var _kaick_estado: EstadoKaick = EstadoKaick.AUSENTE
+var _kaick_correndo: bool = false  # latch de histerese correr<->andar
 var _sem_volta: bool = false
 var _concluido: bool = false
 var _dinamicos_usados: Dictionary = {}   # gatilho -> true (não repete)
 var _dinamicos_ultimo: Dictionary = {}   # gatilho -> instante (s)
-var _sistemas: RefCounted = null         # EstadoJogador (preguiçoso)
-var _grupo_contaminados: RefCounted = null  # GrupoAlerta da Cena 7
-var _contaminados: Array = []            # IAs da Cena 7
+# Tipos = scripts preloaded (sem class_name): erro de chamada vira
+# erro de parse. null = ainda não criado (preguiçoso).
+var _sistemas: EstadoJogador
+var _grupo_contaminados: GrupoAlerta
+var _contaminados: Array[ContaminadoIA] = []  # IAs da Cena 7
 
 
 static func etapa_por_id(id: String) -> Dictionary:
@@ -649,8 +670,8 @@ static func validar_dados() -> Array:
 		if vistos.has(id):
 			erros.append("etapa duplicada: " + id)
 		vistos[id] = true
-		if int(e["cena"]) < cena_anterior:
-			erros.append("cena fora de ordem em " + id)
+		# Cena é referência do roteiro; a ordem das etapas segue a
+		# geografia construída (ver ETAPAS), então cena não é monotona.
 		cena_anterior = int(e["cena"])
 		if (e["eventos"] as Array).is_empty():
 			erros.append("etapa sem condição de avanço: " + id)
@@ -676,7 +697,9 @@ func iniciar(inventario_inicial: Dictionary = {}) -> Dictionary:
 	# comida/kit pegos na casa antes da escolha da vizinha).
 	reiniciar()
 	for k: String in inventario_inicial:
-		_inventario[k] = int(_inventario.get(k, 0)) + int(inventario_inicial[k])
+		_inventario[k] = Validacao.inteiro(_inventario, k, 0,
+			-1000000, 1000000) + Validacao.inteiro(inventario_inicial, k,
+			0, -1000000, 1000000)
 	return _entrar_etapa(0)
 
 
@@ -690,6 +713,7 @@ func reiniciar() -> void:
 		"municao": 0, "documentos": 0}
 	_contaminacao = 0.0
 	_kaick_estado = EstadoKaick.AUSENTE
+	_kaick_correndo = false
 	_sem_volta = false
 	_concluido = false
 	_dinamicos_usados = {}
@@ -711,6 +735,17 @@ func etapa_atual() -> Dictionary:
 	if _etapa_i < 0 or _etapa_i >= ETAPAS.size():
 		return {}
 	return ETAPAS[_etapa_i]
+
+
+## Etapa atual como enum (espelho tipado de etapa_id()/_etapa_i:
+## ETAPAS[i] corresponde a Etapa i+1; fora da lista, NAO_INICIADO/
+## CONCLUIDO). Pra integração comparar sem string solta.
+func etapa_enum() -> Etapa:
+	if _concluido:
+		return Etapa.CONCLUIDO
+	if _etapa_i < 0 or _etapa_i >= ETAPAS.size():
+		return Etapa.NAO_INICIADO
+	return (_etapa_i + 1) as Etapa
 
 
 func objetivo_atual() -> String:
@@ -737,7 +772,7 @@ func escolha_vizinha() -> String:
 	return "indefinida"
 
 
-func kaick_estado() -> int:
+func kaick_estado() -> EstadoKaick:
 	return _kaick_estado
 
 
@@ -777,29 +812,36 @@ func _entrar_etapa(i: int) -> Dictionary:
 		"efeitos": efeitos, "motivo": ""}
 
 
+func _rejeitar_evento(motivo: String) -> Dictionary:
+	return {"aceito": false, "avancou": false, "etapa": etapa_id(),
+		"objetivo": _objetivo, "dialogos": [], "efeitos": [],
+		"motivo": motivo}
+
+
 func registrar_evento(evento: String, dados: Dictionary = {}) -> Dictionary:
 	# Único caminho de avanço: a integração chama quando algo acontece
 	# no mundo (interação, volume, fim de cutscene). Evento fora da
 	# ordem da etapa atual é rejeitado sem mudar estado.
-	var rejeita := func(motivo: String) -> Dictionary:
-		return {"aceito": false, "avancou": false, "etapa": etapa_id(),
-			"objetivo": _objetivo, "dialogos": [], "efeitos": [],
-			"motivo": motivo}
 	if _concluido:
-		return rejeita.call("capítulo já concluído")
+		return _rejeitar_evento("capítulo já concluído")
 	if _etapa_i < 0:
-		return rejeita.call("capítulo não iniciado (chamar iniciar())")
+		return _rejeitar_evento(
+			"capítulo não iniciado (chamar iniciar())")
 	if evento == "escolha_feita":
-		return rejeita.call("escolha moral só via escolher_vizinha(opcao)")
+		return _rejeitar_evento(
+			"escolha moral só via escolher_vizinha(opcao)")
 	var esperado: String = proximo_evento()
 	if evento != esperado:
-		return rejeita.call("esperado '%s' na etapa %s, veio '%s'"
+		return _rejeitar_evento("esperado '%s' na etapa %s, veio '%s'"
 			% [esperado, etapa_id(), evento])
 	if evento == "confronto_resolvido":
-		var restantes: int = int(dados.get("restantes", 0))
-		var escapou: bool = bool(dados.get("escapou", false))
+		var restantes: int = Validacao.inteiro(dados, "restantes", 0,
+			-1000000, 1000000)
+		var escapou: bool = Validacao.booleano(dados, "escapou", false)
 		if restantes > 0 and not escapou:
-			return rejeita.call("confronto não resolvido: %d contaminado(s) ainda atacando" % restantes)
+			return _rejeitar_evento(
+				"confronto não resolvido: %d contaminado(s) ainda atacando"
+				% restantes)
 	_eventos_feitos.append(evento)
 	var efeitos: Array = []
 	# Efeitos pontuais de eventos nomeados.
@@ -859,7 +901,8 @@ func escolher_vizinha(opcao: String) -> Dictionary:
 	var entregue: Dictionary = {}
 	for item: String in spec["custo_inventario"]:
 		var quer: int = int(spec["custo_inventario"][item])
-		var tem: int = int(_inventario.get(item, 0))
+		var tem: int = Validacao.inteiro(_inventario, item, 0,
+			-1000000, 1000000)
 		var da: int = mini(quer, tem)
 		_inventario[item] = tem - da
 		entregue[item] = da
@@ -925,7 +968,8 @@ func faixa_contaminacao() -> Dictionary:
 
 func usar_kit_limpeza() -> Dictionary:
 	# Consome 1 kit médico pra reduzir a contaminação (se tiver).
-	if int(_inventario.get("kit_medico", 0)) <= 0:
+	if Validacao.inteiro(_inventario, "kit_medico", 0,
+			-1000000, 1000000) <= 0:
 		return {"aceito": false, "motivo": "sem kit médico",
 			"nivel": _contaminacao}
 	_inventario["kit_medico"] = int(_inventario["kit_medico"]) - 1
@@ -937,37 +981,84 @@ func usar_kit_limpeza() -> Dictionary:
 
 
 func decidir_kaick(distancia_m: float, marley_parado_s: float,
-		em_exploracao: bool, visivel: bool) -> Dictionary:
+		em_exploracao: bool, visivel: bool, preso_s: float = 0.0) -> Dictionary:
 	# Decisão do Kaick acompanhando (Cena 9): seguir/esperar/explorar/
 	# correr pra alcançar/reposicionar discreto. Só decide nos estados
 	# de acompanhamento; nos demais devolve o estado atual sem mudar.
+	# "visivel" é visibilidade REAL (frustum da câmera + linha de
+	# visão), calculada pela integração — nunca só distância: catch-up
+	# discreto jamais pode acontecer na frente do jogador.
+	# "preso_s": há quanto tempo o steering não progride (obstáculo).
 	if _kaick_estado not in [EstadoKaick.SEGUINDO, EstadoKaick.ESPERANDO,
 			EstadoKaick.EXPLORANDO]:
 		return {"estado": _kaick_estado, "acao": "manter",
 			"motivo": "Kaick não está acompanhando agora"}
-	if distancia_m >= float(KAICK["distancia_reposicionar_m"]) and not visivel:
+	# Catch-up discreto: só longe E fora de vista (preso longe idem).
+	# Visível = corre de verdade, mesmo que demore — sem teleporte.
+	if not visivel and (distancia_m >= float(KAICK["distancia_reposicionar_m"])
+			or (preso_s >= float(KAICK["preso_para_reposicionar_s"])
+				and distancia_m >= float(
+					KAICK["distancia_preso_reposicionar_m"]))):
 		_kaick_estado = EstadoKaick.SEGUINDO
+		_kaick_correndo = false
 		return {"estado": _kaick_estado, "acao": "reposicionar_discreto",
-			"motivo": "longe e fora de vista: reposicionar sem aparecer na câmera"}
+			"motivo": "longe/preso e fora de vista: reposicionar sem aparecer na câmera"}
+	# Perto demais manda em tudo (inclusive explorar): não cola nem
+	# empurra o Marley; a separação física é da integração.
+	if distancia_m <= float(KAICK["distancia_esperar_m"]):
+		_kaick_estado = EstadoKaick.ESPERANDO
+		_kaick_correndo = false
+		return {"estado": _kaick_estado, "acao": "parar_nao_empurrar",
+			"motivo": "perto demais: não empurra o Marley"}
+	# Correr com histerese: entra a 6m, só desarma a 3,2m — sem
+	# oscilar anda/corre a cada frame na fronteira.
 	if distancia_m >= float(KAICK["distancia_correr_m"]):
+		_kaick_correndo = true
+	elif distancia_m <= float(KAICK["distancia_parar_correr_m"]):
+		_kaick_correndo = false
+	if _kaick_correndo:
 		_kaick_estado = EstadoKaick.SEGUINDO
 		return {"estado": _kaick_estado, "acao": "correr_pra_alcancar",
 			"motivo": "Marley se afastou"}
-	if em_exploracao and marley_parado_s >= float(KAICK["marley_parado_para_esperar_s"]):
-		_kaick_estado = EstadoKaick.EXPLORANDO
-		return {"estado": _kaick_estado, "acao": "explorar_perto",
-			"motivo": "Marley explorando suprimentos: Kaick examina caixas/foto"}
 	if marley_parado_s >= float(KAICK["marley_parado_para_esperar_s"]):
+		# Marley parado longe: primeiro APROXIMA até a distância de
+		# conversa, depois espera/explora (antes congelava onde
+		# estivesse, mesmo a 5m, porque esperar não movia).
+		if distancia_m > float(KAICK["distancia_seguir_m"]) + 0.5:
+			_kaick_estado = EstadoKaick.SEGUINDO
+			return {"estado": _kaick_estado, "acao": "seguir",
+				"motivo": "aproximar antes de esperar"}
+		if em_exploracao:
+			_kaick_estado = EstadoKaick.EXPLORANDO
+			return {"estado": _kaick_estado, "acao": "explorar_perto",
+				"motivo": "Marley explorando suprimentos: Kaick examina caixas/foto"}
 		_kaick_estado = EstadoKaick.ESPERANDO
 		return {"estado": _kaick_estado, "acao": "esperar_olhando_em_volta",
 			"motivo": "Marley parado"}
-	if distancia_m <= float(KAICK["distancia_esperar_m"]):
-		_kaick_estado = EstadoKaick.ESPERANDO
-		return {"estado": _kaick_estado, "acao": "parar_nao_empurrar",
-			"motivo": "perto demais: não empurra o Marley"}
 	_kaick_estado = EstadoKaick.SEGUINDO
 	return {"estado": _kaick_estado, "acao": "seguir",
 		"motivo": "acompanhar a %.1fm" % float(KAICK["distancia_seguir_m"])}
+
+
+## Força o estado do Kaick (restore/reconciliação da integração:
+## ex.: save antigo com estado ESPERANDO numa etapa cooperativa).
+## Valor fora do enum é ignorado — nunca quebra o estado salvo.
+func forcar_estado_kaick(estado: int) -> void:
+	if estado >= EstadoKaick.AUSENTE and estado <= EstadoKaick.SAINDO:
+		_kaick_estado = estado as EstadoKaick
+		if estado not in [EstadoKaick.SEGUINDO, EstadoKaick.EXPLORANDO]:
+			_kaick_correndo = false
+
+
+func kaick_estado_nome() -> String:
+	var nomes: Array = KAICK["estados"]
+	if _kaick_estado >= 0 and _kaick_estado < nomes.size():
+		return String(nomes[_kaick_estado])
+	return "desconhecido"
+
+
+func dialogo_dinamico_usado(gatilho: String) -> bool:
+	return Validacao.booleano(_dinamicos_usados, gatilho, false)
 
 
 func dialogo_dinamico_disponivel(gatilho: String,
@@ -984,10 +1075,11 @@ func dialogo_dinamico_disponivel(gatilho: String,
 	if fala_principal_ativa:
 		return {"disponivel": false, "dialogo": "",
 			"motivo": "fala principal ativa: dinâmico espera (intervalo entre falas)"}
-	if bool(_dinamicos_usados.get(gatilho, false)):
+	if Validacao.booleano(_dinamicos_usados, gatilho, false):
 		return {"disponivel": false, "dialogo": "",
 			"motivo": "já tocou nesta exploração: não repete"}
-	var ultimo: float = float(_dinamicos_ultimo.get(gatilho, -1.0e9))
+	var ultimo: float = Validacao.numero(_dinamicos_ultimo, gatilho,
+		-1.0e9, -1.0e18, 1.0e18)
 	if agora_s - ultimo < float(KAICK["dialogo_dinamico"]["cooldown_padrao_s"]):
 		return {"disponivel": false, "dialogo": "",
 			"motivo": "cooldown do diálogo dinâmico"}
@@ -1001,7 +1093,8 @@ func registrar_dialogo_dinamico(gatilho: String, agora_s: float) -> void:
 
 
 func adicionar_item(item: String, quantidade: int = 1) -> int:
-	_inventario[item] = int(_inventario.get(item, 0)) + quantidade
+	_inventario[item] = Validacao.inteiro(_inventario, item, 0,
+		-1000000, 1000000) + quantidade
 	return int(_inventario[item])
 
 
@@ -1018,6 +1111,8 @@ func salvar_estado() -> Dictionary:
 		"inventario": _inventario.duplicate(),
 		"contaminacao": _contaminacao,
 		"kaick_estado": _kaick_estado,
+		# Opcional (Frente Y): save antigo sem a chave restaura igual.
+		"kaick_correndo": _kaick_correndo,
 		"sem_volta": _sem_volta,
 		"concluido": _concluido,
 		"dinamicos_usados": _dinamicos_usados.duplicate(),
@@ -1025,25 +1120,33 @@ func salvar_estado() -> Dictionary:
 
 
 func carregar_estado(d: Dictionary) -> bool:
-	if int(d.get("versao", 0)) != 1:
+	# Leitura via core/validacao: save editado/corrompido cai em padrão
+	# seguro em vez de erro de script (valores válidos: idêntico).
+	if Validacao.inteiro(d, "versao", 0, -1000000, 1000000) != 1:
 		return false
-	_etapa_i = clampi(int(d.get("etapa_i", -1)), -1, ETAPAS.size() - 1)
-	_eventos_feitos = (d.get("eventos_feitos", []) as Array).duplicate()
-	_objetivo = String(d.get("objetivo", ""))
-	match String(d.get("escolha_vizinha", "indefinida")):
+	_etapa_i = Validacao.inteiro(d, "etapa_i", -1, -1, ETAPAS.size() - 1)
+	_eventos_feitos.clear()
+	for evento: Variant in Validacao.lista(d, "eventos_feitos"):
+		_eventos_feitos.append(String(evento))
+	_objetivo = Validacao.texto(d, "objetivo", "")
+	match Validacao.texto(d, "escolha_vizinha", "indefinida"):
 		"ajudar":
 			_escolha = EscolhaVizinha.AJUDAR
 		"recusar":
 			_escolha = EscolhaVizinha.RECUSAR
 		_:
 			_escolha = EscolhaVizinha.INDEFINIDA
-	_flags = (d.get("flags", {}) as Dictionary).duplicate(true)
-	_inventario = (d.get("inventario", {}) as Dictionary).duplicate()
-	_contaminacao = clampf(float(d.get("contaminacao", 0.0)), 0.0, 100.0)
-	_kaick_estado = int(d.get("kaick_estado", EstadoKaick.AUSENTE))
-	_sem_volta = bool(d.get("sem_volta", false))
-	_concluido = bool(d.get("concluido", false))
-	_dinamicos_usados = (d.get("dinamicos_usados", {}) as Dictionary).duplicate()
+	_flags = Validacao.dicionario(d, "flags").duplicate(true)
+	_inventario = Validacao.dicionario(d, "inventario")
+	_contaminacao = Validacao.numero(d, "contaminacao", 0.0, 0.0, 100.0)
+	_kaick_estado = Validacao.inteiro(d, "kaick_estado",
+		EstadoKaick.AUSENTE, EstadoKaick.AUSENTE,
+		EstadoKaick.SAINDO) as EstadoKaick
+	_kaick_correndo = Validacao.booleano(d, "kaick_correndo", false)
+	_sem_volta = Validacao.booleano(d, "sem_volta", false)
+	_concluido = Validacao.booleano(d, "concluido", false)
+	_dinamicos_usados = Validacao.dicionario(d, "dinamicos_usados")
+	_dinamicos_ultimo = {}  # cooldown é da sessão, não do save
 	return true
 
 
@@ -1064,7 +1167,7 @@ func estado_resumo() -> String:
 
 ## Estado do jogador (saúde/radiação/inventário/interação), criado
 ## preguiçosamente e semeado com o inventário atual do capítulo.
-func sistemas_jogador() -> RefCounted:
+func sistemas_jogador() -> EstadoJogador:
 	if _sistemas == null:
 		_sistemas = EstadoJogador.new()
 		for item: String in _inventario:
@@ -1105,18 +1208,18 @@ func criar_encontro_contaminados(posicoes: Array,
 			"posicao": posicoes[i], "sentado": i == 0}
 		if i > 0 and i < waypoints_por_contaminado.size():
 			params["waypoints"] = waypoints_por_contaminado[i]
-		var ia: RefCounted = ContaminadoIA.new(params)
+		var ia: ContaminadoIA = ContaminadoIA.new(params)
 		_grupo_contaminados.registrar(ia)
 		ia.estado_mudou.connect(_ao_contaminado_mudar_estado)
 		_contaminados.append(ia)
 	return {"grupo": _grupo_contaminados, "contaminados": _contaminados.duplicate()}
 
 
-func contaminados() -> Array:
+func contaminados() -> Array[ContaminadoIA]:
 	return _contaminados.duplicate()
 
 
-func grupo_contaminados() -> RefCounted:
+func grupo_contaminados() -> GrupoAlerta:
 	return _grupo_contaminados
 
 
@@ -1127,14 +1230,14 @@ func atualizar_ia(delta: float, ctx: Dictionary) -> Array:
 	if _grupo_contaminados != null:
 		_grupo_contaminados.atualizar(delta)
 	var saidas: Array = []
-	for ia: RefCounted in _contaminados:
+	for ia: ContaminadoIA in _contaminados:
 		saidas.append(ia.atualizar(delta, ctx))
 	return saidas
 
 
 ## Ruído do mundo pros contaminados do encontro (passo/tiro/queda).
 func ruido_para_contaminados(pos: Vector3, tipo: String, raio_m: float) -> void:
-	for ia: RefCounted in _contaminados:
+	for ia: ContaminadoIA in _contaminados:
 		ia.ouvir_ruido(pos, tipo, raio_m)
 
 
@@ -1150,8 +1253,10 @@ func confronto_resolvido(escapou: bool = false) -> bool:
 func _ao_contaminado_mudar_estado(_de: int, para: int) -> void:
 	if etapa_id() != "contaminados_encontro":
 		return
-	# Estado.PERSEGUIR = 4 em contaminado_ia.gd (primeiro a levantar).
-	if para == 4 and proximo_evento() == "primeiro_contaminado_levantou":
+	# Primeiro a levantar/perseguir avança a etapa (enum da IA, sem
+	# número mágico: reordenar Estado não quebra o capítulo em silêncio).
+	if para == ContaminadoIA.Estado.PERSEGUIR \
+			and proximo_evento() == "primeiro_contaminado_levantou":
 		registrar_evento("primeiro_contaminado_levantou")
 	if proximo_evento() == "confronto_resolvido" and confronto_resolvido():
 		registrar_evento("confronto_resolvido", {"restantes": 0})

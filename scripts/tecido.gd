@@ -28,7 +28,7 @@ extends RefCounted
 ##   mantém a trama contínua na emenda).
 ## - Roupa é camada deslocada da pele: "gap" (opção, metros) é essa
 ##   distância; o shader nunca desloca pra dentro ao longo da normal
-##   além de 60% do gap (colisão aproximada, ver abaixo).
+##   além de 50% do gap (colisão aproximada, ver abaixo).
 ##
 ## Ordem skinning × vertex() no Godot 4 (verificado): VERTEX e NORMAL
 ## chegam ao vertex() JÁ deformados pelos ossos (pós-skinning), em
@@ -45,7 +45,7 @@ extends RefCounted
 ## Colisão aproximada (honesto): não há simulação verlet nem colisão
 ## real com o corpo. O que há: (1) amplitude contida em centímetros e
 ## proporcional a peso^2 (perto do corpo quase não mexe); (2) clamp da
-## componente ao longo da normal: pra dentro, no máximo 60% do gap —
+## componente ao longo da normal: pra dentro, no máximo 50% do gap —
 ## a borda nunca atravessa a pele na direção da normal; (3) inércia e
 ## vento são majoritariamente tangenciais. O que ainda pode acontecer:
 ## deslize tangencial sobre região côncava (axila, entre as pernas)
@@ -82,6 +82,13 @@ extends RefCounted
 ##   brilho: float 0..1 sheen do cabelo (padrão 0.6)
 ##   cor_tinta: Color multiplicador sobre a cor do vértice (padrão branco)
 ## Qualquer outra chave com nome de uniform existente é repassada.
+##
+## POOL DE MATERIAIS (core/pool): personagem que sai de cena devolve
+## os 3 materiais (devolver_material) e o próximo reusa sem criar
+## ShaderMaterial novo — estado da mola/tempo é resetado na
+## devolução e as opções são reaplicadas na retirada. Quem não
+## devolver continua funcionando (material_* cria novo, como antes);
+## o pool só guarda até 12 por tipo.
 
 const _VERTEX_COMUM: String = """
 uniform int nivel = 1;
@@ -124,11 +131,14 @@ void vertex() {
 		float gap_c = clamp(gap, 0.002, 0.04);
 
 		// Vento: rajada lenta dessincronizada + flutter rápido pequeno.
-		float rajada = 0.55 + 0.45 * sin(t * 1.7 + fase)
-			* (0.7 + 0.3 * sin(t * 4.3 + fase * 1.3));
+		// A rajada chega na borda livre com atraso (fase por peso):
+		// a onda viaja até a ponta em vez de a peça inteira pular junta.
+		float rajada = 0.55 + 0.45 * sin(t * 1.7 + fase - peso * 1.4)
+			* (0.7 + 0.3 * sin(t * 4.3 + fase * 1.3 - peso * 2.2));
 		vec3 disp = vento_m * (vento_c * rajada * 0.030);
 		if (nivel > 0) {
-			float flutter = sin(t * 9.0 + fase * 2.0 + VERTEX.x * 14.0);
+			float flutter = sin(t * 9.0 + fase * 2.0 + VERTEX.x * 14.0
+				- peso * 3.0);
 			disp += NORMAL * (flutter * 0.004 * clamp(vento, 0.0, 1.5));
 		}
 
@@ -148,7 +158,7 @@ void vertex() {
 		// Ondulação ao correr, ao longo da normal (barra "respira").
 		if (nivel > 0 && rapidez > 0.4) {
 			float onda = sin(t * (6.0 + rapidez * 2.4) + fase
-				+ VERTEX.y * 9.0);
+				+ VERTEX.y * 9.0 - peso * 2.6);
 			disp += NORMAL * (onda * 0.010 * clamp(rapidez / 5.0, 0.0, 1.0));
 		}
 
@@ -161,9 +171,10 @@ void vertex() {
 		if (disp_len > amplitude_c) {
 			disp *= amplitude_c / disp_len;
 		}
-		// Colisão aproximada: pra dentro, no máximo 60% do gap.
+		// Colisão aproximada: pra dentro, no máximo 50% do gap
+		// (margem p/ a suavização da camada não encostar na pele).
 		float ao_longo = dot(disp, NORMAL);
-		float limite_dentro = -gap_c * 0.6;
+		float limite_dentro = -gap_c * 0.5;
 		if (ao_longo < limite_dentro) {
 			disp -= NORMAL * (ao_longo - limite_dentro);
 		}
@@ -268,28 +279,19 @@ void fragment() {
 			// Gola canelada: banda na borda alta (pescoço), rib vertical.
 			float gola = smoothstep(0.62, 0.92, v_peso)
 				* smoothstep(0.74 * altura, 0.82 * altura, by);
-			float rib = 0.92 + 0.08 * sin(atan(lp.x, lp.z) * 90.0);
-			base *= mix(1.0, 0.78 * rib, gola);
-			// Punho da manga e barra: banda mais escura + costura dupla.
+			float rib = 0.96 + 0.04 * sin(atan(lp.x, lp.z) * 64.0);
+			base *= mix(1.0, 0.90 * rib, gola);
+			// Punho da manga e barra: banda + sombra fina na aresta
+			// (espessura legivel da borda, sem risca dupla: o bolso
+			// de peito e a cava ja vivem na cor do vertice; repetir
+			// aqui somava duas linhas deslocadas = mancha no close).
 			float punho = banda_borda * smoothstep(0.17 * k, 0.23 * k, abs(lp.x));
 			float barra = banda_borda
 				* (1.0 - smoothstep(0.60 * altura, 0.66 * altura, by))
 				* (1.0 - smoothstep(0.17 * k, 0.23 * k, abs(lp.x)));
-			base *= 1.0 - max(punho, barra) * 0.20;
-			float dupla = smoothstep(0.62, 0.68, v_peso)
-				* (1.0 - smoothstep(0.72, 0.78, v_peso))
-				* step(0.5, fract(UV.x * 200.0 + UV.y * 200.0));
-			base *= 1.0 - dupla * max(punho, barra) * 0.35;
-			// Bolso de peito (lado esquerdo do personagem, -x).
-			float bp = bolso(vec2(lp.x, by), vec2(-0.098 * k, 0.725 * altura),
-				vec2(0.042 * k, 0.048 * k)) * frente;
-			base *= 1.0 - bp * 0.16;
-			// Costura do ombro/manga (cava): arco onde a manga nasce.
-			float cava = (1.0 - smoothstep(0.004, 0.010,
-				abs(abs(lp.x) - 0.205 * k)))
-				* smoothstep(0.68 * altura, 0.76 * altura, by)
-				* step(0.5, fract(by * 300.0));
-			base *= 1.0 - cava * 0.08;
+			base *= 1.0 - max(punho, barra) * 0.14;
+			float aresta = smoothstep(0.93, 1.0, v_peso);
+			base *= 1.0 - aresta * 0.07;
 			// Pala das costas + costura central (o que a câmera vê).
 			float pala = (1.0 - smoothstep(0.003, 0.009,
 				abs(by - 0.775 * altura)))
@@ -297,42 +299,25 @@ void fragment() {
 				* step(0.45, fract(lp.x * 320.0));
 			base *= 1.0 - pala * 0.16;
 		} else if (zona > 1.5 && zona < 2.5) {
-			// Braguilha: costura vertical central + curva.
-			float brag = (1.0 - smoothstep(0.003, 0.008, abs(lp.x - 0.012 * k)))
-				* smoothstep(0.44 * altura, 0.48 * altura, by)
-				* (1.0 - smoothstep(0.53 * altura, 0.565 * altura, by))
-				* frente * step(0.45, fract(by * 320.0));
-			base *= 1.0 - brag * 0.20;
-			// Bolsos frontais diagonais.
-			float diag = abs(abs(lp.x) - (0.155 * k
-				- (by - 0.47 * altura) * 0.55));
-			float bolso_f = (1.0 - smoothstep(0.003, 0.009, diag))
-				* smoothstep(0.465 * altura, 0.49 * altura, by)
-				* (1.0 - smoothstep(0.535 * altura, 0.56 * altura, by))
-				* frente * step(0.45, fract((lp.x + by) * 300.0));
-			base *= 1.0 - bolso_f * 0.20;
+			// Braguilha/bolso frontal ja vivem na cor do vertice;
+			// aqui so o bolso traseiro (sem duplicar linha).
 			// Bolsos traseiros retangulares.
 			float atras = smoothstep(-0.02 * k, -0.07 * k, lp.z);
 			float bolso_t = bolso(vec2(abs(lp.x), by),
 				vec2(0.088 * k, 0.515 * altura),
 				vec2(0.052 * k, 0.055 * k)) * atras;
 			base *= 1.0 - bolso_t * 0.18;
-			// Barra da calça: banda + desgaste de joelho clareado.
+			// Barra da calca: banda + aresta (joelho gasto ja e
+			// vertice; clarear de novo virava mancha clara).
 			base *= 1.0 - banda_borda
-				* (1.0 - smoothstep(0.10 * altura, 0.16 * altura, by)) * 0.18;
-			float joelho = exp(-pow((by - 0.285 * altura)
-				/ (0.045 * altura), 2.0)) * frente;
-			base = mix(base, base * 1.22 + vec3(0.02), joelho * desgaste * 0.55);
+				* (1.0 - smoothstep(0.10 * altura, 0.16 * altura, by)) * 0.13;
+			base *= 1.0 - smoothstep(0.93, 1.0, v_peso) * 0.14;
 		} else if (zona > 2.5 && zona < 3.5) {
 			// Sola escura + biqueira costurada + cadarços em barras.
 			float sola = 1.0 - smoothstep(0.018 * k, 0.030 * k, by);
 			base *= mix(1.0, 0.45, sola);
-			float pe = smoothstep(0.035 * k, 0.055 * k, by)
-				* (1.0 - smoothstep(0.085 * k, 0.105 * k, by));
-			float cadarco = pe * step(0.55, fract(by * 170.0 / k))
-				* (1.0 - smoothstep(0.028 * k, 0.045 * k,
-					abs(abs(lp.x) - 0.092 * k)));
-			base = mix(base, base * 1.7 + vec3(0.10), cadarco * 0.65);
+			// Cadarco ja vive na cor do vertice (faixa no peito do
+			// pe); repetir aqui desalinhava e virava grade.
 			// Furos do cinto na frente.
 			float cinto_y = smoothstep(0.545 * altura, 0.565 * altura, by)
 				* (1.0 - smoothstep(0.585 * altura, 0.605 * altura, by));
@@ -347,9 +332,9 @@ void fragment() {
 		// relevo acompanha — tecido amassado, não tubo liso.
 		float dobra = ruido(vec2(UV.x * 26.0, UV.y * 7.0) + zona * 4.7);
 		float vinco = smoothstep(0.58, 0.92, dobra);
-		base *= 1.0 - vinco * 0.08;
+		base *= 1.0 - vinco * 0.05;
 		if (nivel > 1) {
-			NORMAL_MAP_DEPTH += vinco * 0.35;
+			NORMAL_MAP_DEPTH += vinco * 0.18;
 		}
 	}
 
@@ -362,15 +347,15 @@ void fragment() {
 		float n2 = ruido(UV * 26.0 + v_zona);
 		sujeira_local *= 0.7 + 0.6 * n2;
 	}
-	base = mix(base, vec3(0.32, 0.28, 0.23), clamp(sujeira_local, 0.0, 0.50));
+	base = mix(base, vec3(0.34, 0.30, 0.25), clamp(sujeira_local, 0.0, 0.38));
 	float gasto = desgaste * v_peso * v_peso * smoothstep(0.5, 0.9, n1);
 	base = mix(base, base * 1.35 + vec3(0.05), clamp(gasto, 0.0, 0.5));
 
-	ALBEDO = base * 1.09 + vec3(0.008);
+	ALBEDO = base;
 	ROUGHNESS = clamp(rugosidade + tecido * 0.04 * fade
-		+ sujeira_local * 0.15 - gasto * 0.1, 0.55, 1.0);
+		+ sujeira_local * 0.15 - gasto * 0.1, 0.72, 1.0);
 	METALLIC = 0.0;
-	SPECULAR = 0.15;
+	SPECULAR = 0.08;
 }
 """
 
@@ -416,9 +401,9 @@ void fragment() {
 		hash21(vec2(id_fio + 1.0, v_zona * 17.0)),
 		smoothstep(0.2, 0.8, fract(uv_f.x)));
 	float perfil = sin(uv_f.x * 6.28318) * (0.30 + 0.70 * sorte);
-	float luz_fio = 1.0 + perfil * 0.032 * fade;
+	float luz_fio = 1.0 + perfil * 0.040 * fade;
 	// Mecha com luz própria + raiz mais escura, ponta mais clara.
-	luz_fio *= (0.95 + 0.24 * mecha) * (0.94 + 0.10 * v_peso);
+	luz_fio *= (0.93 + 0.24 * mecha) * (0.95 + 0.08 * v_peso);
 	base *= luz_fio;
 
 	if (nivel > 0) {
@@ -438,21 +423,21 @@ void fragment() {
 	// mecha em vez de um terceiro ruído (custo igual ou menor).
 	float poeira = sujeira * 0.5 * smoothstep(0.45, 0.9, mecha)
 		* (0.3 + 0.7 * v_peso);
-	base = mix(base, vec3(0.42, 0.39, 0.35), clamp(poeira, 0.0, 0.45));
+	base = mix(base, vec3(0.42, 0.39, 0.35), clamp(poeira, 0.0, 0.30));
 
-	ALBEDO = base * 1.12 + vec3(0.008);
+	ALBEDO = base * 1.05 + vec3(0.008, 0.007, 0.006);
 	// Rugosidade varia por fio/mecha, nunca pela fase do seno (fase
 	// na roughness = listra especular garantida em luz rasante).
 	ROUGHNESS = clamp(rugosidade + (sorte - 0.5) * 0.06 * fade
-		+ (mecha - 0.5) * 0.05 + poeira * 0.2, 0.58, 0.97);
+		+ (mecha - 0.5) * 0.05 + poeira * 0.2, 0.78, 0.98);
 	METALLIC = 0.0;
-	SPECULAR = 0.12;
+	SPECULAR = 0.06;
 	// Brilho anisotrópico aproximado e barato: sheen de fresnel na cor
 	// do cabelo, modulado pela mecha pra não virar rim de plástico
 	// uniforme. Não é Kajiya-Kay: sem light() próprio, pra não
 	// perder ambiente/fog/sombra do projeto.
 	float fresnel = pow(1.0 - clamp(dot(NORMAL, VIEW), 0.0, 1.0), 3.0);
-	EMISSION = base * fresnel * brilho * 0.09 * (0.5 + 0.5 * mecha);
+	EMISSION = base * fresnel * brilho * 0.06 * (0.5 + 0.5 * mecha);
 }
 """
 
@@ -499,12 +484,12 @@ float ruido(vec2 p) {
 void fragment() {
 	vec3 base = v_cor.rgb;
 	// Dessatura um tico: sob luz quente de casa a pele lia laranja.
-	base = mix(base, vec3(dot(base, vec3(0.333))), 0.10);
+	base = mix(base, vec3(dot(base, vec3(0.333))), 0.34);
 	float k = altura / 1.8;
 	float by = v_cor.a * altura;
 	// Mancha larga de tom (sangue sob a pele não é uniforme).
 	float mancha = ruido(UV * 9.0 + semente);
-	base *= 0.993 + 0.014 * mancha;
+	base *= 0.996 + 0.008 * mancha;
 	float poro = 0.0;
 	float fade_poro = 0.0;
 	if (nivel > 0) {
@@ -514,13 +499,13 @@ void fragment() {
 			* clamp(1.1 - fwidth(uv_p.y) * 1.6, 0.0, 1.0);
 		poro = ruido(uv_p + semente * 7.0);
 		float poro2 = ruido(uv_p * 0.37 + 31.0);
-		base *= 1.0 - smoothstep(0.62, 0.95, poro) * 0.022 * fade_poro;
+		base *= 1.0 - smoothstep(0.62, 0.95, poro) * 0.014 * fade_poro;
 		base *= 0.994 + 0.012 * poro2 * fade_poro;
 		// Relevo do poro em espaço tangente (tangente da malha).
 		vec3 nmap = vec3(0.5 + (poro - 0.5) * 0.14 * fade_poro,
 			0.5 + (poro2 - 0.5) * 0.14 * fade_poro, 1.0);
 		NORMAL_MAP = normalize(nmap);
-		NORMAL_MAP_DEPTH = 0.12;
+		NORMAL_MAP_DEPTH = 0.07;
 	}
 	// Veia/tendão do antebraço e dorso da mão: estrias azuladas
 	// alongadas, só na faixa de altura do braço e longe do tronco.
@@ -539,25 +524,27 @@ void fragment() {
 	float sujeira_local = sujeira * clamp(extremidade, 0.0, 1.0)
 		* smoothstep(0.45, 0.9, ruido(UV * 13.0 + semente * 3.0));
 	base = mix(base, vec3(0.30, 0.27, 0.23), clamp(sujeira_local, 0.0, 0.42));
-	ALBEDO = base * 1.04 + vec3(0.004);
+	ALBEDO = base * 0.99;
 	// Zona T (testa/nariz) mais oleosa; resto fosco com variação.
 	float zona_t = smoothstep(0.86 * altura, 0.92 * altura, by)
 		* (1.0 - smoothstep(0.05 * k, 0.09 * k, abs(v_local.x)));
-	ROUGHNESS = clamp(rugosidade - zona_t * 0.07
+	ROUGHNESS = clamp(rugosidade - zona_t * 0.04
 		+ (poro - 0.5) * 0.08 * fade_poro
 		+ sujeira_local * 0.25, 0.28, 0.95);
 	METALLIC = 0.0;
-	SPECULAR = 0.18;
+	SPECULAR = 0.12;
 	// SSS aproximado: borda quente contra a luz (orelha, nariz,
 	// dedo). Não é translucência de verdade — é o truque barato.
 	float fresnel = pow(1.0 - clamp(dot(NORMAL, VIEW), 0.0, 1.0), 3.0);
-	EMISSION = base * vec3(1.15, 0.55, 0.40) * fresnel * 0.032;
+	EMISSION = base * vec3(1.15, 0.55, 0.40) * fresnel * 0.010;
 }
 """
 
 static var _shader_roupa: Shader = null
 static var _shader_cabelo: Shader = null
 static var _shader_pele: Shader = null
+const PoolCore := preload("res://scripts/core/pool.gd")
+static var _pools_material: Dictionary = {}  # tipo -> core/pool
 ## Uniforms conhecidos por shader + limites de opção: antes eram
 ## reconstruídos (Dictionary novo) a cada material criado — dezenas
 ## de NPCs/peças na montagem do mundo.
@@ -628,6 +615,73 @@ static func _novo_material(shader: Shader, opcoes: Dictionary) -> ShaderMaterial
 	return mat
 
 
+## Pool por tipo ("roupa"|"cabelo"|"pele") sobre o core/pool:
+## reuso LIFO, devolução dupla/estranha recusada, teto de guardados.
+static func _criar_material_tipo(tipo: String) -> ShaderMaterial:
+	match tipo:
+		"cabelo":
+			return material_cabelo()
+		"pele":
+			return material_pele()
+		_:
+			return material_roupa()
+
+
+static func _pool_material(tipo: String) -> RefCounted:
+	if _pools_material.has(tipo):
+		return _pools_material[tipo] as RefCounted
+	var pool: RefCounted = PoolCore.new(
+		_criar_material_tipo.bind(tipo),
+		Callable(),
+		func(mat: ShaderMaterial) -> void:
+			# Reset: mola/tempo/uniforms dinâmicos não vazam pro
+			# próximo personagem que reusar o material.
+			if mat.has_meta("tecido_estado"):
+				mat.remove_meta("tecido_estado")
+			mat.set_shader_parameter("tempo", -1.0)
+			mat.set_shader_parameter("velocidade", Vector3.ZERO)
+			mat.set_shader_parameter("vento", 0.0)
+			mat.set_shader_parameter("impulso", Vector3.ZERO)
+			# Sujeira/desgaste do dono anterior não vazam (Frente AZ:
+			# sobrevivente gasto não pode sujar o vizinho seguinte).
+			if mat.shader != null and mat.shader.get_shader_uniform_list() \
+					.any(func(u: Dictionary) -> bool:
+						return String(u.get("name", "")) == "desgaste"):
+				mat.set_shader_parameter("desgaste", 0.12)
+				mat.set_shader_parameter("sujeira", 0.06),
+		12)
+	_pools_material[tipo] = pool
+	return pool
+
+
+## Retira material do pool (ou cria) já com as opções aplicadas.
+## Par de devolver_material(): personagem/NPC temporário usa isto.
+static func obter_material(tipo: String,
+		opcoes: Dictionary = {}) -> ShaderMaterial:
+	var mat: ShaderMaterial = _pool_material(tipo).pegar() as ShaderMaterial
+	if tipo == "cabelo":
+		# Padrões do material_cabelo que a opção pode não trazer.
+		if not opcoes.has("amplitude"):
+			mat.set_shader_parameter("amplitude", 0.035)
+		if not opcoes.has("gap"):
+			mat.set_shader_parameter("gap", 0.006)
+		if not opcoes.has("rugosidade"):
+			mat.set_shader_parameter("rugosidade", 0.86)
+		if not opcoes.has("sujeira"):
+			mat.set_shader_parameter("sujeira", 0.05)
+	_aplicar_opcoes(mat, opcoes)
+	return mat
+
+
+## Devolve material retirado via obter_material(). false = material
+## que não veio do pool ou devolução dupla (core/pool recusa).
+static func devolver_material(tipo: String,
+		mat: ShaderMaterial) -> bool:
+	if mat == null:
+		return false
+	return bool(_pool_material(tipo).devolver(mat))
+
+
 ## Material de roupa (camisa/calça/manga). Um por personagem/peça.
 static func material_roupa(opcoes: Dictionary = {}) -> ShaderMaterial:
 	return _novo_material(_obter_shader(false), opcoes)
@@ -695,7 +749,9 @@ static func _estado(material: ShaderMaterial) -> Array:
 	return novo
 
 
-static func atualizar(material: ShaderMaterial, velocidade: Vector3, vento: float, delta: float) -> void:
+## perfil: 0 = roupa (mola mais lenta/pesada, viaja mais), 1 = cabelo
+## (leve: responde rápido, viaja menos). Omitido = roupa (compatível).
+static func atualizar(material: ShaderMaterial, velocidade: Vector3, vento: float, delta: float, perfil: float = 0.0) -> void:
 	if material == null or material.shader == null:
 		return
 	var dt: float = clampf(delta, 0.0, 0.05)
@@ -706,10 +762,13 @@ static func atualizar(material: ShaderMaterial, velocidade: Vector3, vento: floa
 	var estado: Array = _estado(material)
 	var tempo: float = float(estado[0]) + dt
 	estado[0] = tempo
+	var cabelo_k: float = clampf(perfil, 0.0, 1.0)
 	var vel_suave: Vector3 = vel_alvo if estado[1] == null else estado[1]
 	var vel_anterior: Vector3 = vel_suave
 	if dt > 0.0:
-		vel_suave = vel_suave.lerp(vel_alvo, 1.0 - exp(-dt * 5.0))
+		# Cabelo acompanha o corpo mais de perto; roupa atrasa.
+		vel_suave = vel_suave.lerp(vel_alvo,
+			1.0 - exp(-dt * lerpf(5.0, 7.5, cabelo_k)))
 		# Snap ao assentar: sem isto o lerp muda um epsilon pra
 		# sempre e o uniform é reenviado todo frame à toa.
 		if vel_suave.distance_squared_to(vel_alvo) < 0.000001:
@@ -724,17 +783,24 @@ static func atualizar(material: ShaderMaterial, velocidade: Vector3, vento: floa
 
 	# Mola do impulso (semi-implícita, subdividida em frame longo:
 	# estável a 20fps sem oscilar pra sempre; zeta ~0,35 = balança
-	# uma vez e assenta, como pano de verdade).
+	# uma vez e assenta, como pano de verdade). Roupa: mola lenta e
+	# pesada (atrasa e viaja ~3,5cm); cabelo: leve e rápida (viaja
+	# menos, assenta antes) — antes os dois eram idênticos.
 	var imp: Vector3 = estado[3]
 	var imp_vel: Vector3 = estado[4]
 	if dt > 0.0001:
 		var aceleracao: Vector3 = _vetor_seguro(
 			(vel_suave - vel_anterior) / dt, 18.0)
-		var alvo: Vector3 = (-aceleracao * 0.0016).limit_length(0.03)
+		var alvo: Vector3 = (-aceleracao
+			* lerpf(0.0022, 0.0014, cabelo_k)).limit_length(
+			lerpf(0.035, 0.022, cabelo_k))
+		var rigidez: float = lerpf(70.0, 125.0, cabelo_k)
+		var amortecimento: float = lerpf(5.6, 8.6, cabelo_k)
 		var passos: int = 2 if dt > 1.0 / 30.0 else 1
 		var sub: float = dt / float(passos)
 		for i: int in passos:
-			var forca: Vector3 = (alvo - imp) * 90.0 - imp_vel * 6.6
+			var forca: Vector3 = (alvo - imp) * rigidez \
+				- imp_vel * amortecimento
 			imp_vel = (imp_vel + forca * sub).limit_length(0.6)
 			imp = (imp + imp_vel * sub).limit_length(0.04)
 		if imp.length() < 0.00005 and imp_vel.length() < 0.0005:

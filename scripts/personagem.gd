@@ -6,13 +6,16 @@ extends Node3D
 ## API mantida: montar(opcoes), velocidade_visual, mancando, carregando,
 ## curvado, agachado, sentado, falando, rindo, gesticulando,
 ## gestos_idle, olhar_desvio. Novas: gesto_pedido (String, gesto do
-## diretor do prólogo), definir_escalada(tipo, t01) (poses de subir
+## diretor do prólogo; também aceita "expr_<expressão>" e
+## "olhar_<ator>" — encenação facial/olhar do prólogo pelo canal que
+## o diretor já entrega, ver _gesto_diretor), definir_escalada
 ## obstáculo pequeno/medio/grande, chamada pelo player), definir_lod
-## ("perto"|"medio"|"longe"), triangulos (Dictionary medido),
+## ("perto"|"medio"|"distante"|"longe"), triangulos (Dictionary),
 ## anexar_mochila() (mochila presa ao tronco, reage ao corpo).
 ##
 ## LOD: perto = subdivisão >100 mil tris (close/cutscene), medio =
-## malha completa ~37 mil, longe = ~4,4 mil pintado. Quem escolhe é o
+## malha completa ~30 mil, distante = ~13 mil (corpo far + camadas),
+## longe = ~4,5 mil pintado. Quem escolhe é o
 ## gameplay pela qualidade/distância — 100k em todo mundo ao mesmo
 ## tempo mata o iPhone 13; perto é pra quem está perto da câmera.
 ## Sombra não dobra mais o custo: perto/medio projetam por proxy
@@ -43,14 +46,74 @@ extends Node3D
 ## inclinação em curva/terreno, cansaço/dor, impacto por mola, facial
 ## (definir_expressao/olhar_para) e estado de contaminado da IA
 ## (definir_estado_contaminado) — ver docs/animacao.md.
+##
+## Frente K: telegraph de ataque sincronizado com a IA (0,45s — o
+## corpo se liga sozinho aos sinais do nó pai contaminado_no:
+## estado_mudou/ataque_iniciado/neutralizado/recuou_ferido; chamar
+## definir_estado_contaminado por frame continua seguro, repetir
+## "atacar" NÃO reinicia o telegraph), expressão facial por estado
+## do contaminado, e LOD de animação pra NPC distante
+## (definir_lod_animacao/definir_taxa_animacao; automático por
+## distância pra contaminado/sobrevivente/vizinho e pela malha
+## "longe"/"distante" — distante amostra pose como longe (20Hz);
+## telegraph/golpe, animação do diretor, escalada e fala sempre em
+## taxa cheia — ver docs/menu-hud.md).
 ## Cíclicas (caminhar/comer/...) rodam até parar_animacao(); de
 ## transição (sentar/levantar/deitar) seguram a pose final até parar
 ## ou tocar outra. sentar_mesa/levantar_mesa ligam/desligam "sentado"
 ## sozinhos no fim/início; as outras seguram pela própria animação.
+##
+## Frente AA (animação contextual + vida NPC): microvida por perfil
+## (respiração assimétrica/irregular, ofego pós-corrida, transferência
+## de peso com eventos, cabeça com mola, piscar assimétrico, dedos em
+## cascata), secundário com atraso (mochila em mola própria, tecido/
+## cabelo diferenciados em tecido.gd, impacto alimenta o tecido),
+## transições sem pop (gesto idle/diretor interrompido sai em fade,
+## crossfade entre gestos do diretor e ao reiniciar animação) e
+## passada casada com a velocidade (amplitude do quadril derivada do
+## comprimento da passada/perna — pé não desliza em média). Variação
+## por indivíduo via seed: opção "semente_anim" explícita vence;
+## elenco nomeado tem seed fixa da identidade; contaminado/vizinho/
+## sobrevivente ganham seed da instância (ninguém respira em coro).
+##
+## Frente BM (facial/fala close): boca por peças (lábio inferior
+## desce como mandíbula, superior sobe pouco, cavidade escura abre
+## entre eles — sem escalar a boca inteira), sílabas por eventos
+## com perfil por personagem (Amaric lento/contido, Marquise
+## expressiva, Josias pausas longas, Kaick rápido, Marta média,
+## Marley contido), sobrancelha de ênfase, cabeça micro por frase
+## (sem seno balançando), pálpebra que viaja no piscar (íris não
+## achata) e expressão com ataque/soltura próprios sem pop.
+## definir_fala_amplitude(0..1) liga o envelope real da voz
+## sintética quando quem chama tiver a amplitude; -1 = procedural.
+##
+## Frente BY (porte de arma): definir_arma_porte("faca"|"pistola"|
+## "espingarda"|"") assume os braços em idle/locomoção/agachado —
+## faca baixa contida junto à coxa, pistola numa mão baixa sem mira
+## de soldado, espingarda em duas mãos atravessada no quadril com a
+## esquerda no guarda-mão. Camada abaixo da escalada e da animação
+## do diretor: climb, interação (pegar/examinar), trocar_equipamento
+## e recarregar soltam o porte sozinhos e ele volta ao fim; sentado/
+## carregando/morto também soltam. Sem IK: poses FK calibradas pro
+## prop do gameplay preso em pulso_d (cano/lâmina em +Z do osso).
 
 const CorpoHumano := preload("res://scripts/corpo_humano.gd")
 const Tecido := preload("res://scripts/tecido.gd")
 const C := preload("res://scripts/construtor.gd")
+
+## Telegraph/golpe do contaminado — MESMOS tempos da IA
+## (ia/contaminado_ia.gd _atacar: telegraph 0,45s, golpe 0,22s,
+## cooldown 1,05s). O golpe visual termina quando o dano já caiu;
+## mudar um lado sem o outro dessincroniza a leitura do ataque.
+const TELEGRAPH_ATAQUE_S: float = 0.45
+const GOLPE_ATAQUE_S: float = 0.22
+const EXPRESSOES: Array = ["neutro", "medo", "tristeza", "raiva",
+	"surpresa", "sofrimento", "alegria", "contaminado"]
+## Ordem do enum Estado da IA (contaminado_ia.NOMES_ESTADO) pra
+## traduzir estado_mudou(de, para) sem acoplar no script da IA.
+const NOMES_ESTADO_IA: Array = ["repouso", "patrulha", "suspeita",
+	"investigar", "perseguir", "buscar", "perder_alvo", "atacar",
+	"recuar_ferido", "fugindo", "neutralizado"]
 
 var velocidade_visual: float = 0.0
 var mancando: bool = false
@@ -88,9 +151,7 @@ var gesto_pedido: String = "":
 	set(valor):
 		gesto_pedido = valor
 		if valor != "":
-			_gesto_dir_tipo = valor
-			_gesto_dir_t = 0.0
-			_gesto_dir_dur = 1.7
+			_gesto_diretor(valor)
 
 var _opcoes: Dictionary = {}
 var _raiz: Node3D
@@ -101,6 +162,7 @@ var _olhos: Array = []
 var _juntas: Dictionary = {}
 var _altura: float = 1.9
 var _postura: float = 0.0
+var _materiais_pool: bool = false  # NPC temporário: materiais do pool
 var _mat_roupa: ShaderMaterial
 var _mat_cabelo: ShaderMaterial
 var _mat_pele: ShaderMaterial
@@ -175,6 +237,15 @@ var _sacada_t: float = 0.8
 var _cont_alerta: float = 0.0
 var _cont_peso: float = 0.0
 var _ataque_t: float = 99.0
+var _ia_ligada_para: Node  # pai contaminado_no já conectado (sinais)
+# LOD de animação: intervalo entre poses (0 = toda frame). Explícito
+# vence o automático; acumulado carrega o delta inteiro pra pose
+# andar na velocidade certa mesmo pulando frames.
+var lod_animacao: String = ""  # "" auto|perto|medio|distante|longe
+var _anim_intervalo_explicito: float = -1.0
+var _anim_acumulado: float = 0.0
+var _anim_intervalo_auto: float = 0.0
+var _anim_checagem_t: float = 0.0
 var _caido: float = 0.0
 var _cross_pose: Dictionary = {}
 var _cross_raiz: Vector3 = Vector3.ZERO
@@ -182,6 +253,78 @@ var _cross_t: float = 1.0
 var _ultima_pose_anim: Dictionary = {}
 var _ultima_raiz_anim: Vector3 = Vector3.ZERO
 var _anim_avisou: bool = false
+# --- Frente AA: indivíduo/microvida/secundário/transições ---
+var _fase_ind: float = 0.0  # fase dos micro-movimentos (seed)
+var _ind_resp_freq: float = 1.0
+var _ind_resp_amp: float = 1.0
+var _ind_gesto_amp: float = 1.0
+var _ind_ombro_assim: float = 0.0
+var _ind_peso_pref: float = 0.0
+var _ind_peso_amp: float = 1.0
+var _ind_piscar: float = 1.0
+var _l_perna: float = 0.92  # quadril->tornozelo (case da passada)
+var _apoio: float = 0.0  # -1 peso na esquerda .. +1 na direita
+var _apoio_alvo: float = 0.0
+var _apoio_t: float = 4.0  # até a próxima transferência de peso
+var _ofego: float = 0.0  # panting pós-corrida (sobe rápido, cai lento)
+var _olhar_vel: Vector2 = Vector2.ZERO  # mola da cabeça (olhar)
+var _olhar_alvo_ant: Vector2 = Vector2.ZERO
+var _olho_rot: Vector2 = Vector2.ZERO  # rotação dos globos (suavizada)
+var _gesto_peso: float = 0.0  # envelope suavizado do gesto idle
+var _gesto_saindo: bool = false  # interrompido: sai em fade, sem pop
+var _gesto_dir_ant_tipo: String = ""
+var _gesto_dir_ant_t: float = 99.0
+var _gesto_dir_ant_dur: float = 1.7
+var _gesto_dir_cross: float = 1.0  # 0..1 crossfade entre gestos
+var _mochila_base: Vector3 = Vector3.ZERO
+var _mochila_rot: Vector2 = Vector2.ZERO  # pitch/roll da mola
+var _mochila_rot_vel: Vector2 = Vector2.ZERO
+var _mochila_bounce: float = 0.0
+var _mochila_bounce_vel: float = 0.0
+# --- Frente BM: fala/facial close ---
+var _rng_fala := RandomNumberGenerator.new()
+var _boca_pecas: Dictionary = {}  # nome -> [nó, pos_base, escala_base]
+var _olho_pecas: Array = []  # por olho: nome -> [nó, pos_base, escala_base]
+var _fala_amp: float = 0.75
+var _fala_dur_min: float = 0.14
+var _fala_dur_max: float = 0.22
+var _fala_pausa_min: float = 0.25
+var _fala_pausa_max: float = 0.55
+var _fala_frase_min: int = 4
+var _fala_frase_max: int = 8
+var _fala_sobr_ganho: float = 0.85
+var _fala_cab_ganho: float = 0.8
+var _fala_ataque: float = 22.0
+var _fala_soltura: float = 13.0
+var _fala_abertura: float = 0.0  # 0 fechada .. ~1 aberta (suavizada)
+var _fala_alvo: float = 0.0
+var _fala_largura: float = 1.0
+var _fala_largura_alvo: float = 1.0
+var _fala_t: float = 0.0  # até a próxima sílaba/pausa
+var _fala_dur_atual: float = 0.18  # duração da sílaba corrente
+var _fala_frase_restam: int = 5
+var _fala_em_pausa: bool = false
+var _fala_sobr: float = 0.0  # ênfase de sobrancelha 0..1
+var _fala_sobr_alvo: float = 0.0
+var _fala_cabeca: Vector2 = Vector2.ZERO  # micro pitch/roll da frase
+var _fala_cabeca_alvo: Vector2 = Vector2.ZERO
+var _fala_lenta: float = 0.0  # abertura em passa-baixa (aceno sutil)
+var _fala_amplitude_ext: float = -1.0  # >=0: envelope da voz real
+var _facial_abertura: float = 0.0
+var _facial_largura: float = 1.0
+var _facial_dy: float = 0.0
+var _facial_rot: float = 0.0
+# --- Frente BY: porte de arma (empunhadura idle/locomoção) ---
+## Arma equipada cujo prop o gameplay pendura em pulso_d (Frente BO).
+## "" = sem porte (pose de sempre). Somente leitura p/ quem chama;
+## quem muda é definir_arma_porte().
+var arma_porte_atual: String = ""
+var _arma_porte: String = ""
+var _p_porte: float = 0.0  # peso suavizado da camada de porte
+var _porte_suave: Dictionary = {}  # alvo suavizado (crossfade de arma)
+var _porte_arma_pose: String = ""  # ultima arma da pose (saida em fade)
+var _fechar_porte_d: float = 0.0  # dedos da mão da arma (0..1)
+var _fechar_porte_e: float = 0.0  # dedos da esquerda (espingarda)
 
 
 # ------------------------------------------------- API Frente F
@@ -206,17 +349,266 @@ func definir_perfil(nome: String) -> void:
 	perfil = nome
 	if nome == "contaminado" and estado_contaminado == "":
 		estado_contaminado = "repouso"
+	_aplicar_perfil_fala()
 
 
 func expressoes_disponiveis() -> Array:
-	return ["neutro", "medo", "tristeza", "raiva", "surpresa",
-		"sofrimento", "alegria", "contaminado"]
+	return EXPRESSOES
+
+
+## Envelope real da voz (0..1, por frame) p/ casar a boca com a
+## fala sintetizada; -1 volta ao envelope procedural por sílaba.
+func definir_fala_amplitude(valor: float) -> void:
+	_fala_amplitude_ext = clampf(valor, -1.0, 1.15) if valor >= 0.0 else -1.0
+
+
+## Ritmo/amplitude de fala por personagem (Frente BM). Identidade
+## do elenco vence; perfil cobre Kaick/contaminado/fundo. Amaric
+## grave e lento (sílaba longa, boca contida, cabeça quieta),
+## Marquise expressiva (rápida, abre mais, sobrancelha/cabeça
+## acompanham), Josias idoso (pausas longas, frase curta), Kaick
+## jovem rápido, Marta média-expressiva, Marley contido.
+func _aplicar_perfil_fala() -> void:
+	var quem: String = str(_opcoes.get("identidade", ""))
+	if quem == "vizinha":
+		quem = "marta"
+	if quem not in ["marley", "amaric", "marquise", "josias", "kaick",
+			"marta", "contaminado"]:
+		quem = perfil
+	match quem:
+		"marley":
+			_fala_amp = 0.58
+			_fala_dur_min = 0.16
+			_fala_dur_max = 0.24
+			_fala_pausa_min = 0.30
+			_fala_pausa_max = 0.65
+			_fala_frase_min = 4
+			_fala_frase_max = 7
+			_fala_sobr_ganho = 0.65
+			_fala_cab_ganho = 0.55
+			_fala_ataque = 20.0
+			_fala_soltura = 12.0
+		"amaric":
+			_fala_amp = 0.52
+			_fala_dur_min = 0.24
+			_fala_dur_max = 0.36
+			_fala_pausa_min = 0.40
+			_fala_pausa_max = 0.85
+			_fala_frase_min = 3
+			_fala_frase_max = 6
+			_fala_sobr_ganho = 0.5
+			_fala_cab_ganho = 0.45
+			_fala_ataque = 16.0
+			_fala_soltura = 10.0
+		"marquise":
+			_fala_amp = 1.0
+			_fala_dur_min = 0.12
+			_fala_dur_max = 0.19
+			_fala_pausa_min = 0.20
+			_fala_pausa_max = 0.45
+			_fala_frase_min = 5
+			_fala_frase_max = 9
+			_fala_sobr_ganho = 1.3
+			_fala_cab_ganho = 1.15
+			_fala_ataque = 26.0
+			_fala_soltura = 15.0
+		"josias":
+			_fala_amp = 0.68
+			_fala_dur_min = 0.22
+			_fala_dur_max = 0.34
+			_fala_pausa_min = 0.55
+			_fala_pausa_max = 1.15
+			_fala_frase_min = 3
+			_fala_frase_max = 5
+			_fala_sobr_ganho = 0.8
+			_fala_cab_ganho = 0.6
+			_fala_ataque = 17.0
+			_fala_soltura = 10.0
+		"kaick":
+			_fala_amp = 0.82
+			_fala_dur_min = 0.11
+			_fala_dur_max = 0.17
+			_fala_pausa_min = 0.18
+			_fala_pausa_max = 0.40
+			_fala_frase_min = 5
+			_fala_frase_max = 10
+			_fala_sobr_ganho = 1.0
+			_fala_cab_ganho = 0.9
+			_fala_ataque = 26.0
+			_fala_soltura = 15.0
+		"marta":
+			_fala_amp = 0.85
+			_fala_dur_min = 0.15
+			_fala_dur_max = 0.22
+			_fala_pausa_min = 0.28
+			_fala_pausa_max = 0.60
+			_fala_frase_min = 4
+			_fala_frase_max = 8
+			_fala_sobr_ganho = 1.05
+			_fala_cab_ganho = 0.85
+			_fala_ataque = 22.0
+			_fala_soltura = 13.0
+		"contaminado":
+			_fala_amp = 0.72
+			_fala_dur_min = 0.09
+			_fala_dur_max = 0.30
+			_fala_pausa_min = 0.35
+			_fala_pausa_max = 1.0
+			_fala_frase_min = 2
+			_fala_frase_max = 5
+			_fala_sobr_ganho = 0.4
+			_fala_cab_ganho = 0.7
+			_fala_ataque = 18.0
+			_fala_soltura = 9.0
+		_:
+			_fala_amp = 0.75
+			_fala_dur_min = 0.14
+			_fala_dur_max = 0.22
+			_fala_pausa_min = 0.25
+			_fala_pausa_max = 0.55
+			_fala_frase_min = 4
+			_fala_frase_max = 8
+			_fala_sobr_ganho = 0.85
+			_fala_cab_ganho = 0.8
+			_fala_ataque = 22.0
+			_fala_soltura = 13.0
+
+
+## Sílabas por eventos (Frente BM): cada sílaba tem duração,
+## amplitude e largura próprias; consoante fecha a boca, sílaba
+## tônica abre mais e levanta a sobrancelha, frase termina em
+## pausa de verdade (boca fecha, piscar provável, cabeça muda de
+## micro-pose). Substitui o seno+pausa binária que saltava
+## ~7 mm num frame e era idêntico p/ todo o elenco.
+func _atualizar_fala(delta: float) -> void:
+	if not falando and _p_falando < 0.02:
+		_fala_alvo = 0.0
+		_fala_largura_alvo = 1.0
+		_fala_sobr_alvo = 0.0
+		_fala_cabeca_alvo = Vector2.ZERO
+		_fala_t = 0.0
+		_fala_em_pausa = false
+	elif falando:
+		_fala_t -= delta
+		if _fala_t <= 0.0:
+			if _fala_em_pausa:
+				_fala_em_pausa = false
+				_fala_frase_restam = _rng_fala.randi_range(
+					_fala_frase_min, _fala_frase_max)
+			_fala_frase_restam -= 1
+			if _fala_frase_restam < 0:
+				# Pausa entre frases: fecha, respira, pisca, recentra.
+				_fala_em_pausa = true
+				_fala_t = _rng_fala.randf_range(
+					_fala_pausa_min, _fala_pausa_max)
+				_fala_dur_atual = _fala_t
+				_fala_alvo = _fala_amp * 0.03
+				_fala_largura_alvo = 0.98
+				_fala_sobr_alvo = 0.0
+				_fala_cabeca_alvo = Vector2(
+					_rng_fala.randf_range(-0.016, 0.020),
+					_rng_fala.randf_range(-0.013, 0.013)) * _fala_cab_ganho
+				if _piscar_k <= 0.0 and _rng_fala.randf() < 0.55:
+					_piscar_t = minf(_piscar_t,
+						_rng_fala.randf_range(0.02, 0.14))
+			else:
+				_fala_t = _rng_fala.randf_range(_fala_dur_min, _fala_dur_max)
+				_fala_dur_atual = _fala_t
+				var sorteio: float = _rng_fala.randf()
+				if sorteio < 0.22:
+					# Consoante de boca fechada (p/b/m): fecha mesmo.
+					_fala_alvo = _fala_amp * _rng_fala.randf_range(0.03, 0.18)
+				elif sorteio < 0.47:
+					# Tônica: abre mais, sobrancelha acompanha.
+					_fala_alvo = _fala_amp * _rng_fala.randf_range(0.85, 1.12)
+					if _rng_fala.randf() < 0.6:
+						_fala_sobr_alvo = _rng_fala.randf_range(0.45, 1.0)
+				else:
+					_fala_alvo = _fala_amp * _rng_fala.randf_range(0.25, 0.75)
+					_fala_sobr_alvo *= 0.45
+				# Vogal aberta estreita um tico, fechada alarga.
+				_fala_largura_alvo = clampf(1.07 - _fala_alvo * 0.24
+					+ _rng_fala.randf_range(-0.05, 0.07), 0.82, 1.10)
+	if _fala_amplitude_ext >= 0.0 and falando:
+		# Envelope da voz real vence o alvo procedural da sílaba.
+		_fala_alvo = clampf(_fala_amplitude_ext, 0.0, 1.15) * _fala_amp
+		_fala_largura_alvo = clampf(1.07 - _fala_alvo * 0.24, 0.82, 1.10)
+	# Soltura no fim da sílaba: a boca fecha um tico antes da
+	# próxima (oscilação de fala, não platô de boca aberta).
+	var alvo_efetivo: float = _fala_alvo
+	if falando and not _fala_em_pausa and _fala_amplitude_ext < 0.0 \
+			and _fala_dur_atual > 0.01 \
+			and _fala_t < _fala_dur_atual * 0.45:
+		alvo_efetivo = _fala_alvo * 0.38
+	var taxa: float = _fala_ataque if alvo_efetivo > _fala_abertura \
+		else _fala_soltura
+	_fala_abertura = lerpf(_fala_abertura, alvo_efetivo,
+		1.0 - exp(-delta * taxa))
+	_fala_largura = lerpf(_fala_largura, _fala_largura_alvo,
+		1.0 - exp(-delta * 9.0))
+	_fala_sobr = lerpf(_fala_sobr, _fala_sobr_alvo,
+		1.0 - exp(-delta * (5.0 if _fala_sobr_alvo > _fala_sobr else 3.0)))
+	_fala_cabeca = _fala_cabeca.lerp(_fala_cabeca_alvo,
+		1.0 - exp(-delta * 3.2))
+	_fala_lenta = lerpf(_fala_lenta, _fala_abertura,
+		1.0 - exp(-delta * 2.5))
+
+
+## Boca por peças (Frente BM): abertura 0..~1.1 (negativo = lábios
+## apertados). Lábio inferior desce como mandíbula e recua um tico,
+## superior sobe pouco, cavidade escura (LinhaBoca) abre entre
+## eles, lábios afinam ao abrir e a largura acompanha a vogal.
+## Sem escalar o nó inteiro: lábio não infla nem atravessa o
+## queixo, e não há dente p/ atravessar (cavidade lê interior).
+func _aplicar_boca(abertura: float, largura: float, dy: float,
+		rot_z: float) -> void:
+	if not is_instance_valid(_boca):
+		return
+	var a: float = clampf(abertura, -0.25, 1.15)
+	var a_pos: float = maxf(a, 0.0)
+	var aperto: float = maxf(-a, 0.0)
+	var k: float = _altura / 1.8
+	_boca.scale = Vector3(
+		clampf(largura * (1.0 - 0.08 * a_pos), 0.6, 1.45), 1.0, 1.0)
+	_boca.position = _boca_base + Vector3(0.0,
+		dy - a_pos * 0.0016 * k, a_pos * 0.0005 * k)
+	_boca.rotation.z = rot_z
+	for nome_peca: String in _boca_pecas.keys():
+		var entrada: Array = _boca_pecas[nome_peca] as Array
+		var peca: Node3D = entrada[0] as Node3D
+		if not is_instance_valid(peca):
+			continue
+		var pos_base: Vector3 = entrada[1] as Vector3
+		var esc_base: Vector3 = entrada[2] as Vector3
+		match nome_peca:
+			"LabioSuperior":
+				peca.position = pos_base + Vector3(0.0,
+					a_pos * 0.0021 * k - aperto * 0.0028 * k, 0.0)
+				peca.scale = Vector3(esc_base.x * (1.0 - 0.04 * a_pos),
+					esc_base.y * (1.0 - 0.16 * a_pos + 0.10 * aperto),
+					esc_base.z)
+			"LabioInferior":
+				peca.position = pos_base + Vector3(0.0,
+					-a_pos * 0.0060 * k + aperto * 0.0036 * k,
+					-a_pos * 0.0011 * k)
+				peca.scale = Vector3(esc_base.x * (1.0 - 0.05 * a_pos),
+					esc_base.y * (1.0 - 0.20 * a_pos + 0.08 * aperto),
+					esc_base.z)
+			"LinhaBoca":
+				# Avança ao abrir: sem furo na malha do rosto, a
+				# cavidade precisa ficar à frente da pele entre os
+				# lábios, senão o vão mostra pele (boca de boneco).
+				peca.position = pos_base + Vector3(0.0,
+					-a_pos * 0.0019 * k, a_pos * 0.0048 * k)
+				peca.scale = Vector3(esc_base.x * (1.0 - 0.10 * a_pos),
+					maxf(0.018, esc_base.y + a_pos * 0.40),
+					esc_base.z)
 
 
 ## duracao > 0: expressão temporária, volta a neutro sozinha.
 func definir_expressao(nome: String, intensidade: float = 1.0,
 		duracao: float = 0.0) -> bool:
-	if nome not in expressoes_disponiveis():
+	if nome not in EXPRESSOES:
 		return false
 	_expr_alvo = nome
 	expressao_atual = nome
@@ -237,12 +629,98 @@ func limpar_olhar() -> void:
 	_olhar_dur = 0.0
 
 
+## Gesto do diretor (prólogo): além dos gestos corporais
+## (risada/enfase/suspiro/olhar/servir/beijo/beber/celular), aceita
+## encenação facial pelo mesmo canal que o diretor já entrega via
+## gesto_pedido — sem exigir sintaxe nova no gameplay:
+##   "expr_<nome>"   -> definir_expressao(nome, intensidade da cena)
+##                      (persiste até o próximo expr_; neutro limpa)
+##   "olhar_<ator>"  -> olhar_para(olhos do ator nomeado na cena:
+##                      marley/amaric/marquise/josias/marta/kaick/tv)
+##   "olhar_limpar"  -> limpar_olhar() (sem isto o olhar de uma cena
+##                      vazava p/ seguinte: Marley carregava o
+##                      olhar_amaric pelo quarto/escombros)
+##   "expr_limpar"   -> definir_expressao("neutro") (alias do
+##                      expr_neutro, que já existia)
+## Intensidade por expressão: medo/tristeza/alegria de cena são
+## legíveis sem virar careta; surpresa/sofrimento pedem mais.
+const _EXPR_CENA_INTENSIDADE: Dictionary = {
+	"neutro": 1.0, "alegria": 0.75, "tristeza": 0.8, "medo": 0.85,
+	"surpresa": 0.9, "sofrimento": 0.9, "raiva": 0.7,
+	"contaminado": 0.8}
+const _ATOR_NO_CENA: Dictionary = {
+	"marley": "Marley", "amaric": "Amaric", "marquise": "Marquise",
+	"josias": "Josias", "marta": "DonaMarta", "kaick": "Kaick",
+	"tv": "TVLigada"}
+
+
+func _gesto_diretor(valor: String) -> void:
+	if valor == "olhar_limpar":
+		limpar_olhar()
+		return
+	if valor == "expr_limpar":
+		definir_expressao("neutro", 1.0)
+		return
+	if valor.begins_with("expr_"):
+		var nome_expr: String = valor.trim_prefix("expr_")
+		definir_expressao(nome_expr,
+			float(_EXPR_CENA_INTENSIDADE.get(nome_expr, 0.8)))
+		return
+	if valor.begins_with("olhar_"):
+		_olhar_ator_cena(valor.trim_prefix("olhar_"))
+		return
+	# Crossfade com o gesto anterior ainda vivo: trocar de gesto no
+	# meio não pode teleportar o braço (pop medido de ~1 rad/frame).
+	if _gesto_dir_tipo != "" and _gesto_dir_t < _gesto_dir_dur:
+		_gesto_dir_ant_tipo = _gesto_dir_tipo
+		_gesto_dir_ant_t = _gesto_dir_t
+		_gesto_dir_ant_dur = _gesto_dir_dur
+		_gesto_dir_cross = 0.0
+	_gesto_dir_tipo = valor
+	_gesto_dir_t = 0.0
+	_gesto_dir_dur = 1.7
+
+
+## Olhar pra outro ator da cena pelo nome do roteiro: resolve o nó
+## na árvore (elenco do gameplay) e mira na altura dos olhos dele.
+## Alvo fora de cena/inexistente = mantém o olhar atual (nunca
+## quebra a encenação). A posição é a do início do passo; quem
+## dirige reemite o olhar a cada troca de plano/fala.
+func _olhar_ator_cena(ator: String) -> void:
+	if not is_inside_tree():
+		return
+	var nome_no: String = String(_ATOR_NO_CENA.get(ator, ""))
+	if nome_no == "":
+		return
+	var raiz_cena: Node = get_tree().current_scene
+	if raiz_cena == null:
+		raiz_cena = get_tree().root
+	var alvo: Node = raiz_cena.find_child(nome_no, true, false)
+	if alvo == null or not (alvo is Node3D) or alvo == self \
+			or alvo == get_parent():
+		return
+	var pos_alvo: Vector3 = (alvo as Node3D).global_position
+	# Olhos do alvo (TV: centro da tela fica ~1,05m; ator sentado ou
+	# em pé, 1,35m lê como rosto sem mirar no topo da cabeça).
+	pos_alvo.y += 1.05 if ator == "tv" else 1.35
+	olhar_para(pos_alvo)
+
+
 ## Empurrão/golpe/queda: direção no espaço do corpo (x lateral,
 ## y frente), força ~0,5 (esbarrão) a 2,5 (golpe forte).
 func aplicar_impacto(dir_local: Vector2, forca: float) -> void:
 	var d: Vector2 = dir_local.normalized() if dir_local.length() > 0.01 \
 		else Vector2(0.0, 1.0)
 	_impacto_vel += Vector2(d.y, -d.x) * clampf(forca, 0.0, 3.0) * 2.6
+	# Secundário: roupa/cabelo/mochila levam o empurrão junto (antes
+	# só o tronco reagia e o tecido ficava colado no impacto).
+	var empurrao_mundo: Vector3 = global_transform.basis \
+		* Vector3(d.x, 0.25, d.y) * clampf(forca, 0.0, 3.0) * 0.16
+	if _mat_roupa != null:
+		Tecido.impulso(_mat_roupa, empurrao_mundo)
+	if _mat_cabelo != null:
+		Tecido.impulso(_mat_cabelo, empurrao_mundo * 0.7)
+	_mochila_rot_vel += Vector2(d.y, -d.x) * clampf(forca, 0.0, 3.0) * 0.55
 	if forca > 0.8:
 		definir_expressao("sofrimento", clampf(forca * 0.45, 0.0, 1.0), 1.4)
 
@@ -250,9 +728,16 @@ func aplicar_impacto(dir_local: Vector2, forca: float) -> void:
 ## Estados da IA (docs/ia-e-sistemas.md): repouso, patrulha, suspeita,
 ## investigar, perseguir, atacar, buscar, perder_alvo, recuar_ferido,
 ## fugindo, neutralizado. alerta 0..1 modula foco/tremor.
+## Contrato de sincronia: o telegraph só (re)começa na TRANSIÇÃO pra
+## "atacar" (ou em iniciar_ataque_contaminado, ligado ao sinal
+## ataque_iniciado da IA) — chamar isto todo frame com o mesmo estado
+## não reinicia nada, então integração por polling e por sinal podem
+## coexistir sem dessincronizar os 0,45s.
 func definir_estado_contaminado(estado: String, alerta: float = 0.0) -> void:
-	if estado != estado_contaminado and estado == "atacar":
+	var mudou: bool = estado != estado_contaminado
+	if mudou and estado == "atacar":
 		_ataque_t = 0.0
+		_anim_acumulado = 0.0  # telegraph nunca espera o LOD
 	estado_contaminado = estado
 	_cont_alerta = clampf(alerta, 0.0, 1.0)
 	if estado != "":
@@ -261,6 +746,146 @@ func definir_estado_contaminado(estado: String, alerta: float = 0.0) -> void:
 		morto = true
 	elif estado != "":
 		morto = false
+	if mudou and estado != "":
+		_expressao_do_estado(estado)
+
+
+## Início do ataque pela IA (sinal ataque_iniciado): zera o relógio
+## do telegraph no mesmo frame em que a IA começa a contar os 0,45s.
+func iniciar_ataque_contaminado() -> void:
+	_ataque_t = 0.0
+	_anim_acumulado = 0.0
+	estado_contaminado = "atacar"
+	perfil = "contaminado"
+	morto = false
+	_expressao_do_estado("atacar")
+
+
+## Fase atual do ataque: "" | "telegraph" | "golpe" | "cooldown".
+func fase_ataque() -> String:
+	if estado_contaminado != "atacar":
+		return ""
+	if _ataque_t < TELEGRAPH_ATAQUE_S:
+		return "telegraph"
+	if _ataque_t < TELEGRAPH_ATAQUE_S + GOLPE_ATAQUE_S:
+		return "golpe"
+	return "cooldown"
+
+
+## 0..1 do telegraph (1 = golpe caindo agora, junto do dano da IA).
+func progresso_telegraph() -> float:
+	if estado_contaminado != "atacar":
+		return 0.0
+	return clampf(_ataque_t / TELEGRAPH_ATAQUE_S, 0.0, 1.0)
+
+
+## Expressão facial por estado — só na transição (nunca por frame):
+## quem manda no rosto entre transições continua sendo o diretor via
+## definir_expressao; o estado seguinte retoma daqui.
+func _expressao_do_estado(estado: String) -> void:
+	match estado:
+		"repouso", "patrulha":
+			definir_expressao("contaminado", 0.55)
+		"suspeita", "investigar", "buscar", "perder_alvo":
+			definir_expressao("contaminado", 0.8)
+		"perseguir":
+			definir_expressao("raiva", 0.85)
+		"atacar":
+			definir_expressao("raiva", 1.0)
+		"recuar_ferido":
+			definir_expressao("sofrimento", 0.9)
+		"fugindo":
+			definir_expressao("medo", 0.85)
+		"neutralizado":
+			definir_expressao("sofrimento", 0.6, 2.5)
+
+
+## Liga o corpo aos sinais do nó pai quando ele é um contaminado_no
+## (estado_mudou/ataque_iniciado/neutralizado/recuou_ferido): o
+## telegraph e as expressões passam a seguir a IA sem o gameplay
+## precisar chamar nada por frame. Pai sem esses sinais (Marley,
+## família, Marta) = nada acontece. Idempotente por pai.
+func _ligar_ia_do_pai() -> void:
+	var pai: Node = get_parent()
+	if pai == null or pai == _ia_ligada_para:
+		return
+	if not (pai.has_signal("ataque_iniciado")
+			and pai.has_signal("estado_mudou")
+			and pai.has_method("estado_nome")):
+		return
+	_ia_ligada_para = pai
+	pai.connect("ataque_iniciado", iniciar_ataque_contaminado)
+	pai.connect("estado_mudou", _ao_ia_estado_mudou)
+	if pai.has_signal("neutralizado"):
+		pai.connect("neutralizado", _ao_ia_neutralizado)
+	if pai.has_signal("recuou_ferido"):
+		pai.connect("recuou_ferido", _ao_ia_recuou_ferido)
+	# Estado inicial (ex.: sentado da Cena 7 em repouso).
+	var inicial: String = String(pai.call("estado_nome"))
+	if inicial in NOMES_ESTADO_IA:
+		definir_estado_contaminado(inicial, _alerta_da_ia())
+
+
+func _alerta_da_ia() -> float:
+	if _ia_ligada_para == null:
+		return _cont_alerta
+	var ia: Variant = _ia_ligada_para.get("ia")
+	if ia != null and ia.has_method("alerta"):
+		return clampf(float(ia.call("alerta")), 0.0, 1.0)
+	return _cont_alerta
+
+
+func _ao_ia_estado_mudou(_de: int, para: int) -> void:
+	if para >= 0 and para < NOMES_ESTADO_IA.size():
+		definir_estado_contaminado(String(NOMES_ESTADO_IA[para]),
+			_alerta_da_ia())
+
+
+func _ao_ia_neutralizado() -> void:
+	definir_estado_contaminado("neutralizado", _cont_alerta)
+
+
+func _ao_ia_recuou_ferido() -> void:
+	# O estado_mudou pra recuar_ferido/fugindo também dispara; aqui é
+	# só a careta imediata do golpe que fez ele recuar.
+	definir_expressao("sofrimento", 1.0, 1.6)
+	aplicar_impacto(Vector2(0.0, 1.0), 0.9)
+
+
+## LOD de animação explícito (integração por distância/setor):
+## "perto" = toda frame, "medio" = 30Hz, "longe"/"distante" = 15Hz
+## (distante é alias de longe aqui), "" = volta
+## ao automático. A pose usa o delta acumulado, então a velocidade
+## do movimento não muda — só a taxa de amostragem da pose.
+func definir_lod_animacao(nivel: String) -> void:
+	lod_animacao = nivel
+	match nivel:
+		"perto":
+			_anim_intervalo_explicito = 0.0
+		"medio":
+			_anim_intervalo_explicito = 1.0 / 30.0
+		"longe", "distante":
+			_anim_intervalo_explicito = 1.0 / 15.0
+		_:
+			lod_animacao = ""
+			_anim_intervalo_explicito = -1.0
+	_anim_acumulado = 0.0
+
+
+## Taxa explícita em Hz (<= 0 = toda frame). Vence o automático.
+func definir_taxa_animacao(hz: float) -> void:
+	_anim_intervalo_explicito = 1.0 / hz if hz > 0.0 else 0.0
+	_anim_acumulado = 0.0
+
+
+func _intervalo_animacao() -> float:
+	if _anim_intervalo_explicito >= 0.0:
+		return _anim_intervalo_explicito
+	if lod_atual == "longe" or lod_atual == "distante":
+		# Malha longe/distante = corpo longe: pose a 20Hz (distante
+		# tratado como longe — a 12-17m ninguém lê pose a 60Hz).
+		return 1.0 / 20.0
+	return _anim_intervalo_auto
 
 
 func _nivel_qualidade() -> int:
@@ -276,18 +901,82 @@ func _ready() -> void:
 	# personagem vivo é requisito, não enfeite.
 	process_mode = Node.PROCESS_MODE_INHERIT
 	set_process(true)
+	_ligar_ia_do_pai()
+	# Dessincroniza a checagem de distância do LOD entre NPCs (não
+	# pode todo mundo medir câmera no mesmo frame).
+	_anim_checagem_t = randf() * 0.3
 
 
 func montar(opcoes: Dictionary) -> void:
 	_rng.randomize()
 	process_mode = Node.PROCESS_MODE_INHERIT
 	set_process(true)
-	_opcoes = opcoes.duplicate()
+	_ligar_ia_do_pai()
+	# Identidade do fundo (Frente AZ): corpo_humano deriva porte/
+	# etnia/cabelo/barba/roupa/postura/cansaço da identidade (elenco
+	# principal intacto). Genérico sem identidade ganha balde da
+	# instância (0..7) p/ não clonar lado a lado sem explodir o
+	# cache de malhas — no máximo 8 assinaturas por opções iguais.
+	var op_var: Dictionary = opcoes.duplicate()
+	if str(op_var.get("identidade", "")) in ["", "generico"] \
+			and not op_var.has("semente_variedade"):
+		op_var["semente_variedade"] = int(get_instance_id() % 8)
+	_opcoes = CorpoHumano.aplicar_variedade(op_var)
+	opcoes = _opcoes
 	_altura = float(opcoes.get("altura", 1.9))
 	_postura = clampf(float(opcoes.get("postura", 0.0)), 0.0, 1.0)
+	if opcoes.has("cansaco"):
+		cansaco = clampf(float(opcoes["cansaco"]), 0.0, 1.0)
 	lod_atual = str(opcoes.get("lod", "medio"))
 	var nivel: int = _nivel_qualidade()
-	var semente: float = _rng.randf_range(0.0, 20.0)
+	# Seed do indivíduo (Frente AA): explícita vence; elenco nomeado
+	# (identidade única) tem traços estáveis entre sessões; fundo
+	# (contaminado/vizinho/sobrevivente/genérico) varia por instância
+	# pra ninguém respirar/piscar/transferir peso em coro.
+	var identidade_op: String = str(opcoes.get("identidade", ""))
+	var fundo: bool = bool(opcoes.get("contaminado", false)) \
+		or str(opcoes.get("perfil", "")) in ["contaminado", "vizinho",
+			"sobrevivente"] or identidade_op in ["", "contaminado",
+			"generico"] or identidade_op.begins_with("vizinho_") \
+		or identidade_op.begins_with("vizinha_") \
+		or identidade_op.begins_with("sobrevivente_")
+	var semente_anim: float
+	if opcoes.has("semente_anim"):
+		semente_anim = float(opcoes["semente_anim"])
+	elif fundo:
+		semente_anim = float(get_instance_id() % 100000)
+	else:
+		semente_anim = float(absi(identidade_op.hash()) % 100000)
+	var rng_ind := RandomNumberGenerator.new()
+	rng_ind.seed = int(semente_anim * 7919.0) + 12345
+	_fase_ind = rng_ind.randf_range(0.0, TAU)
+	_ind_resp_freq = rng_ind.randf_range(0.92, 1.09)
+	_ind_resp_amp = rng_ind.randf_range(0.85, 1.16)
+	_ind_gesto_amp = rng_ind.randf_range(0.85, 1.12)
+	_ind_ombro_assim = rng_ind.randf_range(-0.022, 0.022)
+	_ind_peso_pref = rng_ind.randf_range(-0.38, 0.38)
+	_ind_peso_amp = rng_ind.randf_range(0.72, 1.18)
+	_ind_piscar = rng_ind.randf_range(0.85, 1.22)
+	# Relógios dessincronizados já no nascimento.
+	_resp_fase = rng_ind.randf_range(0.0, TAU)
+	_proximo_gesto = rng_ind.randf_range(2.5, 8.0)
+	_piscar_t = rng_ind.randf_range(0.8, 4.0)
+	_olhar_t = rng_ind.randf_range(0.5, 3.0)
+	_apoio = _ind_peso_pref
+	_apoio_alvo = _ind_peso_pref
+	_apoio_t = rng_ind.randf_range(2.0, 6.0)
+	_sacada_t = rng_ind.randf_range(0.3, 1.2)
+	# Fala com seed do indivíduo: elenco repete o ritmo próprio,
+	# fundo não fala em coro (Frente BM).
+	_rng_fala.seed = int(semente_anim * 104729.0) + 999331
+	_fala_abertura = 0.0
+	_fala_alvo = 0.0
+	_fala_t = 0.0
+	_fala_em_pausa = false
+	_fala_frase_restam = 5
+	# Semente do tecido amarrada ao indivíduo (fase de trama/vento
+	# estável p/ elenco, própria p/ fundo).
+	var semente: float = fmod(absf(semente_anim) * 0.371, 20.0)
 	# Era: antes limpo, depois poeira. Sujeira direta vence a era,
 	# mas "antes" trava o teto (ninguém janta coberto de cinza).
 	var era: String = str(opcoes.get("era", ""))
@@ -297,51 +986,101 @@ func montar(opcoes: Dictionary) -> void:
 	if era == "antes":
 		_sujeira = minf(_sujeira, 0.08)
 	_sujeira = clampf(_sujeira, 0.0, 1.0)
-	_mat_roupa = Tecido.material_roupa({
-		"nivel": nivel, "semente": semente,
-		"sujeira": _sujeira, "gap": 0.014, "rugosidade": 0.94,
-		"escala_trama": 680.0, "altura": _altura})
-	_mat_pele = Tecido.material_pele({
-		"nivel": nivel, "semente": semente + 7.3,
-		"sujeira": _sujeira * 0.75, "rugosidade": 0.62,
-		"altura": _altura})
-	# Cabelo sem capacete: o padrão do tecido (rugosidade 0,42, brilho
-	# 0,6, fio grosso) lia como calota de plástico no close. Fio mais
-	# fino, rugosidade maior e sheen contido por estilo.
-	var estilo_cab: String = str(opcoes.get("estilo_cabelo", "social"))
-	# Cabelo fosco de verdade: rugosidade alta, sheen mínimo, fio fino.
-	# O brilho anterior lia capacete de plástico / grisalho prateado.
-	var fio_escala: float = 560.0
-	# Social (Marley): fosco demais lia silhueta preta no close lateral
-	# (capturas polimento-0030); sheen contido separa mecha sem plástico.
-	var cab_rugosidade: float = 0.76
-	var cab_brilho: float = 0.20
-	match estilo_cab:
-		"cacheado":
-			fio_escala = 460.0
-			cab_rugosidade = 0.86
-		"comprido":
-			fio_escala = 620.0
-			cab_rugosidade = 0.70
-			cab_brilho = 0.24
-		"curto", "coque":
-			fio_escala = 520.0
-			cab_rugosidade = 0.82
-			cab_brilho = 0.14
-		"grisalho":
-			fio_escala = 560.0
-			cab_rugosidade = 0.95
-			cab_brilho = 0.03
-	_mat_cabelo = Tecido.material_cabelo({
-		"nivel": nivel, "semente": semente + 3.1,
-		"rugosidade": cab_rugosidade, "brilho": cab_brilho,
-		"escala_fio": fio_escala, "sujeira": _sujeira * 0.35,
-		"amplitude": 0.03, "fio_no_u": true})
+	# NPC temporário (vizinho/sobrevivente de fundo): materiais vêm
+	# do pool do tecido e voltam na morte/remontagem — elenco fixo
+	# (Marley/família) mantém material próprio, como antes.
+	_materiais_pool = bool(opcoes.get("temporario", false)) \
+		or bool(opcoes.get("pool_materiais", false))
+	_criar_materiais(nivel, semente,
+		str(opcoes.get("estilo_cabelo", "social")))
 	if bool(opcoes.get("contaminado", false)):
 		definir_perfil("contaminado")
 	elif opcoes.has("perfil"):
 		definir_perfil(str(opcoes["perfil"]))
+	_aplicar_perfil_fala()
 	_reconstruir()
+
+
+## Materiais roupa/pele/cabelo (montar e definir_era): NPC
+## temporário retira do pool do tecido (obter_material) e devolve
+## os anteriores; elenco fixo cria material próprio. Cabelo fosco
+## por estilo (o padrão antigo lia capacete de plástico no close;
+## social com sheen contido separa mecha sem virar silhueta preta).
+func _criar_materiais(nivel: int, semente: float,
+		estilo_cab: String) -> void:
+	_devolver_materiais()
+	# Desgaste de borda (Frente AZ): sobrevivente/contaminado com
+	# roupa gasta; vizinho de antes quase novo. 3 níveis só.
+	var desgaste: float = 0.12
+	if str(_opcoes.get("perfil", "")) in ["sobrevivente", "contaminado"] \
+			or bool(_opcoes.get("contaminado", false)) or _sujeira >= 0.6:
+		desgaste = 0.55
+	elif _sujeira >= 0.3:
+		desgaste = 0.35
+	var op_roupa: Dictionary = {
+		"nivel": nivel, "semente": semente, "desgaste": desgaste,
+		"sujeira": _sujeira, "gap": 0.014, "rugosidade": 0.94,
+		"escala_trama": 680.0, "altura": _altura}
+	var op_pele: Dictionary = {
+		"nivel": nivel, "semente": semente + 7.3,
+		"sujeira": _sujeira * 0.75, "rugosidade": 0.72,
+		"altura": _altura}
+	var fio_escala: float = 560.0
+	var cab_rugosidade: float = 0.86
+	var cab_brilho: float = 0.10
+	match estilo_cab:
+		"cacheado":
+			fio_escala = 460.0
+			cab_rugosidade = 0.90
+		"comprido":
+			fio_escala = 620.0
+			cab_rugosidade = 0.80
+			cab_brilho = 0.12
+		"curto", "coque":
+			fio_escala = 520.0
+			cab_rugosidade = 0.88
+			cab_brilho = 0.08
+		"grisalho":
+			fio_escala = 560.0
+			cab_rugosidade = 0.95
+			cab_brilho = 0.03
+	var op_cabelo: Dictionary = {
+		"nivel": nivel, "semente": semente + 3.1,
+		"rugosidade": cab_rugosidade, "brilho": cab_brilho,
+		"escala_fio": fio_escala, "sujeira": _sujeira * 0.35,
+		"amplitude": 0.03, "fio_no_u": true}
+	if _materiais_pool:
+		_mat_roupa = Tecido.obter_material("roupa", op_roupa)
+		_mat_pele = Tecido.obter_material("pele", op_pele)
+		_mat_cabelo = Tecido.obter_material("cabelo", op_cabelo)
+	else:
+		_mat_roupa = Tecido.material_roupa(op_roupa)
+		_mat_pele = Tecido.material_pele(op_pele)
+		_mat_cabelo = Tecido.material_cabelo(op_cabelo)
+
+
+## Devolve os 3 materiais ao pool (só NPC temporário; material de
+## elenco fixo nunca entra no pool). Idempotente.
+func _devolver_materiais() -> void:
+	if not _materiais_pool:
+		return
+	if _mat_roupa != null:
+		Tecido.devolver_material("roupa", _mat_roupa)
+		_mat_roupa = null
+	if _mat_pele != null:
+		Tecido.devolver_material("pele", _mat_pele)
+		_mat_pele = null
+	if _mat_cabelo != null:
+		Tecido.devolver_material("cabelo", _mat_cabelo)
+		_mat_cabelo = null
+
+
+func _notification(what: int) -> void:
+	# PREDELETE (não _exit_tree): sair da árvore pode ser temporário
+	# e a malha continuaria apontando pro material devolvido/reusado
+	# por outro NPC. Morrendo, a malha morre junto — devolve seguro.
+	if what == NOTIFICATION_PREDELETE:
+		_devolver_materiais()
 
 
 ## Troca a era depois de montado (Marley janta limpo no prólogo e
@@ -356,21 +1095,8 @@ func definir_era(era: String) -> void:
 	_sujeira = 0.42 if era == "depois" else 0.05
 	if era == "antes":
 		_sujeira = minf(_sujeira, 0.08)
-	var nivel: int = _nivel_qualidade()
-	var semente: float = _rng.randf_range(0.0, 20.0)
-	_mat_roupa = Tecido.material_roupa({
-		"nivel": nivel, "semente": semente,
-		"sujeira": _sujeira, "gap": 0.014, "rugosidade": 0.94,
-		"escala_trama": 680.0, "altura": _altura})
-	_mat_pele = Tecido.material_pele({
-		"nivel": nivel, "semente": semente + 7.3,
-		"sujeira": _sujeira * 0.75, "rugosidade": 0.62,
-		"altura": _altura})
-	_mat_cabelo = Tecido.material_cabelo({
-		"nivel": nivel, "semente": semente + 3.1,
-		"rugosidade": 0.76, "brilho": 0.20,
-		"escala_fio": 560.0, "sujeira": _sujeira * 0.35,
-		"amplitude": 0.03, "fio_no_u": true})
+	_criar_materiais(_nivel_qualidade(), _rng.randf_range(0.0, 20.0),
+		str(_opcoes.get("estilo_cabelo", "social")))
 	_reconstruir()
 
 
@@ -388,6 +1114,8 @@ func _reconstruir() -> void:
 	# enxergar nó liberado em _sobrancelhas/_olhos/_boca/_esqueleto.
 	_sobrancelhas.clear()
 	_sobr_base.clear()
+	_boca_pecas.clear()
+	_olho_pecas.clear()
 	_rosto_falhou = false
 	_olhos = []
 	_boca = null
@@ -407,7 +1135,7 @@ func _reconstruir() -> void:
 	# nunca textura): cavanhaque + social + jovem só ele tem no elenco.
 	# corpo_humano usa p/ pele morena clara, olhos castanho-esverdeados,
 	# sobrancelha grossa, lábios cheios, franja ondulada e físico enxuto.
-	if bool(op.get("cavanhaque", false)) \
+	if not op.has("identidade") and bool(op.get("cavanhaque", false)) \
 			and str(op.get("estilo_cabelo", "")) == "social" \
 			and float(op.get("idade", 0.15)) <= 0.2:
 		op["identidade"] = "marley"
@@ -430,6 +1158,10 @@ func _reconstruir() -> void:
 	triangulos_sombra = int(r.get("triangulos_sombra", 0))
 	add_child(_raiz)
 	_recapturar_rosto()
+	# Comprimento da perna p/ casar passada×velocidade (Frente AA).
+	if _juntas.has("quadril_e") and _juntas.has("tornozelo_e"):
+		_l_perna = clampf((_juntas["quadril_e"] as Vector3).distance_to(
+			_juntas["tornozelo_e"] as Vector3), 0.55, 1.15)
 	if tinha_mochila:
 		anexar_mochila()
 
@@ -456,6 +1188,15 @@ func _recapturar_rosto() -> void:
 	if not is_instance_valid(_boca):
 		_boca = _raiz.find_child("Boca", true, false) as Node3D
 	_boca_base = _boca.position if is_instance_valid(_boca) else Vector3.ZERO
+	# Peças da boca (Frente BM): base p/ abrir por lábio/cavidade.
+	_boca_pecas.clear()
+	if is_instance_valid(_boca):
+		for nome_peca: String in ["LabioSuperior", "LabioInferior",
+				"LinhaBoca"]:
+			var peca: Node = _boca.find_child(nome_peca, false, false)
+			if peca is Node3D:
+				_boca_pecas[nome_peca] = [peca,
+					(peca as Node3D).position, (peca as Node3D).scale]
 	var olhos_ok: bool = _olhos.size() == 2
 	if olhos_ok:
 		for olho: Variant in _olhos:
@@ -467,6 +1208,22 @@ func _recapturar_rosto() -> void:
 			var olho_no: Node = _raiz.find_child(nome_olho, true, false)
 			if olho_no != null:
 				_olhos.append(olho_no)
+	# Peças do olho (pálpebra/cílios/dobra) p/ o piscar viajar pela
+	# pálpebra em vez de achatar o globo (Frente BM). LOD longe/
+	# distante não tem as peças: dicionário vazio, sem erro.
+	_olho_pecas.clear()
+	for olho_v: Variant in _olhos:
+		var pecas_olho: Dictionary = {}
+		if olho_v is Node3D and is_instance_valid(olho_v):
+			for nome_peca_o: String in ["Palpebra", "Cilios",
+					"DobraPalpebra"]:
+				var peca_o: Node = (olho_v as Node3D).find_child(
+					nome_peca_o, false, false)
+				if peca_o is Node3D:
+					pecas_olho[nome_peca_o] = [peca_o,
+						(peca_o as Node3D).position,
+						(peca_o as Node3D).scale]
+		_olho_pecas.append(pecas_olho)
 
 
 ## Mochila presa ao osso do tronco (acompanha respiração, corrida e
@@ -482,25 +1239,67 @@ func anexar_mochila() -> void:
 	_mochila.name = "Mochila"
 	var bacia_y: float = (_juntas.get("bacia", Vector3(0, 0.95, 0)) as Vector3).y
 	_mochila.position = Vector3(0, _altura * 0.66 - bacia_y, -0.21)
+	_mochila_base = _mochila.position
+	_mochila_rot = Vector2.ZERO
+	_mochila_rot_vel = Vector2.ZERO
+	_mochila_bounce = 0.0
+	_mochila_bounce_vel = 0.0
 	anexo.add_child(_mochila)
-	var verde := Color(0.2, 0.3, 0.22)
-	var verde_esc := Color(0.15, 0.23, 0.17)
-	C.caixa(_mochila, "CorpoMochila", Vector3.ZERO,
-		Vector3(0.34, 0.46, 0.18), verde, false, Vector3(4, 0, 0), 0.98)
-	C.caixa(_mochila, "BolsoMochila", Vector3(0, -0.1, -0.12),
-		Vector3(0.25, 0.22, 0.07), verde_esc, false, Vector3(4, 0, 0), 0.98)
-	C.caixa(_mochila, "TampaMochila", Vector3(0, 0.24, -0.02),
-		Vector3(0.3, 0.09, 0.16), verde_esc, false, Vector3(10, 0, 0), 0.98)
+	var verde := Color(0.23, 0.32, 0.24)
+	var verde_esc := Color(0.16, 0.24, 0.18)
+	var fita := Color(0.12, 0.16, 0.12)
+	# Corpo macio (esfera achatada em tecido): a caixa lia como
+	# bloco flutuando nas costas no close de cutscene. Bolso e
+	# tampa em caixa fina de tecido, fita vertical com fivela
+	# metalica e alcas achatadas descendo sobre o ombro ate o
+	# peito (e o que a camera ve de frente). Sem logo/marca.
+	C.esfera(_mochila, "CorpoMochila", Vector3.ZERO, 0.19, verde,
+		Vector3(0.90, 1.12, 0.55), false, 0.98, "tecido", 14)
+	C.esfera(_mochila, "BolsoMochila", Vector3(0, -0.11, -0.085),
+		0.13, verde_esc, Vector3(0.95, 0.82, 0.30), false, 0.98,
+		"tecido", 12)
+	C.esfera(_mochila, "TampaMochila", Vector3(0, 0.175, -0.03),
+		0.15, verde_esc, Vector3(1.02, 0.30, 0.55), false, 0.98,
+		"tecido", 12)
+	C.caixa(_mochila, "FitaMochila", Vector3(0, 0.02, -0.125),
+		Vector3(0.045, 0.34, 0.015), fita, false, Vector3(4, 0, 0), 0.95)
+	C.caixa(_mochila, "FivelaMochila", Vector3(0, 0.10, -0.138),
+		Vector3(0.065, 0.05, 0.018), Color(0.45, 0.44, 0.42), false,
+		Vector3(4, 0, 0), 0.45, 0.65)
 	for lado: float in [-1.0, 1.0]:
-		C.caixa(_mochila, "Alca", Vector3(lado * 0.14, 0.12, 0.16),
-			Vector3(0.07, 0.34, 0.04), Color(0.13, 0.19, 0.14), false,
-			Vector3(24, 0, lado * 4.0), 0.98)
+		var alca: Node3D = C.capsula(_mochila, "Alca",
+			Vector3(lado * 0.135, 0.05, 0.32), 0.032, 0.40, fita,
+			Vector3(22, 0, lado * 5.0), 0.95, 10)
+		alca.scale = Vector3(1.15, 1.0, 0.42)  # fita achatada, nao corda
 
 
 ## Pose de escalada: player chama a cada frame da subida com t 0..1.
 func definir_escalada(tipo: String, t: float) -> void:
 	_escalada_tipo = tipo
 	_escalada_t = clampf(t, 0.0, 1.0)
+
+
+## Porte da arma equipada (Frente BY): "faca"|"pistola"|"espingarda"
+## assume a empunhadura em idle/locomoção/agachado; "" (ou valor
+## desconhecido) solta. Quem chama é o gameplay ao sincronizar o
+## prop na mão (mesmo lugar que mostra/esconde o modelo em pulso_d):
+##   corpo.definir_arma_porte(equipada if etapa != PROLOGO else "")
+## Trocar de arma cruza as poses sem corte; escalada, animação do
+## diretor (trocar_equipamento/recarregar/pegar_objeto/...), gesto
+## de cutscene, sentado e carregando soltam o porte automaticamente
+## enquanto duram — não precisa desligar na mão.
+func definir_arma_porte(arma: String) -> void:
+	_arma_porte = arma if arma in ["faca", "pistola", "espingarda"] else ""
+	arma_porte_atual = _arma_porte
+	if _arma_porte != "" and _gesto > 0 and not _gesto_saindo:
+		# Gesto idle (coçar/cruzar) com arma na mão não existe: sai
+		# em fade e não volta enquanto houver porte (ver _animar).
+		_gesto_saindo = true
+		_proximo_gesto = _rng.randf_range(4.5, 9.0)
+
+
+func arma_porte() -> String:
+	return _arma_porte
 
 
 func _peso(atual: float, ligado: bool, delta: float, taxa: float = 6.0) -> float:
@@ -515,7 +1314,60 @@ func _peso(atual: float, ligado: bool, delta: float, taxa: float = 6.0) -> float
 ## Skeleton3D. Convenções (rest identidade): x- membro p/ frente,
 ## joelho x+ dobra p/ trás, tronco/cabeça x+ inclina p/ frente,
 ## z afasta do corpo (esquerdo -, direito +).
+## Porta do LOD de animação: NPC distante amostra a pose a 30/15Hz
+## com o delta acumulado (movimento na velocidade certa, custo
+## proporcional). Taxa cheia sempre que a leitura importa:
+## telegraph/golpe do contaminado (sincronia dos 0,45s), perseguição,
+## animação do diretor, escalada, fala e impacto assentando.
 func _process(delta_bruto: float) -> void:
+	if not is_instance_valid(_esqueleto):
+		return
+	_anim_acumulado += delta_bruto
+	_atualizar_lod_animacao_auto(delta_bruto)
+	var intervalo: float = _intervalo_animacao()
+	var taxa_cheia: bool = intervalo <= 0.0 \
+		or estado_contaminado in ["atacar", "perseguir"] \
+		or _anim_nome != "" or falando \
+		or (_escalada_tipo != "" and _escalada_t < 1.0) \
+		or _impacto_vel.length_squared() > 0.04
+	if not taxa_cheia and _anim_acumulado < intervalo:
+		return
+	var delta_anim: float = _anim_acumulado
+	_anim_acumulado = 0.0
+	_animar(delta_anim)
+
+
+## Automático por distância à câmera, só pra NPC de fundo
+## (contaminado/sobrevivente/vizinho — Marley/elenco nunca):
+## >32m = 15Hz, 18–32m = 30Hz, perto = taxa cheia. Mede a cada
+## ~0,3s dessincronizado por instância, sem alocação.
+func _atualizar_lod_animacao_auto(delta: float) -> void:
+	if _anim_intervalo_explicito >= 0.0 or lod_atual == "longe" \
+			or lod_atual == "distante":
+		return
+	if perfil not in ["contaminado", "sobrevivente", "vizinho"]:
+		_anim_intervalo_auto = 0.0
+		return
+	_anim_checagem_t -= delta
+	if _anim_checagem_t > 0.0:
+		return
+	_anim_checagem_t = 0.3
+	var camera: Camera3D = get_viewport().get_camera_3d() \
+		if get_viewport() != null else null
+	if camera == null:
+		_anim_intervalo_auto = 0.0
+		return
+	var dist2: float = global_position.distance_squared_to(
+		camera.global_position)
+	if dist2 > 32.0 * 32.0:
+		_anim_intervalo_auto = 1.0 / 15.0
+	elif dist2 > 18.0 * 18.0:
+		_anim_intervalo_auto = 1.0 / 30.0
+	else:
+		_anim_intervalo_auto = 0.0
+
+
+func _animar(delta_bruto: float) -> void:
 	if not is_instance_valid(_esqueleto):
 		return
 	var delta: float = clampf(delta_bruto, 0.0, 0.10)
@@ -528,12 +1380,14 @@ func _process(delta_bruto: float) -> void:
 		var v_inst: Vector3 = (global_position - _pos_anterior) / delta
 		_vel_mundo = _vel_mundo.lerp(v_inst, 1.0 - exp(-delta * 6.0))
 		_pos_anterior = global_position
-	var vento: float = 0.4 + 0.25 * sin(_tempo * 0.37) \
-		+ 0.15 * sin(_tempo * 1.13 + 2.0)
+	# Vento com fase do indivíduo: a rajada não bate em todo mundo
+	# no mesmo frame (grupo parado ondulando em coro lia robô).
+	var vento: float = 0.4 + 0.25 * sin(_tempo * 0.37 + _fase_ind) \
+		+ 0.15 * sin(_tempo * 1.13 + 2.0 + _fase_ind * 1.7)
 	if _mat_roupa != null:
-		Tecido.atualizar(_mat_roupa, _vel_mundo, vento, delta)
+		Tecido.atualizar(_mat_roupa, _vel_mundo, vento, delta, 0.0)
 	if _mat_cabelo != null:
-		Tecido.atualizar(_mat_cabelo, _vel_mundo, vento, delta)
+		Tecido.atualizar(_mat_cabelo, _vel_mundo, vento, delta, 1.0)
 
 	_p_sentado = _peso(_p_sentado, sentado, delta, 4.5)
 	_p_agachado = _peso(_p_agachado, agachado, delta, 4.5)
@@ -563,12 +1417,15 @@ func _process(delta_bruto: float) -> void:
 			_dor_pulso = clampf(_p_dor, 0.0, 1.0)
 			_dor_t = _rng.randf_range(3.5, 8.0) / maxf(_p_dor, 0.25)
 	# Suspiro de cansaço/tristeza: respiração funda + ombros caem.
+	# Contaminado/dor: engasgo irregular, mais raro e mais fundo.
 	_suspiro = maxf(_suspiro - delta * 0.55, 0.0)
-	if (_p_cansaco > 0.35 or _expr_alvo == "tristeza") and not morto:
+	if (_p_cansaco > 0.35 or _expr_alvo == "tristeza" \
+			or _cont_peso > 0.5 or _p_dor > 0.4) and not morto:
 		_suspiro_t -= delta
 		if _suspiro_t <= 0.0:
 			_suspiro = 1.0
-			_suspiro_t = _rng.randf_range(6.0, 11.0)
+			_suspiro_t = _rng.randf_range(6.0, 11.0) \
+				* (1.6 if _cont_peso > 0.5 else 1.0)
 	# Impacto: mola amortecida (tronco/cabeça reagem e assentam).
 	var imp_acel: Vector2 = -_impacto_pos * 95.0 - _impacto_vel * 13.0
 	_impacto_vel += imp_acel * delta
@@ -579,16 +1436,35 @@ func _process(delta_bruto: float) -> void:
 		if _expr_t <= 0.0:
 			_expr_alvo = "neutro"
 			expressao_atual = "neutro"
-	for nome_expr: String in expressoes_disponiveis():
+	for nome_expr: String in EXPRESSOES:
 		var alvo_expr: float = _expr_intensidade \
 			if nome_expr == _expr_alvo else 0.0
 		if nome_expr == "sofrimento":
 			alvo_expr = maxf(alvo_expr, _dor_pulso * 0.85)
 		if nome_expr == "contaminado":
 			alvo_expr = maxf(alvo_expr, _cont_peso * 0.8)
-		_expr_pesos[nome_expr] = lerpf(
-			float(_expr_pesos.get(nome_expr, 0.0)), alvo_expr,
-			1.0 - exp(-delta * 6.5))
+		# Ataque/soltura por expressão (Frente BM): surpresa/medo
+		# entram rápido, tristeza devagar, sofrimento solta lento —
+		# entrar/sair sem pop e sem o mesmo relógio p/ tudo.
+		var peso_atual: float = float(_expr_pesos.get(nome_expr, 0.0))
+		var taxa_expr: float = 5.0
+		match nome_expr:
+			"medo":
+				taxa_expr = 9.0 if alvo_expr > peso_atual else 5.0
+			"surpresa":
+				taxa_expr = 8.0 if alvo_expr > peso_atual else 5.0
+			"raiva":
+				taxa_expr = 7.5 if alvo_expr > peso_atual else 4.5
+			"alegria":
+				taxa_expr = 5.5 if alvo_expr > peso_atual else 4.0
+			"tristeza":
+				taxa_expr = 3.4 if alvo_expr > peso_atual else 2.8
+			"sofrimento":
+				taxa_expr = 8.0 if alvo_expr > peso_atual else 3.2
+			"contaminado":
+				taxa_expr = 4.0 if alvo_expr > peso_atual else 2.6
+		_expr_pesos[nome_expr] = lerpf(peso_atual, alvo_expr,
+			1.0 - exp(-delta * taxa_expr))
 
 	# Locomoção direcional: vetor local suavizado (inércia visual);
 	# a derivada vira aceleração p/ inclinar tronco/cabeça/braços.
@@ -617,54 +1493,105 @@ func _process(delta_bruto: float) -> void:
 	var movimento: float = clampf(v / 1.45, 0.0, 1.0)
 	var corrida: float = clampf((v - 1.9) / 1.7, 0.0, 1.0)
 	var ritmo: float = clampf(v / 0.9, 0.0, 1.0)
+	# Ofego: sobe correndo e continua depois de parar (decai em
+	# segundos) — parou de correr, o peito ainda denuncia o esforço.
+	_ofego = lerpf(_ofego, corrida, 1.0 - exp(-delta
+		* (2.2 if corrida > _ofego else 0.22)))
+	# Passada casada com a velocidade (Frente AA): o comprimento do
+	# passo cresce com v e a amplitude do quadril é DERIVADA dele
+	# (asin(passada/2L)) — antes amp e cadência eram independentes e
+	# o pé varria 43% rápido demais no andar (deslize visível).
+	# v_fase mistura alvo/suave p/ a fase não atrasar na arrancada.
+	var v_fase: float = lerpf(v, vel_alvo, 0.5)
+	var passada: float = clampf(0.40 + 0.26 * v_fase, 0.40, 1.24) \
+		* (1.0 - 0.18 * absf(dir_lateral)) \
+		* (1.0 - 0.12 * clampf(-dir_frente, 0.0, 1.0)) \
+		* (1.0 - 0.10 * _p_cansaco) \
+		* clampf(v_fase / 0.55, 0.0, 1.0)
+	passada = maxf(passada, 0.12)
+	var amp_quad_x: float = asin(clampf(
+		passada * dir_frente / (2.0 * _l_perna), -0.82, 0.82))
+	var amp_quad_z: float = asin(clampf(
+		passada * dir_lateral / (2.0 * _l_perna), -0.82, 0.82))
 	if v > 0.08:
-		var passada: float = lerpf(0.72, 1.18, corrida) \
-			* (1.0 - 0.28 * absf(dir_lateral)) \
-			* (1.0 - 0.18 * _p_cansaco)
-		_fase += delta * v / passada * PI
-		if _gesto > 0:
-			_gesto = 0
+		_fase += delta * v_fase / passada * PI
+		if _gesto > 0 and not _gesto_saindo:
+			# Interrompido por andar: sai em fade (pop era 3,8 rad).
+			_gesto_saindo = true
 			_proximo_gesto = _rng.randf_range(4.5, 9.0)
-	elif gestos_idle and not (carregando or falando or rindo \
-			or gesticulando or escalando):
+	elif gestos_idle and _arma_porte == "" and not (carregando \
+			or falando or rindo or gesticulando or escalando):
 		_proximo_gesto -= delta
 		if _gesto == 0 and _proximo_gesto <= 0.0:
 			_gesto = _rng.randi_range(1, 3) if _p_sentado > 0.5 \
 				else _rng.randi_range(1, 5)
 			_gesto_t = 0.0
 			_gesto_dur = [0.0, 2.6, 2.2, 3.0, 4.5, 3.6][_gesto]
-	elif _gesto > 0 and (carregando or falando or rindo or gesticulando):
-		_gesto = 0
+			_gesto_saindo = false
+	elif _gesto > 0 and (carregando or falando or rindo or gesticulando) \
+			and not _gesto_saindo:
+		_gesto_saindo = true
 		_proximo_gesto = _rng.randf_range(4.5, 9.0)
 
 	var balanco: float = sin(_fase)
 	var idle_k: float = (1.0 - movimento) * (1.0 - 0.45 * _p_sentado) * (1.0 - peso_ag)
+	# Transferência de peso: eventos irregulares (segura, transfere
+	# em ~1,5s, segura) em vez do seno sincronizado de 30s de antes.
+	# Andando/sentado o apoio volta ao centro; cansado troca mais,
+	# contaminado apoia torto e segura mais tempo.
+	if movimento > 0.35 or peso_ag > 0.5 or _caido > 0.5:
+		_apoio_alvo = 0.0
+	else:
+		_apoio_t -= delta * (1.5 if _p_cansaco > 0.5 else 1.0) \
+			* (0.6 if _cont_peso > 0.5 else 1.0)
+		if _apoio_t <= 0.0:
+			_apoio_t = _rng.randf_range(3.5, 8.5)
+			_apoio_alvo = clampf(_ind_peso_pref
+				+ _rng.randf_range(-0.85, 0.85)
+				+ _cont_peso * 0.35, -1.0, 1.0)
+			if _rng.randf() < 0.25:
+				_apoio_alvo *= 0.25  # às vezes só recentra
+	_apoio = lerpf(_apoio, _apoio_alvo,
+		1.0 - exp(-delta * (2.6 if movimento > 0.35 else 0.85)))
+	var apoio_vivo: float = _apoio * _ind_peso_amp \
+		+ idle_k * 0.10 * sin(_tempo * 0.83 + _fase_ind)
 	# Respiração com fase integrada: frequência muda sem salto.
-	# Corrida/cansaço/dor/contaminado aceleram e aprofundam; morto para.
+	# Corrida/ofego/cansaço/dor/contaminado aceleram e aprofundam;
+	# fala encurta; morto para. Onda assimétrica (inspira mais
+	# rápido do que expira) e profundidade irregular por perfil.
 	var cont_ativo: bool = estado_contaminado in ["perseguir", "atacar",
 		"fugindo", "recuar_ferido"]
-	var resp_freq: float = 1.55 * (1.0 + 0.85 * corrida + 0.75 * _p_cansaco
-		+ 0.45 * _p_dor + _cont_peso * (0.55 if cont_ativo else 0.25))
+	var resp_freq: float = 1.55 * _ind_resp_freq \
+		* (1.0 + 0.85 * corrida + 0.55 * _ofego + 0.75 * _p_cansaco
+			+ 0.45 * _p_dor + 0.25 * _p_falando
+			+ _cont_peso * (0.55 if cont_ativo else 0.25)) \
+		* (1.0 + (0.10 + 0.22 * _cont_peso)
+			* sin(_tempo * 0.23 + _fase_ind * 1.3))
 	_resp_fase += delta * resp_freq * (1.0 - _caido)
-	var resp_prof: float = (1.0 - 0.35 * movimento) \
-		* (1.0 + 0.9 * _p_cansaco + 0.5 * corrida + 0.8 * _suspiro
-			+ 0.45 * _cont_peso) * (1.0 - _caido)
-	var respirar: float = sin(_resp_fase) * resp_prof
+	var resp_prof: float = clampf((1.0 - 0.35 * movimento)
+		* (1.0 + 0.9 * _p_cansaco + 0.5 * corrida + 0.55 * _ofego
+			+ 0.8 * _suspiro + 0.45 * _cont_peso)
+		* (1.0 - 0.30 * _p_falando) * _ind_resp_amp, 0.0, 2.0) \
+		* (1.0 - _caido) \
+		* (0.82 + 0.18 * sin(_tempo * 0.11 + _fase_ind))
+	var respirar: float = (sin(_resp_fase)
+		+ 0.22 * sin(2.0 * _resp_fase + 0.6)) * 0.92 * resp_prof
+	# Cabeça/ombros atrasam em relação ao peito (cadeia, não bloco).
+	var respirar_atrasado: float = sin(_resp_fase - 0.7) * resp_prof
 	var pose: Dictionary = {}
 
 	# ---- Pernas: oposição, joelho na passagem, pé rolando, peso.
-	var amp_perna: float = (0.28 + 0.3 * movimento + 0.28 * corrida) * ritmo \
-		* (0.35 + 0.65 * absf(dir_frente)) * (1.0 - 0.22 * _p_cansaco)
-	var peso_perna: float = 0.5 + 0.5 * sin(_tempo * 0.21)
+	# Amplitude vem da passada casada (amp_quad_x/z acima).
+	var peso_perna: float = 0.5 + 0.5 * clampf(apoio_vivo, -1.0, 1.0)
 	var quad: Array[Vector3] = [Vector3.ZERO, Vector3.ZERO]
 	var joelho: Array[float] = [0.0, 0.0]
 	var tornozelo: Array[float] = [0.0, 0.0]
 	for i: int in 2:
 		var phi: float = _fase + PI * float(i)
 		var assimetria: float = 1.0 - 0.3 * _p_mancando if i == 1 else 1.0
-		# Recuando, o balanço inverte (calcanhar lidera); lateral,
-		# a perna abre/fecha em z em vez de balançar pra frente.
-		var qx: float = -sin(phi) * amp_perna * assimetria * dir_frente
+		# Recuando, o sinal da amplitude inverte (calcanhar lidera);
+		# lateral, a perna abre/fecha em z na mesma passada casada.
+		var qx: float = -sin(phi) * amp_quad_x * assimetria
 		var jx: float = 0.05 + 0.1 * corrida \
 			+ pow(maxf(0.0, cos(phi - 0.35)), 1.4) \
 			* (0.75 * movimento + 0.65 * corrida) * ritmo
@@ -672,6 +1599,9 @@ func _process(delta_bruto: float) -> void:
 			jx *= 1.0 - 0.45 * _p_mancando
 		var carga: float = peso_perna if i == 0 else 1.0 - peso_perna
 		jx += idle_k * carga * 0.14
+		# Perna livre no idle: joelho solta e pé gira um tico pra fora
+		# (postura de quem está apoiado na outra, não de soldado).
+		jx += idle_k * (1.0 - carga) * 0.10
 		qx -= idle_k * carga * 0.05
 		qx -= _p_curvado * 0.18
 		jx += _p_curvado * 0.28
@@ -682,12 +1612,14 @@ func _process(delta_bruto: float) -> void:
 		var tx: float = clampf(pitch_pe - (qx + jx) * 0.7 * movimento,
 			-0.65, 0.85)
 		var lado: float = -1.0 if i == 0 else 1.0
-		var qz: float = lado * 0.02 + sin(phi) * 0.34 * dir_lateral * ritmo \
-			+ dir_lateral * 0.05 * movimento
+		var qz: float = lado * 0.02 + sin(phi) * amp_quad_z \
+			+ dir_lateral * 0.04 * movimento \
+			+ idle_k * lado * (1.0 - carga) * 0.035
 		# Terreno/escada: pé acompanha a inclinação, joelho absorve.
 		tx += inclinacao_terreno.x * movimento * 0.8
 		jx += maxf(inclinacao_terreno.x, 0.0) * 0.55 * movimento
-		quad[i] = Vector3(qx, lado * 0.03 + dir_lateral * 0.10 * ritmo, qz)
+		quad[i] = Vector3(qx, lado * 0.03 + dir_lateral * 0.10 * ritmo
+			+ idle_k * lado * (1.0 - carga) * 0.10, qz)
 		joelho[i] = jx
 		tornozelo[i] = tx
 	var quad_sent: Array[Vector3] = [Vector3(-1.5, -0.09, -0.04),
@@ -723,17 +1655,20 @@ func _process(delta_bruto: float) -> void:
 		+ _postura * 0.2 * (1.0 - 0.45 * _p_sentado) \
 		+ _p_curvado * 0.34 + peso_ag * 0.38 + _p_sentado * 0.07 \
 		+ _p_carregando * 0.07 + _p_mancando * 0.1 * movimento \
-		+ _p_falando * 0.032 * sin(_tempo * 2.1) \
-		+ 0.014 * respirar * (1.0 - 0.5 * movimento) \
+		+ _p_falando * 0.012 * _fala_lenta \
+		+ 0.011 * respirar * (1.0 - 0.5 * movimento) \
 		+ _p_rindo * (-0.05 + 0.055 * sin(_tempo * 7.5))
 	var tronco_yaw: float = balanco * 0.1 * movimento * dir_frente \
-		+ _p_gesticulando * 0.05 * sin(_tempo * 1.7) \
+		+ _p_gesticulando * 0.05 * sin(_tempo * 1.7 + _fase_ind) \
 		+ clampf(_curva_suave * 0.05, -0.16, 0.16) * movimento \
-		+ dir_lateral * 0.14 * movimento
+		+ dir_lateral * 0.14 * movimento \
+		+ idle_k * apoio_vivo * 0.035
 	var tronco_roll: float = -balanco * 0.035 * movimento \
 		+ _p_mancando * balanco * 0.07 * movimento \
-		+ idle_k * 0.032 * sin(_tempo * 0.45) \
-		+ _p_sentado * 0.022 * sin(_tempo * 0.38 + 1.3) \
+		- idle_k * apoio_vivo * 0.028 \
+		+ idle_k * 0.010 * sin(_tempo * 0.45 + _fase_ind) \
+		+ _p_sentado * (0.016 * sin(_tempo * 0.38 + 1.3 + _fase_ind)
+			+ apoio_vivo * 0.018) \
 		+ _p_rindo * 0.03 * sin(_tempo * 6.3) \
 		+ clampf(-_curva_suave * v * 0.038, -0.20, 0.20) \
 		+ clampf(-_acel_local.x * 0.022, -0.12, 0.12) \
@@ -744,18 +1679,18 @@ func _process(delta_bruto: float) -> void:
 	pose["tronco"] = Vector3(tronco_pitch, tronco_yaw, tronco_roll)
 	pose["bacia"] = Vector3(
 		_postura * 0.05 + _p_curvado * 0.12 - _p_sentado * 0.05,
-		-balanco * 0.06 * movimento,
-		balanco * 0.045 * movimento + idle_k * 0.025 * sin(_tempo * 0.21))
+		-balanco * 0.06 * movimento + idle_k * apoio_vivo * 0.02,
+		balanco * 0.045 * movimento + idle_k * apoio_vivo * 0.038)
 	var escala_alt: float = _altura / 1.9
 	var bob: float = (0.5 * cos(2.0 * _fase)) \
 		* (0.028 * movimento + 0.05 * corrida) \
 		+ _p_mancando * maxf(0.0, balanco) * 0.025 * movimento
 	var bacia_y: float = (_juntas.get("bacia", Vector3(0, 0.95, 0)) as Vector3).y
 	var raiz_pos := Vector3(
-		balanco * 0.022 * movimento + idle_k * 0.018 * sin(_tempo * 0.21)
+		balanco * 0.022 * movimento + idle_k * apoio_vivo * 0.030
 			+ dir_lateral * 0.03 * movimento
 			+ clampf(-_acel_local.x * 0.008, -0.04, 0.04),
-		bob + 0.010 * respirar
+		bob + 0.0055 * respirar
 			- _p_sentado * maxf(bacia_y - 0.46, 0.2)
 			- peso_ag * 0.5 * escala_alt - _p_curvado * 0.05 * escala_alt
 			- absf(_impacto_pos.x) * 0.05 - _dor_pulso * 0.02,
@@ -774,14 +1709,26 @@ func _process(delta_bruto: float) -> void:
 		"alegria": [0.002, 0.06, 0.86, 1.34, 1.08, 0.001, -0.03, 0.02, 1.1],
 		"contaminado": [-0.002, 0.22, 0.90, 0.96, 1.14, -0.001, 0.08, 0.10, 0.6],
 	}
-	var ex: Array = [0.0, 0.0, 1.0, 1.0, 1.0, 0.0, 0.0, 0.0, 1.0]
+	# Mistura normalizada a partir do neutro (Frente BM): o lerp
+	# sequencial antigo dependia da ordem do dicionário e duas
+	# expressões juntas (dor+medo) estouravam o parâmetro.
+	var ex_neutro: Array = [0.0, 0.0, 1.0, 1.0, 1.0, 0.0, 0.0, 0.0, 1.0]
+	var ex: Array = ex_neutro.duplicate()
+	var soma_w: float = 0.0
 	for nome_ex: String in expr_tab.keys():
-		var w_ex: float = float(_expr_pesos.get(nome_ex, 0.0))
+		soma_w += maxf(float(_expr_pesos.get(nome_ex, 0.0)), 0.0)
+	var escala_w: float = 1.0 / soma_w if soma_w > 1.0 else 1.0
+	for nome_ex: String in expr_tab.keys():
+		var w_ex: float = float(_expr_pesos.get(nome_ex, 0.0)) * escala_w
 		if w_ex <= 0.001:
 			continue
 		var tab: Array = expr_tab[nome_ex] as Array
 		for j: int in 9:
-			ex[j] = lerpf(float(ex[j]), float(tab[j]), clampf(w_ex, 0.0, 1.0))
+			ex[j] = float(ex[j]) + w_ex \
+				* (float(tab[j]) - float(ex_neutro[j]))
+	ex[2] = clampf(float(ex[2]), 0.5, 1.3)
+	ex[8] = clampf(float(ex[8]), 0.2, 2.4)
+	_atualizar_fala(delta)
 	# Alvo de olhar: mundo (olhar_para) vence; senão vagueia por estado.
 	if _olhar_dur > 0.0:
 		_olhar_dur -= delta
@@ -817,33 +1764,66 @@ func _process(delta_bruto: float) -> void:
 				_rng.randf_range(-0.04, 0.1))
 			_olhar_t = _rng.randf_range(2.0, 4.0)
 		else:
-			_olhar_alvo = Vector2(_rng.randf_range(-0.5, 0.5),
+			_olhar_alvo = Vector2(_rng.randf_range(-0.38, 0.38),
 				_rng.randf_range(-0.05, 0.18))
 			_olhar_t = _rng.randf_range(2.5, 5.5)
-	# Sacadas: micro-saltos dos olhos (cabeça não acompanha).
+	# Sacadas: micro-saltos dos olhos (cabeça não acompanha) que
+	# decaem conforme a cabeça alcança o alvo — fixação, não tremor.
 	_sacada_t -= delta
 	if _sacada_t <= 0.0:
+		# Falando com interlocutor, a sacada encolhe: olho preso
+		# em quem ouve, micro-desvio só (Frente BM).
 		_sacada = Vector2(_rng.randf_range(-0.07, 0.07),
-			_rng.randf_range(-0.03, 0.03)) * (0.4 if olhar_fixo else 1.0)
+			_rng.randf_range(-0.03, 0.03)) * (0.4 if olhar_fixo else 1.0) \
+			* (1.0 - 0.45 * _p_falando)
 		_sacada_t = _rng.randf_range(0.35, 1.3) \
 			* (2.2 if _cont_peso > 0.5 and not olhar_fixo else 1.0)
+	_sacada *= exp(-delta * 6.0)
+	# Troca grande de olhar costuma vir com piscar (humano faz isso
+	# pra esconder o borrão da sacada).
+	if _olhar_alvo.distance_to(_olhar_alvo_ant) > 0.38 \
+			and _piscar_k <= 0.0 and _piscar_t > 0.05 \
+			and _rng.randf() < 0.5:
+		_piscar_t = 0.03
+	_olhar_alvo_ant = _olhar_alvo
 	var olhar_antes: Vector2 = _olhar_atual
-	_olhar_atual = _olhar_atual.lerp(_olhar_alvo,
-		1.0 - exp(-delta * (3.2 if _cont_peso > 0.5 else 5.0)))
-	# Piscar: ritmo pela expressão/cansaço; morto fecha de vez.
-	_piscar_t -= delta * float(ex[8]) * (1.0 + 0.5 * _p_cansaco)
+	# Cabeça em mola subamortecida leve: acelera, desacelera e assenta
+	# (o lerp exponencial arrancava com velocidade máxima = robô).
+	var olhar_k: float = 13.0 if _cont_peso > 0.5 else 30.0
+	var olhar_c: float = 2.0 * sqrt(olhar_k) * 0.94
+	var passos_olhar: int = 2 if delta > 1.0 / 30.0 else 1
+	var sub_olhar: float = delta / float(passos_olhar)
+	for i_olhar: int in passos_olhar:
+		_olhar_vel += ((_olhar_alvo - _olhar_atual) * olhar_k
+			- _olhar_vel * olhar_c) * sub_olhar
+		_olhar_atual += _olhar_vel * sub_olhar
+	# Piscar: fecha rápido, abre devagar (assimétrico), ritmo pela
+	# expressão/cansaço/indivíduo, piscar-duplo ocasional; morto fecha.
+	_piscar_t -= delta * float(ex[8]) * (1.0 + 0.5 * _p_cansaco) \
+		* (1.0 + 0.30 * _p_falando)
 	var piscar_y: float = 1.0
-	var dur_piscar: float = 0.22 * (1.0 + 0.9 * _p_cansaco)
+	var dur_piscar: float = 0.26 * (1.0 + 0.8 * _p_cansaco) * _ind_piscar
 	if _piscar_t <= 0.0 and not morto:
 		_piscar_k += delta / dur_piscar
 		if _piscar_k >= 1.0:
 			_piscar_k = 0.0
-			_piscar_t = _rng.randf_range(2.2, 5.0) \
-				* (1.7 if _cont_peso > 0.5 else 1.0)
+			_piscar_t = _rng.randf_range(2.4, 5.5) \
+				* (1.7 if _cont_peso > 0.5 else 1.0) * _ind_piscar
+			if _rng.randf() < 0.12:
+				_piscar_t = 0.14  # piscar-duplo
+		elif _piscar_k < 0.38:
+			var kc: float = _piscar_k / 0.38
+			piscar_y = 1.0 - 0.90 * kc * kc * (3.0 - 2.0 * kc)
 		else:
-			piscar_y = 1.0 - 0.88 * sin(_piscar_k * PI)
+			var ka: float = (_piscar_k - 0.38) / 0.62
+			piscar_y = 0.10 + 0.90 * ka * ka * (3.0 - 2.0 * ka)
 	var olho_y: float = piscar_y * float(ex[2]) * (1.0 - 0.35 * _p_rindo) \
 		* (1.0 - 0.94 * _caido)
+	# Tremor facial contido do contaminado (Frente BM): pálpebra
+	# vibra um tico, sem virar careta.
+	olho_y *= 1.0 - _cont_peso * 0.05 \
+		* (0.5 + 0.5 * sin(_tempo * 17.3 + _fase_ind * 3.0)) \
+		* (0.5 + 0.5 * sin(_tempo * 5.9))
 	# Olhos giram antes da cabeça: resíduo alvo-atual + sacada.
 	# Ref liberada por fora: recaptura da raiz em vez de usar velha.
 	var rosto_ok: bool = is_instance_valid(_boca) \
@@ -859,14 +1839,51 @@ func _process(delta_bruto: float) -> void:
 			or _sobrancelhas.size() != 2 \
 			or not is_instance_valid(_sobrancelhas[0])
 	var residuo: Vector2 = (_olhar_alvo - olhar_antes) + _sacada
-	for olho: Variant in _olhos:
+	# Globo gira em ~40ms (sacada de verdade), não num frame só.
+	var olho_alvo := Vector2(
+		clampf(residuo.x * 0.55, -0.34, 0.34),
+		clampf(residuo.y * 0.55, -0.26, 0.26))
+	_olho_rot = _olho_rot.lerp(olho_alvo, 1.0 - exp(-delta * 26.0))
+	# Piscar pela pálpebra (Frente BM): a calota desce e estica,
+	# cílios acompanham, globo achata só metade — íris não vira
+	# elipse de boneco. Expressão sobe/desce a pálpebra também.
+	var k_rosto: float = _altura / 1.8
+	var fechamento: float = clampf(1.0 - piscar_y, 0.0, 1.0)
+	var globo_y: float = clampf(0.52 + 0.48 * minf(olho_y, 1.0),
+		0.45, 1.02)
+	var palpebra_dy: float = -fechamento * 0.0078 * k_rosto \
+		+ (clampf(float(ex[2]), 0.55, 1.28) - 1.0) * 0.0045 * k_rosto \
+		- 0.0015 * _p_rindo - 0.008 * _caido
+	for idx_olho: int in _olhos.size():
+		var olho: Variant = _olhos[idx_olho]
 		if is_instance_valid(olho) and olho is Node3D:
 			var o3 := olho as Node3D
-			o3.scale = Vector3(1.0, maxf(olho_y, 0.03), 1.0)
-			o3.rotation = Vector3(
-				clampf(residuo.y * 0.55, -0.3, 0.3),
-				clampf(residuo.x * 0.55, -0.45, 0.45), 0.0)
-	# Sobrancelhas: sobem/descem e o canto interno inclina.
+			o3.scale = Vector3(1.0, globo_y, 1.0)
+			o3.rotation = Vector3(_olho_rot.y, _olho_rot.x, 0.0)
+			if idx_olho < _olho_pecas.size():
+				var pecas_o: Dictionary = _olho_pecas[idx_olho] as Dictionary
+				for nome_peca_o: String in pecas_o.keys():
+					var entrada_o: Array = pecas_o[nome_peca_o] as Array
+					var peca_o: Node3D = entrada_o[0] as Node3D
+					if not is_instance_valid(peca_o):
+						continue
+					var fator_o: float = 1.0
+					if nome_peca_o == "Cilios":
+						fator_o = 0.92
+					elif nome_peca_o == "DobraPalpebra":
+						fator_o = 0.45
+					peca_o.position = (entrada_o[1] as Vector3) \
+						+ Vector3(0.0, palpebra_dy * fator_o, 0.0)
+					if nome_peca_o == "Palpebra":
+						var esc_o: Vector3 = entrada_o[2] as Vector3
+						peca_o.scale = Vector3(esc_o.x,
+							esc_o.y * (1.0 + fechamento * 0.9
+								+ maxf(1.0 - float(ex[2]), 0.0) * 0.5),
+							esc_o.z)
+	# Sobrancelhas (Frente BM): giram menos em torno do centro e
+	# transladam junto (canto externo não sobe na raiva = sem
+	# gangorra/graveto), juntam no corrugador, ênfase da fala
+	# levanta com assimetria, contaminado treme contido.
 	for lado_sob: int in mini(_sobrancelhas.size(), 2):
 		var sob_no: Variant = _sobrancelhas[lado_sob]
 		if is_instance_valid(sob_no) and sob_no is Node3D \
@@ -875,68 +1892,105 @@ func _process(delta_bruto: float) -> void:
 			var sinal_sob: float = -1.0 if lado_sob == 0 else 1.0
 			var assimetria_sob: float = _cont_peso * 0.0018 \
 				* (1.0 if lado_sob == 0 else -0.4)
+			var tremor_sob: float = _cont_peso * 0.00055 \
+				* sin(_tempo * 17.3 + _fase_ind * 3.0
+					+ float(lado_sob) * 2.1) * sin(_tempo * 5.7)
+			var enfase_sob: float = _p_falando * _fala_sobr \
+				* _fala_sobr_ganho * 0.0024 \
+				* (1.0 if lado_sob == 0 else 0.82)
+			var juntar_sob: float = clampf(float(ex[1]), 0.0, 0.5) \
+				* 0.0035 * k_rosto
 			(sob_no as Node3D).position = (base_sob[0] as Vector3) \
-				+ Vector3(0.0, float(ex[0]) + assimetria_sob, 0.0)
+				+ Vector3(-sinal_sob * juntar_sob,
+					float(ex[0]) - float(ex[1]) * 0.0022
+						+ assimetria_sob + tremor_sob + enfase_sob, 0.0)
 			var rot_sob: Vector3 = base_sob[1] as Vector3
-			rot_sob.z += sinal_sob * float(ex[1]) * 0.55
+			rot_sob.z += sinal_sob * float(ex[1]) * 0.34
 			(sob_no as Node3D).rotation = rot_sob
 	if is_instance_valid(_boca):
-		# Fala com envelope de sílaba + pausas (não é seno contínuo).
-		var silaba: float = clampf(0.55 + 0.45 * sin(_tempo * 11.3)
-			+ 0.30 * sin(_tempo * 23.7 + 1.7), 0.0, 1.15)
-		var pausa_fala: float = 1.0 if sin(_tempo * 1.9 + 0.6) > -0.72 \
-			else 0.25
-		_boca.scale = Vector3(
-			float(ex[3]) * (1.0 + 0.30 * _p_rindo),
-			float(ex[4]) + _p_falando * 1.25 * silaba * pausa_fala
-				+ _p_rindo * 1.8 * (0.7 + 0.3 * sin(_tempo * 7.5)),
-			1.0)
-		_boca.position = _boca_base + Vector3(0.0, float(ex[5]), 0.0)
-		_boca.rotation.z = _dor_pulso * 0.10 + _cont_peso * 0.03 \
-			* sin(_tempo * 0.9)
+		# Abertura total: expressão (boca_y da tabela vira abertura,
+		# negativo aperta) + sílaba da fala + risada + tremor
+		# contido do contaminado. Largura: expressão × vogal.
+		var abertura_expr: float = (float(ex[4]) - 1.0) * 0.55
+		_facial_abertura = abertura_expr \
+			+ _p_falando * _fala_abertura \
+			+ _p_rindo * (0.62 + 0.18 * sin(_tempo * 7.5)) \
+			+ _cont_peso * 0.035 * sin(_tempo * 19.1 + _fase_ind) \
+				* sin(_tempo * 7.3)
+		_facial_largura = float(ex[3]) \
+			* lerpf(1.0, _fala_largura, _p_falando) \
+			* (1.0 + 0.22 * _p_rindo)
+		_facial_dy = float(ex[5])
+		_facial_rot = _dor_pulso * 0.06 + _cont_peso * 0.02 \
+			* sin(_tempo * 0.9 + _fase_ind) \
+			+ _cont_peso * 0.012 * sin(_tempo * 13.7 + _fase_ind * 2.0)
+		_aplicar_boca(_facial_abertura, _facial_largura,
+			_facial_dy, _facial_rot)
+	# olhar_para (alvo no mundo) vence o olhar_desvio do diretor:
+	# somar os dois girava a cabeça além do alvo na conversa.
+	var desvio: Vector2 = Vector2.ZERO if _olhar_ativo else olhar_desvio
 	var cabeca_pitch: float = _postura * 0.16 + _p_curvado * 0.26 \
 		- inclinacao * 0.55 + _olhar_atual.y * (1.0 - movimento * 0.6) \
-		+ olhar_desvio.y + float(ex[6]) \
+		+ desvio.y + float(ex[6]) \
 		+ 0.13 * _p_cansaco + _dor_pulso * 0.14 + _suspiro * 0.08 \
 		+ _impacto_pos.x * 0.8 \
-		+ _p_falando * (0.055 * sin(_tempo * 2.6) + 0.03 * sin(_tempo * 4.7)) \
-		+ 0.012 * respirar \
+		+ _p_falando * (_fala_cabeca.x + 0.014 * _fala_lenta
+			* _fala_cab_ganho) \
+		+ 0.010 * respirar_atrasado \
+		+ idle_k * 0.008 * sin(_tempo * 0.53 + _fase_ind) \
 		+ _p_rindo * (-0.16 + 0.04 * sin(_tempo * 7.5))
 	var cabeca_yaw: float = _olhar_atual.x * (1.0 - movimento * 0.65) \
-		- tronco_yaw * 0.55 + olhar_desvio.x \
+		- tronco_yaw * 0.55 + desvio.x \
 		+ clampf(-_curva_suave * 0.10, -0.25, 0.25) * movimento \
-		+ _p_gesticulando * 0.08 * sin(_tempo * 1.3)
+		+ _p_gesticulando * 0.08 * sin(_tempo * 1.3 + _fase_ind) \
+		+ idle_k * 0.011 * sin(_tempo * 0.37 + _fase_ind * 1.7)
 	var cabeca_roll: float = -tronco_roll * 0.5 + float(ex[7]) \
 		+ _impacto_pos.y * 0.8 \
-		+ _p_falando * 0.03 * sin(_tempo * 1.9)
+		+ idle_k * (0.006 * sin(_tempo * 0.43 + _fase_ind * 2.3)
+			- apoio_vivo * 0.012) \
+		+ _p_falando * _fala_cabeca.y
 
 	# ---- Braços: balanço com atraso, cotovelo variável, misturas.
 	var balanco_braco: float = sin(_fase - 0.38)
-	var amp_braco: float = (0.18 + 0.3 * movimento + 0.22 * corrida) * ritmo \
-		* (0.35 + 0.65 * absf(dir_frente)) * (1.0 - 0.35 * _p_cansaco)
+	# Balanço do braço acompanha a passada casada (não um número
+	# solto): andar ~0,27 rad, correr ~0,45, cansado encolhe.
+	var amp_braco: float = clampf(absf(amp_quad_x) * 0.62, 0.0, 0.5) \
+		* (1.0 - 0.35 * _p_cansaco) * _ind_gesto_amp
 	var cot_base: float = -0.18 * (1.0 - movimento) \
 		- (0.32 + 0.55 * corrida) * movimento
 	# Braço atrasa em relação à perna e reage à aceleração (inércia);
 	# recuando, abre em guarda; lateral, o lado da direção lidera.
+	# Idle: ombro sobe/abre com a respiração (atrasado), assimetria
+	# do indivíduo e balanço pendular mínimo — sem rigidez de boneco.
 	var atraso_braco: float = clampf(-_acel_local.y * 0.05, -0.22, 0.22)
 	var guarda_recuo: float = clampf(-dir_frente, 0.0, 1.0) * movimento
-	var omb_e := Vector3(balanco_braco * amp_braco * dir_frente
-		+ idle_k * 0.03 * respirar + atraso_braco
+	var omb_e := Vector3(balanco_braco * amp_braco
+			* (1.0 if dir_frente >= 0.0 else -1.0)
+		+ idle_k * (0.022 * respirar_atrasado
+			+ 0.014 * sin(_tempo * 0.83 + _fase_ind)) + atraso_braco
 		- 0.45 * guarda_recuo + 0.12 * _p_cansaco,
-		0.0, -0.09 - 0.03 * movimento - 0.22 * guarda_recuo
-			- dir_lateral * 0.10 * movimento)
-	var omb_d := Vector3(-balanco_braco * amp_braco * dir_frente
+		0.0, -0.075 - 0.03 * movimento - 0.22 * guarda_recuo
+			- dir_lateral * 0.10 * movimento
+			- idle_k * 0.013 * respirar_atrasado - _ind_ombro_assim)
+	var omb_d := Vector3(-balanco_braco * amp_braco
+			* (1.0 if dir_frente >= 0.0 else -1.0)
 			* (1.0 - 0.3 * _p_mancando)
-		- idle_k * 0.03 * respirar + atraso_braco
+		+ idle_k * (0.022 * respirar_atrasado
+			+ 0.014 * sin(_tempo * 0.83 + _fase_ind + 2.4)) + atraso_braco
 		- 0.45 * guarda_recuo + 0.12 * _p_cansaco,
-		0.0, 0.09 + 0.03 * movimento + 0.22 * guarda_recuo
-			- dir_lateral * 0.10 * movimento)
-	var cot_e := Vector3(cot_base - 0.28 * maxf(0.0, -balanco_braco) * movimento,
+		0.0, 0.075 + 0.03 * movimento + 0.22 * guarda_recuo
+			- dir_lateral * 0.10 * movimento
+			+ idle_k * 0.013 * respirar_atrasado + _ind_ombro_assim * 0.7)
+	var cot_e := Vector3(cot_base - 0.28 * maxf(0.0, -balanco_braco) * movimento
+		- idle_k * 0.03 * (0.5 + 0.5 * sin(_tempo * 0.61 + _fase_ind)),
 		0.0, 0.0)
-	var cot_d := Vector3(cot_base - 0.28 * maxf(0.0, balanco_braco) * movimento,
+	var cot_d := Vector3(cot_base - 0.28 * maxf(0.0, balanco_braco) * movimento
+		- idle_k * 0.03 * (0.5 + 0.5 * sin(_tempo * 0.61 + _fase_ind + 3.1)),
 		0.0, 0.0)
-	var pulso_e_x: float = -0.12 - 0.1 * sin(_fase - 0.8) * movimento
-	var pulso_d_x: float = -0.12 + 0.1 * sin(_fase - 0.8) * movimento
+	var pulso_e_x: float = -0.10 - 0.1 * sin(_fase - 0.8) * movimento \
+		+ idle_k * 0.03 * sin(_tempo * 0.97 + _fase_ind)
+	var pulso_d_x: float = -0.10 + 0.1 * sin(_fase - 0.8) * movimento \
+		+ idle_k * 0.03 * sin(_tempo * 0.97 + _fase_ind + 1.9)
 	omb_e.x -= 0.35 * _p_curvado
 	omb_d.x -= 0.35 * _p_curvado
 	omb_e.z -= 0.12 * _p_curvado
@@ -950,41 +2004,53 @@ func _process(delta_bruto: float) -> void:
 	cot_e = cot_e.lerp(Vector3(-0.35, 0.0, 0.0), peso_ag)
 	cot_d = cot_d.lerp(Vector3(-0.35, 0.0, 0.0), peso_ag)
 
-	# Idle vivo: gestos por FORA do tronco.
+	# Idle vivo: gestos por FORA do tronco. Envelope com derivada
+	# zero nas pontas + peso suavizado: entrar, sair e ser
+	# interrompido (andar/falar) nunca teleporta o braço.
 	if _gesto > 0:
-		_gesto_t += delta
+		if not _gesto_saindo:
+			_gesto_t += delta
 		var k: float = clampf(_gesto_t / _gesto_dur, 0.0, 1.0)
-		var peso_gesto: float = sin(k * PI)
-		if _gesto == 4:
-			peso_gesto = clampf(minf(k / 0.25, (1.0 - k) / 0.25), 0.0, 1.0)
-			peso_gesto = peso_gesto * peso_gesto * (3.0 - 2.0 * peso_gesto)
+		var alvo_gesto: float = 0.0
+		if not _gesto_saindo:
+			alvo_gesto = smoothstep(0.0, 0.32, k) \
+				* smoothstep(1.0, 0.68, k) * minf(_ind_gesto_amp, 1.0)
+			_gesto_peso = lerpf(_gesto_peso, alvo_gesto,
+				1.0 - exp(-delta * 9.0))
+		else:
+			# Saída linear ~0,45s: derivada constante e baixa mesmo
+			# com pose longe da base (coçar -> andar).
+			_gesto_peso = move_toward(_gesto_peso, 0.0, delta * 2.2)
+		var peso_gesto: float = _gesto_peso
 		var g_omb_e := omb_e
 		var g_omb_d := omb_d
 		var g_cot_e := cot_e
 		var g_cot_d := cot_d
 		match _gesto:
-			1:  # Coçar o cabelo: sobe por fora, cotovelo pra fora.
-				g_omb_d = Vector3(-0.3, 0.0, 2.7)
-				g_cot_d = Vector3(-2.3 + 0.25 * sin(_gesto_t * 9.0), 0.0, 1.1)
+			1:  # Coçar o cabelo: sobe por fora, cotovelo bem pra fora
+				# (antes a mão enterrava ~8cm na cápsula da cabeça).
+				g_omb_d = Vector3(-0.10, 0.0, 3.02)
+				g_cot_d = Vector3(-1.95 + 0.22 * sin(_gesto_t * 9.0), 0.0, 1.5)
 				g_omb_e = Vector3(0.05, 0.0, -0.1)
 				g_cot_e = Vector3(-0.3, 0.0, 0.0)
 				cabeca_roll -= 0.12 * peso_gesto
-			2:  # Limpar o ombro: mão cruza por frente do tronco.
-				g_omb_e = Vector3(-0.2, 0.0, 1.05)
-				g_cot_e = Vector3(-2.35 + 0.25 * sin(_gesto_t * 7.0), 0.0, 0.0)
+			2:  # Limpar o ombro: braço à frente do tronco, cotovelo
+				# fora do peito (antes enterrava ~11cm no tronco).
+				g_omb_e = Vector3(-0.58, 0.0, 0.82)
+				g_cot_e = Vector3(-2.05 + 0.22 * sin(_gesto_t * 7.0), 0.0, 0.0)
 				g_omb_d = Vector3(0.05, 0.0, 0.1)
 				g_cot_d = Vector3(-0.3, 0.0, 0.0)
 				cabeca_pitch += 0.14 * peso_gesto
-			3:  # Mão na nuca.
-				g_omb_d = Vector3(-0.55, 0.0, 2.85)
-				g_cot_d = Vector3(-2.65, 0.0, 1.2)
+			3:  # Mão na nuca (contato atrás da cabeça, sem enterrar).
+				g_omb_d = Vector3(-0.35, 0.0, 2.9)
+				g_cot_d = Vector3(-2.42, 0.0, 1.45)
 				g_omb_e = Vector3(0.1, 0.0, -0.35)
 				g_cot_e = Vector3(-0.9, 0.0, 0.0)
 				cabeca_pitch -= 0.08 * peso_gesto
 				cabeca_roll -= 0.08 * peso_gesto
-			4:  # Cruzar os braços.
-				g_omb_e = Vector3(-0.45, 0.0, 0.5)
-				g_omb_d = Vector3(-0.5, 0.0, -0.5)
+			4:  # Cruzar os braços (antebraços à frente da barriga).
+				g_omb_e = Vector3(-0.56, 0.0, 0.5)
+				g_omb_d = Vector3(-0.6, 0.0, -0.5)
 				g_cot_e = Vector3(-1.3, 1.3, 0.0)
 				g_cot_d = Vector3(-1.3, -1.35, 0.0)
 				cabeca_yaw += 0.25 * peso_gesto
@@ -999,63 +2065,58 @@ func _process(delta_bruto: float) -> void:
 		omb_d = omb_d.lerp(g_omb_d, peso_gesto)
 		cot_e = cot_e.lerp(g_cot_e, peso_gesto)
 		cot_d = cot_d.lerp(g_cot_d, peso_gesto)
-		if k >= 1.0:
+		if (k >= 1.0 and not _gesto_saindo) \
+				or (_gesto_saindo and _gesto_peso < 0.01):
 			_gesto = 0
+			_gesto_saindo = false
+			_gesto_peso = 0.0
 			_proximo_gesto = _rng.randf_range(4.5, 9.0)
 
 	# Gesto do diretor (prólogo): risada/enfase/suspiro/olhar/servir/
 	# beijo/beber/celular — braços e cabeça assumem a animação fina.
+	# Interrompido por outro gesto: crossfade de 0,28s entre os dois
+	# (antes o envelope zerava e o braço teleportava ~1 rad/frame).
 	_gesto_dir_t += delta
-	if _gesto_dir_t < _gesto_dir_dur:
-		var kd: float = clampf(_gesto_dir_t / _gesto_dir_dur, 0.0, 1.0)
-		var env: float = sin(kd * PI)
-		match _gesto_dir_tipo:
-			"risada":
-				omb_e = omb_e.lerp(Vector3(-0.3, 0, -0.45), env)
-				omb_d = omb_d.lerp(Vector3(-0.3, 0, 0.45), env)
-				cot_e = cot_e.lerp(Vector3(-0.8, 0, 0), env)
-				cot_d = cot_d.lerp(Vector3(-0.8, 0, 0), env)
-				cabeca_pitch -= 0.14 * env
-			"enfase":
-				omb_d = omb_d.lerp(Vector3(-0.85
-					- 0.2 * sin(_gesto_dir_t * 9.0), 0.1, 0.25), env)
-				cot_d = cot_d.lerp(Vector3(-0.5, 0, 0), env)
-				cabeca_pitch += 0.06 * env
-			"suspiro":
-				omb_e = omb_e.lerp(Vector3(0.15, 0, -0.05), env)
-				omb_d = omb_d.lerp(Vector3(0.15, 0, 0.05), env)
-				cabeca_pitch += 0.16 * env
-				raiz_pos.y -= 0.02 * env
-			"olhar":
-				cabeca_yaw += 0.45 * sin(kd * TAU)
-			"servir":
-				omb_d = omb_d.lerp(Vector3(-0.95, 0, 0.15), env)
-				cot_d = cot_d.lerp(Vector3(-0.25, 0, 0), env)
-				pose["tronco"] = (pose["tronco"] as Vector3) \
-					+ Vector3(0.14 * env, 0, 0)
-			"beijo":
-				pose["tronco"] = (pose["tronco"] as Vector3) \
-					+ Vector3(0.2 * env, 0, 0)
-				cabeca_pitch += 0.1 * env
-			"beber":
-				omb_d = omb_d.lerp(Vector3(-0.5, 0, 0.35), env)
-				cot_d = cot_d.lerp(Vector3(-2.2, 0, 0), env)
-				cabeca_pitch -= 0.12 * env
-			"celular":
-				var segurar: float = clampf(
-					minf(kd / 0.18, (1.0 - kd) / 0.18), 0.0, 1.0)
-				omb_e = omb_e.lerp(Vector3(-0.55, -0.2, -0.15), segurar)
-				omb_d = omb_d.lerp(Vector3(-0.55, 0.2, 0.15), segurar)
-				cot_e = cot_e.lerp(Vector3(-1.15, 0.3, 0), segurar)
-				cot_d = cot_d.lerp(Vector3(-1.15, -0.3, 0), segurar)
-				cabeca_pitch += 0.22 * segurar
+	_gesto_dir_ant_t += delta
+	if _gesto_dir_cross < 1.0:
+		_gesto_dir_cross = minf(_gesto_dir_cross + delta / 0.28, 1.0)
+	var gesto_dir_ativo: bool = _gesto_dir_t < _gesto_dir_dur \
+		or (_gesto_dir_cross < 1.0 and _gesto_dir_ant_t < _gesto_dir_ant_dur)
+	var estado_gesto: Dictionary = {}
+	if gesto_dir_ativo:
+		estado_gesto = {
+			"omb_e": omb_e, "omb_d": omb_d, "cot_e": cot_e, "cot_d": cot_d,
+			"cabeca_pitch": cabeca_pitch, "cabeca_yaw": cabeca_yaw,
+			"raiz_y": raiz_pos.y, "tronco": pose["tronco"]}
+	if _gesto_dir_cross < 1.0 and _gesto_dir_ant_t < _gesto_dir_ant_dur:
+		var kc: float = _gesto_dir_cross
+		kc = kc * kc * (3.0 - 2.0 * kc)
+		estado_gesto = _aplicar_gesto_diretor(_gesto_dir_ant_tipo,
+			_gesto_dir_ant_t, _gesto_dir_ant_dur, 1.0 - kc, estado_gesto)
+		estado_gesto = _aplicar_gesto_diretor(_gesto_dir_tipo,
+			_gesto_dir_t, _gesto_dir_dur, kc, estado_gesto)
+	elif _gesto_dir_t < _gesto_dir_dur:
+		estado_gesto = _aplicar_gesto_diretor(_gesto_dir_tipo,
+			_gesto_dir_t, _gesto_dir_dur, 1.0, estado_gesto)
+	if gesto_dir_ativo:
+		omb_e = estado_gesto["omb_e"]
+		omb_d = estado_gesto["omb_d"]
+		cot_e = estado_gesto["cot_e"]
+		cot_d = estado_gesto["cot_d"]
+		cabeca_pitch = float(estado_gesto["cabeca_pitch"])
+		cabeca_yaw = float(estado_gesto["cabeca_yaw"])
+		raiz_pos.y = float(estado_gesto["raiz_y"])
+		pose["tronco"] = estado_gesto["tronco"]
 
 	# Conversa e risada.
+	# Com arma na mão a conversa gesticula quase só com a cabeça:
+	# braço armado acenando lia soldado distraído (Frente BY).
 	var amp_conversa: float = maxf(_p_gesticulando, _p_falando * 0.68) \
-		* (1.0 - _p_carregando) * (1.0 - 0.35 * movimento)
+		* (1.0 - _p_carregando) * (1.0 - 0.35 * movimento) \
+		* (1.0 - 0.85 * _p_porte)
 	if amp_conversa > 0.001:
-		var g_e: float = sin(_tempo * 2.7 + 2.1)
-		var g_d: float = sin(_tempo * 2.7)
+		var g_e: float = sin(_tempo * 2.7 + 2.1 + _fase_ind)
+		var g_d: float = sin(_tempo * 2.7 + _fase_ind)
 		omb_e = omb_e.lerp(Vector3(-0.58 - 0.28 * g_e, -0.15,
 			-0.3 - 0.1 * cos(_tempo * 2.2)), amp_conversa)
 		omb_d = omb_d.lerp(Vector3(-0.58 - 0.32 * g_d, 0.15,
@@ -1091,8 +2152,8 @@ func _process(delta_bruto: float) -> void:
 	pose["ombro_d"] = omb_d
 	pose["cotovelo_e"] = cot_e
 	pose["cotovelo_d"] = cot_d
-	pose["pulso_e"] = Vector3(pulso_e_x, 0, 0)
-	pose["pulso_d"] = Vector3(pulso_d_x, 0, 0)
+	pose["pulso_e"] = Vector3(pulso_e_x, 0, -0.07 * idle_k)
+	pose["pulso_d"] = Vector3(pulso_d_x, 0, 0.07 * idle_k)
 
 	# ---- Camada contaminado/cansaço/dor/morte sobre a pose montada.
 	if _cont_peso > 0.001 or _p_dor > 0.001 or _caido > 0.001:
@@ -1100,15 +2161,20 @@ func _process(delta_bruto: float) -> void:
 		var tremor_amp: float = _cont_peso * (0.020
 			+ 0.016 * _cont_alerta
 			+ (0.018 if est in ["perseguir", "atacar", "fugindo"] else 0.0))
-		var tremor: float = sin(_tempo * 23.0) + 0.6 * sin(_tempo * 31.7 + 1.3)
-		var tremor2: float = sin(_tempo * 19.3 + 2.1) \
-			+ 0.6 * sin(_tempo * 27.9)
+		# Tremor com fase do indivíduo: grupo de contaminados não
+		# treme em coro no mesmo frame.
+		var tremor: float = sin(_tempo * 23.0 + _fase_ind * 7.0) \
+			+ 0.6 * sin(_tempo * 31.7 + 1.3 + _fase_ind * 3.0)
+		var tremor2: float = sin(_tempo * 19.3 + 2.1 + _fase_ind * 5.0) \
+			+ 0.6 * sin(_tempo * 27.9 + _fase_ind * 11.0)
 		var curv_cont: float = _cont_peso * (0.16
 			+ (0.10 if est in ["repouso", "patrulha", "buscar"] else 0.0)
 			+ (0.06 if est == "perseguir" else 0.0))
 		var cab: Vector3 = pose["cabeca"] as Vector3
-		cab.x += curv_cont * 0.55 + tremor * tremor_amp * 0.7
-		cab.z += _cont_peso * 0.11 + tremor2 * tremor_amp * 0.6
+		# Cabeça treme menos que o corpo (Frente BM): tremor facial
+		# contido lê doença; cabeça chacoalhando lia boneco.
+		cab.x += curv_cont * 0.38 + tremor * tremor_amp * 0.35
+		cab.z += _cont_peso * 0.11 + tremor2 * tremor_amp * 0.3
 		if est in ["repouso", "investigar", "buscar", "perder_alvo"]:
 			cab.y += _cont_peso * 0.16 * sin(_tempo * 0.43 + 1.0)
 		pose["cabeca"] = cab
@@ -1130,9 +2196,12 @@ func _process(delta_bruto: float) -> void:
 			oe = oe.lerp(Vector3(-0.25, 0, -0.28), _cont_peso * 0.7)
 			od = od.lerp(Vector3(-0.25, 0, 0.28), _cont_peso * 0.7)
 		elif est == "atacar":
-			# Telegraph 0,45s (IA): encolhe e levanta o braço, depois golpe.
-			var tele: float = clampf(_ataque_t / 0.45, 0.0, 1.0)
-			var golpe: float = clampf((_ataque_t - 0.45) / 0.22, 0.0, 1.0)
+			# Telegraph 0,45s (IA): encolhe e levanta o braço, depois
+			# golpe — encolhe chega no auge exatamente quando o dano
+			# da IA cai (TELEGRAPH_ATAQUE_S, mesmo relógio).
+			var tele: float = clampf(_ataque_t / TELEGRAPH_ATAQUE_S, 0.0, 1.0)
+			var golpe: float = clampf((_ataque_t - TELEGRAPH_ATAQUE_S)
+				/ GOLPE_ATAQUE_S, 0.0, 1.0)
 			var encolhe: float = sin(tele * PI * 0.5) * (1.0 - golpe)
 			tro.x += _cont_peso * (0.22 * encolhe + 0.30 * golpe)
 			pose["tronco"] = tro
@@ -1177,6 +2246,144 @@ func _process(delta_bruto: float) -> void:
 						pose_caido[nome_c] as Vector3, _caido)
 			raiz_pos = raiz_pos.lerp(Vector3(0.06, -0.60, -0.10), _caido)
 
+	# ---- Porte de arma (Frente BY): empunhadura em idle/locomoção/
+	# agachado. Fica ABAIXO da escalada e da animação do diretor
+	# (ambas misturam por cima logo abaixo) e o peso zera durante
+	# elas: climb/interação/trocar/recarregar soltam o porte e ele
+	# volta sozinho ao fim, sem o gameplay desligar nada. Sentado,
+	# carregando, gesto de cutscene e morto também soltam (mãos
+	# ocupadas/cena manda). Marley vulnerável, não soldado: tudo
+	# baixo, cotovelo junto ao corpo, cano/lâmina apontando pra
+	# baixo-frente, peso da arma derrubando o braço no cansaço.
+	# Sem IK: FK calibrada pro prop em pulso_d (cano em +Z do osso;
+	# pulso x positivo compensa o antebraço levantado p/ o cano não
+	# subir — sem isso a arma apontava pro céu ao dobrar o cotovelo).
+	var porte_suprimido: bool = escalando or _anim_nome != "" \
+		or gesto_dir_ativo or _caido > 0.3
+	var alvo_peso_porte: float = 0.0
+	if _arma_porte != "" and not porte_suprimido:
+		alvo_peso_porte = (1.0 - _p_sentado) * (1.0 - _p_carregando) \
+			* (1.0 - _cont_peso)
+	_p_porte = move_toward(_p_porte, alvo_peso_porte,
+		delta * (2.4 if alvo_peso_porte > _p_porte else 4.2))
+	_fechar_porte_d = 0.0
+	_fechar_porte_e = 0.0
+	if _arma_porte != "":
+		_porte_arma_pose = _arma_porte
+	if _p_porte > 0.001 and _porte_arma_pose != "":
+		# Dinâmica comum: balanço contido da passada (braço armado
+		# não balança livre), respiração no ombro, agachado empurra
+		# as mãos pra frente e compensa o tronco inclinado p/ o cano
+		# não cravar no chão, corrida quica a ponta, cansaço/dor
+		# derrubam o porte (arma pesando de verdade).
+		var bob_porte: float = balanco * movimento
+		var quica: float = sin(2.0 * _fase) * corrida
+		var queda: float = 0.10 * _p_cansaco + 0.05 * _p_dor
+		var alvo_porte: Dictionary = {}
+		match _porte_arma_pose:
+			"faca":
+				# Baixa e contida junto à coxa, lâmina pra baixo-
+				# frente, cotovelo quase colado: medo, não ameaça.
+				# Mão esquerda livre (balanço/idle de sempre).
+				alvo_porte = {
+					"ombro_d": Vector3(-0.24 - 0.16 * peso_ag
+						+ 0.05 * bob_porte + queda, -0.10,
+						0.17 + 0.015 * respirar_atrasado),
+					"cotovelo_d": Vector3(-0.52 - 0.14 * peso_ag
+						- 0.05 * bob_porte, -0.20, 0.0),
+					"pulso_d": Vector3(0.92 - 0.28 * peso_ag
+						+ 0.05 * quica + queda, -0.08, 0.06),
+				}
+				_fechar_porte_d = 0.88
+			"pistola":
+				# Uma mão baixa na frente do quadril, cano pra
+				# baixo-frente, cotovelo recolhido — sem mira, sem
+				# duas mãos, sem postura de soldado. Tremor fino
+				# de quem não está acostumado (some andando).
+				var tremor_mao: float = 0.010 * sin(_tempo * 7.3
+					+ _fase_ind) * (1.0 - movimento) \
+					* (1.0 + _p_dor + _p_cansaco)
+				alvo_porte = {
+					"ombro_d": Vector3(-0.30 - 0.16 * peso_ag
+						+ 0.04 * bob_porte + queda, -0.06,
+						0.22 + 0.015 * respirar_atrasado),
+					"cotovelo_d": Vector3(-0.56 - 0.14 * peso_ag
+						- 0.04 * bob_porte, -0.16, 0.0),
+					"pulso_d": Vector3(1.04 - 0.26 * peso_ag
+						+ 0.07 * quica + queda + tremor_mao,
+						-0.06, 0.04),
+				}
+				_fechar_porte_d = 0.82
+			"espingarda":
+				# Duas mãos atravessada no quadril: direita na
+				# empunhadura junto ao quadril direito, coronha
+				# pra trás ao lado da coxa (fora da mochila),
+				# esquerda atravessando a barriga até o guarda-
+				# mão, cano diagonal pra esquerda-baixo-frente.
+				# Tronco gira um tico com o peso, cabeça compensa.
+				alvo_porte = {
+					"ombro_d": Vector3(-0.02 - 0.12 * peso_ag
+						+ 0.03 * bob_porte + queda, -0.42,
+						0.46 + 0.015 * respirar_atrasado),
+					"cotovelo_d": Vector3(-0.95 - 0.10 * peso_ag
+						- 0.03 * bob_porte, -0.36, 0.0),
+					"pulso_d": Vector3(0.66 - 0.18 * peso_ag
+						+ 0.05 * quica + queda, -0.26, 0.05),
+					"ombro_e": Vector3(-0.60 - 0.14 * peso_ag
+						- 0.03 * bob_porte + queda * 0.7, 0.22,
+						0.20 + 0.015 * respirar_atrasado),
+					"cotovelo_e": Vector3(-0.14 - 0.12 * peso_ag
+						+ 0.03 * bob_porte, 0.42, 0.0),
+					"pulso_e": Vector3(0.70 - 0.18 * peso_ag
+						+ 0.04 * quica, 0.18, -0.06),
+					"tronco": (pose["tronco"] as Vector3)
+						+ Vector3(0.05, 0.16, 0.01),
+					"cabeca": (pose["cabeca"] as Vector3)
+						+ Vector3(0.02, -0.13, -0.01),
+				}
+				_fechar_porte_d = 0.88
+				_fechar_porte_e = 0.78
+		# Crossfade entre armas: o alvo suaviza (trocar faca->
+		# espingarda atravessa as poses, não teleporta). Ao nascer
+		# do zero o alvo já nasce certo — quem suaviza é o peso.
+		if _porte_suave.is_empty() or _p_porte < 0.03:
+			_porte_suave = alvo_porte.duplicate()
+		else:
+			var k_suave: float = 1.0 - exp(-delta * 7.0)
+			for nome_p: String in alvo_porte.keys():
+				if _porte_suave.has(nome_p):
+					_porte_suave[nome_p] = (_porte_suave[nome_p]
+						as Vector3).lerp(alvo_porte[nome_p] as Vector3,
+						k_suave)
+				else:
+					# Osso novo na pose (esquerda da espingarda):
+					# nasce da pose base atual, sem salto.
+					_porte_suave[nome_p] = (pose.get(nome_p,
+						Vector3.ZERO) as Vector3).lerp(
+						alvo_porte[nome_p] as Vector3, k_suave)
+			for nome_velho: String in _porte_suave.keys():
+				if not alvo_porte.has(nome_velho):
+					# Osso que saiu (espingarda->faca): volta pra
+					# pose base e some do alvo quando chega.
+					var atual_p: Vector3 = _porte_suave[nome_velho]
+					var base_p: Vector3 = pose.get(nome_velho,
+						Vector3.ZERO)
+					atual_p = atual_p.lerp(base_p, k_suave)
+					if atual_p.distance_to(base_p) < 0.01:
+						_porte_suave.erase(nome_velho)
+					else:
+						_porte_suave[nome_velho] = atual_p
+		var k_porte: float = _p_porte * _p_porte * (3.0 - 2.0 * _p_porte)
+		for nome_p2: String in _porte_suave.keys():
+			if pose.has(nome_p2):
+				pose[nome_p2] = (pose[nome_p2] as Vector3).lerp(
+					_porte_suave[nome_p2] as Vector3, k_porte)
+		_fechar_porte_d *= k_porte
+		_fechar_porte_e *= k_porte
+	elif _p_porte <= 0.001:
+		_porte_suave.clear()
+		_porte_arma_pose = _arma_porte
+
 	# Escalada sobrescreve a pose (mistura nas pontas p/ não estalar).
 	if escalando:
 		var esc: Dictionary = _pose_escalada(_escalada_tipo, _escalada_t)
@@ -1211,32 +2418,40 @@ func _process(delta_bruto: float) -> void:
 		# empoleirado no sofa. So sentar_* codifica a queda na raiz.
 		if raiz_anim.y > -0.2 and _p_sentado > 0.01:
 			raiz_pos.y -= _p_sentado * maxf(bacia_y - 0.46, 0.2) * peso_anim
-		if _boca != null and _anim_boca != "":
-			var boca_y: float = _boca.scale.y
+		if is_instance_valid(_boca) and _anim_boca != "":
+			# Boca da animação vira abertura por peças (Frente BM),
+			# misturada com a facial — mastigar/tossir/chamar sem
+			# inflar o nó inteiro.
+			var abertura_anim: float = _facial_abertura
 			match _anim_boca:
 				"mastigar":
-					boca_y = 1.0 + 0.55 * absf(sin(_anim_t * 7.0))
+					abertura_anim = 0.12 + 0.38 * absf(sin(_anim_t * 7.0))
 				"tossir":
-					boca_y = 1.0 + 1.5 * pow(absf(sin(_anim_t * 5.2)), 3.0)
+					abertura_anim = 0.85 \
+						* pow(absf(sin(_anim_t * 5.2)), 3.0)
 				"chamar":
-					boca_y = 1.0 + 1.1 * (0.5 + 0.5 * sin(_anim_t * 3.4))
+					abertura_anim = 0.25 + 0.55 \
+						* (0.5 + 0.5 * sin(_anim_t * 3.4))
 				"aberta":
-					boca_y = 1.7
-			_boca.scale.y = lerpf(_boca.scale.y, boca_y, peso_anim)
+					abertura_anim = 0.55
+			_aplicar_boca(lerpf(_facial_abertura, abertura_anim,
+				peso_anim), _facial_largura, _facial_dy, _facial_rot)
 
 	# Aplica nos ossos.
 	for nome: String in pose.keys():
 		if _ossos.has(nome):
 			_esqueleto.set_bone_pose_rotation(int(_ossos[nome]),
 				Quaternion.from_euler(pose[nome] as Vector3))
-	# Respiração no tronco + ombros sobem de leve.
+	# Respiração no peito: expande mais na largura que na frente.
 	if _ossos.has("tronco"):
-		var esc_resp: float = 1.0 + 0.02 * respirar \
-			+ _p_falando * 0.006 * sin(_tempo * 2.2)
+		var esc_resp: float = 1.0 + 0.019 * respirar \
+			+ _p_falando * 0.006 * sin(_tempo * 2.2 + _fase_ind)
 		_esqueleto.set_bone_pose_scale(int(_ossos["tronco"]),
-			Vector3(esc_resp, 1.0, esc_resp))
-	# Dedos: relaxados, fecham carregando/escalando/celular.
-	var fechar: float = 0.18 + 0.1 * sin(_tempo * 0.9)
+			Vector3(esc_resp, 1.0, 1.0 + (esc_resp - 1.0) * 0.75))
+	# Dedos: relaxados em cascata (ver _fechar_dedos), fecham
+	# carregando/escalando/celular; cansado abre mais a mão.
+	var fechar: float = 0.085 + 0.04 * sin(_tempo * 0.9 + _fase_ind) \
+		- 0.03 * _p_cansaco
 	fechar = maxf(fechar, _p_carregando * 0.85)
 	if escalando:
 		fechar = maxf(fechar, 0.9)
@@ -1249,26 +2464,119 @@ func _process(delta_bruto: float) -> void:
 		fechar = maxf(fechar, 0.75 * _anim_peso)
 	fechar = maxf(fechar, _cont_peso * 0.55)
 	fechar *= 1.0 - 0.85 * _caido
-	_fechar_dedos(fechar)
+	# Porte (Frente BY): a mão da arma fecha na empunhadura; a
+	# esquerda só fecha na espingarda (guarda-mão) — faca/pistola
+	# deixam a esquerda relaxada de verdade.
+	_fechar_dedos(maxf(maxf(fechar, _fechar_porte_d), 0.0),
+		maxf(maxf(fechar, _fechar_porte_e), 0.0))
+	# Mochila em mola própria (secundário): atrasa na aceleração/
+	# parada/curva/impacto e quica com a passada, assentando com
+	# amortecimento. Presa ao tronco, mas não soldada nele.
+	if is_instance_valid(_mochila):
+		var alvo_rot := Vector2(
+			clampf(-_acel_local.y * 0.032, -0.15, 0.15)
+				+ _impacto_pos.x * 0.25,
+			clampf(_acel_local.x * 0.03, -0.14, 0.14)
+				+ clampf(_curva_suave * v * 0.03, -0.16, 0.16)
+				+ _impacto_pos.y * 0.25)
+		var passos_m: int = 2 if delta > 1.0 / 30.0 else 1
+		var sub_m: float = delta / float(passos_m)
+		for i_m: int in passos_m:
+			_mochila_rot_vel += ((alvo_rot - _mochila_rot) * 55.0
+				- _mochila_rot_vel * 7.5) * sub_m
+			_mochila_rot += _mochila_rot_vel * sub_m
+			var alvo_bounce: float = -bob * 0.55
+			_mochila_bounce_vel += ((alvo_bounce - _mochila_bounce) * 80.0
+				- _mochila_bounce_vel * 8.0) * sub_m
+			_mochila_bounce += _mochila_bounce_vel * sub_m
+		_mochila_rot = _mochila_rot.clamp(Vector2(-0.30, -0.28),
+			Vector2(0.30, 0.28))
+		_mochila.rotation = Vector3(_mochila_rot.x, 0.0, _mochila_rot.y)
+		# Gira em torno do topo (alças): ao inclinar, afasta um tico
+		# das costas em vez de enterrar a parte de baixo no tronco.
+		_mochila.position = _mochila_base + Vector3(
+			-_mochila_rot.y * 0.10,
+			clampf(_mochila_bounce, -0.035, 0.035)
+				- absf(_mochila_rot.x) * 0.02,
+			-absf(_mochila_rot.x) * 0.06)
 	if is_instance_valid(_raiz):
 		_raiz.position = raiz_pos
 
 
-func _fechar_dedos(k: float) -> void:
+## Um gesto do diretor sobre o estado parcial da pose, escalado por
+## `peso` (crossfade). Envelope com derivada zero nas pontas.
+func _aplicar_gesto_diretor(tipo: String, t: float, dur: float,
+		peso: float, e: Dictionary) -> Dictionary:
+	if peso <= 0.001 or t >= dur:
+		return e
+	var kd: float = clampf(t / maxf(dur, 0.01), 0.0, 1.0)
+	var env: float = smoothstep(0.0, 0.36, kd) \
+		* smoothstep(1.0, 0.64, kd) * peso
+	match tipo:
+		"risada":
+			e["omb_e"] = (e["omb_e"] as Vector3).lerp(Vector3(-0.3, 0, -0.45), env)
+			e["omb_d"] = (e["omb_d"] as Vector3).lerp(Vector3(-0.3, 0, 0.45), env)
+			e["cot_e"] = (e["cot_e"] as Vector3).lerp(Vector3(-0.8, 0, 0), env)
+			e["cot_d"] = (e["cot_d"] as Vector3).lerp(Vector3(-0.8, 0, 0), env)
+			e["cabeca_pitch"] = float(e["cabeca_pitch"]) - 0.14 * env
+		"enfase":
+			e["omb_d"] = (e["omb_d"] as Vector3).lerp(
+				Vector3(-0.85 - 0.2 * sin(t * 9.0), 0.1, 0.25), env)
+			e["cot_d"] = (e["cot_d"] as Vector3).lerp(Vector3(-0.5, 0, 0), env)
+			e["cabeca_pitch"] = float(e["cabeca_pitch"]) + 0.06 * env
+		"suspiro":
+			e["omb_e"] = (e["omb_e"] as Vector3).lerp(Vector3(0.15, 0, -0.05), env)
+			e["omb_d"] = (e["omb_d"] as Vector3).lerp(Vector3(0.15, 0, 0.05), env)
+			e["cabeca_pitch"] = float(e["cabeca_pitch"]) + 0.16 * env
+			e["raiz_y"] = float(e["raiz_y"]) - 0.02 * env
+		"olhar":
+			e["cabeca_yaw"] = float(e["cabeca_yaw"]) \
+				+ 0.45 * sin(kd * TAU) * peso
+		"servir":
+			e["omb_d"] = (e["omb_d"] as Vector3).lerp(Vector3(-0.95, 0, 0.15), env)
+			e["cot_d"] = (e["cot_d"] as Vector3).lerp(Vector3(-0.25, 0, 0), env)
+			e["tronco"] = (e["tronco"] as Vector3) + Vector3(0.14 * env, 0, 0)
+		"beijo":
+			e["tronco"] = (e["tronco"] as Vector3) + Vector3(0.2 * env, 0, 0)
+			e["cabeca_pitch"] = float(e["cabeca_pitch"]) + 0.1 * env
+		"beber":
+			e["omb_d"] = (e["omb_d"] as Vector3).lerp(Vector3(-0.5, 0, 0.35), env)
+			e["cot_d"] = (e["cot_d"] as Vector3).lerp(Vector3(-2.2, 0, 0), env)
+			e["cabeca_pitch"] = float(e["cabeca_pitch"]) - 0.12 * env
+		"celular":
+			var segurar: float = smoothstep(0.0, 0.18, kd) \
+				* smoothstep(1.0, 0.82, kd) * peso
+			e["omb_e"] = (e["omb_e"] as Vector3).lerp(Vector3(-0.55, -0.2, -0.15), segurar)
+			e["omb_d"] = (e["omb_d"] as Vector3).lerp(Vector3(-0.55, 0.2, 0.15), segurar)
+			e["cot_e"] = (e["cot_e"] as Vector3).lerp(Vector3(-1.15, 0.3, 0), segurar)
+			e["cot_d"] = (e["cot_d"] as Vector3).lerp(Vector3(-1.15, -0.3, 0), segurar)
+			e["cabeca_pitch"] = float(e["cabeca_pitch"]) + 0.22 * segurar
+	return e
+
+
+func _fechar_dedos(k: float, k_e: float = -1.0) -> void:
+	# Cascata natural: mindinho/anelar fecham mais que indicador,
+	# polegar menos; micro-variação dessincronizada por dedo/mão —
+	# mão relaxada, não garra de boneco com 5 dedos iguais.
+	# k = mão direita, k_e = esquerda (-1 = igual à direita).
 	var nomes: Array[String] = ["polegar", "indicador", "medio",
 		"anelar", "mindinho"]
+	var cascata: Array[float] = [0.5, 0.82, 0.95, 1.06, 1.16]
 	for lado: int in 2:
+		var k_lado: float = k if lado == 1 else (k if k_e < 0.0 else k_e)
 		var sufixo: String = "_e" if lado == 0 else "_d"
 		var sinal: float = 1.0 if lado == 0 else -1.0
 		for fi: int in 5:
 			var base: String = nomes[fi] + sufixo
-			var forca: float = k * (0.55 if fi == 0 else 1.0)
+			var micro: float = 0.028 * sin(_tempo * 1.13 + _fase_ind
+				+ float(fi) * 0.9 + float(lado) * 2.1) * (1.0 - k_lado)
+			var forca: float = maxf(k_lado * cascata[fi] + micro, 0.0)
 			if _ossos.has(base):
 				_esqueleto.set_bone_pose_rotation(int(_ossos[base]),
-					Quaternion.from_euler(Vector3(0, 0, sinal * forca * 0.9)))
+					Quaternion.from_euler(Vector3(0, 0, sinal * forca * 0.72)))
 			if _ossos.has(base + "_meio"):
 				_esqueleto.set_bone_pose_rotation(int(_ossos[base + "_meio"]),
-					Quaternion.from_euler(Vector3(0, 0, sinal * forca * 0.8)))
+					Quaternion.from_euler(Vector3(0, 0, sinal * forca * 0.52)))
 
 
 # ------------------------------------------------------------- escalada
@@ -1501,8 +2809,9 @@ func tocar_animacao(nome: String, duracao: float = -1.0) -> bool:
 		return false
 	var def: Dictionary = _anims[nome] as Dictionary
 	# Crossfade de verdade: guarda a pose amostrada da animação
-	# anterior e mistura pra nova em 0,28s (trocar de ação não corta).
-	if _anim_nome != "" and _anim_nome != nome and _anim_peso > 0.01 \
+	# anterior e mistura pra nova em 0,28s (trocar de ação não corta;
+	# reiniciar a MESMA também cruza — antes cortava pro quadro 0).
+	if _anim_nome != "" and _anim_peso > 0.01 \
 			and not _ultima_pose_anim.is_empty():
 		_cross_pose = _ultima_pose_anim.duplicate()
 		_cross_raiz = _ultima_raiz_anim
@@ -1550,7 +2859,9 @@ func _amostrar_animacao(delta: float) -> Dictionary:
 				sentado = true
 			animacao_terminou.emit(_anim_nome)
 	var alvo: float = 0.0 if _anim_saindo else 1.0
-	_anim_peso = move_toward(_anim_peso, alvo, delta * 3.2)
+	# Entrada ágil, saída mais lenta (assenta na pose base sem pop).
+	_anim_peso = move_toward(_anim_peso, alvo,
+		delta * (2.1 if _anim_saindo else 3.4))
 	if _anim_peso <= 0.001 and _anim_saindo:
 		_anim_nome = ""
 		animacao_atual = ""

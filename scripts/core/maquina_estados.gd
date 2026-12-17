@@ -50,7 +50,9 @@ var _entrou_em_ms: int = 0
 ## Retorna false se o id já estava registrado.
 func registrar_estado(id: int, nome: String = "",
 		ao_entrar: Callable = Callable(), ao_sair: Callable = Callable()) -> bool:
-	if _nomes.has(id):
+	# SEM_ESTADO é o sentinela de "não iniciada": registrá-lo travaria
+	# iniciar() pra sempre (atual() já seria ele antes de iniciar).
+	if id == SEM_ESTADO or _nomes.has(id):
 		return false
 	_nomes[id] = nome if not nome.is_empty() else str(id)
 	if ao_entrar.is_valid():
@@ -89,7 +91,7 @@ func iniciar(id: int, contexto: Dictionary = {}) -> bool:
 	_atual = id
 	_entrou_em_ms = Time.get_ticks_msec()
 	_historico.append(id)
-	_chamar(_ao_entrar.get(id, Callable()), SEM_ESTADO, id, contexto)
+	_chamar(_callback_de(_ao_entrar, id), SEM_ESTADO, id, contexto)
 	return true
 
 
@@ -100,13 +102,13 @@ func ir_para(para: int, contexto: Dictionary = {}) -> bool:
 		transicao_recusada.emit(_atual, para, motivo)
 		return false
 	var de: int = _atual
-	_chamar(_ao_sair.get(de, Callable()), de, para, contexto)
+	_chamar(_callback_de(_ao_sair, de), de, para, contexto)
 	_atual = para
 	_entrou_em_ms = Time.get_ticks_msec()
 	_historico.append(para)
 	if _historico.size() > _HISTORICO_MAX:
 		_historico.pop_front()
-	_chamar(_ao_entrar.get(para, Callable()), de, para, contexto)
+	_chamar(_callback_de(_ao_entrar, para), de, para, contexto)
 	mudou.emit(de, para)
 	return true
 
@@ -125,12 +127,12 @@ func atual() -> int:
 
 ## Nome legível do estado atual ("" antes de iniciar()).
 func nome_atual() -> String:
-	return String(_nomes.get(_atual, ""))
+	return nome_de(_atual)
 
 
 ## Nome legível de um estado registrado ("" se desconhecido).
 func nome_de(id: int) -> String:
-	return String(_nomes.get(id, ""))
+	return String(_nomes[id]) if _nomes.has(id) else ""
 
 
 func esta_em(id: int) -> bool:
@@ -155,15 +157,25 @@ func _motivo_recusa(para: int, contexto: Dictionary) -> String:
 		return "máquina não iniciada (chamar iniciar())"
 	if not _nomes.has(para):
 		return "estado %d não registrado" % para
-	var declaradas: Dictionary = _transicoes.get(_atual, {})
+	var declaradas: Dictionary = _transicoes[_atual] \
+		if _transicoes.has(_atual) else {}
 	if not declaradas.has(para):
 		if _estrito:
 			return "transição %s -> %s não declarada" % [nome_atual(), nome_de(para)]
 		return ""
 	var guarda: Callable = declaradas[para]
-	if guarda.is_valid() and not bool(guarda.call(_atual, para, contexto)):
-		return "guarda vetou %s -> %s" % [nome_atual(), nome_de(para)]
+	# Só `true` de verdade libera: guarda que retorna 1/"sim"/null por
+	# engano veta em vez de liberar (bool("false") seria true, e
+	# comparar String com bool direto é erro de script).
+	if guarda.is_valid():
+		var veredito: Variant = guarda.call(_atual, para, contexto)
+		if typeof(veredito) != TYPE_BOOL or not bool(veredito):
+			return "guarda vetou %s -> %s" % [nome_atual(), nome_de(para)]
 	return ""
+
+
+func _callback_de(mapa: Dictionary, id: int) -> Callable:
+	return mapa[id] if mapa.has(id) else Callable()
 
 
 func _chamar(callback: Callable, de: int, para: int, contexto: Dictionary) -> void:

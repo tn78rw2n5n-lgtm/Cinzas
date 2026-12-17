@@ -45,8 +45,33 @@ const VELOCIDADE_ANDAR: float = 1.45
 const VELOCIDADE_CORRER: float = 3.15
 const TEMPO_PARA_CORRER: float = 1.25  # segurar a direção por 1,25s ativa a corrida
 
+# Zona morta do analógico (Frente AN, medido): sem ela, dedo pousado
+# a ~8px do centro (0,114 no vetor do HUD) já andava a 0,115 m/s e
+# virava o corpo — drift. Com 0,14 (~10px) e reescala linear até 1,
+# micro-empurrão vira micro-passo (0,20 bruto -> ~0,07 m/s) e o
+# empurrão cheio continua exatamente 1 (vmax/parada intactos). Os
+# limiares da corrida foram convertidos pra escala reescalada, então
+# em pixels do dedo nada muda: conta a partir de 0,72 bruto, mantém
+# acima de 0,45, zera abaixo de 0,35 (histerese original).
+const ZONA_MORTA_ANALOGICO: float = 0.14
+const LIMIAR_CORRER_CONTA: float = (0.72 - ZONA_MORTA_ANALOGICO) / (1.0 - ZONA_MORTA_ANALOGICO)
+const LIMIAR_CORRER_MANTEM: float = (0.45 - ZONA_MORTA_ANALOGICO) / (1.0 - ZONA_MORTA_ANALOGICO)
+const LIMIAR_CORRER_ZERA: float = (0.35 - ZONA_MORTA_ANALOGICO) / (1.0 - ZONA_MORTA_ANALOGICO)
+
+# Multiplicadores de sistemas (Frente AN): sintomas/carga/necessidades
+# da Frente AF entram por definir_multiplicadores_sistemas(). Padrão
+# 1/1/0 = comportamento medido idêntico. Transição suavizada por
+# amortecimento exponencial (independe do FPS): velocidade tau~0,42s,
+# mira tau~0,5s, tremor tau~0,62s — sintoma chega como peso, não tranco.
+const MULT_VELOCIDADE_MIN: float = 0.35
+const MULT_VELOCIDADE_MAX: float = 1.25
+const MULT_MIRA_MIN: float = 0.3
+
 const ALTURA_DEGRAU_MAX: float = 0.36  # step-up automático até aqui
-const ALTURA_AGACHADO: float = 1.28
+# 1,22 (não 1,28): a viga da rota tem o fundo a 1,275m — com 1,28 a
+# cápsula agachada cunhava embaixo dela (normal pra baixo, zero
+# progresso, medido na rota a pé Frente X). 1,22 deixa ~5cm de folga.
+const ALTURA_AGACHADO: float = 1.22
 const VELOCIDADE_QUEDA_MAX: float = 14.0
 const DESLOCAMENTO_MAX_SUBSTEP: float = 0.055  # m por substep de física
 
@@ -81,6 +106,14 @@ var volume_sons_db: float = 0.0  # ajuste fino sobre os volumes daqui
 var superficie_atual: String = "concreto"  # somente leitura (sob o pé)
 var interagindo: bool = false  # gameplay liga durante interação (estado INTERAGIR)
 var estado_atual: int = EstadoMovimento.PARADO  # somente leitura
+# Multiplicadores de sistemas vigentes (suavizados, somente leitura;
+# a câmera lê tremor_atual, o tiro lê dispersao_mira_rad()).
+var mult_velocidade_atual: float = 1.0
+var mult_mira_atual: float = 1.0
+var tremor_atual: float = 0.0
+var _mult_velocidade_alvo: float = 1.0
+var _mult_mira_alvo: float = 1.0
+var _tremor_alvo: float = 0.0
 
 var _tempo_segurando: float = 0.0
 var _gravidade: float = 9.8
@@ -114,6 +147,12 @@ var _esc_eventos: Dictionary = {}
 var _pool_sons: Array[AudioStreamPlayer] = []
 var _pool_i: int = 0
 var _variacao_som: int = 0
+# Poeira de pouso (Frente V): rajada do pool da otimizacao
+# (criar_efeito "poeira" one-shot, já no orçamento de partículas),
+# achado preguiçosamente como irmão "Otimizacao" — sem ele, sem
+# poeira e sem erro (harness/menu). _pool_poeira é o Pool dela.
+var _pool_poeira: RefCounted
+var _otim_poeira: Node
 # Pré-aquecimento espalhado: fila drenada 1-2 sons/frame em _process
 # (atrás do fade), em vez dos 23 de uma vez num call_deferred
 # (~136ms de hitch). Se o jogador andar/escalar antes de a fila
@@ -279,7 +318,11 @@ func _forma_query(altura: float) -> CapsuleShape3D:
 	if not _formas_query.has(chave):
 		var cap := CapsuleShape3D.new()
 		cap.radius = maxf(_raio - 0.02, 0.1)
-		cap.height = maxf(altura, cap.radius * 2.0)
+		# Altura também encolhe 4cm: sem isto o +0,03 de folga dos
+		# pés em _capsula_livre levantava o topo da sonda agachada
+		# pra dentro do fundo da viga (1,275m) e o agachamento
+		# ligava/desligava na boca dela (medido, Frente X).
+		cap.height = maxf(altura - 0.04, cap.radius * 2.0)
 		_formas_query[chave] = cap
 	return _formas_query[chave]
 
@@ -307,6 +350,63 @@ func _query_raio(de: Vector3, ate: Vector3) -> PhysicsRayQueryParameters3D:
 ## Nome do estado atual ("parado", "andar", ...), pra HUD/debug/teste.
 func estado_movimento() -> String:
 	return NOMES_ESTADO[estado_atual]
+
+
+## Multiplicadores de sistemas (Frente AN) — sintomas de contaminação,
+## carga da mochila e necessidades (Frente AF:
+## estado_jogador.multiplicadores()). Chamar quando mudarem (ou 1x por
+## frame: é só guardar três floats, sem alocação); a transição até o
+## alvo é suavizada aqui dentro, sem tranco.
+##   velocidade: escala vmax (andar/correr) e a aceleração de
+##     arrancada/virada. NÃO muda o tempo de ativação do correr
+##     (1,25s) nem a frenagem ao soltar (parada continua firme).
+##   mira: 1 = firme. Não há tiro no player (é gameplay/_jog.atirar):
+##     quem atira aplica dispersao_mira_rad(base) no desvio do tiro.
+##   tremor: 0..1, visual contido na câmera (camera_rig lê
+##     tremor_atual; amplitude máxima ~0,18°, nunca enjoativo).
+## Padrão 1/1/0 = números medidos de sempre. ATENÇÃO dupla cobrança:
+## multiplicadores()["velocidade"] já inclui o ferimento
+## (saude.velocidade_mult) e `ferido` aqui já cobra 0,72 + trava a
+## corrida — integração escolhe um dos dois (ver docs/controle.md).
+func definir_multiplicadores_sistemas(velocidade: float = 1.0,
+		mira: float = 1.0, tremor: float = 0.0) -> void:
+	_mult_velocidade_alvo = clampf(velocidade, MULT_VELOCIDADE_MIN,
+		MULT_VELOCIDADE_MAX) if not is_nan(velocidade) else 1.0
+	_mult_mira_alvo = clampf(mira, MULT_MIRA_MIN, 1.0) \
+		if not is_nan(mira) else 1.0
+	_tremor_alvo = clampf(tremor, 0.0, 1.0) if not is_nan(tremor) else 0.0
+
+
+## Dispersão angular do tiro já cobrando mira (e um resto do tremor:
+## mão tremendo desvia além da precisão): base intacta com mira=1 e
+## tremor=0; mira=0,75 -> ~1,33x a base. Quem atira sorteia o desvio
+## dentro deste raio (gameplay, no _golpear/atirar).
+func dispersao_mira_rad(base_rad: float) -> float:
+	return base_rad * (1.0 / maxf(mult_mira_atual, MULT_MIRA_MIN)) \
+		* (1.0 + tremor_atual * 0.35)
+
+
+## Amortecimento exponencial dos multiplicadores: mesmo tempo de
+## transição a qualquer FPS, sem alocação. Epsilon fecha exato no
+## alvo (padrão volta a ser 1/1/0 de verdade, não 0,9997).
+func _suavizar_multiplicadores(delta: float) -> void:
+	if mult_velocidade_atual == _mult_velocidade_alvo \
+			and mult_mira_atual == _mult_mira_alvo \
+			and tremor_atual == _tremor_alvo:
+		return
+	mult_velocidade_atual = _amortecer(mult_velocidade_atual,
+		_mult_velocidade_alvo, delta, 2.4, 0.001)
+	mult_mira_atual = _amortecer(mult_mira_atual, _mult_mira_alvo,
+		delta, 2.0, 0.001)
+	# Epsilon maior no tremor: abaixo de 0,01 a amplitude na câmera é
+	# ~0,002° (invisível) e fechar exato em zero desliga o efeito.
+	tremor_atual = _amortecer(tremor_atual, _tremor_alvo, delta, 1.6, 0.01)
+
+
+static func _amortecer(atual: float, alvo: float, delta: float,
+		taxa: float, epsilon: float) -> float:
+	var novo: float = lerpf(atual, alvo, 1.0 - exp(-delta * taxa))
+	return alvo if absf(novo - alvo) < epsilon else novo
 
 
 ## Resolve o estado pela prioridade ação > locomoção > idle e emite
@@ -397,6 +497,17 @@ func _superficie_do_colisor(colisor: Object) -> String:
 	var superficie: String = "concreto"
 	if r in Audio.SUPERFICIES:
 		superficie = r
+	# Vidro/água/areia antes dos genéricos: "CacosVidro" não é entulho,
+	# "AguaVala"/"PocaDegelo" não é concreto e areia não é terra batida
+	# (a síntese das três existe desde a Frente T; o mundo também grava
+	# meta "superficie" nas lajes de caco/areia e nos leitos, que cai
+	# no ramo exato acima — palavra-chave é a rede de segurança).
+	elif "vidro" in r:
+		superficie = "vidro"
+	elif "agua" in r or "poca" in r:
+		superficie = "agua"
+	elif "areia" in r or "praia" in r:
+		superficie = "areia"
 	elif "entulho" in r or "escombro" in r or "pedra" in r or "caco" in r \
 			or "telha" in r or "laje" in r or "pedaco" in r:
 		superficie = "entulho"
@@ -409,7 +520,7 @@ func _superficie_do_colisor(colisor: Object) -> String:
 			or "planta" in r or "folha" in r or "copa" in r:
 		superficie = "vegetacao"
 	elif "terra" in r or "talude" in r or "aterro" in r or "chao" in r \
-			or "fundo" in r or "vala" in r or "areia" in r or "lote" in r:
+			or "fundo" in r or "vala" in r or "lote" in r:
 		superficie = "terra"
 	elif "carro" in r or "cacamba" in r or "freezer" in r or "balcao" in r \
 			or "metal" in r or "enrolar" in r or "tampa" in r \
@@ -478,7 +589,7 @@ func _detectar_escalada() -> Dictionary:
 	#    raio baixo só entra se nada mais alto bater (obstáculo pequeno).
 	var face_dist: float = INF
 	var face_colisor: Object = null
-	for altura_raio: float in [0.55, 0.9, 1.25, 1.6, 0.32]:
+	for altura_raio: float in [0.55, 0.9, 1.25, 1.6, 0.45, 0.32]:
 		var de: Vector3 = pes + Vector3.UP * altura_raio
 		var query := PhysicsRayQueryParameters3D.create(de, de + frente * 0.95)
 		query.collision_mask = collision_mask
@@ -551,7 +662,8 @@ func _detectar_escalada() -> Dictionary:
 		return vazio  # alto demais pra puxar com os braços
 
 	# 3) Destino: em cima se houver profundidade; vault pro outro lado
-	#    só no pequeno (muro baixo fino). Tenta recuar se parede atrás
+	#    em topo fino (muro de 1,5m com 0,24 de topo incluso — sem
+	#    vault ele era inescalável, medido). Tenta recuar se parede atrás
 	#    apertar o espaço de pouso.
 	var candidatos: Array[Vector3] = []
 	var sobre_topo: bool = true
@@ -560,8 +672,8 @@ func _detectar_escalada() -> Dictionary:
 			var c: Vector3 = pes + frente * (face_dist + avanco)
 			c.y = topo_y
 			candidatos.append(c)
-	elif tipo == "pequeno" and chao_alem_y > -INF \
-			and topo_y - chao_alem_y <= 1.3 and chao_alem_y >= pes.y - 0.6:
+	elif chao_alem_y > -INF and chao_alem_y >= pes.y - 0.6 \
+			and topo_y - chao_alem_y <= (1.3 if tipo == "pequeno" else 2.3):
 		sobre_topo = false
 		for avanco: float in [profundidade + 0.44, profundidade + 0.6]:
 			var c: Vector3 = pes + frente * (face_dist + avanco)
@@ -971,6 +1083,7 @@ func _mover(delta: float) -> void:
 ## são os mesmos de antes da refatoração (medidos no harness).
 func _physics_process(delta: float) -> void:
 	_quadro_fisica += 1
+	_suavizar_multiplicadores(delta)
 	if escalando:
 		_processar_escalada(delta)
 		_atualizar_estado(0.0)
@@ -991,19 +1104,31 @@ func _physics_process(delta: float) -> void:
 ## Entrada do frame + regra de corrida (segurar 1,25s, sem fôlego).
 func _ler_entrada(delta: float) -> Vector2:
 	var entrada: Vector2 = direcao_analogico
-	if entrada.length() < 0.1:
+	if entrada.length() < ZONA_MORTA_ANALOGICO:
+		# Dentro da zona morta o analógico é zero de verdade (sem
+		# drift); teclado assume se estiver apertado.
 		entrada = Input.get_vector("ui_left", "ui_right", "ui_up", "ui_down")
+	else:
+		# Reescala [zona_morta..1] -> [0..1]: logo fora da zona morta
+		# o passo é micro, no fim do curso é cheio (sem salto).
+		var mag: float = entrada.length()
+		entrada *= clampf((mag - ZONA_MORTA_ANALOGICO)
+			/ (1.0 - ZONA_MORTA_ANALOGICO), 0.0, 1.0) / mag
 	if not controle_ativo:
 		entrada = Vector2.ZERO
 	correndo = Input.is_key_pressed(KEY_SHIFT) and controle_ativo
 	# Correr segurando: conta com analógico bem empurrado, mantém com
 	# folga (histerese) e só zera soltando de verdade — aliviar o
 	# polegar um instante não derruba a corrida nem reinicia a conta.
-	if entrada.length() > 0.72:
+	# Limiares na escala reescalada = mesmos pixels de antes. O
+	# multiplicador de velocidade NÃO entra aqui: sintoma/carga não
+	# atrasam nem adiantam a ativação dos 1,25s.
+	if entrada.length() > LIMIAR_CORRER_CONTA:
 		_tempo_segurando += delta
-	elif entrada.length() < 0.35:
+	elif entrada.length() < LIMIAR_CORRER_ZERA:
 		_tempo_segurando = 0.0
-	if _tempo_segurando >= TEMPO_PARA_CORRER and entrada.length() > 0.45:
+	if _tempo_segurando >= TEMPO_PARA_CORRER \
+			and entrada.length() > LIMIAR_CORRER_MANTEM:
 		correndo = true
 	if ferido or carregando_porta or agachado_forcado:
 		correndo = false
@@ -1041,6 +1166,9 @@ func _integrar_velocidade(delta: float, entrada: Vector2, desejo: Vector3) -> vo
 		velocidade *= 0.78
 	if agachado_forcado:
 		velocidade *= 0.55
+	# Sintomas/carga (Frente AN): escala o teto; com o padrão 1,0 é o
+	# número medido de sempre.
+	velocidade *= mult_velocidade_atual
 	# Magnitude do analógico uma vez só (antes desejo já vinha com a
 	# magnitude e multiplicava de novo: meio analógico = 1/4 da
 	# velocidade). Curva suave: empurrão leve anda devagar de verdade.
@@ -1054,23 +1182,31 @@ func _integrar_velocidade(delta: float, entrada: Vector2, desejo: Vector3) -> vo
 	var atual_xz := Vector3(velocity.x, 0.0, velocity.z)
 	var taxa: float
 	if alvo_xz.length() < 0.05:
-		taxa = 15.0  # soltou: para onde o pé está (parada medida)
+		# Soltou: para onde o pé está (parada medida). A frenagem NÃO
+		# escala com sintomas/carga — controle de parada é segurança,
+		# e com vmax menor a distância até encurta.
+		taxa = 15.0
 		_embalo = 0.0
 	elif atual_xz.length() < alvo_xz.length() \
 			and atual_xz.normalized().dot(alvo_xz.normalized()) > 0.7:
 		# Arrancada com peso: a aceleração rampa em ~0,18s em vez de
 		# nascer cheia (jerk). Velocidade máxima e parada intactas.
+		# Sintomas/carga pesam também na arrancada (taxa escala).
 		_embalo = minf(_embalo + delta * 5.5, 1.0)
-		taxa = 6.5 * (0.42 + 0.58 * _embalo)
+		taxa = 6.5 * (0.42 + 0.58 * _embalo) \
+			* clampf(mult_velocidade_atual, 0.5, 1.15)
 	else:
-		taxa = 12.0  # virada ou redução: responde sem deslizar
+		taxa = 12.0 * clampf(mult_velocidade_atual, 0.5, 1.15)
 		_embalo = maxf(_embalo - delta * 3.0, 0.0)
 	atual_xz = atual_xz.move_toward(alvo_xz, delta * taxa)
 	velocity.x = atual_xz.x
 	velocity.z = atual_xz.z
 	var vel_xz: Vector2 = Vector2(velocity.x, velocity.z)
-	if vel_xz.length() > VELOCIDADE_CORRER:
-		vel_xz = vel_xz.normalized() * VELOCIDADE_CORRER
+	# Teto duro só acima do vmax vigente: se o multiplicador cai
+	# correndo, quem reduz é a taxa (suave), não um corte seco aqui.
+	var teto_xz: float = VELOCIDADE_CORRER * maxf(1.0, mult_velocidade_atual)
+	if vel_xz.length() > teto_xz:
+		vel_xz = vel_xz.normalized() * teto_xz
 		velocity.x = vel_xz.x
 		velocity.z = vel_xz.y
 	if is_on_floor():
@@ -1084,7 +1220,9 @@ func _virar_para(desejo: Vector3, delta: float) -> void:
 	# correndo vira em arco (teto cai com a velocidade) — o corpo
 	# inclina pra dentro via taxa_curva no personagem. Sem fôlego,
 	# sem mudar velocidade máxima nem a regra dos 1,25s.
-	if desejo.length() <= 0.1:
+	# 0,03 (não 0,1): com a zona morta reescalada, micro-empurrão de
+	# correção também vira o corpo pra direção do passo.
+	if desejo.length() <= 0.03:
 		_yaw_vel = move_toward(_yaw_vel, 0.0, delta * 22.0)
 		return
 	var alvo_yaw: float = atan2(desejo.x, desejo.z)
@@ -1094,7 +1232,8 @@ func _virar_para(desejo: Vector3, delta: float) -> void:
 	# sendo correr: o teto usa a maior entre velocidade real e pedida,
 	# senão o corpo gira no lugar a 7 rad/s no meio da curva.
 	var vel_pedida: float = desejo.length() \
-		* (VELOCIDADE_CORRER if correndo else VELOCIDADE_ANDAR) * 0.85
+		* (VELOCIDADE_CORRER if correndo else VELOCIDADE_ANDAR) * 0.85 \
+		* mult_velocidade_atual
 	var teto: float = lerpf(7.0, 3.4,
 		clampf(maxf(vel_xz, vel_pedida) / VELOCIDADE_CORRER, 0.0, 1.0))
 	if agachado_forcado:
@@ -1117,6 +1256,51 @@ func _projetar_parede() -> void:
 			var y: float = velocity.y
 			velocity = velocity.slide(normal)
 			velocity.y = y
+
+
+## Poeira levantada no pouso (Frente V): rajada one-shot do pool da
+## otimizacao (criar_efeito já orçado por qualidade), devolvida ao
+## fim da vida das partículas. Só era depois (prólogo é casa limpa)
+## e só onde pouso levanta poeira de verdade — água espirra (som),
+## piso/madeira/metal/vidro não empoeiram. Sem otimizacao irmã
+## (harness, menu), simplesmente não acontece.
+func _poeira_pouso(forca: float) -> void:
+	if forca < 3.2:
+		return
+	if superficie_atual not in ["entulho", "concreto", "asfalto",
+			"terra", "areia"]:
+		return
+	var pai: Node = get_parent()
+	if pai == null:
+		return
+	var mundo: Node = pai.get_node_or_null("Mundo")
+	if mundo != null and bool(mundo.get("era_antes")):
+		return
+	if _pool_poeira == null:
+		if _otim_poeira == null or not is_instance_valid(_otim_poeira):
+			_otim_poeira = pai.get_node_or_null("Otimizacao")
+		if _otim_poeira == null \
+				or not _otim_poeira.has_method("criar_pool") \
+				or not _otim_poeira.has_method("criar_efeito"):
+			return
+		var otim: Node = _otim_poeira
+		var cena: Node = pai
+		_pool_poeira = otim.call("criar_pool", "poeira_pouso",
+			func() -> Node:
+				return otim.call("criar_efeito", "poeira", cena, true),
+			6)
+	var rajada := _pool_poeira.call("obter") as GPUParticles3D
+	if rajada == null:
+		return
+	rajada.global_position = global_position + Vector3(0, 0.12, 0)
+	var escala: float = clampf(forca / 6.0, 0.7, 1.45)
+	rajada.scale = Vector3.ONE * escala
+	rajada.restart()
+	var pool: RefCounted = _pool_poeira
+	get_tree().create_timer(rajada.lifetime + 0.15).timeout.connect(
+		func() -> void:
+			if is_instance_valid(rajada):
+				pool.call("devolver", rajada))
 
 
 ## Pouso, superfície, pisada, estado e personagem após o movimento.
@@ -1142,6 +1326,7 @@ func _pos_movimento(delta: float) -> void:
 			superficie_atual, _variacao_som),
 			clampf(-13.0 + forca_pouso * 0.7, -11.0, -5.0))
 		_distancia_passo = 0.0
+		_poeira_pouso(forca_pouso)
 		# Pouso pesado vira impacto no corpo (tronco/cabeça absorvem).
 		if personagem != null and is_instance_valid(personagem) \
 				and personagem.has_method("aplicar_impacto"):

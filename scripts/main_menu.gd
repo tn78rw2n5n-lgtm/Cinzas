@@ -8,14 +8,35 @@ extends Node3D
 ## Texturas 100% procedurais em código (albedo/normal/roughness por ruído
 ## seamless, sem asset binário), com cache em user://: a primeira abertura
 ## gera e salva (zstd, nome = hash dos parâmetros + versão); as seguintes
-## só carregam — sem o congelamento de gerar ~118 texturas toda vez. Só título + "Iniciar campanha"/"Opções"
-## (opções persistidas intactas) e violino melancólico sintetizado + vento
-## com rajadas + grilos baixinhos. Desempenho iPhone 13: MultiMesh para
+## só carregam — sem o congelamento de gerar ~118 texturas toda vez. Só título +
+## "Continuar" (só com checkpoint válido) / "Novo jogo" / "Opções"
+## (painel rolável 600×660 construído só ao abrir: sensibilidade, volume,
+## dificuldade e qualidade com descrição do efeito real, legenda
+## tamanho/fundo com prévia e vibração — tudo persistido via Config;
+## novo jogo com progresso pede confirmação antes de apagar) e violino
+## melancólico sintetizado + vento
+## com rajadas + grilos baixinhos. Enquanto o jogador está no menu,
+## os templates CC0 do gameplay pré-aquecem escalonados (1 passo a
+## cada 0,32s após 0,9s; Frente AT) e sair mostra "Carregando…" por
+## pelo menos 1 frame desenhado antes do build síncrono do gameplay.
+## Desempenho iPhone 13: MultiMesh para
 ## janelas/grama/detalhes, grupos de qualidade (particulas/vegetacao_densa/
 ## decor_distante/sol/ambiente) respeitando Baixa/Média/Alta/Automática.
+## Sombra por qualidade é do próprio menu (Frente BZ, sem instanciar a
+## otimização do gameplay): Baixa sem passe de sombra, Média com sol
+## curto/atlas menor/spot do farol sem sombra e detalhe fora do passe,
+## Alta como sempre foi. Ver _aplicar_sombra_menu.
 
 const C := preload("res://scripts/construtor.gd")
+const Visual := preload("res://scripts/visual.gd")
 const Audio := preload("res://scripts/audio_sintetico.gd")
+const Salvamento := preload("res://scripts/core/salvamento.gd")
+
+## Checkpoint da campanha — MESMO caminho/versão do gameplay.gd
+## (CAMINHO_SAVE/VERSAO_SAVE): se um mudar, o outro muda junto, senão o
+## menu oferece "Continuar" pra um save que o gameplay não retoma.
+const CAMINHO_SAVE: String = "user://progresso.json"
+const VERSAO_SAVE: int = 1
 
 ## Cache de texturas procedurais em disco. Subir a versão (ou mudar qualquer
 ## parâmetro de geração, que entra no hash do nome) invalida o cache antigo;
@@ -35,6 +56,10 @@ var _tempo: float = 0.0
 var _rajada: float = 0.5
 
 var _camera: Camera3D
+var _env: Environment
+var _ceu_mat: ProceduralSkyMaterial
+var _sol: DirectionalLight3D
+var _frio: DirectionalLight3D
 var _feixe: Node3D
 var _spot_farol: SpotLight3D
 var _brilho_farol: OmniLight3D
@@ -42,9 +67,146 @@ var _cones_feixe: Array = []  # [{mat: ShaderMaterial, base: float}]
 var _lampada_farol_mat: StandardMaterial3D
 var _glow_farol_mat: StandardMaterial3D
 
+## Sombra do menu por qualidade (Frente BZ). Achado da BP: o menu não
+## instancia a otimização do gameplay, então na Média ele pagava o
+## mesmo passe de sombra da Alta (148 draws estimados) — distância/
+## atlas do Config sozinhos não tiram caster nenhum do passe com a
+## câmera fixa. Aqui é a versão leve e local disso, sem otimização
+## inteira: catálogo de casters montado 1× no _ready (base já com
+## _desligar_sombras_distantes aplicado) e reaplicação só na troca de
+## qualidade — nada por frame, nenhuma alocação fora da troca.
+## - Baixa: nenhum passe de sombra (sol e spot do farol desligados;
+##   casters voltam à base, sem passe não custam nada).
+## - Média: sol ligado e curto (a câmera é fixa e a praça/farol estão
+##   a ~15–48m dela; o fundo já não projetava), atlas 1024, spot do
+##   farol sem sombra (cone/pool intactos) e fora do passe o detalhe
+##   (<1,4m, mesmo corte da Média na otimização), o médio distante
+##   (1,4–2,6m a >38m da câmera base), partícula/Label3D e material
+##   com alpha de verdade. Alpha-scissor (folhagem) continua
+##   projetando: copa de árvore é a sombra que se vê na praça.
+## - Alta: exatamente como hoje — base restaurada, distância/atlas
+##   do Config (70m/2048) e sombra do spot do farol ligada.
+## Atlas espelha SOMBRA_ATLAS de configuracoes.gd ([1024, 1024,
+## 2048]); se a tabela de lá mudar, esta muda junto. A distância da
+## Média é menor que a do Config (55m) de propósito: é o menu, com
+## enquadramento conhecido, quem sabe até onde a sombra importa.
+const SOMBRA_MENU_DISTANCIA: Array[float] = [40.0, 46.0, 70.0]
+const SOMBRA_MENU_ATLAS: Array[int] = [1024, 1024, 2048]
+const SOMBRA_MENU_CORTE_DETALHE: float = 1.4   # m, maior dimensão
+const SOMBRA_MENU_CORTE_MEDIO: float = 2.6     # m, maior dimensão
+const SOMBRA_MENU_DIST_MEDIO: float = 38.0     # m da câmera base
+# [{no, base, tamanho, dist, detalhe}] — só quem projeta na base.
+var _sombra_casters: Array = []
+var _sombra_nivel_aplicado: int = -1
+
+## Opções (Frente AL): painel preguiçoso — nada disto existe até o
+## primeiro toque em "Opções"; depois é reutilizado (sincronizado com
+## o Config vigente a cada abertura, sem reconstruir).
+## Descrições curtas do efeito REAL: dificuldade espelha a tabela de
+## sistemas/dificuldade.gd (Normal = 1,0× em tudo); qualidade espelha
+## configuracoes.gd (escala 3D/sombra/glow/partículas/vegetação; a
+## interface nunca é reduzida). Se uma tabela mudar, mudar aqui junto.
+const DESC_DIFICULDADE: Array[String] = [
+	"Dano dos contaminados 0,65×, percepção menor, radiação 0,6×, "
+		+ "mais munição (1,5×) e cura mais forte. Vale ao iniciar ou continuar.",
+	"Tudo em 1,0×: dano, percepção, radiação e recursos como foram "
+		+ "balanceados. Vale ao iniciar ou continuar.",
+	"Dano dos contaminados 1,45×, percepção maior, radiação 1,5×, "
+		+ "menos munição (0,65×) e cura mais fraca. Vale ao iniciar ou continuar.",
+]
+const NOMES_QUALIDADE: Array[String] = ["Baixa", "Média", "Alta", "Automática"]
+const DESC_QUALIDADE: Array[String] = [
+	"Render 3D em 65%, sem sombra do sol nem brilho, menos partículas "
+		+ "e vegetação. Mais leve e frio; a interface continua nítida.",
+	"Render 3D em 85%, sombra reduzida e brilho ligados, "
+		+ "partículas e vegetação reduzidas. O equilíbrio.",
+	"Render 3D em 100%, sombras mais detalhadas, brilho, partículas "
+		+ "e vegetação cheias. Mais bonito e mais pesado.",
+	"Ajusta a resolução 3D sozinha (55–100%) pra segurar 60 fps; "
+		+ "sombra, brilho e partículas acompanham. Recomendada.",
+]
+## Fonte da prévia = FONTES_LEGENDA da HUD (hud.gd); fundo/contorno
+## idem, pra prévia ser o que a legenda do jogo vai mostrar.
+const FONTES_PREVIA_LEGENDA: Array[int] = [24, 29, 35]
+## Largura da lista rolável: painel 600 − margens 24×2 − barra de
+## rolagem e respiro. Descrições quebram nesta largura.
+const LARGURA_LISTA_OPCOES: float = 516.0
+
+var _camada_ui: CanvasLayer
+var _titulo_menu: Label
+var _caixa_botoes: VBoxContainer
 var _painel_opcoes: PanelContainer
+var _rolagem_opcoes: ScrollContainer
+var _lista_opcoes: VBoxContainer
+var _slider_sensibilidade: HSlider
+var _slider_volume: HSlider
+var _valor_sensibilidade: Label
+var _valor_volume: Label
+var _botoes_dificuldade: Array[Button] = []
+var _descricao_dificuldade: RichTextLabel
+var _botoes_qualidade: Array[Button] = []
+var _descricao_qualidade: RichTextLabel
+var _botoes_legenda: Array[Button] = []
+var _botao_legenda_fundo: Button
+var _botao_vibracao: Button
+var _previa_legenda_painel: PanelContainer
+var _previa_legenda_texto: RichTextLabel
+var _estilos_seletor: Dictionary = {}
+var _painel_confirmar: PanelContainer
+var _confirmar_texto: Label
+var _botao_continuar: Button
+var _botao_novo: Button
+var _botao_opcoes: Button
+var _tem_progresso: bool = false
+var _resumo_progresso: String = ""
+var _saindo: bool = false  # trava clique duplo na troca de cena
 var _clique: AudioStreamPlayer
 var _vento_player: AudioStreamPlayer
+var _botao_apagar: Button
+var _botao_voltar_confirmar: Button
+var _carregando: ColorRect  # véu "Carregando…" preguiçoso (só ao sair)
+
+## Pré-aquecimento CC0 (Frentes AT+BH): enquanto o jogador está no
+## menu, parseia os templates CC0 do gameplay um a um, escalonado,
+## pra tirar esse custo do build síncrono da troca de cena (ver
+## docs/menu-hud.md). Ordem = casa do prólogo primeiro (primeira
+## tela do Novo jogo: sala, cozinha, quarto), rua/cap. 1 depois.
+## São 27 das 45 chaves de assets/cenario_cc0.json (Frente BG): os
+## 19 originais + eletro/objetos do prólogo e do início do cap. 1
+## (geladeira, ventiladores, microondas, ar_split, botijao_gas,
+## relogio_parede, comida_enlatada). As outras 18 chaves do
+## catálogo (rua/obra/mercado tardio) só parseiam no 1º uso no
+## gameplay, como antes (sem quebra); chave removida vira 1 aviso
+## do construtor e fallback procedural. Conclui em ~9,5s de menu
+## (0,9s de atraso + 27 passos a cada 0,32s).
+## Main thread de propósito: o cache estático do construtor e a
+## compressão ASTC no iOS não são seguros em outra thread, e começar
+## o jogo no meio não pode disputar o cache com o build. Um passo é
+## indivisível (parse de 1 GLB), então o escalonamento é por tempo:
+## atraso inicial pra menu/violino assentarem + intervalo entre
+## passos pra nenhum engasgo virar sequência. Se o jogador iniciar
+## antes do fim, o aquecimento para (_saindo) e o gameplay parseia
+## só o que falta — template quente é cache estático, sem duplicar.
+const AQUECER_CC0_CHAVES: Array[String] = [
+	# Sala do prólogo.
+	"sofa", "tv_tubo", "ventilador_teto", "ventilador_coluna",
+	"ar_split", "relogio_parede",
+	# Cozinha do prólogo (botijão ao lado do fogão).
+	"mesa_jantar", "cadeira_madeira", "fogao", "geladeira",
+	"microondas", "botijao_gas",
+	# Quarto e resto da casa; comida_enlatada fecha a casa e abre o
+	# início do cap. 1 (despensa/prateleira do mercado).
+	"cama_ferro", "estante", "armario", "mesinha", "luminaria_mesa",
+	"planta_vaso", "cadeira_plastico", "comida_enlatada",
+	# Rua/praça do cap. 1.
+	"banco_praca", "luminaria_praca", "lixeira_metal", "hidrante",
+	"tambor", "engradado", "carro_coberto",
+]
+const AQUECER_CC0_ATRASO: float = 0.9     # s até o 1º passo (catálogo)
+const AQUECER_CC0_INTERVALO: float = 0.32  # s entre passos
+var _aquecer_indice: int = -1  # -1 = catálogo pendente; >= size = fim
+var _aquecer_espera: float = AQUECER_CC0_ATRASO
+var _aquecer_lote: Array = [""]  # reutilizado: zero alocação por passo
 
 # Vida ambiente animada no _process (listas pequenas, custo desprezível).
 var _copas: Array = []       # [{no, fase, amp}]
@@ -74,87 +236,58 @@ func _ready() -> void:
 	_montar_vida()
 	_fechar_instancias()
 	_desligar_sombras_distantes()
+	_catalogar_sombra_menu()
 	_montar_ui()
 	_montar_audio()
 	Config.qualidade_mudou.connect(_ao_mudar_qualidade)
 	Config.aplicar_qualidade()
+	# Direto também: se o nível efetivo já era o vigente, o Config pode
+	# não emitir qualidade_mudou (dedup) e a sombra do menu tem que
+	# nascer no nível certo mesmo assim. O deferred cobre o
+	# aplicar_qualidade adiado do boot do Config, que roda depois
+	# deste _ready e reporia a distância genérica (55m) na Média.
+	_aplicar_sombra_menu(Config.nivel_atual())
+	call_deferred("_aplicar_sombra_menu", Config.nivel_atual())
 
 
 # ============================================================ AMBIENTE/LUZ
 func _montar_ambiente() -> void:
-	# Céu de entardecer empoeirado: azul profundo em cima, laranja queimado
-	# no horizonte (pós-bomba, sem virar desenho animado).
-	var ceu_mat := ProceduralSkyMaterial.new()
-	ceu_mat.sky_top_color = Color(0.11, 0.16, 0.3)
-	ceu_mat.sky_horizon_color = Color(0.76, 0.47, 0.33)
-	ceu_mat.sky_curve = 0.09
-	ceu_mat.ground_bottom_color = Color(0.07, 0.06, 0.05)
-	ceu_mat.ground_horizon_color = Color(0.48, 0.36, 0.27)
-	ceu_mat.ground_curve = 0.06
-	ceu_mat.sun_angle_max = 14.0
-	ceu_mat.sun_curve = 0.06
+	# Atmosfera do perfil unico (visual.gd, Frente Z): menu = entardecer
+	# pos-bomba da mesma familia do jogo (contraste 1,05, branco ACES
+	# 1,22, glow softlight contido, fog de poeira com sky_affect 0,42
+	# p/ predio distante nao virar borrao). Sem volumetria real: o
+	# Mobile nao tem; profundidade vem de fog + feixe com shader.
+	_ceu_mat = ProceduralSkyMaterial.new()
 	var ceu := Sky.new()
-	ceu.sky_material = ceu_mat
-	var env := Environment.new()
-	env.background_mode = Environment.BG_SKY
-	env.sky = ceu
-	env.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
-	env.ambient_light_energy = 0.54
-	env.reflected_light_source = Environment.REFLECTION_SOURCE_SKY
-	# Neblina atmosférica em profundidade (sem volumetria de Forward+:
-	# o Mobile não tem; a profundidade vem do fog + feixe com shader).
-	env.fog_enabled = true
-	env.fog_light_color = Color(0.56, 0.46, 0.4)
-	env.fog_light_energy = 0.9
-	env.fog_sun_scatter = 0.28
-	env.fog_density = 0.0095
-	env.fog_sky_affect = 0.5
-	env.fog_height = 6.0
-	env.fog_height_density = 0.014
-	# Pós moderado: ACES + glow contido (desligado na Baixa via grupo
-	# "ambiente") + ajuste de cor cinematográfico.
-	env.tonemap_mode = Environment.TONE_MAPPER_ACES
-	env.tonemap_exposure = 1.0
-	env.tonemap_white = 1.12
-	env.glow_enabled = true
-	env.glow_intensity = 0.32
-	env.glow_strength = 0.85
-	env.glow_bloom = 0.06
-	env.adjustment_enabled = true
-	env.adjustment_brightness = 1.0
-	env.adjustment_contrast = 1.08
-	env.adjustment_saturation = 0.85
+	ceu.sky_material = _ceu_mat
+	_env = Environment.new()
+	_env.background_mode = Environment.BG_SKY
+	_env.sky = ceu
+	_env.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
+	_env.reflected_light_source = Environment.REFLECTION_SOURCE_SKY
 	var ambiente := WorldEnvironment.new()
 	ambiente.name = "Ambiente"
-	ambiente.environment = env
+	ambiente.environment = _env
 	ambiente.add_to_group("ambiente")
 	add_child(ambiente)
 
-	# Sol baixo e quente vindo da esquerda/frente: doura as fachadas e o
-	# farol, sombras longas atravessando a praça.
-	var sol := DirectionalLight3D.new()
-	sol.name = "Sol"
-	sol.rotation_degrees = Vector3(-17.0, -50.0, 0.0)
-	sol.light_color = Color(1.0, 0.7, 0.48)
-	sol.light_energy = 1.16
-	sol.shadow_enabled = true
-	sol.directional_shadow_max_distance = 80.0
-	# Camera do menu e fixa: sombra ortogonal de passe unico cobre a praca
-	# e a frente dos blocos sem pagar 2-4 splits por frame.
-	sol.directional_shadow_mode = DirectionalLight3D.SHADOW_ORTHOGONAL
-	sol.shadow_bias = 0.06
-	sol.add_to_group("sol")
-	add_child(sol)
-
-	# Preenchimento frio do céu noturno chegando (contraste quente/frio),
-	# sem sombra: só recorta silhuetas do lado oposto.
-	var frio := DirectionalLight3D.new()
-	frio.name = "CeuFrio"
-	frio.rotation_degrees = Vector3(-34.0, 128.0, 0.0)
-	frio.light_color = Color(0.42, 0.56, 0.86)
-	frio.light_energy = 0.3
-	frio.shadow_enabled = false
-	add_child(frio)
+	# Sol baixo e quente da esquerda/frente (direcao aprovada: sombras
+	# longas atravessando a praca) + preenchimento frio do ceu. Cor/
+	# energia/rotacao vem do perfil; aqui so o que e do menu: sombra
+	# ortogonal de passe unico (camera fixa) e grupo "sol" (qualidade
+	# manda em shadow_enabled/distancia/atlas).
+	_sol = DirectionalLight3D.new()
+	_sol.name = "Sol"
+	_sol.shadow_enabled = true
+	_sol.directional_shadow_max_distance = 80.0
+	_sol.directional_shadow_mode = DirectionalLight3D.SHADOW_ORTHOGONAL
+	_sol.add_to_group("sol")
+	add_child(_sol)
+	_frio = DirectionalLight3D.new()
+	_frio.name = "CeuFrio"
+	_frio.shadow_enabled = false
+	add_child(_frio)
+	Visual.aplicar_atmosfera(_env, _ceu_mat, "menu", Visual.nivel(), _sol, _frio)
 
 	_camera = Camera3D.new()
 	_camera.name = "CameraMenu"
@@ -167,11 +300,109 @@ func _montar_ambiente() -> void:
 
 func _ao_mudar_qualidade(nivel: int) -> void:
 	# Glow/partículas/vegetação/decor já são tratados pelos grupos em
-	# configuracoes.gd; aqui só o que é específico do menu.
+	# configuracoes.gd; aqui o perfil de atmosfera por nivel (glow fora
+	# na Baixa, fog/blur por nivel — so na troca, nada por frame) e o
+	# que e especifico do menu.
+	if _env != null:
+		Visual.aplicar_atmosfera(_env, _ceu_mat, "menu", nivel, _sol, _frio)
+	_aplicar_sombra_menu(nivel)
+
+
+## Catálogo 1× dos casters do menu (ver SOMBRA_MENU_*): guarda a base
+## (cast_shadow já com _desligar_sombras_distantes), a maior dimensão
+## da AABB em escala de mundo e a distância à câmera base. Quem não
+## projeta na base nem entra — Alta restaura a base, nunca inventa
+## sombra nova. Roda no _ready, depois de praça/farol/prédios/vida;
+## o que nasce depois (Opções, véu) é 2D e não projeta.
+func _catalogar_sombra_menu() -> void:
+	_sombra_casters.clear()
+	for no: Node in find_children("*", "GeometryInstance3D", true, false):
+		var gi := no as GeometryInstance3D
+		if gi == null \
+				or gi.cast_shadow == GeometryInstance3D.SHADOW_CASTING_SETTING_OFF:
+			continue
+		var caixa: AABB = gi.custom_aabb \
+			if gi.custom_aabb.size.length() > 0.001 else gi.get_aabb()
+		var tamanho: float = 3.0  # sem AABB: trata como estrutura
+		if caixa.size.length() > 0.001:
+			var escala: Vector3 = gi.global_transform.basis.get_scale()
+			tamanho = maxf(caixa.size.x * absf(escala.x),
+				maxf(caixa.size.y * absf(escala.y),
+					caixa.size.z * absf(escala.z)))
+		var detalhe: bool = gi is GPUParticles3D or gi is Label3D
+		if not detalhe:
+			var mat := gi.material_override as BaseMaterial3D
+			# Alpha de verdade projeta borrão caro; alpha-scissor/
+			# hash escrevem depth e a sombra da folhagem vale.
+			detalhe = mat != null and mat.transparency in [
+				BaseMaterial3D.TRANSPARENCY_ALPHA,
+				BaseMaterial3D.TRANSPARENCY_ALPHA_DEPTH_PRE_PASS]
+		_sombra_casters.append({
+			"no": gi, "base": gi.cast_shadow, "tamanho": tamanho,
+			"dist": CAM_BASE.distance_to(gi.global_position),
+			"detalhe": detalhe,
+		})
+
+
+## Aplica a sombra do menu do nível (0 Baixa, 1 Média, 2 Alta — a
+## Automática chega resolvida pelo Config). Só na troca de qualidade:
+## luzes/atlas sempre (o Config pode ter reposto os valores genéricos
+## antes de emitir), casters só quando o nível muda. Feixe (cones,
+## energia, alcance do spot), violino e praça não são tocados — na
+## Média/Baixa o spot perde só a sombra, não o pool de luz.
+func _aplicar_sombra_menu(nivel: int) -> void:
+	nivel = clampi(nivel, 0, 2)
+	RenderingServer.directional_shadow_atlas_set_size(
+		SOMBRA_MENU_ATLAS[nivel], true)
+	if _sol != null:
+		# Na Baixa a distância fica a do Config (40m), mas sem sombra
+		# ligada ela não gera passe nenhum.
+		_sol.shadow_enabled = nivel > 0
+		_sol.directional_shadow_max_distance = \
+			SOMBRA_MENU_DISTANCIA[nivel]
 	if _spot_farol != null:
-		# Sombra do feixe varrendo e o luxo da Alta; Media/Baixa mantem o
-		# cone volumetrico e o pool de luz sem o passe extra.
+		# Sombra do feixe varrendo é o luxo da Alta; Média/Baixa
+		# mantêm o cone volumétrico e o pool sem o passe extra.
 		_spot_farol.shadow_enabled = nivel >= 2
+	if nivel == _sombra_nivel_aplicado:
+		return
+	_sombra_nivel_aplicado = nivel
+	for entrada: Dictionary in _sombra_casters:
+		var gi := entrada["no"] as GeometryInstance3D
+		if gi == null or not is_instance_valid(gi):
+			continue
+		var projetar: bool = true
+		if nivel == 1:
+			var tamanho: float = float(entrada["tamanho"])
+			projetar = not bool(entrada["detalhe"]) \
+				and tamanho >= SOMBRA_MENU_CORTE_DETALHE \
+				and not (tamanho < SOMBRA_MENU_CORTE_MEDIO
+					and float(entrada["dist"]) > SOMBRA_MENU_DIST_MEDIO)
+		# Baixa/Alta: base restaurada (na Baixa sem passe de sombra,
+		# caster ligado não custa; voltar pra Alta é só religar luz).
+		gi.cast_shadow = entrada["base"] if projetar \
+			else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+
+
+## Estado da sombra do menu pra QA/medição sem instrumentar a cena
+## (mesmo espírito de aquecimento_cc0). Só aloca quando chamado.
+func sombra_menu() -> Dictionary:
+	var ligados: int = 0
+	for entrada: Dictionary in _sombra_casters:
+		var gi := entrada["no"] as GeometryInstance3D
+		if gi != null and is_instance_valid(gi) \
+				and gi.cast_shadow != GeometryInstance3D.SHADOW_CASTING_SETTING_OFF:
+			ligados += 1
+	return {
+		"nivel": _sombra_nivel_aplicado,
+		"casters_total": _sombra_casters.size(),
+		"casters_ligados": ligados,
+		"sol_sombra": _sol.shadow_enabled if _sol != null else false,
+		"sol_distancia": _sol.directional_shadow_max_distance \
+			if _sol != null else 0.0,
+		"spot_sombra": _spot_farol.shadow_enabled \
+			if _spot_farol != null else false,
+	}
 
 
 # ================================================== TEXTURAS/MATERIAIS PBR
@@ -1109,7 +1340,7 @@ func _montar_farol() -> void:
 	_lampada_farol_mat = modelo["lampada_mat"] as StandardMaterial3D
 	var altura_lanterna: float = float(modelo["altura_lanterna"])
 	var halo_mi: MeshInstance3D = _halo(farol, Vector3(0, altura_lanterna, 0), 4.6,
-		Color(1.0, 0.85, 0.58, 0.5))
+		Color(1.0, 0.85, 0.58, 0.36))
 	_glow_farol_mat = halo_mi.material_override as StandardMaterial3D
 
 	# Trecho de trelica caido no gramado + escombros ao redor da base.
@@ -1149,21 +1380,33 @@ func _shader_feixe() -> Shader:
 	var shader := Shader.new()
 	shader.code = """
 shader_type spatial;
-render_mode unshaded, blend_add, cull_disabled, fog_disabled;
+render_mode unshaded, blend_add, cull_disabled, depth_draw_never, fog_disabled;
 uniform vec4 cor : source_color = vec4(1.0, 0.88, 0.62, 1.0);
 uniform float intensidade : hint_range(0.0, 1.0) = 0.16;
 uniform float comprimento = 38.0;
 varying float axial;
+varying vec2 uv_local;
 void vertex() {
 	axial = clamp(VERTEX.y / comprimento + 0.5, 0.0, 1.0);
+	uv_local = UV;
 }
 void fragment() {
+	// Silhueta macia e larga (pow 1.55, nao 2.3): o volume le como
+	// poeira iluminada, nao como faixa branca dura no centro do cone.
 	float fresnel = abs(dot(normalize(NORMAL), normalize(VIEW)));
-	float borda = pow(fresnel, 2.3);
-	float queda = pow(axial, 1.7);
+	// Piso de 0.22: olhando ao longo do eixo (feixe vindo pra camera)
+	// o fresnel zera e o cone sumia; o piso mantem o volume legivel
+	// sem rim duro (a queda axial/estria amacia a silhueta).
+	float borda = 0.22 + 0.78 * pow(fresnel, 1.35);
+	// Queda axial mais longa + teto junto a lampada (sem disco quente
+	// estourado na origem) e estrias lentas de poeira quebrando a
+	// superficie lisa (43.98 = 7 ciclos exatos: sem emenda no UV).
+	float queda = pow(axial, 1.45) * (1.0 - 0.3 * smoothstep(0.9, 1.0, axial));
+	float estria = 0.94 + 0.12 * sin(uv_local.x * 43.98 + axial * 9.0 - TIME * 0.3)
+		* sin(axial * 22.0 + TIME * 0.2);
 	float perto = smoothstep(1.5, 10.0, length(VERTEX));
 	ALBEDO = cor.rgb;
-	ALPHA = intensidade * borda * queda * perto;
+	ALPHA = intensidade * borda * queda * estria * perto;
 }
 """
 	return shader
@@ -1180,8 +1423,8 @@ func _montar_feixe(altura_torre: float) -> void:
 	var shader: Shader = _shader_feixe()
 	var comprimento: float = 38.0
 	var cones: Array = [
-		[0.32, 4.6, 0.13],   # externo, largo e tênue
-		[0.2, 2.5, 0.2],     # núcleo mais denso
+		[0.34, 5.2, 0.09],   # externo, largo e tênue
+		[0.2, 2.9, 0.13],    # núcleo mais denso
 	]
 	for dados: Array in cones:
 		var cone := CylinderMesh.new()
@@ -1207,18 +1450,18 @@ func _montar_feixe(altura_torre: float) -> void:
 	_spot_farol = SpotLight3D.new()
 	_spot_farol.name = "SpotFarol"
 	_spot_farol.light_color = Color(1.0, 0.88, 0.66)
-	_spot_farol.light_energy = 3.1
-	_spot_farol.spot_range = 62.0
-	_spot_farol.spot_angle = 10.5
-	_spot_farol.spot_attenuation = 0.85
+	_spot_farol.light_energy = 2.75
+	_spot_farol.spot_range = 58.0
+	_spot_farol.spot_angle = 11.5
+	_spot_farol.spot_attenuation = 1.0
 	_spot_farol.shadow_enabled = true
 	_spot_farol.rotation_degrees = Vector3(-6.5, 0, 0)
 	_feixe.add_child(_spot_farol)
 	_brilho_farol = OmniLight3D.new()
 	_brilho_farol.name = "BrilhoLanterna"
 	_brilho_farol.light_color = Color(1.0, 0.86, 0.6)
-	_brilho_farol.light_energy = 1.5
-	_brilho_farol.omni_range = 10.0
+	_brilho_farol.light_energy = 1.3
+	_brilho_farol.omni_range = 9.0
 	_brilho_farol.omni_attenuation = 1.1
 	_feixe.add_child(_brilho_farol)
 	# Poeira dentro do feixe (coords locais: gira junto com o cone).
@@ -1231,7 +1474,7 @@ func _montar_feixe(altura_torre: float) -> void:
 	poeira.visibility_aabb = AABB(Vector3(-8, -8, -24), Vector3(16, 16, 48))
 	var processo := ParticleProcessMaterial.new()
 	processo.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_BOX
-	processo.emission_box_extents = Vector3(1.7, 1.7, 14.0)
+	processo.emission_box_extents = Vector3(2.0, 2.0, 14.0)
 	processo.direction = Vector3(0.15, -0.05, -1.0)
 	processo.spread = 14.0
 	processo.initial_velocity_min = 0.25
@@ -1239,12 +1482,12 @@ func _montar_feixe(altura_torre: float) -> void:
 	processo.gravity = Vector3(0.06, -0.05, 0.0)
 	processo.scale_min = 0.5
 	processo.scale_max = 1.4
-	processo.color = Color(1.0, 0.9, 0.68, 0.5)
+	processo.color = Color(1.0, 0.9, 0.68, 0.55)
 	poeira.process_material = processo
 	var quad := QuadMesh.new()
-	quad.size = Vector2(0.09, 0.09)
+	quad.size = Vector2(0.11, 0.11)
 	var mat_poeira := StandardMaterial3D.new()
-	mat_poeira.albedo_color = Color(1.0, 0.9, 0.68, 0.55)
+	mat_poeira.albedo_color = Color(1.0, 0.9, 0.68, 0.62)
 	mat_poeira.albedo_texture = _tex_radial()
 	mat_poeira.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	mat_poeira.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
@@ -1882,107 +2125,714 @@ func _botao(texto: String) -> Button:
 	return b
 
 
+## Checkpoint válido = o mesmo critério do gameplay._ler_checkpoint
+## (envelope/checksum do salvamento + etapa pós-prólogo + posição):
+## save corrompido/incompleto NÃO oferece Continuar — o Novo jogo
+## apaga e recomeça limpo. Leitura uma vez, na montagem do menu.
+func _detectar_progresso() -> void:
+	_tem_progresso = false
+	_resumo_progresso = ""
+	var r: Dictionary = Salvamento.carregar(CAMINHO_SAVE, VERSAO_SAVE)
+	if not bool(r.get("ok", false)):
+		return
+	var dados: Dictionary = r["dados"]
+	var etapa: int = int(dados.get("etapa", 0))
+	var pos: Variant = dados.get("posicao", [])
+	# Mesmo critério do gameplay (_ler_checkpoint): enum Etapa vai de
+	# ESCOMBROS=1 a DESPEDIDA=16 (FIM=10 no meio, valores novos no
+	# fim). Rejeitar >10 escondia o Continuar de ESCOLHA em diante e
+	# o "Novo jogo" retomava o save sem pedir confirmação (QA Q).
+	if etapa <= 0 or etapa > 16 or typeof(pos) != TYPE_ARRAY \
+			or (pos as Array).size() != 3:
+		return
+	_tem_progresso = true
+	var objetivo: String = String(dados.get("objetivo", "")).strip_edges()
+	if objetivo.length() > 44:
+		objetivo = objetivo.substr(0, 43) + "…"
+	_resumo_progresso = "Capítulo 1" \
+		+ (" · " + objetivo if objetivo != "" else "")
+
+
+func tem_progresso() -> bool:
+	return _tem_progresso
+
+
+func resumo_progresso() -> String:
+	return _resumo_progresso
+
+
 func _montar_ui() -> void:
-	var camada := CanvasLayer.new()
-	add_child(camada)
-	var titulo: Label = _rotulo("CINZAS DE ARACAJU", 58)
-	titulo.set_anchors_preset(Control.PRESET_CENTER_TOP)
-	titulo.position = Vector2(-330, 56)
-	titulo.size = Vector2(660, 84)
-	titulo.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	camada.add_child(titulo)
+	_detectar_progresso()
+	_camada_ui = CanvasLayer.new()
+	add_child(_camada_ui)
+	_titulo_menu = _rotulo("CINZAS DE ARACAJU", 58)
+	_titulo_menu.name = "TituloMenu"
+	_titulo_menu.set_anchors_preset(Control.PRESET_CENTER_TOP)
+	_titulo_menu.position = Vector2(-330, 56)
+	_titulo_menu.size = Vector2(660, 84)
+	_titulo_menu.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_camada_ui.add_child(_titulo_menu)
 
-	var caixa_botoes := VBoxContainer.new()
-	caixa_botoes.set_anchors_preset(Control.PRESET_CENTER)
-	caixa_botoes.position = Vector2(-170, 60)
-	caixa_botoes.add_theme_constant_override("separation", 18)
-	camada.add_child(caixa_botoes)
-	var iniciar: Button = _botao("Iniciar campanha")
-	iniciar.pressed.connect(_iniciar)
-	caixa_botoes.add_child(iniciar)
-	var opcoes: Button = _botao("Opções")
-	opcoes.pressed.connect(func() -> void:
+	_caixa_botoes = VBoxContainer.new()
+	_caixa_botoes.name = "CaixaBotoesMenu"
+	_caixa_botoes.set_anchors_preset(Control.PRESET_CENTER)
+	# Com Continuar são 3 botões + resumo: sobe a caixa pra não
+	# empurrar o último botão pra fora do quadro no celular.
+	_caixa_botoes.position = Vector2(-170, -6 if _tem_progresso else 60)
+	_caixa_botoes.add_theme_constant_override("separation", 18)
+	_camada_ui.add_child(_caixa_botoes)
+	if _tem_progresso:
+		_botao_continuar = _botao("Continuar")
+		_botao_continuar.name = "BotaoContinuar"
+		_botao_continuar.pressed.connect(_continuar)
+		_caixa_botoes.add_child(_botao_continuar)
+	_botao_novo = _botao("Novo jogo")
+	_botao_novo.name = "BotaoNovoJogo"
+	_botao_novo.pressed.connect(_pedir_novo_jogo)
+	_caixa_botoes.add_child(_botao_novo)
+	_botao_opcoes = _botao("Opções")
+	_botao_opcoes.name = "BotaoOpcoes"
+	_botao_opcoes.pressed.connect(_abrir_opcoes)
+	_caixa_botoes.add_child(_botao_opcoes)
+	if _tem_progresso:
+		var resumo: Label = _rotulo(_resumo_progresso, 19)
+		resumo.name = "ResumoProgresso"
+		resumo.custom_minimum_size = Vector2(340, 28)
+		resumo.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		resumo.add_theme_color_override("font_color",
+			Color(0.82, 0.79, 0.72, 0.75))
+		_caixa_botoes.add_child(resumo)
+	# Foco inicial no caminho seguro (Continuar, senão Novo jogo).
+	(_botao_continuar if _tem_progresso else _botao_novo).grab_focus()
+	_montar_confirmacao(_camada_ui)
+	# Opções NÃO são construídas aqui: o painel só nasce no primeiro
+	# toque em "Opções" (_abrir_opcoes -> _montar_opcoes). Menu limpo
+	# e abertura sem custo de montar ~30 controles à toa.
+
+
+## Esc/voltar do sistema fecha o painel aberto (opções ou
+## confirmação) sem perder alteração nenhuma — tudo já foi salvo
+## na troca; fechar só devolve o foco pro botão de origem.
+func _unhandled_input(event: InputEvent) -> void:
+	if _saindo or not event.is_action_pressed("ui_cancel"):
+		return
+	if _painel_opcoes != null and _painel_opcoes.visible:
+		_fechar_opcoes()
+		get_viewport().set_input_as_handled()
+	elif _painel_confirmar != null and _painel_confirmar.visible:
 		_clique.play()
-		_painel_opcoes.visible = true)
-	caixa_botoes.add_child(opcoes)
+		_painel_confirmar.visible = false
+		_botao_novo.grab_focus()
+		get_viewport().set_input_as_handled()
 
+
+func opcoes_abertas() -> bool:
+	return _painel_opcoes != null and _painel_opcoes.visible
+
+
+func _abrir_opcoes() -> void:
+	if _saindo:
+		return
+	if _clique != null:
+		_clique.play()
+	if _painel_opcoes == null:
+		_montar_opcoes()
+	_sincronizar_opcoes()
+	_painel_opcoes.visible = true
+	# Título/botões somem atrás do painel: nada clicável/focável
+	# escondido, e a praça continua visível em volta.
+	_titulo_menu.visible = false
+	_caixa_botoes.visible = false
+	_rolagem_opcoes.scroll_vertical = 0
+	_slider_sensibilidade.grab_focus()
+
+
+func _fechar_opcoes() -> void:
+	if _painel_opcoes == null or not _painel_opcoes.visible:
+		return
+	if _clique != null:
+		_clique.play()
+	# Garantia final: cada troca já persistiu na hora; este salvar
+	# cobre ajuste por teclado/controle sem soltar o slider.
+	Config.salvar()
+	_painel_opcoes.visible = false
+	_titulo_menu.visible = true
+	_caixa_botoes.visible = true
+	_botao_opcoes.grab_focus()
+
+
+## Painel de Opções rolável (600×660: cabe em 1280×720 com 30px de
+## respiro em cima/embaixo). Título e Voltar fixos fora da rolagem —
+## voltar está sempre alcançável sem rolar até o fim. Seletores
+## próprios chamando Config (a instância da HUD sem montar() roda
+## _process/_unhandled_input sobre nós nulos — ver docs/menu-hud.md),
+## no mesmo padrão visual do painel da pausa: 64px de altura pro
+## dedo, selecionado âmbar com borda grossa, foco borda clara grossa.
+func _montar_opcoes() -> void:
 	_painel_opcoes = PanelContainer.new()
+	_painel_opcoes.name = "PainelOpcoes"
 	_painel_opcoes.set_anchors_preset(Control.PRESET_CENTER)
-	_painel_opcoes.position = Vector2(-300, -270)
-	_painel_opcoes.custom_minimum_size = Vector2(600, 540)
+	_painel_opcoes.position = Vector2(-300, -330)
+	_painel_opcoes.custom_minimum_size = Vector2(600, 660)
 	var fundo := StyleBoxFlat.new()
-	fundo.bg_color = Color(0.04, 0.04, 0.05, 0.92)
+	fundo.bg_color = Color(0.04, 0.04, 0.05, 0.94)
+	fundo.border_color = Color(0.85, 0.8, 0.7, 0.35)
+	fundo.set_border_width_all(1)
 	fundo.set_corner_radius_all(10)
-	fundo.set_content_margin_all(30.0)
+	fundo.set_content_margin_all(24.0)
 	_painel_opcoes.add_theme_stylebox_override("panel", fundo)
 	_painel_opcoes.visible = false
-	camada.add_child(_painel_opcoes)
+	_camada_ui.add_child(_painel_opcoes)
 
-	var lista := VBoxContainer.new()
-	lista.add_theme_constant_override("separation", 16)
-	_painel_opcoes.add_child(lista)
-	lista.add_child(_rotulo("Opções", 36))
+	var raiz := VBoxContainer.new()
+	raiz.add_theme_constant_override("separation", 14)
+	_painel_opcoes.add_child(raiz)
 
-	lista.add_child(_rotulo("Sensibilidade da câmera", 24))
-	var sens := HSlider.new()
-	sens.min_value = 0.0015
-	sens.max_value = 0.012
-	sens.step = 0.0005
-	sens.value = Config.sensibilidade
-	sens.custom_minimum_size = Vector2(520, 44)
-	sens.value_changed.connect(func(v: float) -> void:
-		Config.sensibilidade = v
-		Config.salvar())
-	lista.add_child(sens)
+	var cabecalho := HBoxContainer.new()
+	cabecalho.add_theme_constant_override("separation", 12)
+	raiz.add_child(cabecalho)
+	var titulo_opcoes: Label = _rotulo("Opções", 36)
+	titulo_opcoes.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	cabecalho.add_child(titulo_opcoes)
+	var dica: Label = _rotulo("role para ver tudo", 19)
+	dica.name = "DicaRolagemOpcoes"
+	dica.add_theme_color_override("font_color", Color(0.82, 0.79, 0.72, 0.8))
+	dica.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	cabecalho.add_child(dica)
 
-	lista.add_child(_rotulo("Volume", 24))
-	var vol := HSlider.new()
-	vol.min_value = 0.0
-	vol.max_value = 1.0
-	vol.step = 0.05
-	vol.value = Config.volume
-	vol.custom_minimum_size = Vector2(520, 44)
-	vol.value_changed.connect(func(v: float) -> void:
-		Config.volume = v
-		Config.aplicar_volume()
-		Config.salvar())
-	lista.add_child(vol)
+	_rolagem_opcoes = ScrollContainer.new()
+	_rolagem_opcoes.name = "RolagemOpcoes"
+	_rolagem_opcoes.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_rolagem_opcoes.horizontal_scroll_mode = \
+		ScrollContainer.SCROLL_MODE_DISABLED
+	_rolagem_opcoes.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
+	# Foco de teclado/controle rola a lista até o controle focado.
+	_rolagem_opcoes.follow_focus = true
+	raiz.add_child(_rolagem_opcoes)
 
-	lista.add_child(_rotulo("Dificuldade", 24))
-	var dif := OptionButton.new()
-	for nome: String in ["Fácil", "Normal", "Difícil"]:
-		dif.add_item(nome)
-	dif.selected = Config.dificuldade
-	dif.custom_minimum_size = Vector2(520, 56)
-	dif.add_theme_font_size_override("font_size", 26)
-	dif.item_selected.connect(func(i: int) -> void:
-		Config.dificuldade = i
-		Config.salvar())
-	lista.add_child(dif)
+	_lista_opcoes = VBoxContainer.new()
+	_lista_opcoes.name = "ListaOpcoes"
+	_lista_opcoes.custom_minimum_size = Vector2(LARGURA_LISTA_OPCOES, 0)
+	# Sem EXPAND: a lista fica nos 516 e sobra respiro pra barra de
+	# rolagem não cobrir a borda direita dos controles.
+	_lista_opcoes.size_flags_horizontal = Control.SIZE_FILL
+	_lista_opcoes.add_theme_constant_override("separation", 12)
+	_rolagem_opcoes.add_child(_lista_opcoes)
 
-	lista.add_child(_rotulo("Qualidade gráfica", 24))
-	var qual := OptionButton.new()
-	for nome: String in ["Baixa", "Média", "Alta", "Automática"]:
-		qual.add_item(nome)
-	qual.selected = Config.qualidade
-	qual.custom_minimum_size = Vector2(520, 56)
-	qual.add_theme_font_size_override("font_size", 26)
-	qual.item_selected.connect(func(i: int) -> void:
-		Config.qualidade = i
-		Config.salvar()
-		Config.aplicar_qualidade())
-	lista.add_child(qual)
+	# Sensibilidade / volume: valor em % ao lado do rótulo, slider
+	# alto (56px) pro dedo, aplicado e salvo na hora da troca.
+	_valor_sensibilidade = _linha_rotulo_valor("Sensibilidade da câmera",
+		"ValorSensibilidade")
+	_slider_sensibilidade = _slider_opcoes("SliderSensibilidade",
+		0.0015, 0.012, 0.0005)
+	_slider_sensibilidade.value_changed.connect(_ao_mudar_sensibilidade)
+	_lista_opcoes.add_child(_slider_sensibilidade)
+
+	_valor_volume = _linha_rotulo_valor("Volume", "ValorVolume")
+	_slider_volume = _slider_opcoes("SliderVolume", 0.0, 1.0, 0.05)
+	_slider_volume.value_changed.connect(_ao_mudar_volume)
+	_lista_opcoes.add_child(_slider_volume)
+
+	# Dificuldade: seletor + descrição do efeito real do nível.
+	_lista_opcoes.add_child(_rotulo_opcao("Dificuldade"))
+	_botoes_dificuldade = _linha_seletores("BotaoDificuldade",
+		Config.NOMES_DIFICULDADE, _ao_escolher_dificuldade)
+	_descricao_dificuldade = _rotulo_descricao("DescricaoDificuldade")
+	_lista_opcoes.add_child(_descricao_dificuldade)
+
+	# Qualidade: seletor + descrição honesta do que cada nível faz.
+	_lista_opcoes.add_child(_rotulo_opcao("Qualidade gráfica"))
+	_botoes_qualidade = _linha_seletores("BotaoQualidade",
+		NOMES_QUALIDADE, _ao_escolher_qualidade, 20)
+	_descricao_qualidade = _rotulo_descricao("DescricaoQualidade")
+	_lista_opcoes.add_child(_descricao_qualidade)
+
+	var separador := HSeparator.new()
+	separador.add_theme_constant_override("separation", 8)
+	_lista_opcoes.add_child(separador)
+	_lista_opcoes.add_child(_rotulo("Acessibilidade", 30))
+
+	# Legenda: tamanho + fundo, com prévia viva do resultado.
+	_lista_opcoes.add_child(_rotulo_opcao("Legenda"))
+	_botoes_legenda = _linha_seletores("BotaoLegenda",
+		Config.NOMES_LEGENDA_TAMANHO, _ao_escolher_legenda)
+	_botao_legenda_fundo = _botao_seletor("", 24)
+	_botao_legenda_fundo.name = "BotaoLegendaFundo"
+	_botao_legenda_fundo.pressed.connect(_ao_alternar_legenda_fundo)
+	_lista_opcoes.add_child(_botao_legenda_fundo)
+	var previa_rotulo: RichTextLabel = _rotulo_descricao(
+		"PreviaLegendaRotulo")
+	previa_rotulo.text = "Prévia da legenda:"
+	_lista_opcoes.add_child(previa_rotulo)
+	_previa_legenda_painel = PanelContainer.new()
+	_previa_legenda_painel.name = "PreviaLegenda"
+	_previa_legenda_painel.custom_minimum_size = Vector2(
+		LARGURA_LISTA_OPCOES, 92)
+	_previa_legenda_painel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_lista_opcoes.add_child(_previa_legenda_painel)
+	# RichTextLabel fit_content (como a legenda da HUD): Label comum
+	# com autowrap reporta altura mínima gigante e estica a lista.
+	_previa_legenda_texto = RichTextLabel.new()
+	_previa_legenda_texto.name = "PreviaLegendaTexto"
+	_previa_legenda_texto.bbcode_enabled = true
+	_previa_legenda_texto.text = \
+		"[center]Marley · Precisamos chegar ao farol.[/center]"
+	_previa_legenda_texto.fit_content = true
+	_previa_legenda_texto.scroll_active = false
+	_previa_legenda_texto.size_flags_vertical = \
+		Control.SIZE_SHRINK_CENTER
+	_previa_legenda_texto.add_theme_color_override("default_color",
+		Color(0.96, 0.94, 0.89))
+	_previa_legenda_texto.add_theme_color_override("font_outline_color",
+		Color(0, 0, 0, 0.9))
+	_previa_legenda_texto.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_previa_legenda_painel.add_child(_previa_legenda_texto)
+
+	# Vibração: liga/desliga + quando ela realmente acontece.
+	_botao_vibracao = _botao_seletor("", 24)
+	_botao_vibracao.name = "BotaoVibracao"
+	_botao_vibracao.pressed.connect(_ao_alternar_vibracao)
+	_lista_opcoes.add_child(_botao_vibracao)
+	var desc_vibracao: RichTextLabel = _rotulo_descricao(
+		"DescricaoVibracao")
+	desc_vibracao.text = "Só vibra em ferimento grave ou " \
+		+ "contaminação crítica — dano comum não vibra."
+	_lista_opcoes.add_child(desc_vibracao)
+	# Respiro no fim: o último texto não encosta na borda da rolagem.
+	var respiro := Control.new()
+	respiro.name = "RespiroFimOpcoes"
+	respiro.custom_minimum_size = Vector2(0, 6)
+	respiro.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_lista_opcoes.add_child(respiro)
 
 	var voltar: Button = _botao("Voltar")
-	voltar.pressed.connect(func() -> void:
-		_clique.play()
-		_painel_opcoes.visible = false)
-	lista.add_child(voltar)
+	voltar.name = "BotaoVoltarOpcoes"
+	voltar.custom_minimum_size = Vector2(552, 64)
+	voltar.pressed.connect(_fechar_opcoes)
+	raiz.add_child(voltar)
 
 
-func _iniciar() -> void:
+## Rótulo à esquerda + valor (%) à direita; devolve o rótulo do valor.
+func _linha_rotulo_valor(texto: String, nome_valor: String) -> Label:
+	var linha := HBoxContainer.new()
+	linha.add_theme_constant_override("separation", 12)
+	_lista_opcoes.add_child(linha)
+	var rotulo: Label = _rotulo_opcao(texto)
+	rotulo.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	linha.add_child(rotulo)
+	var valor: Label = _rotulo_opcao("")
+	valor.name = nome_valor
+	valor.add_theme_color_override("font_color", Color(1.0, 0.85, 0.55))
+	linha.add_child(valor)
+	return valor
+
+
+func _rotulo_opcao(texto: String) -> Label:
+	var rotulo: Label = _rotulo(texto, 24)
+	rotulo.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	return rotulo
+
+
+## Descrição curta sob um seletor: quebra na largura da lista e não
+## rouba toque da rolagem. RichTextLabel fit_content, não Label com
+## autowrap: o Label reporta altura mínima gigante (medido: lista de
+## 1784px e botões esticados) — mesmo motivo da HUD usar RichText.
+func _rotulo_descricao(nome: String) -> RichTextLabel:
+	var rotulo := RichTextLabel.new()
+	rotulo.name = nome
+	rotulo.bbcode_enabled = false
+	rotulo.fit_content = true
+	rotulo.scroll_active = false
+	rotulo.add_theme_font_size_override("normal_font_size", 20)
+	rotulo.add_theme_color_override("default_color",
+		Color(0.82, 0.79, 0.72, 0.92))
+	rotulo.custom_minimum_size = Vector2(LARGURA_LISTA_OPCOES, 0)
+	rotulo.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	return rotulo
+
+
+func _slider_opcoes(nome: String, minimo: float, maximo: float,
+		passo: float) -> HSlider:
+	var slider := HSlider.new()
+	slider.name = nome
+	slider.min_value = minimo
+	slider.max_value = maximo
+	slider.step = passo
+	slider.custom_minimum_size = Vector2(LARGURA_LISTA_OPCOES, 56)
+	slider.focus_mode = Control.FOCUS_ALL
+	var trilho := StyleBoxFlat.new()
+	trilho.bg_color = Color(0.16, 0.15, 0.14, 0.9)
+	trilho.set_corner_radius_all(6)
+	trilho.set_content_margin_all(7.0)
+	slider.add_theme_stylebox_override("slider", trilho)
+	var preenchido := StyleBoxFlat.new()
+	preenchido.bg_color = Color(0.85, 0.62, 0.28, 0.95)
+	preenchido.set_corner_radius_all(6)
+	preenchido.set_content_margin_all(7.0)
+	slider.add_theme_stylebox_override("grabber_area", preenchido)
+	slider.add_theme_stylebox_override("grabber_area_highlight",
+		preenchido)
+	var foco := StyleBoxFlat.new()
+	foco.bg_color = Color(0, 0, 0, 0)
+	foco.border_color = Color(1.0, 0.95, 0.8, 0.95)
+	foco.set_border_width_all(3)
+	foco.set_corner_radius_all(8)
+	slider.add_theme_stylebox_override("focus", foco)
+	return slider
+
+
+## Botão-seletor no padrão do painel da pausa (hud.gd): 64px de
+## altura (≈42pt no iPhone 13 horizontal), selecionado âmbar cheio
+## com borda grossa, foco borda clara grossa — estados distinguíveis
+## sem depender só de cor fina. Estilos criados uma vez e reusados.
+func _botao_seletor(texto: String, fonte: int = 25) -> Button:
+	if _estilos_seletor.is_empty():
+		_estilos_seletor = {
+			"normal": _estilo_seletor(Color(0.05, 0.05, 0.06, 0.78),
+				Color(1, 1, 1, 0.28), 1),
+			"hover": _estilo_seletor(Color(0.12, 0.1, 0.07, 0.88),
+				Color(1.0, 0.85, 0.55, 0.8), 2),
+			"pressed": _estilo_seletor(Color(0.38, 0.26, 0.1, 0.95),
+				Color(1.0, 0.82, 0.42, 1.0), 3),
+			"focus": _estilo_seletor(Color(0, 0, 0, 0),
+				Color(1.0, 0.95, 0.8, 0.95), 3),
+		}
+	var botao := Button.new()
+	botao.text = texto
+	botao.toggle_mode = true
+	botao.focus_mode = Control.FOCUS_ALL
+	# 110 de mínimo (a HUD usa 124): 4 seletores de qualidade lado a
+	# lado precisam caber nos 516 da lista; expandindo, cada um fica
+	# com ~121 de largura real e 64 de altura.
+	botao.custom_minimum_size = Vector2(110, 64)
+	botao.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	botao.add_theme_font_size_override("font_size", fonte)
+	botao.add_theme_color_override("font_color", Color(0.95, 0.93, 0.88))
+	botao.add_theme_color_override("font_hover_color", Color(1.0, 0.97, 0.9))
+	botao.add_theme_color_override("font_pressed_color",
+		Color(1.0, 0.96, 0.86))
+	botao.add_theme_color_override("font_focus_color", Color(1.0, 0.97, 0.9))
+	for estado: String in _estilos_seletor:
+		botao.add_theme_stylebox_override(estado,
+			_estilos_seletor[estado] as StyleBoxFlat)
+	return botao
+
+
+func _estilo_seletor(fundo_cor: Color, borda_cor: Color,
+		borda: int) -> StyleBoxFlat:
+	var estilo := StyleBoxFlat.new()
+	estilo.bg_color = fundo_cor
+	estilo.border_color = borda_cor
+	estilo.set_border_width_all(borda)
+	estilo.set_corner_radius_all(14)
+	return estilo
+
+
+## Linha de seletores mutuamente exclusivos; devolve os botões na
+## ordem dos nomes. O handler recebe o índice escolhido.
+func _linha_seletores(prefixo_nome: String, nomes: Array,
+		handler: Callable, fonte: int = 25) -> Array[Button]:
+	var linha := HBoxContainer.new()
+	linha.add_theme_constant_override("separation", 10)
+	_lista_opcoes.add_child(linha)
+	var grupo := ButtonGroup.new()
+	var botoes: Array[Button] = []
+	for i: int in nomes.size():
+		var botao: Button = _botao_seletor(String(nomes[i]), fonte)
+		botao.name = prefixo_nome + str(i)
+		botao.button_group = grupo
+		botao.pressed.connect(handler.bind(i))
+		linha.add_child(botao)
+		botoes.append(botao)
+	return botoes
+
+
+## Reflete o Config vigente em todos os controles, sem emitir sinal
+## (abrir o painel nunca reescreve opção nenhuma).
+func _sincronizar_opcoes() -> void:
+	_slider_sensibilidade.set_value_no_signal(Config.sensibilidade)
+	_valor_sensibilidade.text = _texto_sensibilidade(Config.sensibilidade)
+	_slider_volume.set_value_no_signal(Config.volume)
+	_valor_volume.text = _texto_volume(Config.volume)
+	for i: int in _botoes_dificuldade.size():
+		_botoes_dificuldade[i].set_pressed_no_signal(
+			i == Config.dificuldade)
+	_descricao_dificuldade.text = DESC_DIFICULDADE[
+		clampi(Config.dificuldade, 0, 2)]
+	for i: int in _botoes_qualidade.size():
+		_botoes_qualidade[i].set_pressed_no_signal(i == Config.qualidade)
+	_descricao_qualidade.text = DESC_QUALIDADE[
+		clampi(Config.qualidade, 0, 3)]
+	for i: int in _botoes_legenda.size():
+		_botoes_legenda[i].set_pressed_no_signal(
+			i == Config.legenda_tamanho)
+	_botao_legenda_fundo.set_pressed_no_signal(Config.legenda_fundo)
+	_botao_legenda_fundo.text = "Fundo da legenda: " \
+		+ ("ligado" if Config.legenda_fundo else "desligado")
+	_botao_vibracao.set_pressed_no_signal(Config.vibracao)
+	_botao_vibracao.text = "Vibração de dano: " \
+		+ ("ligada" if Config.vibracao else "desligada")
+	_atualizar_previa_legenda()
+
+
+## Prévia espelha a legenda da HUD: mesma fonte por tamanho, mesmo
+## fundo escuro ou, sem fundo, contorno grosso pra ler sobre céu/rua.
+func _atualizar_previa_legenda() -> void:
+	var tamanho: int = clampi(Config.legenda_tamanho, 0, 2)
+	_previa_legenda_texto.add_theme_font_size_override(
+		"normal_font_size", FONTES_PREVIA_LEGENDA[tamanho])
+	_previa_legenda_texto.add_theme_constant_override("outline_size",
+		4 if Config.legenda_fundo else 10)
+	var estilo := StyleBoxFlat.new()
+	estilo.bg_color = Color(0, 0, 0, 0.62) if Config.legenda_fundo \
+		else Color(0, 0, 0, 0)
+	if Config.legenda_fundo:
+		estilo.border_color = Color(1, 1, 1, 0.14)
+		estilo.set_border_width_all(1)
+	estilo.set_corner_radius_all(14)
+	estilo.set_content_margin_all(16.0)
+	_previa_legenda_painel.add_theme_stylebox_override("panel", estilo)
+
+
+func _texto_sensibilidade(valor: float) -> String:
+	var fracao: float = (valor - 0.0015) / (0.012 - 0.0015)
+	return "%d%%" % int(round(clampf(fracao, 0.0, 1.0) * 100.0))
+
+
+func _texto_volume(valor: float) -> String:
+	return "%d%%" % int(round(clampf(valor, 0.0, 1.0) * 100.0))
+
+
+func _ao_mudar_sensibilidade(valor: float) -> void:
+	Config.sensibilidade = valor
+	_valor_sensibilidade.text = _texto_sensibilidade(valor)
+	Config.salvar()
+
+
+func _ao_mudar_volume(valor: float) -> void:
+	Config.volume = valor
+	Config.aplicar_volume()  # violino/vento respondem na hora
+	_valor_volume.text = _texto_volume(valor)
+	Config.salvar()
+
+
+func _ao_escolher_dificuldade(nivel: int) -> void:
 	_clique.play()
+	Config.definir_dificuldade(nivel)  # persiste + emite sinal
+	_sincronizar_opcoes()
+
+
+func _ao_escolher_qualidade(nivel: int) -> void:
+	_clique.play()
+	if nivel != Config.qualidade:
+		Config.qualidade = nivel
+		Config.salvar()
+		Config.aplicar_qualidade()  # menu responde na hora
+		# Direto também: Média -> Automática (efetivo Média) não emite
+		# qualidade_mudou (dedup do Config), mas o aplicar repôs a
+		# distância genérica do sol — a sombra do menu reaplica já.
+		_aplicar_sombra_menu(Config.nivel_atual())
+	_sincronizar_opcoes()
+
+
+func _ao_escolher_legenda(tamanho: int) -> void:
+	_clique.play()
+	Config.definir_legenda(tamanho, Config.legenda_fundo)
+	_sincronizar_opcoes()
+
+
+func _ao_alternar_legenda_fundo() -> void:
+	_clique.play()
+	Config.definir_legenda(Config.legenda_tamanho,
+		not Config.legenda_fundo)
+	_sincronizar_opcoes()
+
+
+func _ao_alternar_vibracao() -> void:
+	_clique.play()
+	Config.definir_vibracao(not Config.vibracao)
+	_sincronizar_opcoes()
+	if Config.vibracao:
+		# Confirmação tátil curta ao ligar (mesma duração do alerta
+		# de dano grave); sem suporte no aparelho é no-op do motor.
+		Input.vibrate_handheld(60)
+
+
+## Confirmação de apagar progresso: painel no mesmo estilo das
+## Opções, foco inicial no "Voltar" (o caminho seguro) — apagar é
+## irreversível e nunca acontece por toque distraído.
+func _montar_confirmacao(camada: CanvasLayer) -> void:
+	_painel_confirmar = PanelContainer.new()
+	_painel_confirmar.name = "PainelConfirmarNovoJogo"
+	_painel_confirmar.set_anchors_preset(Control.PRESET_CENTER)
+	_painel_confirmar.position = Vector2(-300, -190)
+	_painel_confirmar.custom_minimum_size = Vector2(600, 380)
+	var fundo := StyleBoxFlat.new()
+	fundo.bg_color = Color(0.04, 0.04, 0.05, 0.94)
+	fundo.border_color = Color(0.85, 0.55, 0.4, 0.55)
+	fundo.set_border_width_all(1)
+	fundo.set_corner_radius_all(10)
+	fundo.set_content_margin_all(30.0)
+	_painel_confirmar.add_theme_stylebox_override("panel", fundo)
+	_painel_confirmar.visible = false
+	camada.add_child(_painel_confirmar)
+	var lista := VBoxContainer.new()
+	lista.add_theme_constant_override("separation", 18)
+	_painel_confirmar.add_child(lista)
+	lista.add_child(_rotulo("Apagar o progresso?", 34))
+	_confirmar_texto = _rotulo(
+		"O checkpoint atual será apagado e a campanha recomeça "
+		+ "do prólogo. Isso não pode ser desfeito.", 23)
+	_confirmar_texto.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_confirmar_texto.custom_minimum_size = Vector2(540, 76)
+	lista.add_child(_confirmar_texto)
+	_botao_apagar = _botao("Apagar e recomeçar")
+	_botao_apagar.name = "BotaoApagarProgresso"
+	_botao_apagar.custom_minimum_size = Vector2(540, 64)
+	_botao_apagar.add_theme_color_override("font_color", Color(1.0, 0.72, 0.6))
+	_botao_apagar.pressed.connect(_confirmar_novo_jogo)
+	lista.add_child(_botao_apagar)
+	_botao_voltar_confirmar = _botao("Voltar")
+	_botao_voltar_confirmar.name = "BotaoVoltarConfirmacao"
+	_botao_voltar_confirmar.custom_minimum_size = Vector2(540, 64)
+	_botao_voltar_confirmar.pressed.connect(func() -> void:
+		if _saindo:
+			return
+		_clique.play()
+		_painel_confirmar.visible = false
+		_botao_novo.grab_focus())
+	lista.add_child(_botao_voltar_confirmar)
+	_painel_confirmar.set_meta("botao_voltar", _botao_voltar_confirmar)
+
+
+func _travar_botoes() -> void:
+	# _saindo também para o pré-aquecimento CC0 e fecha as outras
+	# portas (opções/ui_cancel/voltar da confirmação): a partir daqui
+	# o único caminho é a troca de cena, sem duplo toque.
+	_saindo = true
+	for b: Button in [_botao_continuar, _botao_novo, _botao_opcoes,
+			_botao_apagar, _botao_voltar_confirmar]:
+		if b != null:
+			b.disabled = true
+
+
+## Véu discreto de carregamento: escurece a praça e mostra só
+## "Carregando…" — sem barra de progresso falsa (o build do gameplay
+## é síncrono e não reporta progresso real). Preguiçoso: só nasce na
+## saída, menu assentado não carrega nó a mais. Bloqueia toque.
+func _mostrar_carregando() -> void:
+	if _carregando == null:
+		_carregando = ColorRect.new()
+		_carregando.name = "Carregando"
+		_carregando.color = Color(0.03, 0.03, 0.04, 0.62)
+		_carregando.set_anchors_preset(Control.PRESET_FULL_RECT)
+		_carregando.mouse_filter = Control.MOUSE_FILTER_STOP
+		var texto: Label = _rotulo("Carregando…", 30)
+		texto.name = "TextoCarregando"
+		texto.set_anchors_preset(Control.PRESET_CENTER)
+		texto.position = Vector2(-200, 120)
+		texto.size = Vector2(400, 48)
+		texto.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		_carregando.add_child(texto)
+		_camada_ui.add_child(_carregando)
+	_carregando.visible = true
+
+
+## Saída única pro gameplay: trava tudo, mostra "Carregando…" e só
+## troca de cena depois de ele ter sido DESENHADO (2 frames de
+## processo: o 1º monta o véu no layout, o 2º garante um desenho
+## com ele visível antes do build síncrono congelar a tela). Sem
+## isso o toque parecia ignorado até o gameplay aparecer.
+func _ir_para_jogo() -> void:
+	_travar_botoes()
+	if _painel_confirmar != null:
+		_painel_confirmar.visible = false
+	_mostrar_carregando()
+	await get_tree().process_frame
+	await get_tree().process_frame
 	get_tree().change_scene_to_file("res://scenes/gameplay.tscn")
+
+
+## Continuar: o gameplay retoma do checkpoint ao abrir (save válido
+## já foi conferido aqui com o mesmo critério dele).
+func _continuar() -> void:
+	if _saindo:
+		return
+	_clique.play()
+	_ir_para_jogo()
+
+
+## Novo jogo: sem progresso vai direto; com progresso, confirma antes.
+func _pedir_novo_jogo() -> void:
+	if _saindo:
+		return
+	_clique.play()
+	if not _tem_progresso:
+		_ir_para_jogo()
+		return
+	_painel_confirmar.visible = true
+	(_painel_confirmar.get_meta("botao_voltar") as Button).grab_focus()
+
+
+## Só aqui o progresso é apagado — depois da confirmação explícita.
+## Se apagar falhar, NÃO inicia (senão o gameplay retomaria o save
+## velho fingindo que é jogo novo): avisa no próprio painel.
+func _confirmar_novo_jogo() -> void:
+	if _saindo:
+		return
+	_clique.play()
+	var erro: Error = Salvamento.apagar(CAMINHO_SAVE)
+	if erro != OK:
+		_confirmar_texto.text = "Não consegui apagar o progresso " \
+			+ "(erro %d). Tente de novo." % erro
+		return
+	_tem_progresso = false
+	_resumo_progresso = ""
+	_ir_para_jogo()
+
+
+## Um passo do pré-aquecimento CC0, chamado do _process com o
+## cronômetro vencido. Passo -1 = só o catálogo (cc0_stats carrega
+## o JSON de ~7,8MB sem parsear modelo: separa o maior custo único
+## do primeiro template e, se o catálogo faltar ou já estiver todo
+## quente, encerra sem disparar avisos à toa). O atalho de "tudo
+## quente" compara com o tamanho do CATÁLOGO (45), não com o da
+## lista (27): templates quentes de chaves fora da lista não provam
+## que as da lista aqueceram (Frente BH). Depois, 1 modelo por
+## passo via cc0_aquecer([chave]) — chave já quente custa ~0.
+## Sem alocação: lote reutilizado, nenhum Dictionary/Array novo.
+func _passo_aquecimento_cc0() -> void:
+	if _aquecer_indice < 0:
+		var stats: Dictionary = C.cc0_stats()
+		var catalogo: int = int(stats.get("catalogo", 0))
+		if catalogo <= 0 or int(stats.get("templates", 0)) >= catalogo:
+			_aquecer_indice = AQUECER_CC0_CHAVES.size()
+		else:
+			_aquecer_indice = 0
+		return
+	if _aquecer_indice >= AQUECER_CC0_CHAVES.size():
+		return
+	_aquecer_lote[0] = AQUECER_CC0_CHAVES[_aquecer_indice]
+	_aquecer_indice += 1
+	C.cc0_aquecer(_aquecer_lote)
+
+
+## Estado do pré-aquecimento p/ QA/medição (aloca só quando chamado).
+func aquecimento_cc0() -> Dictionary:
+	return {
+		"catalogo": _aquecer_indice >= 0,
+		"modelos": clampi(_aquecer_indice, 0, AQUECER_CC0_CHAVES.size()),
+		"total": AQUECER_CC0_CHAVES.size(),
+		"concluido": _aquecer_indice >= AQUECER_CC0_CHAVES.size(),
+	}
+
+
+## Compatibilidade: nome antigo do botão único do menu.
+func _iniciar() -> void:
+	if _tem_progresso:
+		_continuar()
+	else:
+		_pedir_novo_jogo()
 
 
 # ============================================================ ANIMAÇÃO
@@ -2006,13 +2856,13 @@ func _process(delta: float) -> void:
 		if ciclo_falha > 16.55 and ciclo_falha < 16.8:
 			cintila *= 0.35
 		if _spot_farol != null:
-			_spot_farol.light_energy = 3.1 * cintila
+			_spot_farol.light_energy = 2.75 * cintila
 		if _brilho_farol != null:
-			_brilho_farol.light_energy = 1.5 * cintila
+			_brilho_farol.light_energy = 1.3 * cintila
 		if _lampada_farol_mat != null:
-			_lampada_farol_mat.emission_energy_multiplier = 3.4 * cintila
+			_lampada_farol_mat.emission_energy_multiplier = 3.0 * cintila
 		if _glow_farol_mat != null:
-			_glow_farol_mat.albedo_color.a = 0.5 * cintila
+			_glow_farol_mat.albedo_color.a = 0.4 * cintila
 		for dados: Dictionary in _cones_feixe:
 			(dados["mat"] as ShaderMaterial).set_shader_parameter(
 				"intensidade", float(dados["base"]) * cintila)
@@ -2096,3 +2946,13 @@ func _process(delta: float) -> void:
 	if _aviacao_mat != null:
 		var pulso: float = pow(maxf(sin(_tempo * 1.9), 0.0), 6.0)
 		_aviacao_mat.emission_energy_multiplier = 0.25 + 3.2 * pulso
+
+	# Pré-aquecimento CC0 escalonado (Frente AT): no fim do frame,
+	# depois da animação já atualizada; 1 passo a cada intervalo e
+	# nada depois de concluído ou ao sair (_saindo) — menu assentado
+	# só paga a comparação de dois inteiros/floats, sem alocação.
+	if not _saindo and _aquecer_indice < AQUECER_CC0_CHAVES.size():
+		_aquecer_espera -= delta
+		if _aquecer_espera <= 0.0:
+			_aquecer_espera = AQUECER_CC0_INTERVALO
+			_passo_aquecimento_cc0()

@@ -23,12 +23,33 @@ const RAIO_ESFERA: float = 0.24  # volume da câmera na varredura
 const COMPRIMENTO_MINIMO: float = 0.2
 const SNAP_ANCORA: float = 1.2  # acima disto é teleporte/corte, não andar
 const IMPACTO_IMEDIATO: float = 0.35  # encurtar mais que isto = já, sem clip
+# Arraste (Frente AN, medido): o giro ia direto pro yaw — um evento
+# coalescido de 300px girava 1,8 rad (103°) num frame só, e jitter de
+# 1px passava inteiro. Agora o arraste move um ALVO e o yaw/pitch
+# perseguem com amortecimento exponencial (tau~55ms): o total do
+# arraste é o mesmo (sensibilidade das opções intacta), só espalha
+# por ~0,15s; sem arraste, converge e para (zero drift). Micro-giro
+# intencional não é comido por zona morta — é só filtrado.
+const TAXA_ARRASTE: float = 18.0
+# Tremor de sintomas (Frente AN): rotação visual mínima na câmera,
+# lida de alvo.tremor_atual (player). No máximo (1,0): yaw 0,0032 rad
+# (~0,18°), pitch 0,0024, roll 0,0016, senos lentos dessincronizados
+# — mão tremendo, nunca enjoativo. Zero no padrão = rotação zero.
+# É só rotação da câmera: posição/braço/colisão não mudam.
+const TREMOR_YAW_MAX: float = 0.0032
+const TREMOR_PITCH_MAX: float = 0.0024
+const TREMOR_ROLL_MAX: float = 0.0016
 
 var altura_ancora: float = 1.55
 var alvo: Node3D  # Marley
 
 var _yaw: float = 0.0
 var _pitch: float = -0.14
+var _yaw_alvo: float = 0.0
+var _pitch_alvo: float = -0.14
+var _tempo_tremor: float = 0.0
+var _alvo_tem_tremor: bool = false
+var _alvo_conhecido: Node3D
 var _arrastando_mouse: bool = false
 var _braco: SpringArm3D
 var _camera: Camera3D
@@ -63,11 +84,16 @@ func montar() -> void:
 			_braco.add_excluded_object((alvo as CollisionObject3D).get_rid())
 		_yaw = alvo.rotation.y + PI
 		global_position = alvo.global_position + Vector3.UP * altura_ancora
+	_yaw_alvo = _yaw
+	_pitch_alvo = _pitch
 	rotation = Vector3(_pitch, _yaw, 0.0)
 
 
+## Corte/teleporte: snap do yaw atual E do alvo (sem giro residual
+## perseguindo alvo velho depois da troca de cena).
 func definir_yaw(yaw: float) -> void:
 	_yaw = yaw
+	_yaw_alvo = yaw
 
 
 func _unhandled_input(event: InputEvent) -> void:
@@ -86,9 +112,17 @@ func _unhandled_input(event: InputEvent) -> void:
 
 
 func _girar(relativo: Vector2) -> void:
+	# Sensibilidade das opções aplicada no alvo: total do arraste é
+	# exatamente relativo*sens, como antes — o _process só suaviza.
 	var sens: float = Config.sensibilidade
-	_yaw -= relativo.x * sens
-	_pitch = clampf(_pitch - relativo.y * sens, -0.85, 0.65)
+	_yaw_alvo -= relativo.x * sens
+	_pitch_alvo = clampf(_pitch_alvo - relativo.y * sens, -0.85, 0.65)
+	# Mantém alvo e atual na mesma volta pra lerp_angle não dar a
+	# volta longa nem perder precisão após horas girando.
+	var volta: float = wrapf(_yaw_alvo, -PI, PI) - _yaw_alvo
+	if volta != 0.0:
+		_yaw_alvo += volta
+		_yaw += volta
 
 
 func _process(delta: float) -> void:
@@ -100,7 +134,21 @@ func _process(delta: float) -> void:
 		# câmera dentro da parede da vala por vários frames.
 		global_position = destino
 	else:
-		global_position = global_position.lerp(destino, clampf(delta * 14.0, 0.0, 1.0))
+		# Exponencial (k=15,9 = mesmo passo do antigo delta*14 a
+		# 60Hz): a FPS baixo a âncora alcança no mesmo tempo real,
+		# sem o clamp virar snap nem a câmera atrasar em câmera lenta.
+		global_position = global_position.lerp(destino,
+			1.0 - exp(-delta * 15.9))
+	# Arraste suavizado: yaw/pitch perseguem o alvo; epsilon fecha
+	# exato (parado é parado, sem drift residual).
+	if _yaw != _yaw_alvo or _pitch != _pitch_alvo:
+		var peso: float = 1.0 - exp(-delta * TAXA_ARRASTE)
+		_yaw = lerp_angle(_yaw, _yaw_alvo, peso)
+		_pitch = lerpf(_pitch, _pitch_alvo, peso)
+		if absf(angle_difference(_yaw, _yaw_alvo)) < 0.0001:
+			_yaw = _yaw_alvo
+		if absf(_pitch - _pitch_alvo) < 0.0001:
+			_pitch = _pitch_alvo
 	rotation = Vector3(_pitch, _yaw, 0.0)
 	# Colisão: encurta rápido (não clipa na parede), alonga suave
 	# (recuperação sem estalo quando sai do canto).
@@ -111,11 +159,36 @@ func _process(delta: float) -> void:
 	elif desejado < _comprimento:
 		_comprimento = move_toward(_comprimento, desejado, delta * 16.0)
 	else:
-		# Delta limitado: um hitch de frame não vira estalo de recuperação.
+		# Delta limitado a 50ms: um hitch não vira estalo, mas a FPS
+		# baixo (20-30) a recuperação anda em tempo real, sem o
+		# teto antigo de 18ms deixá-la ~3x mais lenta (slow-motion).
 		_comprimento = lerpf(_comprimento, desejado,
-			1.0 - exp(-minf(delta, 0.018) * 3.2))
+			1.0 - exp(-minf(delta, 0.05) * 3.2))
 	_camera.position = Vector3(0.0, 0.0, _comprimento)
+	_aplicar_tremor(delta)
 	_varredura_final()
+
+
+## Tremor visual de sintomas: só rotação local da câmera (posição e
+## colisão intactas). Sem tremor, rotação exatamente zero e nenhum
+## seno é calculado. has_method cacheado por alvo (sem alocação).
+func _aplicar_tremor(delta: float) -> void:
+	if alvo != _alvo_conhecido:
+		_alvo_conhecido = alvo
+		_alvo_tem_tremor = alvo != null \
+			and alvo.has_method("definir_multiplicadores_sistemas")
+	var tremor: float = float(alvo.get("tremor_atual")) \
+		if _alvo_tem_tremor else 0.0
+	if tremor < 0.001:
+		if _camera.rotation != Vector3.ZERO:
+			_camera.rotation = Vector3.ZERO
+		return
+	_tempo_tremor += delta
+	var t: float = _tempo_tremor
+	_camera.rotation = Vector3(
+		sin(t * TAU * 2.3 + 1.7) * TREMOR_PITCH_MAX * tremor,
+		sin(t * TAU * 1.7) * TREMOR_YAW_MAX * tremor,
+		sin(t * TAU * 1.3 + 0.6) * TREMOR_ROLL_MAX * tremor)
 
 
 ## Última linha de defesa: varre a esfera da câmera da âncora até a

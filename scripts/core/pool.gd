@@ -57,14 +57,27 @@ func _init(fabrica: Callable, ao_pegar: Callable = Callable(),
 ## Retorna null se a fábrica for inválida ou retornar null.
 func pegar() -> Variant:
 	var objeto: Variant
-	if not _livres.is_empty():
-		objeto = _livres.pop_back()
+	# Livre liberado por fora enquanto guardado (queue_free da cena)
+	# não pode voltar pra mão de quem pegou: descarta e segue.
+	while not _livres.is_empty():
+		var candidato: Variant = _livres.pop_back()
+		if typeof(candidato) == TYPE_OBJECT and not is_instance_valid(candidato):
+			_descartados += 1
+			continue
+		objeto = candidato
 		_reusos += 1
-	else:
+		break
+	if objeto == null:
 		if not _fabrica.is_valid():
 			return null
 		objeto = _fabrica.call()
 		if objeto == null:
+			return null
+		# Fábrica que devolve instância já entregue/guardada quebraria
+		# a contabilidade (dois donos, uma devolução): recusa.
+		if objeto is Object and (_em_uso.has(_id_de(objeto)) \
+				or _livres.has(objeto)):
+			push_warning("Pool: fábrica devolveu objeto já em uso")
 			return null
 		_criados += 1
 	_em_uso[_id_de(objeto)] = true
@@ -77,6 +90,11 @@ func pegar() -> Variant:
 ## objeto estranho, devolução dupla ou null.
 func devolver(objeto: Variant) -> bool:
 	if objeto == null:
+		return false
+	if typeof(objeto) == TYPE_OBJECT and not is_instance_valid(objeto):
+		# Liberado em uso: não guarda cadáver no pool (a entrada em
+		# _em_uso fica órfã — id de instância morta não é legível —
+		# mas nada crasha nem objeto morto é reentregue).
 		return false
 	var id: int = _id_de(objeto)
 	if not _em_uso.has(id):
@@ -139,6 +157,8 @@ func estatisticas() -> Dictionary:
 
 func _descartar(objeto: Variant) -> void:
 	_descartados += 1
+	if typeof(objeto) == TYPE_OBJECT and not is_instance_valid(objeto):
+		return
 	if _ao_descartar.is_valid():
 		_ao_descartar.call(objeto)
 	elif objeto is Node:

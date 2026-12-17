@@ -29,6 +29,8 @@ extends RefCounted
 ## Versão padrão do envelope quando o chamador não informa a sua.
 const VERSAO_ATUAL: int = 1
 
+const Validacao := preload("res://scripts/core/validacao.gd")
+
 const _SUFIXO_TMP: String = ".tmp"
 const _SUFIXO_BAK: String = ".bak"
 
@@ -38,7 +40,9 @@ const _SUFIXO_BAK: String = ".bak"
 ## mudar o significado dos campos; migre na leitura). Retorna OK ou o
 ## primeiro Error encontrado; em erro, o arquivo anterior fica intacto.
 static func salvar(caminho: String, dados: Dictionary, versao: int = VERSAO_ATUAL) -> Error:
-	if caminho.is_empty():
+	if caminho.is_empty() or versao <= 0:
+		# Versão <= 0 seria recusada pela própria leitura: gravar um
+		# save que nunca carrega é pior que recusar na escrita.
 		return ERR_INVALID_PARAMETER
 	var payload: String = JSON.stringify(dados)
 	var envelope: Dictionary = {
@@ -112,12 +116,20 @@ static func _substituir(caminho_tmp: String, caminho: String) -> Error:
 	var origem: String = ProjectSettings.globalize_path(caminho_tmp)
 	var backup: String = ProjectSettings.globalize_path(caminho + _SUFIXO_BAK)
 	if FileAccess.file_exists(caminho):
-		if FileAccess.file_exists(caminho + _SUFIXO_BAK):
-			DirAccess.remove_absolute(backup)
-		var erro_bak: Error = DirAccess.rename_absolute(destino, backup)
-		if erro_bak != OK:
-			DirAccess.remove_absolute(origem)
-			return erro_bak
+		# Só vira backup quem ainda é um save íntegro (envelope +
+		# checksum, sem teto de versão): se o principal já estava
+		# corrompido, rotacionar por cima destruiria o backup BOM
+		# que era a última cópia legível. Corrompido é descartado e
+		# o backup anterior sobrevive a esta escrita.
+		if bool(_ler_validado(caminho, 1000000)["ok"]):
+			if FileAccess.file_exists(caminho + _SUFIXO_BAK):
+				DirAccess.remove_absolute(backup)
+			var erro_bak: Error = DirAccess.rename_absolute(destino, backup)
+			if erro_bak != OK:
+				DirAccess.remove_absolute(origem)
+				return erro_bak
+		else:
+			DirAccess.remove_absolute(destino)
 	var erro: Error = DirAccess.rename_absolute(origem, destino)
 	if erro != OK:
 		# Tenta devolver o backup ao lugar pra não ficar sem save nenhum.
@@ -129,34 +141,38 @@ static func _substituir(caminho_tmp: String, caminho: String) -> Error:
 
 
 ## Lê um arquivo e valida envelope + checksum + versão.
+static func _falha(motivo: String) -> Dictionary:
+	return {"ok": false, "dados": {}, "versao": 0, "origem": "",
+		"erro": motivo}
+
+
 static func _ler_validado(caminho: String, versao_maxima: int) -> Dictionary:
-	var falha := func(motivo: String) -> Dictionary:
-		return {"ok": false, "dados": {}, "versao": 0, "origem": "", "erro": motivo}
 	if not FileAccess.file_exists(caminho):
-		return falha.call("arquivo ausente")
+		return _falha("arquivo ausente")
 	var arquivo: FileAccess = FileAccess.open(caminho, FileAccess.READ)
 	if arquivo == null:
-		return falha.call("não abriu (erro %d)" % FileAccess.get_open_error())
+		return _falha("não abriu (erro %d)" % FileAccess.get_open_error())
 	var texto: String = arquivo.get_as_text()
 	arquivo.close()
 	var envelope: Variant = _parse_json(texto)
 	if typeof(envelope) != TYPE_DICTIONARY:
-		return falha.call("envelope não é JSON válido")
+		return _falha("envelope não é JSON válido")
 	var env: Dictionary = envelope
-	var versao: int = int(env.get("versao", 0))
+	var versao: int = Validacao.inteiro(env, "versao", 0,
+		-1000000, 1000000)
 	if versao <= 0:
-		return falha.call("versão ausente ou inválida")
+		return _falha("versão ausente ou inválida")
 	if versao > versao_maxima:
-		return falha.call("versão %d maior que a suportada %d" % [versao, versao_maxima])
-	var payload: String = String(env.get("dados", ""))
-	var checksum: String = String(env.get("checksum", ""))
+		return _falha("versão %d maior que a suportada %d" % [versao, versao_maxima])
+	var payload: String = Validacao.texto(env, "dados", "")
+	var checksum: String = Validacao.texto(env, "checksum", "")
 	if payload.is_empty() or checksum.is_empty():
-		return falha.call("payload ou checksum ausente")
+		return _falha("payload ou checksum ausente")
 	if payload.sha256_text() != checksum:
-		return falha.call("checksum não confere (arquivo corrompido)")
+		return _falha("checksum não confere (arquivo corrompido)")
 	var dados: Variant = _parse_json(payload)
 	if typeof(dados) != TYPE_DICTIONARY:
-		return falha.call("payload não é um Dictionary")
+		return _falha("payload não é um Dictionary")
 	return {"ok": true, "dados": dados, "versao": versao, "origem": "", "erro": ""}
 
 

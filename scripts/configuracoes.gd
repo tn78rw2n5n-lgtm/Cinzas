@@ -11,8 +11,27 @@ extends Node
 ## mira FPS_ALVO_AUTO com histerese (desce rápido sob queda, sobe devagar
 ## com folga sustentada, passos pequenos pra não realocar buffer toda
 ## hora). A escala decide o nível de recursos (sombra/glow/partículas/
-## vegetação): >=0,92 Alta, >=0,75 Média, senão Baixa. Níveis manuais têm
-## escala fixa (previsível: quem escolheu Alta quer Alta).
+## vegetação) com BANDA DE HISTERESE (Frente AU, recomendação da AO):
+## sobe pra Alta só com escala >=0,92 e só sai da Alta abaixo de 0,88
+## (Média: sobe >=0,75, sai abaixo de 0,71). Sem a banda, escala
+## pairando no limiar ligava/desligava sombra/glow/partícula e emitia
+## qualidade_mudou em ciclo de poucos segundos. Níveis manuais têm
+## escala fixa (previsível: quem escolheu Alta quer Alta) e não mudam.
+##
+## Sinais só quando o valor efetivo muda (Frente AU): aplicar_qualidade
+## reaplica recursos sempre (cena nova precisa), mas qualidade_mudou só
+## emite se o nível mudou OU se entrou ouvinte novo desde a última
+## emissão — menu que volta do gameplay conecta e chama aplicar pra
+## sincronizar atmosfera/sombra do farol, e precisa receber o nível
+## atual mesmo sem mudança. definir_* repetido já era no-op.
+##
+## Extremos (Frente AU): valor fora de faixa/tipo errado em arquivo
+## antigo/corrompido cai em clamp/padrão seguro via core/validacao.gd
+## sem apagar as opções válidas (campo desconhecido de build futura é
+## preservado na regravação); atribuição direta fora de faixa é
+## limitada pelo setter (qualidade=99 nunca vira índice de array).
+## salvar() repetido sem mudança é no-op: não reescreve nem rotaciona
+## o backup (menu chama salvar ao fechar opções e a cada slider).
 ##
 ## AA: MSAA 2x em todos os níveis manuais. No tile GPU do A15 o MSAA 2x é
 ## barato (resolve no tile) e segura a borda dos prédios/farol; FXAA é
@@ -37,6 +56,12 @@ extends Node
 ## banda; positivo borra). Estão no project.godot; mudar exige reiniciar.
 
 signal qualidade_mudou(nivel: int)
+## Acessibilidade/dificuldade (Frente AC): setters abaixo persistem e
+## emitem; atribuir a variável direto (menu antigo) continua valendo,
+## só não emite — quem precisa reagir em runtime ouve estes sinais.
+signal dificuldade_mudou(nivel: int)
+signal legenda_mudou(tamanho: int, fundo: bool)
+signal vibracao_mudou(ligada: bool)
 
 const Salvamento := preload("res://scripts/core/salvamento.gd")
 const Validacao := preload("res://scripts/core/validacao.gd")
@@ -48,6 +73,13 @@ const Eventos := preload("res://scripts/core/eventos.gd")
 const CAMINHO_NOVO: String = "user://configuracoes.json"
 const CAMINHO: String = "user://configuracoes.cfg"
 const VERSAO_CONFIG: int = 1
+## Chaves que esta build conhece; qualquer outra no arquivo é opção de
+## build futura e é preservada na regravação (não apagar o que não
+## entendemos — a versão do formato continua 1, campos são opcionais).
+const CHAVES_CONHECIDAS: Array[String] = [
+	"sensibilidade", "volume", "dificuldade", "qualidade", "mostrar_fps",
+	"legenda_tamanho", "legenda_fundo", "vibracao",
+]
 
 ## Alvo da Automática. 60 = suavidade primeiro (a escala cede antes do
 ## FPS); trocar pra 30 se o aparelho esquentar: a escala sobe e o jogo
@@ -58,6 +90,33 @@ const ESCALA_MIN_AUTO: float = 0.55
 const ESCALA_MAX_AUTO: float = 1.0
 ## Escala fixa dos níveis manuais [Baixa, Média, Alta].
 const ESCALAS: Array[float] = [0.65, 0.85, 1.0]
+## Banda de histerese da Automática (Frente AU): limiar de SUBIDA de
+## nível é maior que o de DESCIDA. Banda de 0,04 > passo de subida
+## (0,03): cruzar pra cima e oscilar um passo não derruba o nível.
+const LIMIAR_SUBIR_MEDIA: float = 0.75
+const LIMIAR_DESCER_MEDIA: float = 0.71
+const LIMIAR_SUBIR_ALTA: float = 0.92
+const LIMIAR_DESCER_ALTA: float = 0.88
+## Ritmo da Automática: avalia a cada 0,5s; desce na primeira avaliação
+## com FPS médio abaixo de FPS_DESCER_AUTO (passo proporcional à queda,
+## 0,05–0,20 — estabilidade primeiro); sobe +0,03 só com folga
+## sustentada (FPS acima de FPS_SUBIR_AUTO por 4 avaliações = 2s).
+## Entre os dois limiares é zona morta: nada muda, folga zera.
+const FPS_DESCER_AUTO: float = FPS_ALVO_AUTO - 4.0
+const FPS_SUBIR_AUTO: float = FPS_ALVO_AUTO - 1.5
+const INTERVALO_AVALIACAO_AUTO: float = 0.5
+const AQUECIMENTO_AUTO: float = 3.0
+const PASSO_SUBIR_AUTO: float = 0.03
+const AVALIACOES_PARA_SUBIR: int = 4
+## Amostra de delta limitada: hitch único de carregamento não despenca
+## a escala — frame acima de DELTA_MAX_AMOSTRA reseta a janela de
+## avaliação sem amostrar, e a pior amostra de cada janela sai da
+## média. FPS real baixo sustentado continua descendo (delta 0,25 =
+## 4fps, bem abaixo do limiar de descida).
+const DELTA_MAX_AMOSTRA: float = 0.25
+## Padrões seguros (também é o destino de NaN via setter/arquivo).
+const PADRAO_SENSIBILIDADE: float = 0.005
+const PADRAO_VOLUME: float = 0.8
 ## Atlas da sombra direcional por nível (RenderingServer, runtime).
 ## 2048 é o teto: acima disso o passe de sombra come banda/calor no A15
 ## sem ganho visível em tela de 6,1". Baixa nem liga a sombra do sol.
@@ -66,11 +125,41 @@ const SOMBRA_DISTANCIA: Array[float] = [40.0, 55.0, 70.0]
 const PARTICULAS_RATIO: Array[float] = [0.35, 0.7, 1.0]
 const VEGETACAO_FRACAO: Array[float] = [0.35, 0.7, 1.0]
 
-var sensibilidade: float = 0.005
-var volume: float = 0.8
-var dificuldade: int = 1  # 0 Fácil, 1 Normal, 2 Difícil
-var qualidade: int = 3    # 0 Baixa, 1 Média, 2 Alta, 3 Automática
+## Setters com clamp (Frente AU): atribuição direta de menu/slider ou
+## código futuro nunca deixa valor fora de faixa em memória — o resto
+## do arquivo (índice de array, escala, volume em dB) confia nisso.
+## NaN cai no padrão (clampf(NAN) é NAN e envenena comparação pra
+## sempre); INF limita na faixa.
+var sensibilidade: float = PADRAO_SENSIBILIDADE:
+	set(valor):
+		sensibilidade = PADRAO_SENSIBILIDADE if is_nan(valor) \
+			else clampf(valor, 0.001, 0.02)
+var volume: float = PADRAO_VOLUME:
+	set(valor):
+		volume = PADRAO_VOLUME if is_nan(valor) else clampf(valor, 0.0, 1.0)
+var dificuldade: int = 1:  # 0 Fácil, 1 Normal, 2 Difícil
+	set(valor):
+		dificuldade = clampi(valor, 0, 2)
+var qualidade: int = 3:    # 0 Baixa, 1 Média, 2 Alta, 3 Automática
+	set(valor):
+		qualidade = clampi(valor, 0, 3)
 var mostrar_fps: bool = false  # overlay de debug (otimizacao.gd lê)
+## Legenda acessível (Frente AC): 0 Pequena, 1 Normal (padrão de
+## sempre), 2 Grande; fundo = painel escuro atrás da fala (desligado
+## = só texto com contorno/sombra, pra quem quer a tela mais limpa).
+## Campos NOVOS e opcionais no JSON (versão continua 1): arquivo
+## antigo sem eles carrega com estes padrões, arquivo novo lido por
+## build antigo só ignora as chaves extras.
+var legenda_tamanho: int = 1:
+	set(valor):
+		legenda_tamanho = clampi(valor, 0, 2)
+var legenda_fundo: bool = true
+## Vibração curta só em transição grave (ferido grave/contaminação
+## crítica); desligável nas opções de acessibilidade.
+var vibracao: bool = true
+
+const NOMES_DIFICULDADE: Array[String] = ["Fácil", "Normal", "Difícil"]
+const NOMES_LEGENDA_TAMANHO: Array[String] = ["Pequena", "Normal", "Grande"]
 
 ## Caminhos efetivos (variáveis, não const, pra teste poder redirecionar
 ## sem tocar no arquivo real do jogador).
@@ -88,11 +177,34 @@ var _escala_auto: float = 0.85
 var _tempo_avaliacao: float = 0.0
 var _soma_delta: float = 0.0
 var _amostras: int = 0
+var _maior_delta_amostra: float = 0.0
 var _avaliacoes_com_folga: int = 0
+## Última qualidade vista por aplicar_qualidade/_process: entrar na
+## Automática vindo de manual reinicia escala/nível no meio seguro
+## (0,85/Média) em vez de retomar escala velha de outra cena/era;
+## ficar na Automática entre cenas preserva a adaptação.
+var _qualidade_anterior: int = -1
+## Última emissão de qualidade_mudou (nível + conjunto de ouvintes):
+## aplicar repetido sem mudança e sem ouvinte novo não emite.
+var _ultimo_nivel_emitido: int = -1
+var _ouvintes_ultima_emissao: Array = []
+## Último payload gravado com sucesso (salvar repetido = no-op) e
+## campos desconhecidos lidos do arquivo (preservados na regravação).
+var _ultimo_salvo: Dictionary = {}
+var _ultimo_caminho_salvo: String = ""
+var _dados_extras: Dictionary = {}
+## Arquivo de build mais nova (versão > VERSAO_CONFIG) recusado na
+## leitura: salvar NÃO sobrescreve ele com formato velho (apagaria
+## opções que esta build nem entende); opções valem em memória.
+var _caminho_versao_futura: String = ""
+var _avisou_versao_futura: bool = false
 
 
 func _init() -> void:
 	eventos.definir_evento(&"qualidade_mudou", [TYPE_INT])
+	eventos.definir_evento(&"dificuldade_mudou", [TYPE_INT])
+	eventos.definir_evento(&"legenda_mudou", [TYPE_INT, TYPE_BOOL])
+	eventos.definir_evento(&"vibracao_mudou", [TYPE_BOOL])
 
 
 func _ready() -> void:
@@ -109,47 +221,156 @@ func carregar() -> void:
 	var resultado: Dictionary = Salvamento.carregar(caminho_arquivo, VERSAO_CONFIG)
 	if bool(resultado["ok"]):
 		_aplicar_dados(resultado["dados"])
+		# Arquivo principal íntegro e payload já normalizado = salvar
+		# logo em seguida é no-op. Veio do backup (principal
+		# corrompido): NÃO marca, pra próxima salvar reparar o
+		# principal em vez de deixar o corrompido no lugar.
+		if String(resultado["origem"]) == "principal" \
+				and _mesmo_payload(_dados_para_salvar(), resultado["dados"]):
+			_ultimo_salvo = _dados_para_salvar()
+			_ultimo_caminho_salvo = caminho_arquivo
 		return
+	if String(resultado["erro"]).contains("maior que a suportada"):
+		_caminho_versao_futura = caminho_arquivo
 	# Sem arquivo novo válido: tenta o formato antigo (ConfigFile) e, se
 	# existir, migra na hora pro formato novo — opções do jogador não se
 	# perdem na troca de formato. Arquivo novo corrompido já caiu pro
 	# backup dentro do Salvamento; se nem backup prestou, legado é a
-	# última rede antes dos padrões.
+	# última rede antes dos padrões (valores em memória ficam).
 	var cfg := ConfigFile.new()
-	if cfg.load(caminho_legado) == OK:
-		_aplicar_dados({
-			"sensibilidade": cfg.get_value("opcoes", "sensibilidade", sensibilidade),
-			"volume": cfg.get_value("opcoes", "volume", volume),
-			"dificuldade": cfg.get_value("opcoes", "dificuldade", dificuldade),
-			"qualidade": cfg.get_value("opcoes", "qualidade", qualidade),
-			"mostrar_fps": cfg.get_value("opcoes", "mostrar_fps", mostrar_fps),
-		})
+	if cfg.load(caminho_legado) == OK and cfg.has_section("opcoes"):
+		var dados: Dictionary = {}
+		for chave: String in cfg.get_section_keys("opcoes"):
+			dados[chave] = cfg.get_value("opcoes", chave)
+		_aplicar_dados(dados)
 		salvar()
 
 
 ## Aplica um Dictionary de opções com validação de tipo e faixa
 ## (core/validacao.gd): valor de tipo errado ou fora da faixa nunca
-## quebra a leitura, cai no padrão/limite.
+## quebra a leitura, cai no padrão/limite — e campo válido vizinho
+## não é apagado por campo inválido. Chave desconhecida é guardada
+## em _dados_extras e regravada junto (build futura não perde opção
+## ao passar por esta). Campo ausente mantém o valor atual (padrão
+## no boot; opção já em memória numa recarga).
 func _aplicar_dados(dados: Dictionary) -> void:
 	sensibilidade = Validacao.numero(dados, "sensibilidade", sensibilidade, 0.001, 0.02)
 	volume = Validacao.numero(dados, "volume", volume, 0.0, 1.0)
 	dificuldade = Validacao.inteiro(dados, "dificuldade", dificuldade, 0, 2)
 	qualidade = Validacao.inteiro(dados, "qualidade", qualidade, 0, 3)
 	mostrar_fps = Validacao.booleano(dados, "mostrar_fps", mostrar_fps)
+	legenda_tamanho = Validacao.inteiro(dados, "legenda_tamanho", legenda_tamanho, 0, 2)
+	legenda_fundo = Validacao.booleano(dados, "legenda_fundo", legenda_fundo)
+	vibracao = Validacao.booleano(dados, "vibracao", vibracao)
+	_dados_extras = {}
+	for chave: Variant in dados.keys():
+		if typeof(chave) == TYPE_STRING and not CHAVES_CONHECIDAS.has(chave):
+			_dados_extras[chave] = dados[chave]
+
+
+## Payload completo pra gravar: extras preservados + opções atuais
+## (conhecidas sobrescrevem qualquer extra de mesmo nome).
+func _dados_para_salvar() -> Dictionary:
+	var dados: Dictionary = _dados_extras.duplicate(true)
+	dados["sensibilidade"] = sensibilidade
+	dados["volume"] = volume
+	dados["dificuldade"] = dificuldade
+	dados["qualidade"] = qualidade
+	dados["mostrar_fps"] = mostrar_fps
+	dados["legenda_tamanho"] = legenda_tamanho
+	dados["legenda_fundo"] = legenda_fundo
+	dados["vibracao"] = vibracao
+	return dados
+
+
+## Compara payloads pelo JSON canônico (chaves ordenadas, número
+## integral normalizado): int 2 e float 2.0 vindos do JSON não podem
+## parecer mudança.
+func _mesmo_payload(a: Dictionary, b: Dictionary) -> bool:
+	return JSON.stringify(_normalizar(a), "", true) \
+		== JSON.stringify(_normalizar(b), "", true)
+
+
+func _normalizar(valor: Variant) -> Variant:
+	if typeof(valor) == TYPE_DICTIONARY:
+		var saida: Dictionary = {}
+		for chave: Variant in valor.keys():
+			saida[chave] = _normalizar(valor[chave])
+		return saida
+	if typeof(valor) == TYPE_ARRAY:
+		var lista: Array = []
+		for item: Variant in valor:
+			lista.append(_normalizar(item))
+		return lista
+	if typeof(valor) == TYPE_FLOAT and is_finite(valor) \
+			and absf(valor) < 9007199254740992.0 \
+			and is_equal_approx(valor, roundf(valor)):
+		return int(valor)
+	return valor
 
 
 func salvar() -> void:
+	if _caminho_versao_futura == caminho_arquivo \
+			and FileAccess.file_exists(caminho_arquivo):
+		if not _avisou_versao_futura:
+			_avisou_versao_futura = true
+			push_warning("Config: arquivo de versão futura preservado, "
+				+ "opções não serão gravadas nesta build")
+		return
+	var dados: Dictionary = _dados_para_salvar()
+	# Repetido sem mudança = no-op (não reescreve, não rotaciona o
+	# backup bom pra fora). Arquivo apagado por fora volta a gravar;
+	# caminho trocado (teste) grava no novo.
+	if _ultimo_caminho_salvo == caminho_arquivo \
+			and _mesmo_payload(dados, _ultimo_salvo) \
+			and FileAccess.file_exists(caminho_arquivo):
+		return
 	# Escrita atômica + backup + checksum (core/salvamento.gd). Falha de
-	# disco não pode derrubar o jogo: avisa e segue com o valor em memória.
-	var erro: Error = Salvamento.salvar(caminho_arquivo, {
-		"sensibilidade": sensibilidade,
-		"volume": volume,
-		"dificuldade": dificuldade,
-		"qualidade": qualidade,
-		"mostrar_fps": mostrar_fps,
-	}, VERSAO_CONFIG)
+	# disco não pode derrubar o jogo: avisa e segue com o valor em memória
+	# (cache não atualiza: próxima salvar tenta de novo).
+	var erro: Error = Salvamento.salvar(caminho_arquivo, dados, VERSAO_CONFIG)
 	if erro != OK:
 		push_warning("Config: não conseguiu salvar opções (erro %d)" % erro)
+		return
+	_ultimo_salvo = dados
+	_ultimo_caminho_salvo = caminho_arquivo
+
+
+## Troca a dificuldade, persiste e avisa quem ouve (gameplay pode
+## aplicar em runtime: _jog.aplicar_dificuldade + ia.definir_
+## dificuldade dos contaminados — linhas exatas em docs/menu-hud.md).
+## Sem ouvinte, vale no próximo checkpoint/continuar, como sempre.
+## Valor repetido é no-op: nem salva nem emite.
+func definir_dificuldade(nivel: int) -> void:
+	nivel = clampi(nivel, 0, 2)
+	if nivel == dificuldade:
+		return
+	dificuldade = nivel
+	salvar()
+	dificuldade_mudou.emit(nivel)
+	eventos.emitir(&"dificuldade_mudou", [nivel])
+
+
+## Legenda acessível: persiste e avisa; a HUD aplica na hora (fonte/
+## fundo) sem reiniciar. Repetido = no-op.
+func definir_legenda(tamanho: int, fundo: bool) -> void:
+	tamanho = clampi(tamanho, 0, 2)
+	if tamanho == legenda_tamanho and fundo == legenda_fundo:
+		return
+	legenda_tamanho = tamanho
+	legenda_fundo = fundo
+	salvar()
+	legenda_mudou.emit(tamanho, fundo)
+	eventos.emitir(&"legenda_mudou", [tamanho, fundo])
+
+
+func definir_vibracao(ligada: bool) -> void:
+	if ligada == vibracao:
+		return
+	vibracao = ligada
+	salvar()
+	vibracao_mudou.emit(ligada)
+	eventos.emitir(&"vibracao_mudou", [ligada])
 
 
 func aplicar_volume() -> void:
@@ -177,9 +398,24 @@ func escala_atual() -> float:
 	return ESCALAS[clampi(qualidade, 0, 2)]
 
 
-func aplicar_qualidade() -> void:
-	var nivel: int = _nivel_efetivo()
-	var escala: float = escala_atual()
+## Entrar na Automática (vindo de manual) reinicia no meio seguro;
+## permanecer nela entre cenas preserva escala/nível adaptados.
+func _sincronizar_modo() -> void:
+	if qualidade == 3 and _qualidade_anterior != 3:
+		_nivel_auto = 1
+		_escala_auto = 0.85
+		_tempo_avaliacao = 0.0
+		_soma_delta = 0.0
+		_amostras = 0
+		_maior_delta_amostra = 0.0
+		_avaliacoes_com_folga = 0
+	_qualidade_anterior = qualidade
+
+
+## Escala/modo/AA do viewport (compartilhado entre aplicar completo e
+## ajuste fino de escala da Automática). Só render 3D: HUD/legenda
+## (canvas) nunca é reduzido.
+func _aplicar_viewport(escala: float) -> void:
 	var raiz: Viewport = get_tree().root
 	raiz.scaling_3d_scale = escala
 	# FSR1 só na faixa onde compensa (ver cabeçalho); resto bilinear.
@@ -194,6 +430,14 @@ func aplicar_qualidade() -> void:
 	else:
 		raiz.msaa_3d = Viewport.MSAA_2X
 		raiz.screen_space_aa = Viewport.SCREEN_SPACE_AA_DISABLED
+
+
+func aplicar_qualidade() -> void:
+	_sincronizar_modo()
+	var nivel: int = _nivel_efetivo()
+	var escala: float = escala_atual()
+	var raiz: Viewport = get_tree().root
+	_aplicar_viewport(escala)
 	# Atlas de sombra em runtime (não exige reiniciar): Baixa/Média 1024
 	# corta o passe de sombra pela metade em banda; Alta 2048.
 	RenderingServer.directional_shadow_atlas_set_size(SOMBRA_ATLAS[nivel], true)
@@ -237,70 +481,115 @@ func aplicar_qualidade() -> void:
 		var n3 := no as Node3D
 		if n3 != null:
 			n3.visible = nivel > 0
+	_emitir_qualidade_se_mudou(nivel)
+
+
+## Emite qualidade_mudou só se o nível efetivo mudou ou entrou ouvinte
+## novo desde a última emissão (sincronização de cena nova, ex. menu
+## voltando do gameplay). Recursos acima já foram reaplicados sempre;
+## o que se evita é reauditoria/spam nos ouvintes (otimização/menu).
+func _emitir_qualidade_se_mudou(nivel: int) -> void:
+	var ouvintes: Array = []
+	for conexao: Dictionary in qualidade_mudou.get_connections():
+		ouvintes.append(conexao["callable"])
+	var ouvinte_novo: bool = ouvintes.size() != _ouvintes_ultima_emissao.size()
+	if not ouvinte_novo:
+		for ouvinte: Variant in ouvintes:
+			if not _ouvintes_ultima_emissao.has(ouvinte):
+				ouvinte_novo = true
+				break
+	if nivel == _ultimo_nivel_emitido and not ouvinte_novo:
+		return
+	_ultimo_nivel_emitido = nivel
+	_ouvintes_ultima_emissao = ouvintes
 	qualidade_mudou.emit(nivel)
 	eventos.emitir(&"qualidade_mudou", [nivel])
 
 
-func _nivel_da_escala(escala: float) -> int:
-	if escala >= 0.92:
+## Nível de recursos pra escala, com banda de histerese em relação ao
+## nível atual: subir exige cruzar o limiar alto, descer exige cair
+## abaixo do limiar baixo. Queda grande atravessa bandas de uma vez
+## (Alta -> Baixa direto se a escala despencar).
+func _nivel_da_escala(escala: float, nivel_referencia: int) -> int:
+	if escala >= LIMIAR_SUBIR_ALTA:
 		return 2
-	if escala >= 0.75:
+	if nivel_referencia >= 2 and escala >= LIMIAR_DESCER_ALTA:
+		return 2
+	if escala >= LIMIAR_SUBIR_MEDIA:
+		return 1
+	if nivel_referencia >= 1 and escala >= LIMIAR_DESCER_MEDIA:
 		return 1
 	return 0
 
 
 func _process(delta: float) -> void:
 	if qualidade != 3:
+		_qualidade_anterior = qualidade
 		return
+	_sincronizar_modo()
 	# Automática: avalia a cada 0,5s pelo delta real (Engine FPS é
 	# suavizado demais pra reagir). Ignora os primeiros segundos de cena
 	# (build/spawn) pra não despencar a escala por hitch de carregamento.
 	# Delta desscalado: FPS é tempo de parede — com time_scale != 1 o
 	# delta do _process vem multiplicado e derrubaria a escala à toa.
+	# Delta quebrado (NaN/INF/negativo) é ignorado, não envenena a soma.
+	if not is_finite(delta) or delta <= 0.0:
+		return
 	var delta_real: float = delta / maxf(Engine.time_scale, 0.001)
-	_tempo_avaliacao += delta_real
-	if _tempo_avaliacao < 3.0:
+	if delta_real > DELTA_MAX_AMOSTRA:
+		# Hitch de carregamento/build, não custo de render: reseta a
+		# janela em vez de despencar a escala por um frame só.
+		_soma_delta = 0.0
+		_amostras = 0
+		_maior_delta_amostra = 0.0
+		_avaliacoes_com_folga = 0
+		return
+	# Teto no aquecimento: somar delta pequeno num float gigante por
+	# horas perde precisão à toa; passado o aquecimento, tanto faz.
+	_tempo_avaliacao = minf(_tempo_avaliacao + delta_real, AQUECIMENTO_AUTO + 1.0)
+	if _tempo_avaliacao < AQUECIMENTO_AUTO:
 		return
 	_soma_delta += delta_real
 	_amostras += 1
-	if _soma_delta < 0.5:
+	_maior_delta_amostra = maxf(_maior_delta_amostra, delta_real)
+	if _soma_delta < INTERVALO_AVALIACAO_AUTO:
 		return
-	var fps_medio: float = float(_amostras) / maxf(_soma_delta, 0.001)
+	# Pior amostra fora da média: um frame travado de 200ms no meio de
+	# 60fps não é queda sustentada. Queda sustentada quase não muda
+	# (tirar 1 de N amostras iguais mantém o FPS médio).
+	var fps_medio: float
+	if _amostras >= 3:
+		fps_medio = float(_amostras - 1) \
+			/ maxf(_soma_delta - _maior_delta_amostra, 0.001)
+	else:
+		fps_medio = float(_amostras) / maxf(_soma_delta, 0.001)
 	_soma_delta = 0.0
 	_amostras = 0
+	_maior_delta_amostra = 0.0
 	var escala_antes: float = _escala_auto
-	if fps_medio < FPS_ALVO_AUTO - 4.0:
-		# Desce rápido (protege FPS/calor): passo proporcional à queda.
+	if fps_medio < FPS_DESCER_AUTO:
+		# Desce rápido (protege FPS/calor): passo proporcional à queda,
+		# já na primeira avaliação ruim (0,5s).
 		var queda: float = clampf((FPS_ALVO_AUTO - fps_medio) / FPS_ALVO_AUTO, 0.05, 0.2)
 		_escala_auto = clampf(_escala_auto - queda, ESCALA_MIN_AUTO, ESCALA_MAX_AUTO)
 		_avaliacoes_com_folga = 0
-	elif fps_medio > FPS_ALVO_AUTO - 1.5:
+	elif fps_medio > FPS_SUBIR_AUTO:
 		# No teto do vsync não dá pra saber a folga: sobe devagar, só com
 		# folga sustentada (4 avaliações = 2s), passo pequeno.
 		_avaliacoes_com_folga += 1
-		if _avaliacoes_com_folga >= 4:
-			_escala_auto = clampf(_escala_auto + 0.03, ESCALA_MIN_AUTO, ESCALA_MAX_AUTO)
+		if _avaliacoes_com_folga >= AVALIACOES_PARA_SUBIR:
+			_escala_auto = clampf(_escala_auto + PASSO_SUBIR_AUTO,
+				ESCALA_MIN_AUTO, ESCALA_MAX_AUTO)
 			_avaliacoes_com_folga = 0
 	else:
 		_avaliacoes_com_folga = 0
 	if absf(_escala_auto - escala_antes) < 0.005:
 		return
-	var nivel_novo: int = _nivel_da_escala(_escala_auto)
+	var nivel_novo: int = _nivel_da_escala(_escala_auto, _nivel_auto)
 	if nivel_novo != _nivel_auto:
 		_nivel_auto = nivel_novo
 		aplicar_qualidade()  # recursos + escala + sinal pros ouvintes
 	else:
 		# Só escala: aplica direto sem reemitir qualidade_mudou (evita
 		# reauditoria de cena a cada ajuste fino).
-		var raiz: Viewport = get_tree().root
-		raiz.scaling_3d_scale = _escala_auto
-		if USAR_FSR and _escala_auto >= 0.7 and _escala_auto < 0.98:
-			raiz.scaling_3d_mode = Viewport.SCALING_3D_MODE_FSR
-		else:
-			raiz.scaling_3d_mode = Viewport.SCALING_3D_MODE_BILINEAR
-		if _escala_auto < 0.6:
-			raiz.msaa_3d = Viewport.MSAA_DISABLED
-			raiz.screen_space_aa = Viewport.SCREEN_SPACE_AA_FXAA
-		elif raiz.msaa_3d == Viewport.MSAA_DISABLED:
-			raiz.msaa_3d = Viewport.MSAA_2X
-			raiz.screen_space_aa = Viewport.SCREEN_SPACE_AA_DISABLED
+		_aplicar_viewport(_escala_auto)

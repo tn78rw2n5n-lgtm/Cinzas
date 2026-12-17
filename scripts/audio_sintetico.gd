@@ -20,6 +20,16 @@ extends RefCounted
 ## Conversas/TV/crianças são sempre abafadas e ininteligíveis — presença
 ## de gente, sem fingir dublagem.
 ##
+## Frente T: área "farol" nas duas eras (mar de verdade perto do farol:
+## onda que incha/quebra/recolhe; depois = mar + vento com vales +
+## corvo + fogo longe + chapa da torre), corvo só na era depois,
+## rádio de vizinho só na era antes, guarda de era no tocar_evento
+## manual (som de uma era nunca toca na outra), teto de vozes por
+## qualidade (definir_qualidade nos dois controladores), emissor
+## espacial localizado (fogo/mar/TV de janela soam de onde estão),
+## passos de vidro/areia/água e metricas() de vozes/cache.
+## Mapa completo e integração em docs/audio.md.
+##
 ## Cache em disco (user://cache_audio): todos os sons daqui são
 ## determinísticos (sementes fixas; parâmetros — superfície, variação,
 ## tipo, evento — já vão na chave), então o PCM sintetizado uma vez é
@@ -32,17 +42,40 @@ extends RefCounted
 ## ATENÇÃO: mudou qualquer parâmetro de síntese (nota, ganho, semente,
 ## duração, _wav/_finalizar/_fechar_loop), suba VERSAO_CACHE_DISCO —
 ## é ela (com chave e taxa) que invalida o que já está no aparelho.
+##
+## Frente AB: vocalização sintética provisória por personagem
+## (Marley/Amaric/Marquise/Josias/Kaick/Marta/contaminado — sílabas,
+## formantes e prosódia do texto da legenda, emoção opcional;
+## estrutura pronta pra dublagem real trocar a fonte depois, sem
+## fingir que isto é dublagem) + emissores localizados gerenciados
+## de fogo/mar/TV de janela (fade de borda, teto 2/3/4 por
+## qualidade, prioridade/proximidade, voz liberada longe). Cache de
+## voz é só em memória; emissores usam chaves novas no disco —
+## nenhum som existente mudou, VERSAO_CACHE_DISCO segue 1 e o
+## violino do menu não foi tocado.
+##
+## Frente BE (mix/master medido): hierarquia de loudness aferida em
+## RMS/pico por categoria (tabela em docs/audio.md) e corrigida só
+## com ganho/envelope — tabela de dB das bases/eventos/emissores e
+## trim de saída pós-cache (_com_trim) nos sons cuja síntese nasceu
+## fora do lugar na mix (vento/grilos do menu inaudíveis sob o
+## violino, piso/madeira fracos entre os passos, dano/respiração
+## sumidos, chiado do rádio enterrado). O trim roda DEPOIS do
+## _cacheado: a síntese e o PCM gravado em disco não mudam,
+## VERSAO_CACHE_DISCO segue 1 e o cache do aparelho continua
+## válido. Violino do menu: melodia, síntese e nível intactos
+## (medido no lugar — quem estava errado era o acompanhamento).
 
 const TAXA: int = 22050
 
 const VERSAO_CACHE_DISCO: int = 1
 const PASTA_CACHE_DISCO: String = "user://cache_audio"
 ## Teto do cache em disco. O catálogo antigo somava ~10MB; a cidade
-## viva (8 loops de era/área + 13 eventos distantes) acrescenta ~6MB.
-## 18MB nunca poda som legítimo, só segura arquivo obsoleto/órfão. Ao
-## passar do teto, poda os mais antigos, sons de movimento primeiro
-## (ressintetizam barato), até voltar a 90% do teto.
-const TETO_CACHE_DISCO: int = 18 * 1024 * 1024
+## viva (10 loops de era/área + 15 eventos distantes) acrescenta
+## ~7,5MB. 20MB nunca poda som legítimo, só segura arquivo
+## obsoleto/órfão. Ao passar do teto, poda os mais antigos, sons de
+## movimento primeiro (ressintetizam barato), até voltar a 90% do teto.
+const TETO_CACHE_DISCO: int = 20 * 1024 * 1024
 ## Abaixo disso sintetizar é mais barato que abrir arquivo (o clique
 ## de UI tem 3KB e custa ~0,4ms): não vai pro disco.
 const MINIMO_CACHE_DISCO: int = 8192
@@ -379,6 +412,77 @@ static func _fechar_loop(amostras: PackedFloat32Array, fade_s: float) -> PackedF
 	return saida
 
 
+## Trim de saída da mix (Frente BE): ganho/envelope aplicado sobre
+## uma CÓPIA do stream já cacheado — síntese, cache em memória e
+## cache em disco (v1) ficam intactos, então nenhum som existente é
+## invalidado. Teto de pico 0,92 no resultado (trim nunca cria
+## clipping novo). fade_in/out pra pontas que nasciam/morriam fora
+## de zero (rádio picotado); fechar_emenda encurta o loop pelo
+## crossfade da cauda sobre a cabeça (mesmo desenho do
+## _fechar_loop) pra emenda sem degrau (chiado, grilos, TV).
+## Resultado cacheado por chave+parâmetros: repetir não recopia.
+static var _cache_trim: Dictionary = {}
+const _TETO_CACHE_TRIM: int = 96
+const _PICO_TETO_TRIM: float = 0.92
+
+
+static func _com_trim(chave: String, stream: AudioStreamWAV,
+		ganho_db: float, fade_in_s: float = 0.0,
+		fade_out_s: float = 0.0,
+		fechar_emenda: bool = false) -> AudioStreamWAV:
+	if stream == null:
+		return stream
+	if is_zero_approx(ganho_db) and fade_in_s <= 0.0 \
+			and fade_out_s <= 0.0 and not fechar_emenda:
+		return stream
+	var chave_trim: String = "%s|%.2f|%.3f|%.3f|%d" % [chave,
+		ganho_db, fade_in_s, fade_out_s, 1 if fechar_emenda else 0]
+	if _cache_trim.has(chave_trim):
+		return _cache_trim[chave_trim]
+	var dados_orig: PackedByteArray = stream.data
+	var n: int = dados_orig.size() / 2
+	var pico: float = 0.0
+	for i: int in n:
+		pico = maxf(pico,
+			absf(float(dados_orig.decode_s16(i * 2)) / 32767.0))
+	var ganho: float = db_to_linear(ganho_db)
+	if pico > 0.0 and pico * ganho > _PICO_TETO_TRIM:
+		ganho = _PICO_TETO_TRIM / pico
+	var emenda_n: int = int(0.08 * float(TAXA)) if fechar_emenda \
+		and stream.loop_mode != AudioStreamWAV.LOOP_DISABLED else 0
+	emenda_n = mini(emenda_n, n / 4)
+	var total: int = n - emenda_n
+	var fade_in_n: int = mini(total, int(fade_in_s * float(TAXA)))
+	var fade_out_n: int = mini(total, int(fade_out_s * float(TAXA)))
+	var amostras := PackedFloat32Array()
+	amostras.resize(total)
+	for i: int in total:
+		var valor: float = float(dados_orig.decode_s16(i * 2)) \
+			/ 32767.0
+		if emenda_n > 0 and i < emenda_n:
+			var peso: float = float(i) / float(emenda_n)
+			var cauda: float = float(dados_orig.decode_s16(
+				(total + i) * 2)) / 32767.0
+			valor = valor * peso + cauda * (1.0 - peso)
+		var envelope: float = 1.0
+		if fade_in_n > 0 and i < fade_in_n:
+			var w: float = float(i) / float(fade_in_n)
+			envelope *= w * w * (3.0 - 2.0 * w)
+		if fade_out_n > 0 and i >= total - fade_out_n:
+			var w2: float = float(total - 1 - i) \
+				/ float(fade_out_n)
+			envelope *= w2 * w2 * (3.0 - 2.0 * w2)
+		amostras[i] = valor * ganho * envelope
+	var saida: AudioStreamWAV = _wav(amostras,
+		stream.loop_mode != AudioStreamWAV.LOOP_DISABLED)
+	if _cache_trim.size() >= _TETO_CACHE_TRIM:
+		# Quem está tocando segura a própria referência; limpar só
+		# faz a próxima chamada recopiar (nunca corta som em curso).
+		_cache_trim.clear()
+	_cache_trim[chave_trim] = saida
+	return saida
+
+
 static func _freq(semitons_do_la4: float) -> float:
 	return 440.0 * pow(2.0, semitons_do_la4 / 12.0)
 
@@ -517,7 +621,7 @@ static func _violino_recomposicao_impl() -> AudioStreamWAV:
 
 # ---------------------------------------------------------------- ambientes
 static func vento() -> AudioStreamWAV:
-	return _cacheado("vento", _vento_impl)
+	return _com_trim("vento", _cacheado("vento", _vento_impl), 14.0)
 
 
 static func _vento_impl() -> AudioStreamWAV:
@@ -538,7 +642,7 @@ static func _vento_impl() -> AudioStreamWAV:
 
 
 static func grilos() -> AudioStreamWAV:
-	return _cacheado("grilos", _grilos_impl)
+	return _com_trim("grilos", _cacheado("grilos", _grilos_impl), 16.0, 0.0, 0.0, true)
 
 
 static func _grilos_impl() -> AudioStreamWAV:
@@ -566,7 +670,7 @@ static func _grilos_impl() -> AudioStreamWAV:
 
 
 static func tv_noticias() -> AudioStreamWAV:
-	return _cacheado("tv_noticias", _tv_noticias_impl)
+	return _com_trim("tv_noticias", _cacheado("tv_noticias", _tv_noticias_impl), -3.0, 0.0, 0.0, true)
 
 
 static func _tv_noticias_impl() -> AudioStreamWAV:
@@ -588,7 +692,7 @@ static func _tv_noticias_impl() -> AudioStreamWAV:
 
 
 static func ambiente_sala() -> AudioStreamWAV:
-	return _cacheado("ambiente_sala", _ambiente_sala_impl)
+	return _com_trim("ambiente_sala", _cacheado("ambiente_sala", _ambiente_sala_impl), 3.0)
 
 
 static func _ambiente_sala_impl() -> AudioStreamWAV:
@@ -613,7 +717,7 @@ static func _ambiente_sala_impl() -> AudioStreamWAV:
 
 
 static func jantar() -> AudioStreamWAV:
-	return _cacheado("jantar", _jantar_impl)
+	return _com_trim("jantar", _cacheado("jantar", _jantar_impl), 4.0)
 
 
 static func _jantar_impl() -> AudioStreamWAV:
@@ -648,7 +752,7 @@ static func _jantar_impl() -> AudioStreamWAV:
 
 
 static func tensao_baixa() -> AudioStreamWAV:
-	return _cacheado("tensao_baixa", _tensao_baixa_impl)
+	return _com_trim("tensao_baixa", _cacheado("tensao_baixa", _tensao_baixa_impl), 4.0)
 
 
 static func _tensao_baixa_impl() -> AudioStreamWAV:
@@ -671,7 +775,7 @@ static func _tensao_baixa_impl() -> AudioStreamWAV:
 
 
 static func apagao_zumbido() -> AudioStreamWAV:
-	return _cacheado("apagao_zumbido", _apagao_zumbido_impl)
+	return _com_trim("apagao_zumbido", _cacheado("apagao_zumbido", _apagao_zumbido_impl), 4.0)
 
 
 static func _apagao_zumbido_impl() -> AudioStreamWAV:
@@ -702,7 +806,7 @@ static func _apagao_zumbido_impl() -> AudioStreamWAV:
 
 
 static func passaros_manha() -> AudioStreamWAV:
-	return _cacheado("passaros_manha", _passaros_manha_impl)
+	return _com_trim("passaros_manha", _cacheado("passaros_manha", _passaros_manha_impl), 4.0)
 
 
 static func _passaros_manha_impl() -> AudioStreamWAV:
@@ -731,7 +835,7 @@ static func _passaros_manha_impl() -> AudioStreamWAV:
 
 # ------------------------------------------------------------------ eventos
 static func aviao_distante() -> AudioStreamWAV:
-	return _cacheado("aviao_distante", _aviao_distante_impl)
+	return _com_trim("aviao_distante", _cacheado("aviao_distante", _aviao_distante_impl), 2.0)
 
 
 static func _aviao_distante_impl() -> AudioStreamWAV:
@@ -840,7 +944,7 @@ static func _tv_interferencia_impl() -> AudioStreamWAV:
 
 
 static func risada_suave() -> AudioStreamWAV:
-	return _cacheado("risada_suave", _risada_suave_impl)
+	return _com_trim("risada_suave", _cacheado("risada_suave", _risada_suave_impl), 2.0)
 
 
 static func _risada_suave_impl() -> AudioStreamWAV:
@@ -874,7 +978,7 @@ static func _risada_suave_impl() -> AudioStreamWAV:
 
 
 static func celular_vibra() -> AudioStreamWAV:
-	return _cacheado("celular_vibra", _celular_vibra_impl)
+	return _com_trim("celular_vibra", _cacheado("celular_vibra", _celular_vibra_impl), -2.0)
 
 
 static func _celular_vibra_impl() -> AudioStreamWAV:
@@ -895,7 +999,7 @@ static func _celular_vibra_impl() -> AudioStreamWAV:
 
 
 static func celular_notificacao() -> AudioStreamWAV:
-	return _cacheado("celular_notificacao", _celular_notificacao_impl)
+	return _com_trim("celular_notificacao", _cacheado("celular_notificacao", _celular_notificacao_impl), 3.0)
 
 
 static func _celular_notificacao_impl() -> AudioStreamWAV:
@@ -937,7 +1041,7 @@ static func _celular_tecla_impl() -> AudioStreamWAV:
 
 
 static func passos_casa() -> AudioStreamWAV:
-	return _cacheado("passos_casa", _passos_casa_impl)
+	return _com_trim("passos_casa", _cacheado("passos_casa", _passos_casa_impl), 4.0)
 
 
 static func _passos_casa_impl() -> AudioStreamWAV:
@@ -960,7 +1064,7 @@ static func _passos_casa_impl() -> AudioStreamWAV:
 
 
 static func chiado_radio() -> AudioStreamWAV:
-	return _cacheado("chiado_radio", _chiado_radio_impl)
+	return _com_trim("chiado_radio", _cacheado("chiado_radio", _chiado_radio_impl), 6.0, 0.0, 0.0, true)
 
 
 static func _chiado_radio_impl() -> AudioStreamWAV:
@@ -982,7 +1086,7 @@ static func _chiado_radio_impl() -> AudioStreamWAV:
 
 
 static func radio_fragmento() -> AudioStreamWAV:
-	return _cacheado("radio_fragmento", _radio_fragmento_impl)
+	return _com_trim("radio_fragmento", _cacheado("radio_fragmento", _radio_fragmento_impl), 3.0, 0.05, 0.25)
 
 
 static func _radio_fragmento_impl() -> AudioStreamWAV:
@@ -1034,11 +1138,14 @@ static func passo() -> AudioStreamWAV:
 # ------------------------------------------------- movimento: passo/escalada
 ## Superfícies reconhecidas pelo player (scripts/player.gd classifica
 ## pelo rótulo do colisor): asfalto, concreto, entulho, terra, madeira,
-## metal, piso (cerâmica/tapete de casa) e vegetacao. Qualquer outra
-## cai em concreto. `variacao` 0..2 alterna o grão pra não repetir o
-## mesmo passo em loop; tudo cacheado (repetir não ressintetiza).
+## metal, piso (cerâmica/tapete de casa), vegetacao, vidro (caco sob a
+## sola — loja/mercado depois), areia (praia/obra) e agua (poça/canal
+## raso: splash curto). Qualquer outra cai em concreto. `variacao`
+## 0..2 alterna o grão pra não repetir o mesmo passo em loop; tudo
+## cacheado (repetir não ressintetiza).
 const SUPERFICIES: Array[String] = ["asfalto", "concreto", "entulho",
-	"terra", "madeira", "metal", "piso", "vegetacao"]
+	"terra", "madeira", "metal", "piso", "vegetacao",
+	"vidro", "areia", "agua"]
 
 
 static func _normalizar_superficie(superficie: String) -> String:
@@ -1054,7 +1161,7 @@ static func _grupo_superficie(superficie: String) -> String:
 			return "madeira"
 		"metal":
 			return "metal"
-		"entulho", "terra", "vegetacao":
+		"entulho", "terra", "vegetacao", "areia", "agua":
 			return "solto"
 		_:
 			return "duro"
@@ -1153,11 +1260,26 @@ static func _somar_respiracao(amostras: PackedFloat32Array, inicio_s: float,
 
 ## Passo de uma sola na superfície dada. Pico ~0,2-0,35: quem chama
 ## dosa volume por velocidade (player usa -17..-10 dB).
+## Trim de mix por superfície (Frente BE): a síntese de cada
+## material nasceu com RMS espalhado por ~6 dB (piso 0,022 contra
+## areia 0,046 — o piso da casa sumia e a areia dominava). O trim
+## pós-cache iguala o RMS percebido em ~0,036 mantendo o timbre e
+## a ordem natural (areia/água ainda um fio acima pelo arrasto
+## longo, vegetação abaixo no pico). Pico resultante ≤ 0,32.
+const TRIM_PASSO_DB: Dictionary = {
+	"asfalto": 0.2, "concreto": 1.0, "entulho": -0.3, "terra": -1.0,
+	"madeira": 2.2, "metal": 2.0, "piso": 4.2, "vegetacao": 0.3,
+	"vidro": 2.6, "areia": -2.1, "agua": -1.6,
+}
+
+
 static func passo_superficie(superficie: String, variacao: int = 0) -> AudioStreamWAV:
 	var sup: String = _normalizar_superficie(superficie)
 	var var_n: int = clampi(variacao, 0, 2)
-	return _cacheado("passo_%s_%d" % [sup, var_n],
-		func() -> AudioStreamWAV: return _passo_superficie_impl(sup, var_n))
+	var chave: String = "passo_%s_%d" % [sup, var_n]
+	return _com_trim(chave, _cacheado(chave,
+		func() -> AudioStreamWAV: return _passo_superficie_impl(sup, var_n)),
+		float(TRIM_PASSO_DB.get(sup, 0.0)))
 
 
 static func _passo_superficie_impl(sup: String, variacao: int) -> AudioStreamWAV:
@@ -1188,6 +1310,20 @@ static func _passo_superficie_impl(sup: String, variacao: int) -> AudioStreamWAV
 		"vegetacao":  # grama/mato: quase só arrasto
 			_somar_impacto(amostras, 0.0, 0.13, 60.0, 18.0, 0.1, rng)
 			_somar_arrasto(amostras, 0.0, 0.2, 0.10, 0.08, rng)
+		"vidro":  # caco trincando sob a sola: grãos agudos + ping fino
+			_somar_impacto(amostras, 0.0, 0.20, 120.0, 40.0, 0.6, rng)
+			_somar_graos(amostras, 0.0, 0.15, 0.09, 18, rng)
+			_ping(amostras, 0.01, rng.randf_range(3400.0, 4600.0), 0.03, 70.0)
+			_ping(amostras, 0.06, rng.randf_range(2600.0, 3600.0), 0.02, 80.0)
+		"areia":  # afunda e arrasta, sem agudo nenhum
+			_somar_impacto(amostras, 0.0, 0.24, 58.0, 18.0, 0.09, rng)
+			_somar_arrasto(amostras, 0.0, 0.22, 0.09, 0.05, rng)
+			_somar_graos(amostras, 0.0, 0.14, 0.025, 10, rng)
+		"agua":  # splash curto: impacto abafado + gotas subindo
+			_somar_impacto(amostras, 0.0, 0.26, 92.0, 24.0, 0.3, rng)
+			_somar_arrasto(amostras, 0.02, 0.18, 0.12, 0.35, rng)
+			_somar_gota(amostras, 0.09, 0.05, 980.0)
+			_somar_gota(amostras, 0.15, 0.035, 1240.0)
 		_:  # concreto/calçada: seco, definido
 			_somar_impacto(amostras, 0.0, 0.30, 105.0, 38.0, 0.42, rng)
 			_somar_graos(amostras, 0.0, 0.07, 0.04, 5, rng)
@@ -1205,9 +1341,15 @@ static func escalada_som(tipo: String, evento: String,
 	var evento_n: String = evento if evento in ["maos", "pe", "roupa", "respiracao", "pouso"] else "maos"
 	var grupo: String = _grupo_superficie(superficie)
 	var var_n: int = clampi(variacao, 0, 1)
-	return _cacheado("esc_%s_%s_%s_%d" % [tipo_n, evento_n, grupo, var_n],
+	var chave: String = "esc_%s_%s_%s_%d" % [tipo_n, evento_n, grupo, var_n]
+	# Trim de mix (Frente BE): respiração nascia ~7 dB abaixo das
+	# mãos/roupa e sumia sob o ambiente; pouso já estava no lugar.
+	var trim_db: float = {"maos": 1.5, "pe": 0.5, "roupa": 1.5,
+		"respiracao": 5.0, "pouso": 0.0}[evento_n]
+	return _com_trim(chave, _cacheado(chave,
 		func() -> AudioStreamWAV:
-			return _escalada_som_impl(tipo_n, evento_n, grupo, var_n))
+			return _escalada_som_impl(tipo_n, evento_n, grupo, var_n)),
+		trim_db)
 
 
 static func _escalada_som_impl(tipo: String, evento: String,
@@ -1316,7 +1458,7 @@ static func _contaminado_impl() -> AudioStreamWAV:
 
 
 static func clique() -> AudioStreamWAV:
-	return _cacheado("clique", _clique_impl)
+	return _com_trim("clique", _cacheado("clique", _clique_impl), -4.0)
 
 
 static func _clique_impl() -> AudioStreamWAV:
@@ -1396,7 +1538,7 @@ static func _novo(dur_s: float) -> PackedFloat32Array:
 
 ## Pegar item: tecido/ziper curto + toque surdo do objeto na mochila.
 static func interagir_pegar() -> AudioStreamWAV:
-	return _cacheado("interagir_pegar", _interagir_pegar_impl)
+	return _com_trim("interagir_pegar", _cacheado("interagir_pegar", _interagir_pegar_impl), 2.0)
 
 
 static func _interagir_pegar_impl() -> AudioStreamWAV:
@@ -1441,7 +1583,7 @@ static func _porta_madeira_impl() -> AudioStreamWAV:
 
 ## Golpe de faca no ar: whoosh curto descendente (silencioso por design).
 static func faca_golpe() -> AudioStreamWAV:
-	return _cacheado("faca_golpe", _faca_golpe_impl)
+	return _com_trim("faca_golpe", _cacheado("faca_golpe", _faca_golpe_impl), 2.0)
 
 
 static func _faca_golpe_impl() -> AudioStreamWAV:
@@ -1500,7 +1642,7 @@ static func _tiro_espingarda_impl() -> AudioStreamWAV:
 
 ## Recarga: cliques metálicos secos (pente/fora/dentro).
 static func recarga_arma() -> AudioStreamWAV:
-	return _cacheado("recarga_arma", _recarga_arma_impl)
+	return _com_trim("recarga_arma", _cacheado("recarga_arma", _recarga_arma_impl), 4.0)
 
 
 static func _recarga_arma_impl() -> AudioStreamWAV:
@@ -1537,7 +1679,7 @@ static func _contaminado_alerta_impl(variacao: int) -> AudioStreamWAV:
 
 ## Contaminado ataca (telegraph): avanço respirado + golpe no ar.
 static func contaminado_ataque() -> AudioStreamWAV:
-	return _cacheado("contaminado_ataque", _contaminado_ataque_impl)
+	return _com_trim("contaminado_ataque", _cacheado("contaminado_ataque", _contaminado_ataque_impl), 2.0)
 
 
 static func _contaminado_ataque_impl() -> AudioStreamWAV:
@@ -1550,7 +1692,7 @@ static func _contaminado_ataque_impl() -> AudioStreamWAV:
 
 ## Contaminado ferido recuando: dor abafada, respiração quebrada.
 static func contaminado_ferido() -> AudioStreamWAV:
-	return _cacheado("contaminado_ferido", _contaminado_ferido_impl)
+	return _com_trim("contaminado_ferido", _cacheado("contaminado_ferido", _contaminado_ferido_impl), 3.0)
 
 
 static func _contaminado_ferido_impl() -> AudioStreamWAV:
@@ -1568,7 +1710,7 @@ static func _contaminado_ferido_impl() -> AudioStreamWAV:
 
 ## Marley leva dano: respiração cortada + tosse seca (sem voz fingida).
 static func dano_marley() -> AudioStreamWAV:
-	return _cacheado("dano_marley", _dano_marley_impl)
+	return _com_trim("dano_marley", _cacheado("dano_marley", _dano_marley_impl), 5.0)
 
 
 static func _dano_marley_impl() -> AudioStreamWAV:
@@ -1581,7 +1723,7 @@ static func _dano_marley_impl() -> AudioStreamWAV:
 
 ## Clique da lanterna de peito (liga/desliga, mesmo som).
 static func lanterna_clique() -> AudioStreamWAV:
-	return _cacheado("lanterna_clique", _lanterna_clique_impl)
+	return _com_trim("lanterna_clique", _cacheado("lanterna_clique", _lanterna_clique_impl), 3.0)
 
 
 static func _lanterna_clique_impl() -> AudioStreamWAV:
@@ -1595,7 +1737,7 @@ static func _lanterna_clique_impl() -> AudioStreamWAV:
 ## Checkpoint salvo: harmônico de corda discreto (ré, mesma família do
 ## violino do menu) — confirma sem virar fanfarra de videogame.
 static func nota_checkpoint() -> AudioStreamWAV:
-	return _cacheado("nota_checkpoint", _nota_checkpoint_impl)
+	return _com_trim("nota_checkpoint", _cacheado("nota_checkpoint", _nota_checkpoint_impl), 4.0)
 
 
 static func _nota_checkpoint_impl() -> AudioStreamWAV:
@@ -2037,6 +2179,103 @@ static func _somar_gota(amostras: PackedFloat32Array, inicio_s: float,
 			* clampf(t / 0.004, 0.0, 1.0)
 
 
+## Mar perto do farol: onda longa que incha, quebra (espuma em banda
+## média no crista) e recolhe, período ~7,3s com segundo swell
+## desencontrado pra não virar metrônomo. `forca` 0..1: era depois o
+## mar é o som mais vivo que restou, entra mais presente.
+static func _somar_mar(amostras: PackedFloat32Array, ganho: float,
+		forca: float, fase: float, rng: RandomNumberGenerator) -> void:
+	var baixo: float = 0.0
+	var medio: float = 0.0
+	var swell: float = 0.4
+	var espuma: float = 0.0
+	var anterior: float = 0.0
+	for i: int in range(0, amostras.size(), 2):
+		if i % 32 == 0:
+			var t: float = float(i) / float(TAXA)
+			var ciclo: float = 0.5 + 0.5 * sin(TAU * 0.137 * t + fase)
+			var ciclo2: float = 0.5 + 0.5 * sin(TAU * 0.091 * t + fase * 1.7)
+			swell = pow(ciclo, 1.8) * (0.65 + 0.35 * ciclo2)
+			# Espuma só no crista e um pouco depois (a quebra atrasa).
+			espuma = pow(clampf((ciclo - 0.72) / 0.28, 0.0, 1.0), 1.5) \
+				* (0.6 + 0.4 * ciclo2)
+		var ruido: float = rng.randf() * 2.0 - 1.0
+		baixo += (ruido - baixo) * 0.018
+		medio += (ruido - medio) * 0.21
+		var valor: float = ganho * (baixo * (0.55 + 1.15 * swell * forca)
+			+ (medio - baixo) * (0.10 + 0.55 * espuma * forca)
+			+ (ruido - medio) * 0.05 * espuma)
+		amostras[i] += valor
+		if i + 1 < amostras.size():
+			amostras[i + 1] += (anterior + valor) * 0.5
+		anterior = valor
+
+
+## Grasno de corvo: rouco, grave, descendente, com sopro — 1 pulso
+## por chamada. É o bicho da era depois (carniça sobre a cidade);
+## nunca entra na era antes (guarda em evento_permitido).
+static func _somar_corvo(amostras: PackedFloat32Array, inicio_s: float,
+		ganho: float, f_base: float, rng: RandomNumberGenerator) -> void:
+	var dur: float = 0.42
+	var inicio: int = int(inicio_s * float(TAXA))
+	var dur_n: int = int(dur * float(TAXA))
+	var fase: float = 0.0
+	var sopro: float = 0.0
+	for j: int in dur_n:
+		var i: int = inicio + j
+		if i < 0 or i >= amostras.size():
+			continue
+		var t: float = float(j) / float(TAXA)
+		var u: float = t / dur
+		var f: float = f_base * (1.14 - 0.42 * pow(u, 0.8))
+		fase += TAU * f / float(TAXA)
+		sopro = lerpf(sopro, rng.randf() * 2.0 - 1.0, 0.42)
+		# Envelope com "gruda" (áspero) e cauda que morre rouca.
+		var env: float = clampf(t / 0.02, 0.0, 1.0) * exp(-t * 5.2) \
+			* (0.72 + 0.28 * sin(TAU * 31.0 * t))
+		var corpo: float = sin(fase) + 0.62 * sin(fase * 2.0) \
+			+ 0.48 * sin(fase * 3.03) + 0.24 * sin(fase * 4.7)
+		amostras[i] += ganho * env * (corpo + sopro * 0.55)
+
+
+## Rádio de vizinho (era antes): música abafada atrás da parede —
+## acordeão/forró de longe sem melodia reconhecível (notas macias em
+## ritmo de baião bem filtradas) + voz de locutor entre as músicas.
+## Presença de casa habitada; some inteiro na era depois.
+static func _somar_radio_vizinho(amostras: PackedFloat32Array,
+		ganho: float, fase: float) -> void:
+	_somar_voz_abafada(amostras, ganho * 0.55, 0.022, fase, 132.0, 4.4)
+	var dur_total: float = float(amostras.size()) / float(TAXA)
+	# Frase curta original em lá maior, repetida com respiro (rádio).
+	var notas: Array = [440.0, 554.0, 659.0, 554.0, 494.0, 440.0,
+		370.0, 440.0]
+	var filtrado: float = 0.0
+	var anterior: float = 0.0
+	var quando: float = 0.6 + fase
+	var indice: int = 0
+	# Render por nota (janela curta), passa-baixa forte = atrás da parede.
+	while quando < dur_total - 0.3:
+		var inicio: int = int(quando * float(TAXA))
+		var dur_n: int = int(0.30 * float(TAXA))
+		var f: float = float(notas[indice % notas.size()])
+		for j: int in range(0, dur_n, 2):
+			var i: int = inicio + j
+			if i < 0 or i >= amostras.size():
+				continue
+			var t: float = float(j) / float(TAXA)
+			var env: float = pow(sin(PI * clampf(t / 0.30, 0.0, 1.0)), 1.4)
+			var fonte: float = sin(TAU * f * t) \
+				+ 0.4 * sin(TAU * f * 2.0 * t) + 0.18 * sin(TAU * f * 3.0 * t)
+			filtrado += (fonte * env - filtrado) * 0.055
+			var valor: float = filtrado * ganho
+			amostras[i] += valor
+			if i + 1 < amostras.size():
+				amostras[i + 1] += (anterior + valor) * 0.5
+			anterior = valor
+		quando += 0.34 if indice % 8 != 7 else 3.1
+		indice += 1
+
+
 # ------------------------------------------- loops de era/área (bases)
 ## Cada base é um loop fechado com crossfade de cauda e RMS
 ## normalizado. O controlador mistura base + eventos agendados;
@@ -2227,6 +2466,50 @@ static func _base_depois_quadra() -> AudioStreamWAV:
 	_somar_passaro(amostras, 8.2, 0.042, 2960.0, 2, 1, rng)
 	var fechado: PackedFloat32Array = _fechar_loop(amostras, fade)
 	_normalizar_rms(fechado, 0.030, 0.45)
+	return _wav(fechado, true)
+
+
+static func _base_antes_farol() -> AudioStreamWAV:
+	# Praça do farol antes: mar ao fundo, vento nas árvores, pássaros,
+	# vizinhos e rádio de janela — a cidade viva com o mar atrás.
+	var dur: float = 12.0
+	var fade: float = 1.1
+	var amostras := PackedFloat32Array()
+	amostras.resize(int((dur + fade) * float(TAXA)))
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 4104
+	_somar_mar(amostras, 0.085, 0.75, 0.9, rng)
+	_somar_cama_vento(amostras, 0.08, 0.85, 1.6, rng)
+	_somar_voz_abafada(amostras, 0.05, 0.026, 2.2, 140.0, 3.8)
+	_somar_radio_vizinho(amostras, 0.05, 0.8)
+	_somar_passaro(amostras, 1.4, 0.055, 3250.0, 4, 0, rng)
+	_somar_passaro(amostras, 5.8, 0.045, 2900.0, 3, 0, rng)
+	_somar_passaro(amostras, 10.2, 0.05, 3450.0, 5, 2, rng)
+	_somar_latido(amostras, 8.4, 0.07, 380.0, 0.8, rng)
+	var fechado: PackedFloat32Array = _fechar_loop(amostras, fade)
+	_normalizar_rms(fechado, 0.048, 0.5)
+	return _wav(fechado, true)
+
+
+static func _base_depois_farol() -> AudioStreamWAV:
+	# Farol depois: o mar continua (é o som mais vivo que restou),
+	# vento com vales de silêncio, UM corvo por loop, fogo estalando
+	# longe e a chapa da torre rangendo. Nada de gente.
+	var dur: float = 13.0
+	var fade: float = 1.2
+	var amostras := PackedFloat32Array()
+	amostras.resize(int((dur + fade) * float(TAXA)))
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 4206
+	_somar_mar(amostras, 0.11, 1.0, 2.4, rng)
+	_somar_cama_vento(amostras, 0.10, 0.12, 0.8, rng, 3.6)
+	_somar_estalos_fogo(amostras, 0.035, 1.8, rng)
+	_somar_chapa(amostras, 5.2, 3.2, 0.045, rng)
+	_somar_rangido(amostras, 10.0, 2.2, 0.05, 122.0, rng)
+	_somar_corvo(amostras, 3.1, 0.16, 512.0, rng)
+	_somar_corvo(amostras, 3.85, 0.12, 486.0, rng)
+	var fechado: PackedFloat32Array = _fechar_loop(amostras, fade)
+	_normalizar_rms(fechado, 0.032, 0.45)
 	return _wav(fechado, true)
 
 
@@ -2447,27 +2730,73 @@ static func _escombro_caindo_impl() -> AudioStreamWAV:
 	return _fechar_evento(amostras, 0.5)
 
 
+static func corvo_longe(variacao: int = 0) -> AudioStreamWAV:
+	var var_n: int = clampi(variacao, 0, 1)
+	return _cacheado("ev_corvo_%d" % var_n,
+		func() -> AudioStreamWAV: return _corvo_longe_impl(var_n))
+
+
+static func _corvo_longe_impl(variacao: int) -> AudioStreamWAV:
+	# Dois/três grasnos sobre a rua morta, eco de prédio vazio.
+	# Só era depois. Tocar a ~-21 dB: presença, não susto.
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 6000 + variacao * 67
+	var dur: float = 2.6 if variacao == 0 else 3.4
+	var amostras := PackedFloat32Array()
+	amostras.resize(int(dur * float(TAXA)))
+	_somar_cama_vento(amostras, 0.024, 0.1, 1.9, rng)
+	var f: float = 528.0 if variacao == 0 else 472.0
+	_somar_corvo(amostras, 0.35, 0.42, f, rng)
+	_somar_corvo(amostras, 1.15, 0.34, f * 0.95, rng)
+	if variacao == 1:
+		_somar_corvo(amostras, 2.25, 0.26, f * 1.04, rng)
+	_eco(amostras, 0.24, 0.15)
+	return _fechar_evento(amostras, 0.5)
+
+
+static func radio_vizinho() -> AudioStreamWAV:
+	return _cacheado("ev_radio_vizinho", _radio_vizinho_impl)
+
+
+static func _radio_vizinho_impl() -> AudioStreamWAV:
+	# Uma janela com rádio ligado na rua viva: música abafada e
+	# locutor entre frases, sobre ar de rua baixinho. Só era antes.
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 6100
+	var dur: float = 6.0
+	var amostras := PackedFloat32Array()
+	amostras.resize(int(dur * float(TAXA)))
+	_somar_cama_vento(amostras, 0.03, 0.6, 0.5, rng)
+	_somar_radio_vizinho(amostras, 0.30, 0.3)
+	_eco(amostras, 0.15, 0.08)
+	return _fechar_evento(amostras, 0.42)
+
+
 # ------------------------------------- mapa era/área + pré-aquecimento
 ## Áreas reconhecidas. Combinações sem loop próprio caem na mais
 ## próxima (mercado antes = rua; canal antes = quadra; praça antes =
 ## quadra, depois = rua — o menu mantém vento+grilos próprios).
 const AREAS_AMBIENTE: Array[String] = ["casa", "rua", "quadra",
-	"mercado", "canal", "praca"]
+	"mercado", "canal", "praca", "farol"]
 
 
 static func normalizar_area_ambiente(antes: bool, area: String) -> String:
 	var a: String = area.to_lower()
 	if antes:
 		match a:
-			"casa", "rua", "quadra":
+			"casa", "rua", "quadra", "farol":
 				return a
-			"praca", "canal":
+			"praca":
+				return "farol"  # praça do farol: mar atrás da cidade viva
+			"canal":
 				return "quadra"
 			_:
 				return "rua"
 	match a:
-		"casa", "rua", "quadra", "mercado", "canal":
+		"casa", "rua", "quadra", "mercado", "canal", "farol":
 			return a
+		"praca":
+			return "farol"
 		_:
 			return "rua"
 
@@ -2494,73 +2823,108 @@ static func stream_ambiente(antes: bool, area: String) -> AudioStreamWAV:
 			return _cacheado("amb_depois_quadra", _base_depois_quadra)
 		"amb_depois_rua":
 			return _cacheado("amb_depois_rua", _base_depois_rua)
+		"amb_antes_farol":
+			return _cacheado("amb_antes_farol", _base_antes_farol)
+		"amb_depois_farol":
+			return _cacheado("amb_depois_farol", _base_depois_farol)
 		_:
 			return _cacheado("amb_antes_rua", _base_antes_rua)
 
 
 ## Volume recomendado da base (o RMS já vem normalizado por era;
 ## aqui é só o lugar dela na mixagem, abaixo do diálogo).
+## Frente BE: +4 dB em tudo (+3 no farol depois, cujo corvo de
+## loop já pica em 0,45). Medido: a base antes rua soava a
+## RMS efetivo −42,4 dBFS, 20 dB abaixo da voz (−22,5) e 27 dB
+## sob ducking — cidade viva inaudível no alto-falante; depois
+## rua a −45,5 com vales a −55. Agora: antes ≈ −38,4 (16 dB
+## abaixo da voz, −45 sob ducking), depois ≈ −41,5 com vales
+## ≈ −51 — antes vivo, depois silêncio com vales, voz sempre
+## por cima sem gritar. Casa segue contida (intensidade do
+## gameplay 0,45/0,55 por cima disto).
 static func volume_ambiente_db(antes: bool, area: String) -> float:
 	match chave_ambiente(antes, area):
 		"amb_antes_casa":
-			return -21.0
-		"amb_antes_quadra":
 			return -16.5
+		"amb_antes_quadra":
+			return -12.5
 		"amb_depois_casa":
-			return -20.0
+			return -16.0
 		"amb_depois_mercado":
-			return -16.0
+			return -12.0
 		"amb_depois_canal":
-			return -17.0
+			return -13.0
 		"amb_depois_quadra":
-			return -15.5
+			return -11.5
 		"amb_depois_rua":
-			return -15.0
+			return -11.0
+		"amb_antes_farol":
+			return -12.0
+		"amb_depois_farol":
+			return -12.0
 		_:
-			return -16.0
+			return -12.0
 
 
 ## Eventos agendáveis da era/área:
 ## [nome, espera_min_s, espera_max_s, volume_db]. Na era depois os
 ## intervalos são longos de propósito — o silêncio entre eventos é
 ## parte do desenho, não falta de som.
+## Frente BE: +1 a +3 dB por evento (medido: bicicleta/escombro/
+## pássaro ocasional/corvo soavam a RMS −48..−51 dBFS, sob a base
+## nova; carro e pássaro perto já estavam presentes, sobem pouco).
+## Pico efetivo de qualquer evento ≤ ~0,064 — presença sobre a
+## base, nunca susto nem competição com a voz (pico 0,31).
 static func eventos_ambiente(antes: bool, area: String) -> Array:
 	match chave_ambiente(antes, area):
 		"amb_antes_casa":
-			return [["passaro_perto", 14.0, 28.0, -24.0],
-				["cachorro_longe", 25.0, 55.0, -23.0],
-				["carro_passando_longe", 22.0, 48.0, -23.0]]
+			return [["passaro_perto", 14.0, 28.0, -22.0],
+				["cachorro_longe", 25.0, 55.0, -21.0],
+				["carro_passando_longe", 22.0, 48.0, -21.0]]
 		"amb_antes_quadra":
-			return [["passaro_perto", 7.0, 15.0, -20.0],
-				["criancas_longe", 12.0, 26.0, -20.0],
-				["cachorro_longe", 20.0, 45.0, -21.0],
-				["bicicleta_longe", 28.0, 55.0, -22.0]]
+			return [["passaro_perto", 7.0, 15.0, -18.0],
+				["criancas_longe", 12.0, 26.0, -17.0],
+				["cachorro_longe", 20.0, 45.0, -19.0],
+				["bicicleta_longe", 28.0, 55.0, -19.0]]
 		"amb_depois_casa":
-			return [["rangido_estrutura", 18.0, 40.0, -21.0],
-				["escombro_caindo", 35.0, 70.0, -24.0]]
+			return [["rangido_estrutura", 18.0, 40.0, -19.0],
+				["escombro_caindo", 35.0, 70.0, -21.0]]
 		"amb_depois_mercado":
-			return [["chapa_solta", 16.0, 34.0, -20.0],
-				["rangido_estrutura", 22.0, 48.0, -21.0],
-				["escombro_caindo", 26.0, 55.0, -22.0],
-				["passaro_ocasional", 35.0, 70.0, -25.0]]
+			return [["chapa_solta", 16.0, 34.0, -18.0],
+				["rangido_estrutura", 22.0, 48.0, -19.0],
+				["escombro_caindo", 26.0, 55.0, -19.0],
+				["passaro_ocasional", 35.0, 70.0, -22.0]]
 		"amb_depois_canal":
-			return [["passaro_ocasional", 20.0, 45.0, -22.0],
-				["rangido_estrutura", 30.0, 60.0, -23.0]]
+			return [["passaro_ocasional", 20.0, 45.0, -19.0],
+				["rangido_estrutura", 30.0, 60.0, -20.0]]
 		"amb_depois_quadra":
-			return [["rangido_estrutura", 14.0, 30.0, -20.0],
-				["passaro_ocasional", 22.0, 50.0, -23.0],
-				["chapa_solta", 28.0, 55.0, -22.0]]
+			return [["rangido_estrutura", 14.0, 30.0, -18.0],
+				["passaro_ocasional", 22.0, 50.0, -20.0],
+				["chapa_solta", 28.0, 55.0, -20.0],
+				["corvo_longe", 36.0, 75.0, -20.0]]
 		"amb_depois_rua":
-			return [["rangido_estrutura", 15.0, 36.0, -20.0],
-				["passaro_ocasional", 24.0, 55.0, -23.0],
-				["chapa_solta", 20.0, 45.0, -21.0],
-				["escombro_caindo", 28.0, 60.0, -22.0]]
+			return [["rangido_estrutura", 15.0, 36.0, -18.0],
+				["passaro_ocasional", 24.0, 55.0, -20.0],
+				["chapa_solta", 20.0, 45.0, -19.0],
+				["escombro_caindo", 28.0, 60.0, -19.0],
+				["corvo_longe", 30.0, 65.0, -19.0]]
+		"amb_antes_farol":
+			return [["passaro_perto", 8.0, 18.0, -19.0],
+				["radio_vizinho", 24.0, 48.0, -20.0],
+				["cachorro_longe", 22.0, 48.0, -20.0],
+				["criancas_longe", 28.0, 55.0, -19.0]]
+		"amb_depois_farol":
+			return [["corvo_longe", 22.0, 50.0, -18.0],
+				["chapa_solta", 20.0, 44.0, -19.0],
+				["rangido_estrutura", 26.0, 55.0, -20.0],
+				["escombro_caindo", 34.0, 70.0, -20.0]]
 		_:
-			return [["passaro_perto", 8.0, 18.0, -21.0],
-				["cachorro_longe", 16.0, 38.0, -20.0],
-				["carro_passando_longe", 13.0, 30.0, -19.0],
-				["bicicleta_longe", 34.0, 68.0, -21.0],
-				["criancas_longe", 30.0, 58.0, -22.0]]
+			return [["passaro_perto", 8.0, 18.0, -19.0],
+				["cachorro_longe", 16.0, 38.0, -19.0],
+				["carro_passando_longe", 13.0, 30.0, -18.0],
+				["bicicleta_longe", 34.0, 68.0, -18.0],
+				["criancas_longe", 30.0, 58.0, -19.0],
+				["radio_vizinho", 26.0, 52.0, -20.0]]
 
 
 ## Stream de um evento pelo nome (com ou sem sufixo de variação:
@@ -2593,6 +2957,12 @@ static func stream_evento_ambiente(nome: String) -> AudioStreamWAV:
 			return chapa_solta()
 		"escombro_caindo":
 			return escombro_caindo()
+		"corvo_longe", "corvo_longe_0":
+			return corvo_longe(0)
+		"corvo_longe_1":
+			return corvo_longe(1)
+		"radio_vizinho":
+			return radio_vizinho()
 	return null
 
 
@@ -2617,6 +2987,10 @@ static func _chaves_evento(nome: String) -> Array[String]:
 			return ["ev_chapa"]
 		"escombro_caindo":
 			return ["ev_escombro"]
+		"corvo_longe":
+			return ["ev_corvo_0", "ev_corvo_1"]
+		"radio_vizinho":
+			return ["ev_radio_vizinho"]
 	return []
 
 
@@ -2664,6 +3038,16 @@ static func _sintetizar_chave(chave: String) -> void:
 			chapa_solta()
 		"ev_escombro":
 			escombro_caindo()
+		"amb_antes_farol":
+			stream_ambiente(true, "farol")
+		"amb_depois_farol":
+			stream_ambiente(false, "farol")
+		"ev_corvo_0":
+			corvo_longe(0)
+		"ev_corvo_1":
+			corvo_longe(1)
+		"ev_radio_vizinho":
+			radio_vizinho()
 
 
 ## A base da era/área já está em memória (tocar não sintetiza)?
@@ -2705,7 +3089,7 @@ static func preaquecer_ambiente_cidade(antes: bool, area: String) -> int:
 	return _fila_preaquecer.size()
 
 
-## Enfileira o catálogo inteiro da cidade viva (8 bases + 13
+## Enfileira o catálogo inteiro da cidade viva (10 bases + 16
 ## eventos). Pra drenar durante o menu/prólogo, um passo por vez.
 static func preaquecer_ambiente_tudo() -> int:
 	for antes: bool in [true, false]:
@@ -2725,6 +3109,69 @@ static func preaquecer_ambiente_passo() -> int:
 		_sintetizar_chave(chave)
 		break
 	return _fila_preaquecer.size()
+
+
+## Guarda de era: evento de gente/cidade viva só existe na era
+## antes; corvo/rangido/chapa/escombro/pássaro solitário só na era
+## depois. O controlador consulta isto no tocar_evento manual — a
+## agenda já nasce da tabela da era, mas disparo manual (gatilho de
+## cena) não pode vazar cachorro pra rua morta nem corvo pro prólogo.
+const EVENTOS_ANTES: Array[String] = ["cachorro_longe",
+	"carro_passando_longe", "bicicleta_longe", "criancas_longe",
+	"passaro_perto", "radio_vizinho"]
+const EVENTOS_DEPOIS: Array[String] = ["passaro_ocasional",
+	"rangido_estrutura", "chapa_solta", "escombro_caindo",
+	"corvo_longe"]
+
+
+static func evento_permitido(antes: bool, nome: String) -> bool:
+	var base: String = nome
+	if base.ends_with("_0") or base.ends_with("_1"):
+		base = base.substr(0, base.length() - 2)
+	return base in (EVENTOS_ANTES if antes else EVENTOS_DEPOIS)
+
+
+## Emissor espacial localizado: pra fonte que tem lugar no mundo —
+## fogo no mercado, mar na direção da praia, TV/rádio numa janela,
+## chapa num telhado. Atenuação inversa com teto de distância:
+## aproximar revela, afastar some (sem custo de voz quando longe?
+## não: a voz continua alocada — usar poucos, 2-4 por área, e
+## parar()/queue_free ao trocar de era/área). Quem chama posiciona,
+## dá play() e guarda a referência. Ex.:
+##   var fogo = Audio.criar_emissor_espacial(
+##       Audio.stream_ambiente(false, "mercado"), -14.0, 26.0)
+##   fogo.position = pos_fogo; add_child(fogo); fogo.play()
+static func criar_emissor_espacial(stream: AudioStream,
+		volume_db: float = -14.0, alcance_m: float = 26.0,
+		unidade_m: float = 3.0) -> AudioStreamPlayer3D:
+	var emissor := AudioStreamPlayer3D.new()
+	emissor.name = "EmissorAmbiente"
+	emissor.stream = stream
+	emissor.volume_db = volume_db
+	emissor.attenuation_model = \
+		AudioStreamPlayer3D.ATTENUATION_INVERSE_DISTANCE
+	emissor.unit_size = maxf(unidade_m, 0.5)
+	emissor.max_distance = maxf(alcance_m, unidade_m)
+	emissor.max_db = 0.0
+	return emissor
+
+
+## Métricas pra log/QA: sons em memória, bytes de PCM segurados,
+## fila de pré-aquecimento e tamanho conhecido do cache em disco
+## (-1 = ainda não escaneado nesta sessão; tamanho_cache_disco()
+## escaneia de verdade). Sem efeito colateral.
+static func metricas() -> Dictionary:
+	var bytes: int = 0
+	for chave: String in _cache.keys():
+		var stream := _cache[chave] as AudioStreamWAV
+		if stream != null:
+			bytes += stream.data.size()
+	return {"sons_em_memoria": _cache.size(),
+		"trims_em_memoria": _cache_trim.size(),
+		"pcm_em_memoria_bytes": bytes,
+		"fila_preaquecer": _fila_preaquecer.size(),
+		"cache_disco_bytes_conhecido": _disco_bytes,
+		"teto_cache_disco_bytes": TETO_CACHE_DISCO}
 
 
 ## Cria o controlador de ambiente da cidade (Node pra add_child).
@@ -2771,6 +3218,14 @@ class AmbienteCidade extends Node:
 	var _silencio_fator: float = 1.0
 	var _preaquecer_t: float = 0.0
 	var _rng := RandomNumberGenerator.new()
+	## Teto de vozes por qualidade (iPhone 13): bases são 3 tocadores
+	## fixos (crossfade usa no máximo 2 audíveis); eventos simultâneos
+	## é que escalam. Nível 0/1/2 = Baixa/Média/Alta do Config.
+	var _nivel: int = 1
+	var _teto_eventos: int = 2
+	var _intervalo_preaquecer: float = 0.3
+	var _eventos_tocados: int = 0
+	var _eventos_recusados: int = 0
 
 	func _ready() -> void:
 		_rng.randomize()
@@ -2811,6 +3266,22 @@ class AmbienteCidade extends Node:
 		if _pronto:
 			_tentar_aplicar(fade_s, mudou_era)
 
+	## Qualidade 0 Baixa / 1 Média / 2 Alta (ligar no sinal
+	## Config.qualidade_mudou): eventos simultâneos 1/2/3 e
+	## pré-aquecimento mais espaçado na Baixa (menos pico de CPU).
+	## Rebaixar com eventos tocando apaga o excedente com fade.
+	func definir_qualidade(nivel: int) -> void:
+		_nivel = clampi(nivel, 0, 2)
+		_teto_eventos = [1, 2, 3][_nivel]
+		_intervalo_preaquecer = [0.45, 0.3, 0.22][_nivel]
+		var ativos: int = 0
+		for slot: Dictionary in _tocando:
+			if float(slot["alvo"]) > 0.0:
+				ativos += 1
+				if ativos > _teto_eventos:
+					slot["alvo"] = 0.0
+					slot["velocidade"] = 2.5
+
 	## Ducking sob diálogo/legenda: ataque rápido, volta lenta.
 	func definir_dialogo(ativo: bool, reducao_db: float = -7.0) -> void:
 		_dialogo = ativo
@@ -2836,9 +3307,22 @@ class AmbienteCidade extends Node:
 		_apagar_eventos(maxf(fade_s, 0.1))
 
 	## Dispara um evento agora (ex.: cachorro ao passar no portão).
-	## Retorna false se o pool estiver cheio ou o nome não existir.
+	## Retorna false se o pool/teto de qualidade estiver cheio, se o
+	## nome não existir ou se o evento for da outra era (guarda de
+	## era: cachorro/rádio nunca na rua morta, corvo nunca no prólogo).
 	func tocar_evento(nome: String, volume_db: float = -20.0) -> bool:
 		if not _pronto:
+			return false
+		if _tem_alvo and not bool(_audio.call(
+				"evento_permitido", _antes, nome)):
+			_eventos_recusados += 1
+			return false
+		var ativos: int = 0
+		for slot_ativo: Dictionary in _tocando:
+			if float(slot_ativo["alvo"]) > 0.0:
+				ativos += 1
+		if ativos >= _teto_eventos:
+			_eventos_recusados += 1
 			return false
 		var stream: AudioStream = _audio.call("stream_evento_ambiente", nome)
 		if stream == null:
@@ -2856,7 +3340,9 @@ class AmbienteCidade extends Node:
 			slot["alvo"] = 1.0
 			slot["db"] = volume_db
 			slot["velocidade"] = 6.0
+			_eventos_tocados += 1
 			return true
+		_eventos_recusados += 1
 		return false
 
 	func estado() -> Dictionary:
@@ -2866,11 +3352,20 @@ class AmbienteCidade extends Node:
 			if float(base["ganho"]) > ganho_base:
 				ganho_base = float(base["ganho"])
 				chave_base = String(base["chave"])
+		var eventos_ativos: int = 0
+		for slot: Dictionary in _tocando:
+			if float(slot["alvo"]) > 0.0:
+				eventos_ativos += 1
 		return {"antes": _antes, "area": _area, "tem_alvo": _tem_alvo,
 			"pendente": not _pendente.is_empty(), "dialogo": _dialogo,
 			"duck": _duck, "silencio": _silencio,
 			"chave_base": chave_base, "ganho_base": ganho_base,
-			"agenda": _agenda.size()}
+			"agenda": _agenda.size(), "nivel": _nivel,
+			"vozes_base": _bases.size(), "vozes_evento": _tocando.size(),
+			"eventos_ativos": eventos_ativos,
+			"teto_eventos": _teto_eventos,
+			"eventos_tocados": _eventos_tocados,
+			"eventos_recusados": _eventos_recusados}
 
 	func _tentar_aplicar(fade_s: float, mudou_era: bool) -> void:
 		var fade: float = fade_s
@@ -2953,7 +3448,7 @@ class AmbienteCidade extends Node:
 		if preaquecer_automatico:
 			_preaquecer_t -= delta
 			if _preaquecer_t <= 0.0:
-				_preaquecer_t = 0.22
+				_preaquecer_t = _intervalo_preaquecer
 				_audio.call("preaquecer_ambiente_passo")
 		if not _pendente.is_empty() and bool(_audio.call(
 				"ambiente_pronto", _antes, _area)):
@@ -3013,7 +3508,8 @@ class AmbienteCidade extends Node:
 			else:
 				var variante: String = nome
 				if nome in ["cachorro_longe", "carro_passando_longe",
-						"passaro_perto", "rangido_estrutura"]:
+						"passaro_perto", "rangido_estrutura",
+						"corvo_longe"]:
 					variante = "%s_%d" % [nome, _rng.randi_range(0, 1)]
 				tocar_evento(variante, float(item["db"]))
 				item["restante"] = _rng.randf_range(
@@ -3022,10 +3518,15 @@ class AmbienteCidade extends Node:
 
 ## Pool de sons posicionais (AudioStreamPlayer3D): contaminado, tiro,
 ## impacto e interação soam DE ONDE acontecem, com atenuação inversa e
-## teto de distância — longe some, perto assusta. 8 vozes em rodízio,
-## sem alocar player por evento (iPhone 13). Quem cria é o gameplay:
+## teto de distância — longe some, perto assusta. 8 vozes físicas, sem
+## alocar player por evento (iPhone 13); o teto audível escala com a
+## qualidade (4/6/8) e prioridade protege o importante: tiro/alerta
+## (prioridade alta) rouba a voz mais fraca/antiga, passo distante
+## (baixa) é recusado em vez de cortar um tiro. Quem cria é o gameplay:
 ##   var sons := Audio.criar_sons_espaciais(); add_child(sons)
-##   sons.call("tocar", Audio.contaminado_alerta(), pos, -8.0)
+##   sons.tocar(Audio.tiro_pistola(), pos, -6.0, 40.0, 2)  # prioridade 2
+##   sons.definir_qualidade(nivel)   # ligar no Config.qualidade_mudou
+##   sons.definir_ducking(dialogo)   # -4 dB sob fala, volta suave
 static func criar_sons_espaciais() -> Node3D:
 	var pool := SonsEspaciais.new()
 	pool.name = "SonsEspaciais"
@@ -3035,39 +3536,116 @@ static func criar_sons_espaciais() -> Node3D:
 class SonsEspaciais extends Node3D:
 	const VOZES: int = 8
 	var _players: Array[AudioStreamPlayer3D] = []
-	var _proximo: int = 0
+	var _prioridades: Array[int] = []
+	var _inicios_ms: Array[int] = []
+	var _volumes_base: Array[float] = []
+	var _nivel: int = 1
+	var _teto: int = 6
+	var _duck_db: float = 0.0
+	var _duck_alvo_db: float = 0.0
 	var _tocados: int = 0
+	var _roubados: int = 0
+	var _recusados: int = 0
 
-	func _ready() -> void:
+	func _init() -> void:
+		# Vozes nascem no _init: tocar() antes do add_child/_ready
+		# funciona (posição vira local até entrar na árvore).
 		for i: int in VOZES:
 			var p := AudioStreamPlayer3D.new()
 			p.name = "Voz%d" % i
-			p.attenuation_model = AudioStreamPlayer3D.ATTENUATION_INVERSE_DISTANCE
+			p.attenuation_model = \
+				AudioStreamPlayer3D.ATTENUATION_INVERSE_DISTANCE
 			p.unit_size = 2.2
 			p.max_distance = 34.0
 			p.max_db = 0.0
 			add_child(p)
 			_players.append(p)
+			_prioridades.append(-1)
+			_inicios_ms.append(0)
+			_volumes_base.append(-8.0)
 
-	## Toca [param stream] na posição do mundo. Retorna false sem stream.
+	## Qualidade 0/1/2: teto de vozes simultâneas 4/6/8. Rebaixar
+	## corta as vozes de menor prioridade acima do teto.
+	func definir_qualidade(nivel: int) -> void:
+		_nivel = clampi(nivel, 0, 2)
+		_teto = [4, 6, 8][_nivel]
+		var ativos: Array[int] = []
+		for i: int in _players.size():
+			if _players[i].playing:
+				ativos.append(i)
+		if ativos.size() <= _teto:
+			return
+		ativos.sort_custom(func(a: int, b: int) -> bool:
+			if _prioridades[a] != _prioridades[b]:
+				return _prioridades[a] < _prioridades[b]
+			return _inicios_ms[a] < _inicios_ms[b])
+		for k: int in ativos.size() - _teto:
+			_players[ativos[k]].stop()
+			_prioridades[ativos[k]] = -1
+
+	## Ducking sob diálogo: -4 dB nas vozes espaciais (tiro continua
+	## audível, ambiente de combate recua). Ataque rápido, volta lenta.
+	func definir_ducking(dialogo: bool) -> void:
+		_duck_alvo_db = -4.0 if dialogo else 0.0
+
+	func _process(delta: float) -> void:
+		if is_equal_approx(_duck_db, _duck_alvo_db):
+			return
+		var taxa: float = 18.0 if _duck_alvo_db < _duck_db else 7.0
+		_duck_db = move_toward(_duck_db, _duck_alvo_db, taxa * delta)
+		for i: int in _players.size():
+			if _players[i].playing:
+				_players[i].volume_db = _volumes_base[i] + _duck_db
+
+	## Toca [param stream] na posição do mundo. prioridade: 0 fundo
+	## (passo de NPC), 1 normal (interação/contaminado), 2 crítico
+	## (tiro/alerta/dano). Sem voz livre dentro do teto, rouba a de
+	## menor prioridade (desempate: mais antiga) se a nova for >=;
+	## senão recusa. Retorna false sem stream ou recusado.
 	func tocar(stream: AudioStream, posicao: Vector3,
-			volume_db: float = -8.0, alcance_m: float = 34.0) -> bool:
+			volume_db: float = -8.0, alcance_m: float = 34.0,
+			prioridade: int = 1) -> bool:
 		if stream == null or _players.is_empty():
 			return false
-		var p: AudioStreamPlayer3D = _players[_proximo]
-		_proximo = (_proximo + 1) % _players.size()
+		var ativos: int = 0
+		var livre: int = -1
+		var vitima: int = -1
+		for i: int in _players.size():
+			if not _players[i].playing:
+				if livre < 0:
+					livre = i
+				continue
+			ativos += 1
+			if vitima < 0 or _prioridades[i] < _prioridades[vitima] \
+					or (_prioridades[i] == _prioridades[vitima]
+						and _inicios_ms[i] < _inicios_ms[vitima]):
+				vitima = i
+		var escolhido: int = -1
+		if livre >= 0 and ativos < _teto:
+			escolhido = livre
+		elif vitima >= 0 and prioridade >= _prioridades[vitima]:
+			escolhido = vitima
+			_roubados += 1
+		else:
+			_recusados += 1
+			return false
+		var p: AudioStreamPlayer3D = _players[escolhido]
 		p.global_position = posicao
 		p.stream = stream
-		p.volume_db = volume_db
+		_volumes_base[escolhido] = volume_db
+		p.volume_db = volume_db + _duck_db
 		p.max_distance = alcance_m
 		p.pitch_scale = randf_range(0.97, 1.03)
 		p.play()
+		_prioridades[escolhido] = prioridade
+		_inicios_ms[escolhido] = Time.get_ticks_msec()
 		_tocados += 1
 		return true
 
 	func parar_todos() -> void:
-		for p: AudioStreamPlayer3D in _players:
-			p.stop()
+		for i: int in _players.size():
+			_players[i].stop()
+			_prioridades[i] = -1
 
 	func estado() -> Dictionary:
 		var ativos: int = 0
@@ -3075,4 +3653,1002 @@ class SonsEspaciais extends Node3D:
 			if p.playing:
 				ativos += 1
 		return {"vozes": _players.size(), "ativos": ativos,
-			"tocados": _tocados}
+			"teto": _teto, "nivel": _nivel, "duck_db": _duck_db,
+			"tocados": _tocados, "roubados": _roubados,
+			"recusados": _recusados}
+
+
+# ------------------------------------------------- vozes por personagem
+## Frente AB: vocalização sintética provisória por personagem.
+## HONESTIDADE: isto NÃO é dublagem nem fala inteligível — é uma
+## vocalização prosódica (sílabas, formantes da vogal, ritmo e
+## entonação derivados do texto da legenda) com timbre distinto por
+## personagem, pra cena não ficar muda enquanto não há gravação.
+## A estrutura é a mesma que a dublagem pt-BR real vai usar depois:
+## tocar_voz(personagem, texto, duracao, emocao) troca a fonte
+## (stream gravado por fala) sem mudar quem chama. Nenhuma voz imita
+## ator real: são perfis paramétricos originais (f0, formantes,
+## sopro, rouquidão, ritmo).
+##
+## Cache: fala é texto único, então o cache de voz é SÓ em memória
+## (limitado, FIFO) — não entra no cache em disco v1, que continua
+## válido e sem inchar com centenas de falas. Sons novos de emissor
+## (fogo_local/mar_local/tv_janela_local) usam chaves novas no disco;
+## nenhum som existente mudou de síntese, VERSAO_CACHE_DISCO segue 1.
+
+## Perfis: f0 (Hz), formante (escala do trato vocal), rolamento
+## (queda dos harmônicos: alto = encorpado/áspero, baixo = fino),
+## sopro (ruído de ar), rouquidao (jitter + sub-harmônico), tremor
+## (0..1, idoso/medo), ritmo (sílabas/s), faixa (variação de
+## entonação), ganho_db (ajuste fino; RMS já é normalizado igual).
+const PERFIS_VOZ: Dictionary = {
+	"marley": {"f0": 130.0, "formante": 1.0, "rolamento": 0.62,
+		"sopro": 0.05, "rouquidao": 0.03, "tremor": 0.0,
+		"ritmo": 4.4, "faixa": 0.10, "ganho_db": 0.0},
+	"amaric": {"f0": 92.0, "formante": 0.88, "rolamento": 0.72,
+		"sopro": 0.03, "rouquidao": 0.05, "tremor": 0.0,
+		"ritmo": 3.9, "faixa": 0.08, "ganho_db": 0.5},
+	"marquise": {"f0": 198.0, "formante": 1.12, "rolamento": 0.58,
+		"sopro": 0.06, "rouquidao": 0.02, "tremor": 0.0,
+		"ritmo": 4.3, "faixa": 0.12, "ganho_db": 0.0},
+	"josias": {"f0": 116.0, "formante": 0.96, "rolamento": 0.48,
+		"sopro": 0.14, "rouquidao": 0.08, "tremor": 0.5,
+		"ritmo": 3.4, "faixa": 0.07, "ganho_db": -0.5},
+	"kaick": {"f0": 150.0, "formante": 1.04, "rolamento": 0.68,
+		"sopro": 0.04, "rouquidao": 0.02, "tremor": 0.0,
+		"ritmo": 4.7, "faixa": 0.11, "ganho_db": 0.0},
+	"marta": {"f0": 172.0, "formante": 1.06, "rolamento": 0.54,
+		"sopro": 0.10, "rouquidao": 0.05, "tremor": 0.25,
+		"ritmo": 3.7, "faixa": 0.10, "ganho_db": -0.3},
+	"contaminado": {"f0": 76.0, "formante": 0.82, "rolamento": 0.78,
+		"sopro": 0.22, "rouquidao": 0.55, "tremor": 0.8,
+		"ritmo": 2.9, "faixa": 0.16, "ganho_db": 0.5},
+	"padrao": {"f0": 124.0, "formante": 1.0, "rolamento": 0.60,
+		"sopro": 0.05, "rouquidao": 0.03, "tremor": 0.0,
+		"ritmo": 4.2, "faixa": 0.09, "ganho_db": 0.0},
+}
+
+## Emoção modula sutil: f0, ritmo, faixa de entonação, ganho,
+## tremor extra e aspereza (rolamento). Desconhecida = neutro.
+const EMOCOES_VOZ: Dictionary = {
+	"neutro": {"f0": 1.0, "ritmo": 1.0, "faixa": 1.0, "ganho": 1.0,
+		"tremor": 0.0, "aspereza": 0.0},
+	"medo": {"f0": 1.13, "ritmo": 1.18, "faixa": 1.35, "ganho": 0.92,
+		"tremor": 0.6, "aspereza": 0.0},
+	"tristeza": {"f0": 0.90, "ritmo": 0.82, "faixa": 0.55,
+		"ganho": 0.90, "tremor": 0.15, "aspereza": -0.04},
+	"raiva": {"f0": 1.07, "ritmo": 1.12, "faixa": 1.20, "ganho": 1.12,
+		"tremor": 0.1, "aspereza": 0.08},
+}
+
+const _ALIASES_VOZ: Dictionary = {
+	"kaique": "kaick", "desconhecido": "kaick",
+	"vizinha": "marta", "dona marta": "marta", "dona_marta": "marta",
+	"vo": "josias", "vô": "josias", "pai": "amaric", "mae": "marquise",
+	"mãe": "marquise", "contaminados": "contaminado",
+}
+
+## Formantes (F1, F2, F3 em Hz) por vogal — valores clássicos de
+## vogal adulta, escalados pelo perfil. É o que faz "a/e/i/o/u"
+## soarem diferentes na vocalização.
+const _FORMANTES: Dictionary = {
+	97: [730.0, 1090.0, 2440.0],   # a
+	101: [530.0, 1840.0, 2480.0],  # e
+	105: [270.0, 2290.0, 3010.0],  # i
+	111: [570.0, 840.0, 2410.0],   # o
+	117: [300.0, 870.0, 2240.0],   # u
+}
+
+const _TETO_CACHE_VOZ: int = 24
+static var _cache_voz: Dictionary = {}
+static var _cache_voz_ordem: Array[String] = []
+
+
+## Nome qualquer -> chave de perfil ("Kaique" -> "kaick",
+## "Vizinha" -> "marta"); "" se vazio, "padrao" se desconhecido.
+static func normalizar_personagem_voz(nome: String) -> String:
+	var chave: String = nome.strip_edges().to_lower()
+	if chave == "":
+		return ""
+	if chave in PERFIS_VOZ:
+		return chave
+	if chave in _ALIASES_VOZ:
+		return String(_ALIASES_VOZ[chave])
+	return "padrao"
+
+
+static func perfil_voz(personagem: String) -> Dictionary:
+	var chave: String = normalizar_personagem_voz(personagem)
+	if chave == "":
+		chave = "padrao"
+	return (PERFIS_VOZ[chave] as Dictionary).duplicate()
+
+
+## Quem fala numa legenda do roteiro -> chave de perfil, ou "" pra
+## não vocalizar (rubrica, WhatsApp, TV/jornalista, narração).
+## "[rádio] AMARIC: ..." vocaliza como amaric (quem chama pode
+## abafar com volume menor se quiser o efeito de rádio).
+static func personagem_da_legenda(legenda: String) -> String:
+	if "· WhatsApp" in legenda or "· digitando" in legenda \
+			or legenda.begins_with("[WhatsApp]"):
+		return ""
+	var texto: String = legenda.strip_edges()
+	if texto.begins_with("["):
+		var fecha: int = texto.find("] ")
+		if fecha < 0:
+			return ""
+		texto = texto.substr(fecha + 2).strip_edges()
+	if not ":" in texto:
+		return ""
+	var falante: String = texto.split(":", true, 1)[0].strip_edges()
+	var chave: String = falante.to_lower()
+	if "(tv)" in chave or "jornalista" in chave or "tv" == chave:
+		return ""
+	if chave in PERFIS_VOZ:
+		return chave
+	if chave in _ALIASES_VOZ:
+		return String(_ALIASES_VOZ[chave])
+	return ""
+
+
+## Texto falável da legenda: tira prefixo "NOME:", rubrica inicial
+## "[rádio]" e rubricas entre colchetes no meio. O texto do roteiro
+## não é alterado — isto é só leitura pra síntese.
+static func texto_da_fala(legenda: String) -> String:
+	var texto: String = legenda.strip_edges()
+	if texto.begins_with("["):
+		var fecha: int = texto.find("] ")
+		if fecha >= 0:
+			texto = texto.substr(fecha + 2).strip_edges()
+	var personagem: String = personagem_da_legenda(legenda)
+	if personagem != "" and ":" in texto:
+		texto = texto.split(":", true, 1)[1].strip_edges()
+	# Rubricas internas "[ri]", "[pausa]" não são faladas.
+	var limpo: String = ""
+	var dentro: bool = false
+	for i: int in texto.length():
+		var c: int = texto.unicode_at(i)
+		if c == 91:  # [
+			dentro = true
+		elif c == 93:  # ]
+			dentro = false
+		elif not dentro:
+			limpo += String.chr(c)
+	return limpo.strip_edges()
+
+
+## Stream da vocalização de uma fala. `duracao` é o tempo da
+## legenda na tela (0 = estima pelo texto): a voz termina antes
+## dela sair, nunca atropela o intervalo entre falas. Retorna null
+## se não há o que vocalizar (texto sem vogal, ex.: "...").
+## `qualidade` 0 Baixa sintetiza com menos harmônicos (mais barato);
+## o volume percebido é o mesmo (RMS normalizado).
+static func voz_fala(personagem: String, texto: String,
+		duracao: float = 0.0, emocao: String = "neutro",
+		qualidade: int = 1) -> AudioStreamWAV:
+	var chave_personagem: String = normalizar_personagem_voz(personagem)
+	if chave_personagem == "":
+		chave_personagem = personagem_da_legenda(texto)
+		if chave_personagem == "":
+			return null
+	var fala: String = texto_da_fala(texto)
+	if fala == "":
+		return null
+	var emocao_n: String = emocao.to_lower() \
+		if emocao.to_lower() in EMOCOES_VOZ else "neutro"
+	var qualidade_n: int = clampi(qualidade, 0, 2)
+	var duracao_q: float = snappedf(maxf(duracao, 0.0), 0.1)
+	var chave_cache: String = "voz|%s|%s|%.1f|%d|%s" % [
+		chave_personagem, emocao_n, duracao_q, qualidade_n,
+		fala.md5_text()]
+	if _cache_voz.has(chave_cache):
+		return _cache_voz[chave_cache] as AudioStreamWAV
+	var stream: AudioStreamWAV = _voz_fala_impl(chave_personagem,
+		fala, duracao, emocao_n, qualidade_n)
+	if stream == null:
+		return null
+	_cache_voz[chave_cache] = stream
+	_cache_voz_ordem.append(chave_cache)
+	while _cache_voz_ordem.size() > _TETO_CACHE_VOZ:
+		_cache_voz.erase(_cache_voz_ordem.pop_front())
+	return stream
+
+
+## Pré-aquece uma fala no cache (sintetiza agora, toca depois sem
+## custo). Chamar durante o intervalo entre legendas ou no
+## carregamento da cena com as falas seguintes — a síntese fria de
+## uma fala longa é o único custo relevante deste sistema.
+static func preaquecer_voz(personagem: String, texto: String,
+		duracao: float = 0.0, emocao: String = "neutro",
+		qualidade: int = 1) -> bool:
+	return voz_fala(personagem, texto, duracao, emocao,
+		qualidade) != null
+
+
+static func metricas_voz() -> Dictionary:
+	var bytes: int = 0
+	for chave: String in _cache_voz.keys():
+		var stream := _cache_voz[chave] as AudioStreamWAV
+		if stream != null:
+			bytes += stream.data.size()
+	return {"perfis": PERFIS_VOZ.size(),
+		"cache_voz_entradas": _cache_voz.size(),
+		"cache_voz_bytes": bytes,
+		"teto_cache_voz": _TETO_CACHE_VOZ}
+
+
+## Vogal base (código de a/e/i/o/u) ou 0 se não é vogal.
+static func _vogal_base(c: int) -> int:
+	match c:
+		97, 224, 225, 226, 227:  # a à á â ã
+			return 97
+		101, 232, 233, 234:  # e è é ê
+			return 101
+		105, 236, 237:  # i ì í
+			return 105
+		111, 242, 243, 244, 245:  # o ò ó ô õ
+			return 111
+		117, 249, 250, 252:  # u ù ú ü
+			return 117
+	return 0
+
+
+## Tipo de ataque consonantal antes da vogal: 0 vogal/aberto,
+## 1 fricativa (s/f/v/z/x/j/ch), 2 plosiva (p/t/k/b/d/g/c/q),
+## 3 nasal (m/n), 4 líquida (l/r). Só molda o ataque da sílaba.
+static func _ataque_consoante(c: int) -> int:
+	match c:
+		115, 102, 118, 122, 120, 106:  # s f v z x j
+			return 1
+		112, 116, 107, 98, 100, 103, 99, 113:  # p t k b d g c q
+			return 2
+		109, 110:  # m n
+			return 3
+		108, 114:  # l r
+			return 4
+	return 0
+
+
+## Quebra a fala em sílabas (grupos de vogal) com ataque, pausa
+## depois e acento aproximado (penúltima sílaba da palavra).
+## Cada sílaba: [vogal, ataque, pausa_depois_s, acento 0..1].
+static func _silabas_da_fala(fala: String) -> Array:
+	var texto: String = fala.to_lower()
+	var silabas: Array = []
+	var palavra: Array[int] = []  # índices das sílabas da palavra
+	var ataque_pendente: int = 0
+	var i: int = 0
+	while i < texto.length():
+		var c: int = texto.unicode_at(i)
+		var vogal: int = _vogal_base(c)
+		if vogal != 0:
+			# Grupo de vogais = uma sílaba (ditongo); manda a forte.
+			var escolhida: int = vogal
+			var j: int = i
+			while j < texto.length() \
+					and _vogal_base(texto.unicode_at(j)) != 0:
+				var v: int = _vogal_base(texto.unicode_at(j))
+				if v == 97 or v == 101 or v == 111:
+					escolhida = v
+				j += 1
+			silabas.append([escolhida, ataque_pendente, 0.0, 0.72])
+			palavra.append(silabas.size() - 1)
+			ataque_pendente = 0
+			i = j
+			continue
+		var ataque: int = _ataque_consoante(c)
+		if ataque != 0:
+			ataque_pendente = ataque
+		var pausa: float = 0.0
+		match c:
+			44:  # ,
+				pausa = 0.16
+			59, 58:  # ; :
+				pausa = 0.22
+			46:  # .
+				pausa = 0.30
+			33, 63:  # ! ?
+				pausa = 0.28
+			8230:  # …
+				pausa = 0.52
+			8212, 8211:  # — –
+				pausa = 0.20
+			10:  # quebra de linha
+				pausa = 0.24
+			32:  # espaço fecha a palavra: acento na penúltima
+				if palavra.size() >= 2:
+					silabas[palavra[palavra.size() - 2]][3] = 1.0
+				elif palavra.size() == 1:
+					silabas[palavra[0]][3] = 0.92
+				palavra.clear()
+		if pausa > 0.0 and not silabas.is_empty():
+			var ultima: Array = silabas[silabas.size() - 1]
+			ultima[2] = maxf(float(ultima[2]), pausa)
+		i += 1
+	if palavra.size() >= 2:
+		silabas[palavra[palavra.size() - 2]][3] = 1.0
+	elif palavra.size() == 1:
+		silabas[palavra[0]][3] = 0.92
+	return silabas
+
+
+static func _voz_fala_impl(personagem: String, fala: String,
+		duracao: float, emocao: String,
+		qualidade: int) -> AudioStreamWAV:
+	var perfil: Dictionary = PERFIS_VOZ[personagem]
+	var emo: Dictionary = EMOCOES_VOZ[emocao]
+	var silabas: Array = _silabas_da_fala(fala)
+	if silabas.is_empty():
+		return null
+	# Grito escrito (CAIXA ALTA / "!") sobe intensidade e tom.
+	var letras: int = 0
+	var maiusculas: int = 0
+	for i: int in fala.length():
+		var c: int = fala.unicode_at(i)
+		if (c >= 65 and c <= 90) or (c >= 192 and c <= 222):
+			letras += 1
+			maiusculas += 1
+		elif (c >= 97 and c <= 122) or (c >= 224 and c <= 254):
+			letras += 1
+	var grito: float = 1.0
+	if letras >= 4 and float(maiusculas) / float(letras) > 0.7:
+		grito = 1.28
+	elif fala.ends_with("!"):
+		grito = 1.12
+	var pergunta: bool = fala.strip_edges().ends_with("?")
+	var ritmo: float = float(perfil["ritmo"]) * float(emo["ritmo"])
+	var pausas_total: float = 0.0
+	for silaba: Array in silabas:
+		pausas_total += float(silaba[2])
+	var natural: float = float(silabas.size()) / ritmo + pausas_total
+	# A voz cabe na legenda com folga: termina ~8% antes dela sair
+	# (intervalo entre falas é respiro, não é pra voz vazar nele).
+	# Legenda longa pra fala curta não vira voz em câmera lenta:
+	# no máximo estica 35% além do natural e acaba antes.
+	var alvo: float = natural
+	if duracao > 0.4:
+		var teto: float = duracao * 0.92
+		alvo = minf(maxf(natural, minf(teto, natural * 1.35)), teto) \
+			if natural <= teto else teto
+	alvo = clampf(alvo, 0.32, 8.0)
+	var escala_tempo: float = alvo / maxf(natural, 0.01)
+	var cauda: float = 0.16
+	if duracao > 0.4:
+		cauda = minf(cauda, maxf(duracao - alvo, 0.04))
+	var total: int = int((alvo + cauda) * float(TAXA))
+	var amostras := PackedFloat32Array()
+	amostras.resize(total)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = _semente(personagem + fala, silabas.size())
+	var f0_base: float = float(perfil["f0"]) * float(emo["f0"]) \
+		* (1.0 + (grito - 1.0) * 0.45)
+	var faixa: float = float(perfil["faixa"]) * float(emo["faixa"])
+	var rolamento: float = clampf(float(perfil["rolamento"]) \
+		+ float(emo["aspereza"]), 0.3, 0.88)
+	var sopro: float = float(perfil["sopro"]) \
+		* (1.5 if emocao == "medo" else 1.0)
+	var rouquidao: float = float(perfil["rouquidao"])
+	var tremor: float = clampf(float(perfil["tremor"]) \
+		+ float(emo["tremor"]), 0.0, 1.2)
+	var harmonicos: int = [6, 9, 12][qualidade]
+	var fase: float = 0.0
+	var ruido_suave: float = 0.0
+	var estado_ruido: int = 1234567
+	var tempo: float = 0.0
+	for indice: int in silabas.size():
+		var silaba: Array = silabas[indice]
+		var vogal: int = int(silaba[0])
+		var ataque: int = int(silaba[1])
+		var acento: float = float(silaba[3])
+		var dur_silaba: float = escala_tempo / ritmo \
+			* (0.82 + 0.36 * acento)
+		var inicio: int = int(tempo * float(TAXA))
+		var fim: int = mini(total, int((tempo + dur_silaba) \
+			* float(TAXA)))
+		# Amplitudes harmônicas da vogal: rolamento do perfil
+		# moldado pelos formantes (uma vez por sílaba, não por
+		# amostra — síntese barata, sem alocação por frame).
+		var formantes: Array = _FORMANTES[vogal]
+		var escala_f: float = float(perfil["formante"])
+		var amps := PackedFloat32Array()
+		amps.resize(harmonicos)
+		var soma_amps: float = 0.0
+		for k: int in harmonicos:
+			var freq_h: float = f0_base * float(k + 1)
+			if freq_h > 6500.0:
+				amps[k] = 0.0
+				continue
+			var molde: float = 0.22
+			for f: int in 3:
+				var centro: float = float(formantes[f]) * escala_f
+				var largura: float = 130.0 + centro * 0.22
+				var dist: float = (freq_h - centro) / largura
+				molde += [1.0, 0.65, 0.35][f] * exp(-dist * dist)
+			amps[k] = pow(rolamento, float(k)) * molde
+			soma_amps += amps[k]
+		if soma_amps > 0.0:
+			for k: int in harmonicos:
+				amps[k] /= soma_amps
+		# Entonação: declinação da frase + acento + final
+		# (cai em afirmação, sobe em pergunta).
+		var progresso: float = float(indice) \
+			/ float(maxi(silabas.size() - 1, 1))
+		var contorno: float = 1.0 + faixa * (0.55 - progresso) \
+			+ faixa * 0.7 * (acento - 0.72)
+		if indice == silabas.size() - 1:
+			contorno += faixa * (1.15 if pergunta else -0.9)
+		var jitter: float = 1.0 + rouquidao * 0.05 \
+			* (rng.randf() * 2.0 - 1.0)
+		# Wavetable de 2 ciclos da sílaba (harmônicos + sub-harmônico
+		# da rouquidão já somados): por amostra vira só lookup com
+		# interpolação — sintetizar harmônico a harmônico por amostra
+		# custava ~5x mais e engasgaria no início da legenda.
+		var tabela := PackedFloat32Array()
+		tabela.resize(512)
+		for n: int in 512:
+			var theta: float = TAU * 2.0 * float(n) / 512.0
+			var seno_t: float = sin(theta)
+			var dois_cos_t: float = 2.0 * cos(theta)
+			var anterior_t: float = 0.0
+			var atual_t: float = seno_t
+			var soma_t: float = 0.0
+			for k: int in harmonicos:
+				if k == 0:
+					atual_t = seno_t
+				elif k == 1:
+					atual_t = dois_cos_t * seno_t
+					anterior_t = seno_t
+				else:
+					var proximo_t: float = dois_cos_t * atual_t \
+						- anterior_t
+					anterior_t = atual_t
+					atual_t = proximo_t
+				soma_t += amps[k] * atual_t
+			if rouquidao > 0.04:
+				soma_t += rouquidao * 0.35 * sin(theta * 0.5)
+			tabela[n] = soma_t
+		# Blocos de 16 amostras: envelope, f0 (tremor/rouquidão) e
+		# ataque consonantal são lentos — recalcular por amostra
+		# custava pow/sin à toa. Ruído por LCG local determinístico
+		# (rng.randf() por amostra também pesava na síntese fria).
+		var passo_fase: float = f0_base * contorno * jitter \
+			/ float(TAXA)  # ciclos por amostra (wavetable)
+		var env_atual: float = 0.0
+		var i: int = inicio
+		while i < fim:
+			var bloco_fim: int = mini(fim, i + 16)
+			var u: float = float(i - inicio) \
+				/ float(maxi(fim - inicio, 1))
+			var u_fim: float = float(bloco_fim - inicio) \
+				/ float(maxi(fim - inicio, 1))
+			var t: float = float(i) / float(TAXA)
+			var env_alvo: float = pow(sin(PI * clampf(u_fim, 0.0, 1.0)), 0.65)
+			var env_passo: float = (env_alvo - env_atual) \
+				/ float(maxi(bloco_fim - i, 1))
+			var passo_bloco: float = passo_fase \
+				* (1.0 + tremor * 0.035 * sin(TAU * 11.0 * t) \
+				+ rouquidao * 0.02 * sin(TAU * 27.0 * t + 1.3))
+			# Ataque consonantal do bloco: [escala da voz, ruído
+			# agudo somado] — fricativa/plosiva/nasal moldam o início.
+			var escala_ataque: float = 1.0
+			var ruido_ataque: float = 0.0
+			if ataque == 1 and u < 0.34:  # fricativa: ar antes
+				escala_ataque = 0.35
+				ruido_ataque = 0.30 * sin(PI * u / 0.34)
+			elif ataque == 2 and u < 0.16:  # plosiva: oclusão
+				escala_ataque = 0.06
+			elif ataque == 2 and u < 0.30:  # estouro curto
+				ruido_ataque = 0.22 * sin(PI * (u - 0.16) / 0.14)
+			elif ataque == 3 and u < 0.42:  # nasal: murmúrio
+				escala_ataque = 0.55
+			for j: int in range(i, bloco_fim):
+				env_atual += env_passo
+				fase += passo_bloco
+				var pos_tabela: float = fmod(fase, 2.0) * 256.0
+				var indice_tabela: int = int(pos_tabela) % 512
+				var fracao_tabela: float = pos_tabela \
+					- floorf(pos_tabela)
+				var corpo: float = lerpf(tabela[indice_tabela],
+					tabela[(indice_tabela + 1) % 512], fracao_tabela)
+				estado_ruido = (estado_ruido * 1103515245 + 12345) \
+					& 0x7fffffff
+				var ruido: float = float(estado_ruido) \
+					/ 1073741824.0 - 1.0
+				ruido_suave = lerpf(ruido_suave, ruido, 0.24)
+				var valor: float = corpo * escala_ataque \
+					+ ruido_suave * sopro * 1.6 \
+					+ (ruido - ruido_suave) * ruido_ataque
+				amostras[j] += valor * env_atual * acento
+			i = bloco_fim
+		tempo += dur_silaba + float(silaba[2]) \
+			* sqrt(escala_tempo)
+	# Volume consistente entre personagens/emoções: RMS alvo fixo
+	# com teto de pico; pontas em zero (entrar/sair sem clique).
+	var ataque_n: int = mini(total, int(0.012 * float(TAXA)))
+	var cauda_n: int = mini(total, int(0.07 * float(TAXA)))
+	for i: int in total:
+		var ganho_ponta: float = 1.0
+		if i < ataque_n:
+			ganho_ponta = float(i) / float(maxi(ataque_n, 1))
+		if i >= total - cauda_n:
+			ganho_ponta *= float(total - 1 - i) \
+				/ float(maxi(cauda_n, 1))
+		amostras[i] *= ganho_ponta
+	_normalizar_rms(amostras, 0.15 * float(emo["ganho"]) * grito, 0.88)
+	return _wav(amostras, false)
+
+
+## Controlador da voz de diálogo: 2 tocadores (crossfade curto ao
+## interromper/trocar de fala — nunca clique, nunca duas vozes
+## atropeladas), fade de entrada/saída, parada limpa e ducking
+## opcional dos outros sistemas. Uma voz só, prioridade máxima:
+## qualidade Baixa barateia a síntese das próximas falas e reduz os
+## emissores localizados, mas NUNCA corta a fala tocando.
+## Uso: var voz = Audio.criar_voz_dialogo(); add_child(voz)
+##      voz.tocar_voz("marley", "Já vou!", 1.4)
+##      voz.tocar_voz("", legenda_do_roteiro, duracao_legenda)
+##      voz.parar_voz()          # fade limpo (pular cena etc.)
+##      voz.definir_qualidade(nivel)
+static func criar_voz_dialogo() -> Node:
+	var controlador := VozDialogo.new()
+	controlador.name = "VozDialogo"
+	controlador._audio = load("res://scripts/audio_sintetico.gd")
+	return controlador
+
+
+class VozDialogo extends Node:
+	signal fala_terminou(personagem: String)
+
+	var _audio: GDScript
+	## Volume base da voz (RMS do stream já é consistente entre
+	## personagens; ganho_db do perfil entra por cima, ±0,5 dB).
+	var volume_db: float = -6.0
+
+	var _players: Array[AudioStreamPlayer] = []
+	var _ganhos: Array[float] = [0.0, 0.0]
+	var _alvos: Array[float] = [0.0, 0.0]
+	var _velocidades: Array[float] = [30.0, 30.0]
+	var _db_players: Array[float] = [-6.0, -6.0]
+	var _atual: int = -1
+	var _personagem: String = ""
+	var _emocao: String = "neutro"
+	var _nivel: int = 1
+	var _tocando: bool = false
+	var _ambiente_link: Node = null
+	var _sons_link: Node = null
+	var _gerenciar_ducking: bool = false
+	var _duck_ativo: bool = false
+	var _falas_tocadas: int = 0
+	var _falas_recusadas: int = 0
+
+	func _init() -> void:
+		# Tocadores nascem no _init (como SonsEspaciais): tocar
+		# antes do add_child não quebra, só não soa fora da árvore.
+		for i: int in 2:
+			var player := AudioStreamPlayer.new()
+			player.name = "Voz%d" % i
+			player.volume_db = -60.0
+			add_child(player)
+			player.finished.connect(_ao_terminar.bind(i))
+			_players.append(player)
+		set_process(false)
+
+	## Liga o ducking gerenciado pela voz: ao falar, ambiente
+	## −7 dB e espacial −4 dB; ao terminar/parar, volta. Só ligue
+	## se o gameplay NÃO já gerencia o ducking pela legenda (hoje
+	## ele gerencia — nesse caso não ligue, pra não brigarem).
+	func ligar_ducking(ambiente: Node = null, sons: Node = null,
+			gerenciar: bool = true) -> void:
+		_ambiente_link = ambiente
+		_sons_link = sons
+		_gerenciar_ducking = gerenciar
+
+	## Qualidade 0/1/2: Baixa sintetiza as próximas falas com
+	## menos harmônicos e reduz o teto de emissores localizados
+	## (2/3/4). A fala em curso nunca é cortada nem trocada.
+	func definir_qualidade(nivel: int) -> void:
+		_nivel = clampi(nivel, 0, 2)
+		if _audio != null:
+			_audio.call("definir_qualidade_emissores", _nivel)
+
+	## Vocaliza a fala. `personagem` vazio lê o falante da legenda
+	## ("MARLEY: ..." -> marley; rubrica/WhatsApp/TV -> recusa).
+	## `duracao` = tempo da legenda (0 estima). Fala nova interrompe
+	## a anterior com crossfade de 70 ms — sem atropelo audível.
+	## Retorna false se não há o que vocalizar.
+	func tocar_voz(personagem: String, texto: String,
+			duracao: float = 0.0,
+			emocao: String = "neutro") -> bool:
+		var chave: String = String(_audio.call(
+			"normalizar_personagem_voz", personagem))
+		if chave == "":
+			chave = String(_audio.call(
+				"personagem_da_legenda", texto))
+		if chave == "":
+			_falas_recusadas += 1
+			return false
+		var stream: AudioStream = _audio.call("voz_fala", chave,
+			texto, duracao, emocao, _nivel)
+		if stream == null:
+			_falas_recusadas += 1
+			return false
+		var perfil: Dictionary = _audio.call("perfil_voz", chave)
+		var proximo: int = 1 - _atual if _atual >= 0 else 0
+		if _atual >= 0 and _alvos[_atual] > 0.0:
+			_alvos[_atual] = 0.0
+			_velocidades[_atual] = 1.0 / 0.07
+		_atual = proximo
+		_personagem = chave
+		_emocao = emocao
+		var player: AudioStreamPlayer = _players[proximo]
+		player.stream = stream
+		player.pitch_scale = 1.0
+		_db_players[proximo] = volume_db \
+			+ float(perfil.get("ganho_db", 0.0))
+		_ganhos[proximo] = 0.0
+		_alvos[proximo] = 1.0
+		_velocidades[proximo] = 1.0 / 0.03
+		player.volume_db = -60.0
+		player.play()
+		_tocando = true
+		_falas_tocadas += 1
+		_definir_ducking(true)
+		set_process(true)
+		return true
+
+	## Para a voz com fade (mínimo 30 ms: parar nunca estala).
+	func parar_voz(fade_s: float = 0.12) -> void:
+		if _atual < 0 or not _tocando:
+			return
+		_alvos[_atual] = 0.0
+		_velocidades[_atual] = 1.0 / maxf(fade_s, 0.03)
+		_tocando = false
+		set_process(true)
+
+	func estado() -> Dictionary:
+		return {"tocando": _tocando, "personagem": _personagem,
+			"emocao": _emocao, "nivel": _nivel,
+			"ganho": _ganhos[_atual] if _atual >= 0 else 0.0,
+			"ducking_gerenciado": _gerenciar_ducking,
+			"duck_ativo": _duck_ativo,
+			"falas_tocadas": _falas_tocadas,
+			"falas_recusadas": _falas_recusadas}
+
+	func _definir_ducking(ativo: bool) -> void:
+		if not _gerenciar_ducking or ativo == _duck_ativo:
+			return
+		_duck_ativo = ativo
+		if _ambiente_link != null and is_instance_valid(_ambiente_link) \
+				and _ambiente_link.has_method("definir_dialogo"):
+			_ambiente_link.call("definir_dialogo", ativo)
+		if _sons_link != null and is_instance_valid(_sons_link) \
+				and _sons_link.has_method("definir_ducking"):
+			_sons_link.call("definir_ducking", ativo)
+
+	func _ao_terminar(indice: int) -> void:
+		if indice != _atual or not _tocando:
+			return
+		_tocando = false
+		_alvos[indice] = 0.0
+		_ganhos[indice] = 0.0
+		_definir_ducking(false)
+		fala_terminou.emit(_personagem)
+
+	func _process(delta: float) -> void:
+		# Só move dois ganhos: sem alocação, sem varrer nada.
+		var ativo: bool = false
+		for i: int in 2:
+			if _ganhos[i] == _alvos[i]:
+				continue
+			ativo = true
+			_ganhos[i] = move_toward(_ganhos[i], _alvos[i],
+				_velocidades[i] * delta)
+			var player: AudioStreamPlayer = _players[i]
+			if _ganhos[i] <= 0.001 and _alvos[i] <= 0.0:
+				if player.playing:
+					player.stop()
+				if i == _atual and not _tocando:
+					_definir_ducking(false)
+				continue
+			player.volume_db = _db_players[i] \
+				+ linear_to_db(maxf(_ganhos[i], 0.0001))
+		if not ativo and not _tocando:
+			set_process(false)
+
+
+# ------------------------------------------- emissores localizados
+## Fonte com lugar no mundo e ciclo de vida gerenciado: fogo no
+## mercado, mar na direção da praia, TV numa janela da era antes.
+## Atenuação inversa do AudioStreamPlayer3D + fade suave na borda
+## do alcance (some sem estalo de corte) + orçamento de vozes:
+## teto de emissores audíveis por qualidade (2/3/4), prioridade
+## (fogo 1 > mar/TV 0) e proximidade decidem quem soa; quem perde
+## apaga com fade e PARA (libera a voz de verdade, retoma de onde
+## parou ao voltar). Reavaliação a cada 0,2 s, nunca por frame.
+## Era é decisão de quem cria: TV só na era antes, fogo só depois
+## (definir_ativo(false) apaga com fade ao trocar de era).
+## dB base medidos na mix (Frente BE): fogo −13→−10 (a 3 m, com a
+## atenuação inversa, RMS efetivo ≈ −48 dBFS e estalo picando
+## ≈ 0,07 — presente ao lado do carro/mercado sem dominar);
+## mar −11→−9 (da praça, 15–25 m do emissor, RMS ≈ −44, da ordem
+## da base do farol depois, somando sem virar loop óbvio — o ciclo
+## de onda é 7,3 s dentro de loop de 11 s); tv_janela −17→−14
+## (a 5 m RMS ≈ −53, presença de janela, não de sala).
+const TIPOS_EMISSOR: Dictionary = {
+	"fogo": {"db": -10.0, "alcance": 24.0, "unidade": 2.5,
+		"prioridade": 1},
+	"mar": {"db": -9.0, "alcance": 70.0, "unidade": 9.0,
+		"prioridade": 0},
+	"tv_janela": {"db": -14.0, "alcance": 20.0, "unidade": 2.0,
+		"prioridade": 0},
+}
+
+static var _emissores: Array = []  # WeakRef p/ EmissorLocalizado
+static var _nivel_emissores: int = 1
+static var _teto_emissores: int = 3
+static var _ouvinte_manual: bool = false
+static var _ouvinte_pos: Vector3 = Vector3.ZERO
+static var _ultima_reavaliacao_ms: int = 0
+
+
+## Loop de fogo localizado (estalos + ronco, sem vento/cidade).
+static func fogo_local() -> AudioStreamWAV:
+	return _cacheado("fogo_local", _fogo_local_impl)
+
+
+static func _fogo_local_impl() -> AudioStreamWAV:
+	var dur: float = 8.0
+	var fade: float = 1.0
+	var amostras := PackedFloat32Array()
+	amostras.resize(int((dur + fade) * float(TAXA)))
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 7311
+	_somar_estalos_fogo(amostras, 0.16, 7.0, rng)
+	var fechado: PackedFloat32Array = _fechar_loop(amostras, fade)
+	_normalizar_rms(fechado, 0.05, 0.5)
+	return _wav(fechado, true)
+
+
+## Loop de mar localizado (onda incha/quebra/recolhe, sem cidade).
+static func mar_local() -> AudioStreamWAV:
+	return _cacheado("mar_local", _mar_local_impl)
+
+
+static func _mar_local_impl() -> AudioStreamWAV:
+	var dur: float = 11.0
+	var fade: float = 1.4
+	var amostras := PackedFloat32Array()
+	amostras.resize(int((dur + fade) * float(TAXA)))
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 7417
+	_somar_mar(amostras, 0.13, 1.0, 1.1, rng)
+	var fechado: PackedFloat32Array = _fechar_loop(amostras, fade)
+	_normalizar_rms(fechado, 0.055, 0.5)
+	return _wav(fechado, true)
+
+
+## Loop de TV de janela (voz abafada + vinheta, era antes).
+static func tv_janela_local() -> AudioStreamWAV:
+	return _cacheado("tv_janela_local", _tv_janela_local_impl)
+
+
+static func _tv_janela_local_impl() -> AudioStreamWAV:
+	var dur: float = 10.0
+	var fade: float = 0.8
+	var amostras := PackedFloat32Array()
+	amostras.resize(int((dur + fade) * float(TAXA)))
+	_somar_tv_janela(amostras, 0.09, 0.7)
+	var fechado: PackedFloat32Array = _fechar_loop(amostras, fade)
+	_normalizar_rms(fechado, 0.04, 0.45)
+	return _wav(fechado, true)
+
+
+static func stream_emissor(tipo: String) -> AudioStreamWAV:
+	match tipo:
+		"fogo":
+			return fogo_local()
+		"mar":
+			return mar_local()
+		"tv_janela":
+			return tv_janela_local()
+	return null
+
+
+## Cria emissor localizado gerenciado. Quem chama faz add_child e
+## posiciona (global_position depois do add_child se o pai se move);
+## ele liga sozinho com fade quando entra na árvore e gerencia
+## distância/orçamento dali em diante. `volume_db` 999 e
+## `alcance_m` 0 usam o padrão do tipo.
+static func criar_emissor_localizado(tipo: String,
+		posicao: Vector3 = Vector3.ZERO,
+		volume_db: float = 999.0,
+		alcance_m: float = 0.0) -> AudioStreamPlayer3D:
+	if not tipo in TIPOS_EMISSOR:
+		return null
+	var padrao: Dictionary = TIPOS_EMISSOR[tipo]
+	var emissor := EmissorLocalizado.new()
+	emissor.name = "Emissor_" + tipo
+	emissor._audio = load("res://scripts/audio_sintetico.gd")
+	emissor.tipo = tipo
+	emissor.prioridade = int(padrao["prioridade"])
+	emissor.alcance = alcance_m if alcance_m > 0.0 \
+		else float(padrao["alcance"])
+	emissor.db_base = volume_db if volume_db < 900.0 \
+		else float(padrao["db"])
+	emissor.stream = stream_emissor(tipo)
+	emissor.attenuation_model = \
+		AudioStreamPlayer3D.ATTENUATION_INVERSE_DISTANCE
+	emissor.unit_size = float(padrao["unidade"])
+	emissor.max_distance = emissor.alcance
+	emissor.max_db = 0.0
+	emissor.volume_db = -60.0
+	emissor.position = posicao
+	return emissor
+
+
+## Qualidade 0/1/2: teto de emissores audíveis 2/3/4. Rebaixar
+## apaga o excedente de menor prioridade/mais longe com fade.
+static func definir_qualidade_emissores(nivel: int) -> void:
+	_nivel_emissores = clampi(nivel, 0, 2)
+	_teto_emissores = [2, 3, 4][_nivel_emissores]
+	_reavaliar_emissores(true)
+
+
+## Ouvinte manual (cutscene com câmera própria, teste headless).
+## manual=false volta pra câmera ativa da viewport.
+static func definir_ouvinte_emissores(posicao: Vector3,
+		manual: bool = true) -> void:
+	_ouvinte_pos = posicao
+	_ouvinte_manual = manual
+	_reavaliar_emissores(true)
+
+
+static func posicao_ouvinte_emissores(referencia: Node3D) -> Vector3:
+	if _ouvinte_manual:
+		return _ouvinte_pos
+	if referencia != null and referencia.is_inside_tree():
+		var camera: Camera3D = referencia.get_viewport() \
+			.get_camera_3d()
+		if camera != null:
+			return camera.global_position
+	return referencia.global_position if referencia != null \
+		else Vector3.ZERO
+
+
+static func estado_emissores() -> Dictionary:
+	var vivos: int = 0
+	var audiveis: int = 0
+	for ref: WeakRef in _emissores:
+		var emissor: Object = ref.get_ref()
+		if emissor == null:
+			continue
+		vivos += 1
+		if bool(emissor.get("_permitido")) \
+				and bool(emissor.get("_ativo")):
+			audiveis += 1
+	return {"registrados": vivos, "permitidos": audiveis,
+		"teto": _teto_emissores, "nivel": _nivel_emissores}
+
+
+static func _registrar_emissor(emissor: Object) -> void:
+	_emissores.append(weakref(emissor))
+	_reavaliar_emissores(true)
+
+
+static func _desregistrar_emissor(emissor: Object) -> void:
+	for i: int in range(_emissores.size() - 1, -1, -1):
+		var ref: WeakRef = _emissores[i]
+		if ref.get_ref() == null or ref.get_ref() == emissor:
+			_emissores.remove_at(i)
+	_reavaliar_emissores(true)
+
+
+## Decide quem pode soar: ativos dentro do alcance, ordenados por
+## prioridade (maior primeiro) e distância (menor primeiro), até o
+## teto da qualidade. Roda no máximo a cada 0,2 s (forcar ignora).
+static func _reavaliar_emissores(forcar: bool = false) -> void:
+	var agora: int = Time.get_ticks_msec()
+	if not forcar and agora - _ultima_reavaliacao_ms < 200:
+		return
+	_ultima_reavaliacao_ms = agora
+	var candidatos: Array = []
+	for i: int in range(_emissores.size() - 1, -1, -1):
+		var emissor: Object = (_emissores[i] as WeakRef).get_ref()
+		if emissor == null:
+			_emissores.remove_at(i)
+			continue
+		if bool(emissor.get("_ativo")) \
+				and float(emissor.call("distancia_ouvinte")) \
+				<= float(emissor.get("alcance")):
+			candidatos.append(emissor)
+		else:
+			emissor.set("_permitido", false)
+	candidatos.sort_custom(func(a: Object, b: Object) -> bool:
+		if int(a.get("prioridade")) != int(b.get("prioridade")):
+			return int(a.get("prioridade")) > int(b.get("prioridade"))
+		return float(a.call("distancia_ouvinte")) \
+			< float(b.call("distancia_ouvinte")))
+	for i: int in candidatos.size():
+		candidatos[i].set("_permitido", i < _teto_emissores)
+
+
+class EmissorLocalizado extends AudioStreamPlayer3D:
+	var _audio: GDScript
+	var tipo: String = ""
+	var prioridade: int = 0
+	var alcance: float = 24.0
+	var db_base: float = -14.0
+
+	var _ativo: bool = true
+	var _permitido: bool = true
+	var _fator: float = 0.0
+	var _alvo: float = 0.0
+	var _timer: float = 0.0
+	var _posicao_salva: float = 0.0
+
+	func _ready() -> void:
+		if _audio != null:
+			_audio.call("_registrar_emissor", self)
+		_atualizar_alvo()
+
+	func _exit_tree() -> void:
+		if _audio != null:
+			_audio.call("_desregistrar_emissor", self)
+
+	## Liga/desliga por era/área com fade; desligado para e libera
+	## a voz depois do fade (não fica tocando mudo alocando voz).
+	func definir_ativo(ativo: bool) -> void:
+		_ativo = ativo
+		if _audio != null:
+			_audio.call("_reavaliar_emissores", true)
+		_atualizar_alvo()
+
+	func distancia_ouvinte() -> float:
+		if _audio == null:
+			return 0.0
+		var ouvinte: Vector3 = _audio.call(
+			"posicao_ouvinte_emissores", self)
+		return global_position.distance_to(ouvinte)
+
+	func estado_emissor() -> Dictionary:
+		return {"tipo": tipo, "prioridade": prioridade,
+			"alcance": alcance, "ativo": _ativo,
+			"permitido": _permitido, "fator": _fator,
+			"distancia": distancia_ouvinte(),
+			"tocando": playing, "volume_db": volume_db}
+
+	func _atualizar_alvo() -> void:
+		if not _ativo or not _permitido:
+			_alvo = 0.0
+			return
+		var fracao: float = distancia_ouvinte() \
+			/ maxf(alcance, 0.1)
+		# Fade de borda: cheio até 70% do alcance, zero no limite
+		# (a atenuação inversa cuida do miolo; isto evita o corte
+		# seco do max_distance e o pop ao entrar no alcance).
+		_alvo = 1.0 - smoothstep(0.7, 1.0, fracao)
+
+	func _process(delta: float) -> void:
+		_timer -= delta
+		if _timer <= 0.0:
+			_timer = 0.15
+			if _audio != null:
+				_audio.call("_reavaliar_emissores", false)
+			_atualizar_alvo()
+		if _fator == _alvo and (_alvo > 0.0 or not playing):
+			return
+		# Entrada ~0,8 s, saída ~0,5 s: fade, nunca clique.
+		var velocidade: float = 1.25 if _alvo > _fator else 2.0
+		_fator = move_toward(_fator, _alvo, velocidade * delta)
+		if _fator <= 0.001 and _alvo <= 0.0:
+			if playing:
+				_posicao_salva = get_playback_position()
+				stop()
+			volume_db = -60.0
+			return
+		if not playing and _alvo > 0.0:
+			var retomar: float = _posicao_salva
+			if stream != null and retomar >= stream.get_length():
+				retomar = 0.0
+			play(retomar)
+		volume_db = db_base + linear_to_db(maxf(_fator, 0.0001))

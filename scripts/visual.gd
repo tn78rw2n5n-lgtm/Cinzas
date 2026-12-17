@@ -56,6 +56,9 @@ static func nivel() -> int:
 ## Chamado quando a qualidade muda (mundo conecta em Config.qualidade_mudou):
 ## parallax e o item caro por pixel que da pra desligar sem recriar nada.
 static func aplicar_qualidade(nivel_novo: int) -> void:
+	# Nivel vigente p/ quem consultar nivel() depois (texturas novas ja
+	# nascem no tamanho certo; as cacheadas nao sao refeitas).
+	_nivel_textura = clampi(nivel_novo, 0, 2)
 	for m: StandardMaterial3D in _materiais_parallax:
 		m.heightmap_enabled = nivel_novo > 0
 		m.heightmap_deep_parallax = nivel_novo >= 2
@@ -74,6 +77,181 @@ static func registro_materiais() -> Array:
 static func _registrar(nome: String, m: BaseMaterial3D, parallax: bool) -> void:
 	_registro.append({"nome": nome, "cull": m.cull_mode, "parallax": parallax,
 		"transparente": m.transparency != BaseMaterial3D.TRANSPARENCY_DISABLED})
+
+
+# ============================================================ ATMOSFERA
+## Fonte unica da iluminacao cinematografica (Frente Z): menu, era antes
+## e era depois sao o MESMO filme em tres horas do dia, nao tres
+## gradings soltos. Familia pos-bomba (menu/depois): contraste 1,05,
+## branco ACES 1,22 (rolloff suave: pele/parede branca nao estouram),
+## glow softlight contido, fog de poeira quente com sky_affect 0,42 (o
+## ceu e o mar continuam presentes atras da poeira, predio distante
+## ganha profundidade sem virar borrao branco). O que muda entre menu e
+## depois e a hora: menu = entardecer (ceu fundo, horizonte queimado,
+## sol baixo 1,12), depois = dia empoeirado (ceu azul presente atras
+## do veu cinza, sol 1,18). Antes = noite quente de casa (sem fog,
+## saturacao viva 0,94, contraste 1,0: a vida antes da bomba).
+## Saturacao depois 0,87 (antes 0,82 no mundo e 0,85 no gameplay, menu
+## 0,93): cinza/poeira sem lavar pele nem roupa colorida.
+##
+## Qualidade (0 Baixa, 1 Media, 2 Alta): glow DESLIGADO na Baixa (passe
+## de tela cheia fora; nenhum custo novo), intensidade/bloom sobem na
+## Alta; fog um fio mais denso na Baixa (esconde pop de LOD/sombra
+## curta) e mais ralo na Alta (profundidade limpa); shadow_blur por
+## nivel (mesmo passe PCF, sem custo novo). Distancia/atlas de sombra
+## continuam de configuracoes.gd (grupos sol/ambiente) — aqui nao se
+## mexe em directional_shadow_max_distance nem em shadow_enabled.
+## Sem alocacao por frame: perfil e Dictionary montado so na troca de
+## era/qualidade.
+static func perfil_atmosfera(era: String, nivel_q: int) -> Dictionary:
+	var n: int = clampi(nivel_q, 0, 2)
+	var fator_fog: float = [1.12, 1.0, 0.9][n]
+	var blur: float = [1.0, 1.1, 1.15][n]
+	match era:
+		"antes":
+			return {
+				"ceu_topo": Color(0.05, 0.08, 0.17),
+				"ceu_horizonte": Color(0.17, 0.21, 0.34),
+				"ceu_curva": 0.09, "ceu_energia": 0.9,
+				"chao_fundo": Color(0.06, 0.05, 0.05),
+				"chao_horizonte": Color(0.14, 0.13, 0.12),
+				"chao_curva": 0.06, "sol_angulo": 10.0, "sol_curva": 0.05,
+				"ambiente_energia": 0.78, "ambiente_ceu": 0.3,
+				"ambiente_cor": Color(0.62, 0.59, 0.55),
+				"fog": false, "fog_cor": Color(0.66, 0.58, 0.48),
+				"fog_energia": 0.94, "fog_espalha": 0.3,
+				"fog_densidade": 0.004 * fator_fog, "fog_ceu": 0.42,
+				"fog_altura": 6.5, "fog_altura_densidade": 0.01,
+				"exposicao": 1.08, "branco": 1.22,
+				"glow_intensidade": [0.0, 0.14, 0.17][n],
+				"glow_forca": 0.6, "glow_bloom": [0.0, 0.012, 0.018][n],
+				"brilho": 1.02, "contraste": 1.0, "saturacao": 0.94,
+				"sol_rot": Vector3(-52.0, -25.0, 0.0),
+				"sol_cor": Color(0.65, 0.75, 1.0), "sol_energia": 0.3,
+				"sombra_opacidade": 1.0, "sombra_blur": blur,
+				"frio_rot": Vector3(-42.0, 132.0, 0.0),
+				"frio_cor": Color(0.45, 0.58, 0.85), "frio_energia": 0.15,
+				"rebote_rot": Vector3(58.0, -24.0, 0.0),
+				"rebote_cor": Color(0.85, 0.62, 0.42), "rebote_energia": 0.0,
+			}
+		"menu":
+			return {
+				"ceu_topo": Color(0.13, 0.19, 0.33),
+				"ceu_horizonte": Color(0.74, 0.5, 0.36),
+				"ceu_curva": 0.1, "ceu_energia": 1.0,
+				"chao_fundo": Color(0.08, 0.07, 0.06),
+				"chao_horizonte": Color(0.5, 0.4, 0.31),
+				"chao_curva": 0.06, "sol_angulo": 13.0, "sol_curva": 0.055,
+				"ambiente_energia": 0.5, "ambiente_ceu": 0.85,
+				"ambiente_cor": Color(0.6, 0.55, 0.5),
+				"fog": true, "fog_cor": Color(0.58, 0.48, 0.41),
+				"fog_energia": 0.92, "fog_espalha": 0.3,
+				"fog_densidade": 0.0082 * fator_fog, "fog_ceu": 0.42,
+				"fog_altura": 5.5, "fog_altura_densidade": 0.011,
+				"exposicao": 1.0, "branco": 1.22,
+				"glow_intensidade": [0.0, 0.22, 0.26][n],
+				"glow_forca": 0.68, "glow_bloom": [0.0, 0.025, 0.035][n],
+				"brilho": 1.0, "contraste": 1.05, "saturacao": 0.93,
+				"sol_rot": Vector3(-17.0, -50.0, 0.0),
+				"sol_cor": Color(1.0, 0.72, 0.5), "sol_energia": 1.12,
+				"sombra_opacidade": 0.95, "sombra_blur": blur,
+				"frio_rot": Vector3(-34.0, 128.0, 0.0),
+				"frio_cor": Color(0.42, 0.56, 0.86), "frio_energia": 0.26,
+				"rebote_rot": Vector3(58.0, -24.0, 0.0),
+				"rebote_cor": Color(0.85, 0.62, 0.42), "rebote_energia": 0.1,
+			}
+		_:  # "depois": dia cinza/poeira com mar presente
+			return {
+				"ceu_topo": Color(0.31, 0.42, 0.56),
+				"ceu_horizonte": Color(0.78, 0.64, 0.5),
+				"ceu_curva": 0.11, "ceu_energia": 1.02,
+				"chao_fundo": Color(0.16, 0.14, 0.12),
+				"chao_horizonte": Color(0.56, 0.48, 0.4),
+				"chao_curva": 0.07, "sol_angulo": 15.0, "sol_curva": 0.065,
+				"ambiente_energia": 0.54, "ambiente_ceu": 0.85,
+				"ambiente_cor": Color(0.62, 0.57, 0.51),
+				"fog": true, "fog_cor": Color(0.66, 0.58, 0.48),
+				"fog_energia": 0.94, "fog_espalha": 0.3,
+				"fog_densidade": 0.0074 * fator_fog, "fog_ceu": 0.42,
+				"fog_altura": 6.5, "fog_altura_densidade": 0.0105,
+				"exposicao": 1.0, "branco": 1.22,
+				"glow_intensidade": [0.0, 0.22, 0.26][n],
+				"glow_forca": 0.68, "glow_bloom": [0.0, 0.025, 0.035][n],
+				"brilho": 1.0, "contraste": 1.05, "saturacao": 0.87,
+				"sol_rot": Vector3(-38.0, -30.0, 0.0),
+				"sol_cor": Color(1.0, 0.83, 0.63), "sol_energia": 1.18,
+				"sombra_opacidade": 0.93, "sombra_blur": blur,
+				"frio_rot": Vector3(-42.0, 132.0, 0.0),
+				"frio_cor": Color(0.45, 0.58, 0.85), "frio_energia": 0.2,
+				"rebote_rot": Vector3(58.0, -24.0, 0.0),
+				"rebote_cor": Color(0.85, 0.62, 0.42), "rebote_energia": 0.14,
+			}
+
+
+## Aplica o perfil em Environment + ProceduralSkyMaterial + luzes
+## direcionais existentes (sol/frio/rebote opcionais, null = nao mexe;
+## nenhuma luz nova e criada). Quem chama: main_menu._montar_ambiente
+## (era "menu") e, via integracao documentada em docs/cenario.md,
+## mundo._ambiente/aplicar_era (eras "depois"/"antes"). Nao toca em
+## shadow_enabled/max_distance (configuracoes.gd, grupos sol/ambiente)
+## nem cria omni/spot. Exposicao: grava o alvo da era; quem tem lerp de
+## exposicao (mundo._atualizar_exposicao) deve usar os mesmos alvos
+## (antes 1,08 / depois 1,0 / interior 1,12).
+static func aplicar_atmosfera(env: Environment, ceu_mat: ProceduralSkyMaterial,
+		era: String, nivel_q: int, sol: DirectionalLight3D = null,
+		frio: DirectionalLight3D = null, rebote: DirectionalLight3D = null) -> void:
+	var p: Dictionary = perfil_atmosfera(era, nivel_q)
+	if ceu_mat != null:
+		ceu_mat.sky_top_color = p["ceu_topo"]
+		ceu_mat.sky_horizon_color = p["ceu_horizonte"]
+		ceu_mat.sky_curve = p["ceu_curva"]
+		ceu_mat.sky_energy_multiplier = p["ceu_energia"]
+		ceu_mat.ground_bottom_color = p["chao_fundo"]
+		ceu_mat.ground_horizon_color = p["chao_horizonte"]
+		ceu_mat.ground_curve = p["chao_curva"]
+		ceu_mat.sun_angle_max = p["sol_angulo"]
+		ceu_mat.sun_curve = p["sol_curva"]
+	if env != null:
+		env.background_energy_multiplier = 1.0
+		env.ambient_light_energy = p["ambiente_energia"]
+		env.ambient_light_sky_contribution = p["ambiente_ceu"]
+		env.ambient_light_color = p["ambiente_cor"]
+		env.fog_enabled = p["fog"]
+		env.fog_light_color = p["fog_cor"]
+		env.fog_light_energy = p["fog_energia"]
+		env.fog_sun_scatter = p["fog_espalha"]
+		env.fog_density = p["fog_densidade"]
+		env.fog_sky_affect = p["fog_ceu"]
+		env.fog_height = p["fog_altura"]
+		env.fog_height_density = p["fog_altura_densidade"]
+		env.tonemap_mode = Environment.TONE_MAPPER_ACES
+		env.tonemap_exposure = p["exposicao"]
+		env.tonemap_white = p["branco"]
+		env.glow_enabled = nivel_q > 0
+		env.glow_intensity = p["glow_intensidade"]
+		env.glow_strength = p["glow_forca"]
+		env.glow_bloom = p["glow_bloom"]
+		env.glow_blend_mode = Environment.GLOW_BLEND_MODE_SOFTLIGHT
+		env.adjustment_enabled = true
+		env.adjustment_brightness = p["brilho"]
+		env.adjustment_contrast = p["contraste"]
+		env.adjustment_saturation = p["saturacao"]
+	if sol != null:
+		sol.rotation_degrees = p["sol_rot"]
+		sol.light_color = p["sol_cor"]
+		sol.light_energy = p["sol_energia"]
+		sol.shadow_bias = 0.05
+		sol.shadow_normal_bias = 1.2
+		sol.shadow_blur = p["sombra_blur"]
+		sol.shadow_opacity = p["sombra_opacidade"]
+	if frio != null:
+		frio.rotation_degrees = p["frio_rot"]
+		frio.light_color = p["frio_cor"]
+		frio.light_energy = p["frio_energia"]
+	if rebote != null:
+		rebote.rotation_degrees = p["rebote_rot"]
+		rebote.light_color = p["rebote_cor"]
+		rebote.light_energy = p["rebote_energia"]
 
 
 # ============================================================ CAMPOS
@@ -112,7 +290,7 @@ static func conjunto(tipo: String) -> Dictionary:
 	# Potencia de dois (128/96) em vez de 160/112: mipmap+repeat em
 	# NPOT custa banda/cache no TBDR do A15 e a textura e ruido com
 	# tiling — 128 vs 160 nao se percebe a 1 repeticao/1,4m. Baixa: 64.
-	var tamanho: int = 128 if tipo in ["asfalto", "reboco", "concreto", "ceramica"] else 96
+	var tamanho: int = 128 if tipo in ["asfalto", "reboco", "concreto", "ceramica", "ciclovia", "pedra_portuguesa", "asfalto_remendado"] else 96
 	if nivel() == 0:
 		tamanho = 64
 	var chave: String = tipo + "|" + str(tamanho)
@@ -123,7 +301,7 @@ static func conjunto(tipo: String) -> Dictionary:
 	var medio: PackedFloat32Array = _campo(tamanho, 0.11, semente + 7)
 	var fino: PackedFloat32Array = _campo(tamanho, 0.42, semente + 13, FastNoiseLite.TYPE_SIMPLEX_SMOOTH, 3)
 	var celula: PackedFloat32Array = PackedFloat32Array()
-	if tipo in ["asfalto", "concreto", "calcada", "pedra", "terra", "folhagem", "madeira"]:
+	if tipo in ["asfalto", "concreto", "calcada", "pedra", "terra", "folhagem", "madeira", "pedra_portuguesa", "ciclovia", "asfalto_remendado"]:
 		celula = _campo(tamanho, 0.16, semente + 29, FastNoiseLite.TYPE_CELLULAR, 1)
 	else:
 		celula.resize(tamanho * tamanho)
@@ -133,7 +311,7 @@ static func conjunto(tipo: String) -> Dictionary:
 	albedo.resize(tamanho * tamanho * 3)
 	var orm := PackedByteArray()
 	orm.resize(tamanho * tamanho * 3)
-	var com_altura: bool = tipo in ["asfalto", "concreto", "reboco", "ceramica", "pedra", "telha"]
+	var com_altura: bool = tipo in ["asfalto", "concreto", "reboco", "ceramica", "pedra", "telha", "pedra_portuguesa", "ciclovia"]
 	var col_aux := PackedFloat32Array()
 	col_aux.resize(tamanho)
 	var row_aux := PackedFloat32Array()
@@ -141,7 +319,10 @@ static func conjunto(tipo: String) -> Dictionary:
 	for k: int in tamanho:
 		match tipo:
 			"calcada":
-				col_aux[k] = 1.0 if k % (tamanho / 2) < 3 else 0.0
+				# Junta de ~2px com ombro macio (3px duros a 2m/repeticao
+				# liam como rejunte de ceramica de 6cm).
+				var dist_junta: int = k % (tamanho / 2)
+				col_aux[k] = 1.0 if dist_junta == 0 else (0.45 if dist_junta == 1 else 0.0)
 				row_aux[k] = col_aux[k]
 			"madeira":
 				row_aux[k] = 1.0 if k % (tamanho / 4) < 2 else 0.0
@@ -166,35 +347,42 @@ static func conjunto(tipo: String) -> Dictionary:
 			var cb: float = -1.0
 			match tipo:
 				"asfalto":
-					# Agregado fino + remendos escuros + rachaduras (ridged).
-					var rachadura: float = smoothstep(0.93, 0.995, 1.0 - absf(md * 2.0 - 1.0))
-					h = 0.5 + (f - 0.5) * 0.55 + (ce - 0.5) * 0.3 - rachadura * 0.45
-					tom = 0.7 + f * 0.13 + (b - 0.5) * 0.2 - rachadura * 0.32
-					tom *= 0.9 + 0.18 * smoothstep(0.35, 0.75, b)  # remendo
-					rug = 0.97 - f * 0.08
+					# Agregado FINO e de contraste baixo (Frente AW): o
+					# campo fino/celular forte lia como granito salpicado
+					# no close (desvio de albedo 0,113, p5-p95 131-227).
+					# Variacao mora na escala media (remendo/poeira), o
+					# grao so quebra a luz. Rachadura fina e rara.
+					var rachadura: float = smoothstep(0.96, 0.998, 1.0 - absf(md * 2.0 - 1.0))
+					h = 0.52 + (f - 0.5) * 0.3 + (ce - 0.5) * 0.15 - rachadura * 0.3
+					tom = 0.79 + f * 0.05 + (ce - 0.5) * 0.035 + (b - 0.5) * 0.09 - rachadura * 0.2
+					tom *= 0.95 + 0.09 * smoothstep(0.35, 0.75, b)  # remendo/poeira
+					rug = 0.96 - f * 0.05
 				"concreto", "calcada":
 					# Poros (celular invertido), manchas, juntas na calcada.
-					var poro: float = smoothstep(0.94, 0.995, ce)
-					h = 0.58 + (md - 0.5) * 0.16 + (f - 0.5) * 0.07 - poro * 0.14
-					tom = 0.94 + (b - 0.5) * 0.13 + (f - 0.5) * 0.035 - poro * 0.05
-					tom *= 0.93 + 0.13 * smoothstep(0.3, 0.8, md)  # umidade/mancha
-					rug = 0.95 - poro * 0.1
+					var poro: float = smoothstep(0.95, 0.998, ce)
+					h = 0.58 + (md - 0.5) * 0.13 + (f - 0.5) * 0.05 - poro * 0.1
+					tom = 0.925 + (b - 0.5) * 0.09 + (f - 0.5) * 0.025 - poro * 0.04
+					tom *= 0.965 + 0.065 * smoothstep(0.3, 0.8, md)  # umidade/mancha
+					rug = 0.95 - poro * 0.08
 					if tipo == "calcada":
 						var junta: float = maxf(col_aux[x], row_aux[y])
-						h -= junta * 0.3
-						tom *= 1.0 - junta * 0.2
+						h -= junta * 0.18
+						tom *= 1.0 - junta * 0.13
 				"reboco":
 					# Reboco pintado de casa brasileira: tinta quase lisa,
 					# variacao so em mancha grande e MUITO sutil. O salpico
 					# tipo granito (campo fino + normal forte) foi removido
 					# a pedido do usuario; dano da era depois vem dos
 					# decals (fuligem/rachadura/descascado), nao daqui.
-					var descasca: float = smoothstep(0.88, 0.97, b + (md - 0.5) * 0.12)
-					var fio: float = smoothstep(0.986, 0.999, 1.0 - absf(medio[i] * 2.0 - 1.0))
-					h = 0.6 + (md - 0.5) * 0.06 + (f - 0.5) * 0.025 - descasca * 0.22 - fio * 0.12
-					tom = 0.965 + (b - 0.5) * 0.07 + (f - 0.5) * 0.025
-					tom = lerpf(tom, 0.88 + f * 0.05, descasca * 0.55)
-					tom *= 1.0 - fio * 0.28
+					# Frente AW: descasca/fio fracos e raros — no close
+					# ainda pontilhavam a parede (queixa do usuario).
+					# Dano legivel continua sendo trabalho dos decals.
+					var descasca: float = smoothstep(0.93, 0.99, b + (md - 0.5) * 0.1)
+					var fio: float = smoothstep(0.992, 0.9995, 1.0 - absf(medio[i] * 2.0 - 1.0))
+					h = 0.6 + (md - 0.5) * 0.05 + (f - 0.5) * 0.014 - descasca * 0.14 - fio * 0.08
+					tom = 0.97 + (b - 0.5) * 0.055 + (f - 0.5) * 0.012
+					tom = lerpf(tom, 0.93 + f * 0.03, descasca * 0.4)
+					tom *= 1.0 - fio * 0.15
 					tom *= 0.975 + 0.045 * smoothstep(0.25, 0.75, md)
 					rug = 0.94
 				"tinta":
@@ -229,17 +417,28 @@ static func conjunto(tipo: String) -> Dictionary:
 					rug = lerpf(0.42, 0.98, ferrugem)
 					met = lerpf(0.85, 0.05, ferrugem)
 				"telha":
-					# Canais de telha (seno em x, fileiras em y) + musgo/terra.
-					var canal: float = 0.5 + 0.5 * sin(u * TAU * 6.0)
-					var fileira: float = fmod(v * 4.0, 1.0)
-					h = 0.35 + canal * 0.45 + smoothstep(0.85, 1.0, fileira) * 0.2 + (f - 0.5) * 0.15
-					tom = 0.9 + canal * 0.13 + (b - 0.5) * 0.15
-					tom *= 1.0 - smoothstep(0.85, 1.0, fileira) * 0.2  # sombra da fileira
-					var musgo: float = smoothstep(0.62, 0.85, md) * 0.5
-					cr = lerpf(tom, 0.3, musgo)
+					# Telha ceramica (Frente AW): a repeticao tem ~2m,
+					# entao 10 canais = ~20cm e 6 fileiras = ~33cm
+					# expostos (antes 6x4: canal de 33cm, fileira de
+					# 50cm, lia como placa ondulada). Variacao POR PECA:
+					# hash deterministico (canal,fileira) com wrap p/
+					# nao quebrar o tiling; ~1 em 6 pecas mais queimada.
+					var canal: float = 0.5 + 0.5 * sin(u * TAU * 10.0)
+					var fileira: float = fmod(v * 6.0, 1.0)
+					var peca_x: int = int(u * 10.0) % 10
+					var peca_y: int = int(v * 6.0) % 6
+					var hash_peca: float = fmod(float((peca_x * 37 + peca_y * 61 + 17) % 23) / 23.0, 1.0)
+					var tom_peca: float = 0.95 + hash_peca * 0.07
+					if hash_peca < 0.16:
+						tom_peca *= 0.88  # peca queimada/trocada
+					h = 0.35 + canal * 0.45 + smoothstep(0.82, 1.0, fileira) * 0.2 + (f - 0.5) * 0.09
+					tom = (0.88 + canal * 0.14 + (b - 0.5) * 0.09) * tom_peca
+					tom *= 1.0 - smoothstep(0.82, 1.0, fileira) * 0.26  # sombra da fileira
+					var musgo: float = smoothstep(0.68, 0.9, md) * 0.32
+					cr = lerpf(tom, 0.32, musgo)
 					cg = lerpf(tom, 0.42, musgo)
-					cb = lerpf(tom, 0.22, musgo)
-					rug = 0.94
+					cb = lerpf(tom, 0.24, musgo)
+					rug = 0.93 - canal * 0.05
 				"terra", "pedra":
 					var pedra_c: float = smoothstep(0.45, 0.8, ce)
 					h = 0.45 + (md - 0.5) * 0.36 + (f - 0.5) * 0.16 + pedra_c * 0.2
@@ -278,6 +477,90 @@ static func conjunto(tipo: String) -> Dictionary:
 					h = 0.45 + casca * 0.4 + (f - 0.5) * 0.25
 					tom = 0.7 + casca * 0.32 + (b - 0.5) * 0.17
 					rug = 0.99
+				"asfalto_remendado":
+					# Remendo de asfalto novo sobre o velho: mais escuro e
+					# liso, agregado fino, junta de betume irregular nas
+					# bordas do campo (a geometria do remendo e retangular;
+					# a textura so da o material). Sem salpico: contraste
+					# baixo, variacao em escala media.
+					var junta_b: float = smoothstep(0.93, 0.998, 1.0 - absf(md * 2.0 - 1.0))
+					h = 0.56 + (f - 0.5) * 0.18 + (ce - 0.5) * 0.12 + (md - 0.5) * 0.08 - junta_b * 0.14
+					tom = 0.55 + f * 0.05 + (ce - 0.5) * 0.04 + (b - 0.5) * 0.08 - junta_b * 0.16
+					rug = 0.89 - f * 0.05
+				"ciclovia":
+					# Ciclovia vermelha dos canais: tinta gasta pelo sol,
+					# trechos comidos ate o asfalto cinza, trinca fina.
+					# Albedo colorido; a cor do material so tinge.
+					# Frente AW: vermelho mais fundo (g/r ~0,30; antes
+					# 0,41 lia salmao/laranja sob o sol quente do perfil
+					# Z), gasto sem virar rosa lavado nem mancha cinza.
+					var comida: float = smoothstep(0.68, 0.9, md + (b - 0.5) * 0.28)
+					var trinca_c: float = smoothstep(0.97, 0.998, 1.0 - absf(b * 2.0 - 1.0))
+					h = 0.55 + (f - 0.5) * 0.1 - comida * 0.1 - trinca_c * 0.16
+					var vermelho: float = 0.52 + (b - 0.5) * 0.13 + (f - 0.5) * 0.045
+					cr = lerpf(vermelho, 0.3, comida)
+					cg = lerpf(vermelho * 0.3, 0.29, comida)
+					cb = lerpf(vermelho * 0.24, 0.28, comida)
+					var escurece: float = 1.0 - trinca_c * 0.35
+					cr *= escurece
+					cg *= escurece
+					cb *= escurece
+					rug = lerpf(0.9, 0.97, comida)
+				"pedra_portuguesa":
+					# Calcadao de pedra portuguesa (praca do farol): onda
+					# preto/branco com pedra irregular e junta de areia.
+					# A onda vem do UV (repeticao ~2,2m na malha fundida).
+					# Frente AW: onda legivel sem "vaca malhada" — pedra
+					# preta e cinza-azulada gasto (0,34), branca e cinza
+					# quente (0,74), warp menor, junta de areia fina.
+					# 3 ciclos/repeticao (~2,2m) = faixa de onda ~0,74m,
+					# inteiro p/ tiling sem costura.
+					var onda: float = 0.5 + 0.5 * sin((u * 3.0 + v * 1.0 + (md - 0.5) * 0.26) * TAU)
+					var pedra_p: float = smoothstep(0.4, 0.6, onda)
+					var junta_p: float = smoothstep(0.93, 0.995, ce)
+					h = 0.58 + (f - 0.5) * 0.12 + (ce - 0.5) * 0.1 - junta_p * 0.22
+					tom = lerpf(0.34, 0.74, pedra_p) * (0.94 + f * 0.1 + (ce - 0.5) * 0.07)
+					tom *= 1.0 - junta_p * 0.22
+					tom *= 0.96 + 0.07 * smoothstep(0.3, 0.8, b)
+					rug = 0.92
+				"meio_fio":
+					# Meio-fio de concreto pintado de branco, tinta comida
+					# em trechos e sujeira subindo da sarjeta.
+					var comida_m: float = smoothstep(0.62, 0.92, md + (f - 0.5) * 0.2)
+					h = 0.57 + (md - 0.5) * 0.09 + (f - 0.5) * 0.04
+					tom = lerpf(0.92, 0.74, comida_m) * (0.97 + (b - 0.5) * 0.06)
+					rug = 0.94
+				"faixa_pintura":
+					# Tinta de faixa viaria gasta: branco quebrado, asfalto
+					# aparecendo nas bordas do campo, sem grao forte.
+					# Frente AW: branco de faixa nao estoura no sol
+					# (base 0,88) e o desgaste aparece (asfalto comendo
+					# a tinta em manchas + agregado furando o branco).
+					var gasta: float = smoothstep(0.48, 0.88, b + (md - 0.5) * 0.38)
+					h = 0.56 + (f - 0.5) * 0.06 - gasta * 0.1
+					tom = lerpf(0.88, 0.4, gasta * 0.8) * (0.98 + (f - 0.5) * 0.04)
+					tom -= smoothstep(0.78, 0.96, f) * 0.1 * gasta
+					rug = lerpf(0.86, 0.95, gasta)
+				"metal_pintado":
+					# Metal pintado do farol (preto/branco, Frente AW):
+					# multiplicador quase branco p/ a cor de vertice/
+					# albedo mandar; casca de laranja fina da tinta,
+					# ferrugem CONTIDA (mancha quente rara, sem virar
+					# chapa enferrujada) e risco ate o metal. PBR: tinta
+					# e dieletrico (metallic ~0, rug ~0,5); so o risco
+					# expoe metal (metallic alto, rug baixa) e a ferrugem
+					# e aspera (rug 0,95). ORM absoluto: quem chama usa
+					# rugosidade_base 1,0 (ver docs/cenario.md, AW).
+					var ferr_p: float = smoothstep(0.76, 0.92, b + (md - 0.5) * 0.3)
+					var risco_p: float = smoothstep(0.94, 0.995, f)
+					h = 0.58 + (f - 0.5) * 0.05 - ferr_p * 0.16 - risco_p * 0.05
+					var base_p: float = 0.97 + (md - 0.5) * 0.04 + (f - 0.5) * 0.02
+					cr = lerpf(base_p, 0.6, ferr_p)
+					cg = lerpf(base_p, 0.4, ferr_p)
+					cb = lerpf(base_p, 0.28, ferr_p)
+					rug = lerpf(0.5 + (f - 0.5) * 0.08, 0.95, ferr_p)
+					rug = lerpf(rug, 0.32, risco_p * (1.0 - ferr_p))
+					met = lerpf(0.0, 0.85, risco_p * (1.0 - ferr_p))
 				_:  # generico (parede/tecido liso): sujeira suave
 					h = 0.56 + (md - 0.5) * 0.1 + (f - 0.5) * 0.05
 					tom = 0.965 + (b - 0.5) * 0.08 + (f - 0.5) * 0.035
@@ -320,6 +603,19 @@ static func conjunto(tipo: String) -> Dictionary:
 		"ceramica":
 			forca = 0.35
 			escala_cavidade = 0.7
+		"asfalto", "asfalto_remendado":
+			# Frente AW: relevo de agregado sem faiscar no rasante.
+			forca = 0.8
+			escala_cavidade = 1.3
+		"ciclovia", "meio_fio", "faixa_pintura", "metal_pintado":
+			forca = 0.55
+			escala_cavidade = 1.0
+		"calcada", "concreto", "pedra_portuguesa":
+			forca = 0.75
+			escala_cavidade = 1.4
+		"telha":
+			forca = 0.9
+			escala_cavidade = 1.5
 	for y: int in tamanho:
 		var y_cima: int = ((y - 1 + tamanho) % tamanho) * tamanho
 		var y_baixo: int = ((y + 1) % tamanho) * tamanho
@@ -377,6 +673,16 @@ static func material_superficie(tipo: String, cor: Color, escala_uv: float = 2.0
 			m.normal_scale = 0.3
 		"madeira":
 			m.normal_scale = 0.42
+		"ciclovia", "meio_fio":
+			m.normal_scale = 0.34
+		"faixa_pintura", "metal_pintado":
+			m.normal_scale = 0.22
+		"asfalto":
+			m.normal_scale = 0.42
+		"asfalto_remendado", "calcada", "concreto", "pedra_portuguesa":
+			m.normal_scale = 0.38
+		"telha":
+			m.normal_scale = 0.45
 		_:
 			m.normal_scale = 0.55
 	m.roughness = rugosidade_base
@@ -393,7 +699,7 @@ static func material_superficie(tipo: String, cor: Color, escala_uv: float = 2.0
 			m.ao_light_affect = 0.15
 		"reboco", "generico", "tecido":
 			m.ao_light_affect = 0.35
-		"madeira", "ceramica":
+		"madeira", "ceramica", "ciclovia", "pedra_portuguesa", "meio_fio", "asfalto", "asfalto_remendado", "calcada", "concreto", "telha", "faixa_pintura", "metal_pintado":
 			m.ao_light_affect = 0.5
 		_:
 			m.ao_light_affect = 0.7
@@ -512,6 +818,11 @@ static func textura_decal(tipo: String) -> ImageTexture:
 				"contato":
 					alfa = queda * 0.62
 					cor = Color(0.02, 0.02, 0.02)
+				"cinza":
+					# Poeira/cinza assentada (era depois): veu claro e
+					# irregular sobre asfalto/calcada/telhado, sem salpico.
+					alfa = queda * smoothstep(0.3, 0.85, md[i] + (b[i] - 0.5) * 0.35) * 0.55
+					cor = Color(0.64, 0.62, 0.58)
 			dados[i * 4] = int(clampf(cor.r, 0.0, 1.0) * 255.0)
 			dados[i * 4 + 1] = int(clampf(cor.g, 0.0, 1.0) * 255.0)
 			dados[i * 4 + 2] = int(clampf(cor.b, 0.0, 1.0) * 255.0)
@@ -609,13 +920,19 @@ void fragment() {
 	// UV.y: 0 na origem (janela/fresta), 1 na ponta. Bordas macias em x,
 	// desvanecimento ao longo do comprimento e perto da camera (fresnel
 	// invertido evita o plano "cortando" a vista).
-	float borda = sin(uv_local.x * 3.14159);
-	borda = borda * borda;
-	float comprimento = pow(1.0 - uv_local.y, 1.6);
+	// Borda mais larga e macia (pow 1.6, nao quadrado): volume legivel
+	// sem a faixa branca dura no centro do plano.
+	float borda = pow(sin(uv_local.x * 3.14159), 1.6);
+	float comprimento = pow(1.0 - uv_local.y, 1.35);
+	// Nasce macio na fresta (sem disco duro na origem) e a poeira em
+	// estrias lentas quebra a superficie lisa do plano.
+	float nascimento = smoothstep(0.0, 0.1, uv_local.y);
+	float estria = 0.94 + 0.12 * sin(uv_local.x * 43.98 + uv_local.y * 9.0 - TIME * 0.3)
+		* sin(uv_local.y * 22.0 + TIME * 0.2);
 	float facing = abs(dot(normalize(NORMAL), normalize(VIEW)));
 	float suave = smoothstep(0.0, 0.45, facing);
 	ALBEDO = cor.rgb;
-	ALPHA = cor.a * intensidade * borda * comprimento * suave;
+	ALPHA = cor.a * intensidade * borda * comprimento * nascimento * estria * suave;
 }
 """
 
@@ -700,10 +1017,12 @@ void fragment() {
 	vec4 tex = texture(tex_albedo, UV * escala_uv);
 	ALBEDO = tex.rgb * tint.rgb * COLOR.rgb;
 	// Translucidez fake de folha contra o sol (sem SSS no Mobile):
-	// copa nao vira silhueta preta quando o sol esta atras dela.
-	BACKLIGHT = ALBEDO * 0.45;
+	// copa nao vira silhueta preta quando o sol esta atras dela. Tom
+	// quente (luz atravessando folha) em vez de cinza lavado, e
+	// specular baixo p/ nao faiscar branco no contraluz.
+	BACKLIGHT = ALBEDO * vec3(0.6, 0.52, 0.36);
 	ROUGHNESS = 0.97;
-	SPECULAR = 0.18;
+	SPECULAR = 0.14;
 #if COM_NORMAL
 	NORMAL_MAP = texture(tex_normal, UV * escala_uv).rgb;
 	NORMAL_MAP_DEPTH = 0.55;
@@ -724,7 +1043,7 @@ static var _shader_vento_sem_normal: Shader
 static func material_vento(tipo: String, tint: Color, forca: float = 0.06,
 		altura_ref: float = 0.5, escala_uv: float = 1.0, alpha_corte: float = 0.0,
 		textura_albedo: Texture2D = null, com_normal: bool = true) -> ShaderMaterial:
-	var chave_v: String = "vento|%s|%s|%.3f|%.2f|%.2f|%.2f|%s|%s" % [tipo, tint.to_html(), forca, altura_ref, escala_uv, alpha_corte, textura_albedo != null, com_normal]
+	var chave_v: String = "vento|%s|%s|%.3f|%.2f|%.2f|%.2f|%d|%s" % [tipo, tint.to_html(), forca, altura_ref, escala_uv, alpha_corte, textura_albedo.get_instance_id() if textura_albedo != null else 0, com_normal]
 	if _cache_materiais.has(chave_v):
 		return _cache_materiais[chave_v]
 	if _shader_vento == null:
@@ -912,7 +1231,7 @@ static func malha_copa(variante: int) -> ArrayMesh:
 				desloc *= 0.82
 			linha.append(dir * desloc)
 			var altura_t: float = clampf(dir.y * 0.5 + 0.5, 0.0, 1.0)
-			var brilho: float = lerpf(0.85, 1.38, altura_t) * (0.9 + n2 * 0.24)
+			var brilho: float = lerpf(0.76, 1.46, altura_t) * (0.88 + n2 * 0.30)
 			linha_c.append(Color(brilho * 0.94, brilho, brilho * 0.88))
 		pontos.append(linha)
 		cores_p.append(linha_c)
@@ -1290,3 +1609,57 @@ static func textura_folhas() -> ImageTexture:
 static func material_folhas(altura_ref: float = 2.0, forca: float = 0.045) -> ShaderMaterial:
 	return material_vento("folhagem", Color.WHITE, forca, altura_ref, 1.0, 0.4,
 		textura_folhas(), false)
+
+
+## Textura de flores p/ cards de copa florida (ipe rosa/amarelo, ixora):
+## cachos claros quase brancos — a cor vem do vertice (rosa, amarelo,
+## vermelho), sem o verde da textura de folhas sujando a flor.
+static func textura_flores() -> ImageTexture:
+	var chave: String = "flores_alpha"
+	if _cache_texturas.has(chave):
+		return _cache_texturas[chave]
+	var tamanho: int = 256
+	var dados := PackedByteArray()
+	dados.resize(tamanho * tamanho * 4)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 20261218
+	for flor: int in 340:
+		var t: float = float(flor) / 340.0
+		var ang: float = rng.randf() * TAU
+		var raio_c: float = pow(rng.randf(), 0.55) * 0.43
+		var cx: float = 0.5 + cos(ang) * raio_c
+		var cy: float = 0.5 + sin(ang) * raio_c * 0.92
+		var rx: float = rng.randf_range(0.028, 0.062) * (1.15 - t * 0.35)
+		var ry: float = rx * rng.randf_range(0.6, 0.9)
+		var giro: float = rng.randf() * PI
+		var cos_g: float = cos(giro)
+		var sin_g: float = sin(giro)
+		var luz: float = 0.62 + t * 0.5 + rng.randf_range(-0.08, 0.14)
+		var x0: int = maxi(0, int((cx - rx * 1.4) * float(tamanho)))
+		var x1: int = mini(tamanho - 1, int((cx + rx * 1.4) * float(tamanho)))
+		var y0: int = maxi(0, int((cy - rx * 1.4) * float(tamanho)))
+		var y1: int = mini(tamanho - 1, int((cy + rx * 1.4) * float(tamanho)))
+		for y: int in range(y0, y1 + 1):
+			for x: int in range(x0, x1 + 1):
+				var dx: float = float(x) / float(tamanho) - cx
+				var dy: float = float(y) / float(tamanho) - cy
+				var lx: float = dx * cos_g + dy * sin_g
+				var ly: float = -dx * sin_g + dy * cos_g
+				var d: float = (lx * lx) / (rx * rx) + (ly * ly) / (ry * ry)
+				if d < 1.0:
+					var i: int = (y * tamanho + x) * 4
+					var miolo: float = 0.75 + 0.25 * (1.0 - d)
+					dados[i] = int(clampf(luz * miolo, 0.0, 1.0) * 255.0)
+					dados[i + 1] = int(clampf(luz * miolo * 0.94, 0.0, 1.0) * 255.0)
+					dados[i + 2] = int(clampf(luz * miolo * 0.9, 0.0, 1.0) * 255.0)
+					dados[i + 3] = 255
+	var tex: ImageTexture = _textura_de_dados(dados, tamanho, Image.FORMAT_RGBA8)
+	_cache_texturas[chave] = tex
+	return tex
+
+
+## Material dos cards de copa florida (vento + alpha-scissor + cor de
+## vertice tingindo a flor clara da textura).
+static func material_flores(altura_ref: float = 2.0, forca: float = 0.04) -> ShaderMaterial:
+	return material_vento("folhagem", Color.WHITE, forca, altura_ref, 1.0, 0.4,
+		textura_flores(), false)

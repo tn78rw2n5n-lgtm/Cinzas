@@ -17,19 +17,37 @@ extends RefCounted
 ## float; qualquer outro tipo (inclusive bool) retorna o padrão limitado.
 static func numero(dados: Dictionary, chave: String, padrao: float,
 		minimo: float, maximo: float) -> float:
+	if minimo > maximo:
+		var troca: float = minimo
+		minimo = maximo
+		maximo = troca
 	var valor: Variant = dados.get(chave, padrao)
+	# NaN não pode atravessar: clampf(NAN) é NAN e envenena HP/nível
+	# pra sempre (comparações com NaN são sempre false). INF limita
+	# normalmente na faixa. Padrão NaN também cai no mínimo da faixa.
 	if typeof(valor) == TYPE_INT or typeof(valor) == TYPE_FLOAT:
+		if is_nan(float(valor)):
+			return clampf(padrao, minimo, maximo) \
+				if not is_nan(padrao) else minimo
 		return clampf(float(valor), minimo, maximo)
-	return clampf(padrao, minimo, maximo)
+	return clampf(padrao, minimo, maximo) if not is_nan(padrao) else minimo
 
 
 ## Int de dados[chave], limitado a [minimo, maximo]. Aceita int e float
 ## (JSON devolve número como float); outro tipo retorna o padrão.
 static func inteiro(dados: Dictionary, chave: String, padrao: int,
 		minimo: int, maximo: int) -> int:
+	if minimo > maximo:
+		var troca: int = minimo
+		minimo = maximo
+		maximo = troca
 	var valor: Variant = dados.get(chave, padrao)
 	if typeof(valor) == TYPE_INT or typeof(valor) == TYPE_FLOAT:
-		return clampi(int(valor), minimo, maximo)
+		# Limita como float ANTES do int(): int(1e30) estoura o int64
+		# e int(NAN) é indefinido — save editado não pode virar lixo.
+		if is_nan(float(valor)):
+			return clampi(padrao, minimo, maximo)
+		return int(clampf(float(valor), float(minimo), float(maximo)))
 	return clampi(padrao, minimo, maximo)
 
 
@@ -50,6 +68,62 @@ static func texto(dados: Dictionary, chave: String, padrao: String) -> String:
 	return padrao
 
 
+## Vector3 de dados[chave]; outro tipo retorna o padrão. Contextos de
+## IA/percepção são Dictionary montados pela integração — Vector3
+## ausente/errado não pode virar erro de script no meio do frame.
+static func vetor3(dados: Dictionary, chave: String,
+		padrao: Vector3) -> Vector3:
+	var valor: Variant = dados.get(chave, padrao)
+	if typeof(valor) == TYPE_VECTOR3:
+		return valor
+	return padrao
+
+
+## Dictionary de dados[chave] (cópia rasa); outro tipo retorna {}.
+## Pra sub-dicionários de save (saude/inventario/flags...).
+static func dicionario(dados: Dictionary, chave: String) -> Dictionary:
+	var valor: Variant = dados.get(chave, {})
+	if typeof(valor) == TYPE_DICTIONARY:
+		return (valor as Dictionary).duplicate()
+	return {}
+
+
+## Array de dados[chave] (cópia rasa); outro tipo retorna [].
+static func lista(dados: Dictionary, chave: String) -> Array:
+	var valor: Variant = dados.get(chave, [])
+	if typeof(valor) == TYPE_ARRAY:
+		return (valor as Array).duplicate()
+	return []
+
+
+## Fronteira ÚNICA de leitura dinâmica de propriedade: objeto de outro
+## script sem class_name/tipo compartilhado (ex.: player/personagem
+## lidos pela IA). Concentrar aqui, com checagem de existência e tipo,
+## em vez de espalhar .get("nome") pelo projeto — nome errado ou tipo
+## errado retorna o padrão, nunca erro de script.
+static func propriedade_bool(objeto: Variant, nome: StringName,
+		padrao: bool = false) -> bool:
+	# Variant de propósito: objeto já liberado passado pra parâmetro
+	# tipado Object explode na fronteira da chamada, antes do corpo.
+	# Aqui referência morta/tipo errado simplesmente usa o padrão.
+	if typeof(objeto) != TYPE_OBJECT or not is_instance_valid(objeto) \
+			or not (nome in objeto):
+		return padrao
+	var valor: Variant = objeto.get(nome)
+	return bool(valor) if typeof(valor) == TYPE_BOOL else padrao
+
+
+## Idem, retornando o objeto da propriedade (ou null). Quem chama
+## continua checando o tipo com `is` antes de usar.
+static func propriedade_objeto(objeto: Variant,
+		nome: StringName) -> Object:
+	if typeof(objeto) != TYPE_OBJECT or not is_instance_valid(objeto) \
+			or not (nome in objeto):
+		return null
+	var valor: Variant = objeto.get(nome)
+	return valor as Object if valor is Object else null
+
+
 ## true se o nó existe, não foi liberado e não está a caminho da fila
 ## de liberação. Pra checar referência guardada entre frames/cenas sem
 ## arriscar "previously freed instance".
@@ -67,3 +141,10 @@ static func filho(pai: Node, nome: StringName) -> Node:
 	if not no_valido(pai):
 		return null
 	return pai.get_node_or_null(NodePath(nome))
+
+
+## Delta de tempo seguro pra atualizar(delta) dos sistemas: negativo,
+## NaN ou INF viram 0 (frame quebrado não regenera pra trás, não
+## contamina ao contrário nem trava recarga pra sempre).
+static func delta_seguro(delta: float) -> float:
+	return delta if is_finite(delta) and delta > 0.0 else 0.0

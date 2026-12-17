@@ -18,14 +18,23 @@ extends CharacterBody3D
 ## ambiente vêm de definir_ambiente(); sem isso, padrões de noite.
 
 const ContaminadoIA := preload("res://scripts/ia/contaminado_ia.gd")
+const GrupoAlerta := preload("res://scripts/ia/grupo_alerta.gd")
+const Validacao := preload("res://scripts/core/validacao.gd")
 
 signal estado_mudou(de: int, para: int)
 signal ataque_iniciado
 signal ataque_acertou(dano: float)
 signal neutralizado
 signal recuou_ferido
+signal ofuscado_lanterna            # lanterna no rosto: proteger olhos
+signal assustado(posicao: Vector3)  # barulho alto perto: congelar
+signal desistiu_busca(frustracao: float)
+signal gritou_alerta(tipo: String, posicao: Vector3)
 
-var ia: RefCounted
+var ia: ContaminadoIA
+## Esconderijos próximos que a busca vasculha (cantos, atrás de
+## carro/balcão). Integração define por área; vazio = busca genérica.
+var esconderijos: Array[Vector3] = []
 var _alvo: Node3D
 var _luz_ambiente: float = 0.3
 var _alvo_iluminado: float = 0.0   # 1 = lanterna no peito acesa
@@ -57,14 +66,14 @@ func _forma_colisao() -> CollisionShape3D:
 ## params = os de contaminado_ia.gd (seed, waypoints, agressividade,
 ## sentado...). alvo = nó do Marley. grupo opcional (grupo_alerta.gd).
 func configurar(params: Dictionary, alvo: Node3D,
-		grupo: RefCounted = null) -> void:
+		grupo: GrupoAlerta = null) -> void:
 	var p: Dictionary = params.duplicate()
 	if not p.has("posicao"):
 		p["posicao"] = global_position
 	ia = ContaminadoIA.new(p)
 	_alvo = alvo
 	if grupo != null:
-		grupo.call("registrar", ia)
+		grupo.registrar(ia)
 	ia.estado_mudou.connect(func(de: int, para: int) -> void:
 		estado_mudou.emit(de, para))
 	ia.ataque_iniciado.connect(func() -> void: ataque_iniciado.emit())
@@ -72,6 +81,15 @@ func configurar(params: Dictionary, alvo: Node3D,
 		ataque_acertou.emit(dano))
 	ia.neutralizado.connect(func() -> void: neutralizado.emit())
 	ia.recuou_ferido.connect(func() -> void: recuou_ferido.emit())
+	ia.ofuscado_lanterna.connect(func() -> void: ofuscado_lanterna.emit())
+	ia.assustado.connect(func(pos: Vector3) -> void: assustado.emit(pos))
+	ia.desistiu_busca.connect(func(f: float) -> void:
+		desistiu_busca.emit(f))
+	ia.gritou_alerta.connect(func(tipo: String, pos: Vector3) -> void:
+		gritou_alerta.emit(tipo, pos))
+	for esc: Variant in Validacao.lista(p, "esconderijos"):
+		if esc is Vector3 and not esconderijos.has(esc):
+			esconderijos.append(esc)
 
 
 func definir_ambiente(luz_ambiente: float, alvo_iluminado: float) -> void:
@@ -84,9 +102,25 @@ func definir_provedor_contexto(provedor: Callable) -> void:
 	_provedor_ctx = provedor
 
 
-func ouvir_ruido(pos: Vector3, tipo: String, raio_m: float) -> void:
+func ouvir_ruido(pos: Vector3, tipo: String, raio_m: float,
+		abafamento: float = 0.0) -> void:
 	if ia != null:
-		ia.ouvir_ruido(pos, tipo, raio_m)
+		ia.ouvir_ruido(pos, tipo, raio_m, abafamento)
+
+
+func definir_esconderijos(lista: Array) -> void:
+	esconderijos.clear()
+	for esc: Variant in lista:
+		if esc is Vector3:
+			esconderijos.append(esc)
+
+
+func frustracao() -> float:
+	return ia.frustracao() if ia != null else 0.0
+
+
+func esta_ofuscado() -> bool:
+	return ia.esta_ofuscado() if ia != null else false
 
 
 func aplicar_dano(dano: float, pos_fonte: Vector3 = Vector3.INF) -> Dictionary:
@@ -105,7 +139,7 @@ func _physics_process(delta: float) -> void:
 	ia.definir_posicao(global_position)
 	var ctx: Dictionary = _montar_contexto()
 	var saida: Dictionary = ia.atualizar(delta, ctx)
-	var desejada: Vector3 = saida["velocidade_desejada"]
+	var desejada: Vector3 = saida["velocidade_desejada"] as Vector3
 	if is_on_floor():
 		_vel_y = -0.5
 	else:
@@ -113,7 +147,7 @@ func _physics_process(delta: float) -> void:
 	velocity = Vector3(desejada.x, _vel_y, desejada.z)
 	move_and_slide()
 	# Corpo gira pra direção do olhar da IA (frente do personagem = +Z).
-	var olhar: Vector3 = saida["direcao_olhar"]
+	var olhar: Vector3 = saida["direcao_olhar"] as Vector3
 	if olhar.length() > 0.01:
 		var alvo_y: float = atan2(olhar.x, olhar.z)
 		rotation.y = lerp_angle(rotation.y, alvo_y,
@@ -122,7 +156,7 @@ func _physics_process(delta: float) -> void:
 
 func _montar_contexto() -> Dictionary:
 	if _provedor_ctx.is_valid():
-		return _provedor_ctx.call()
+		return _provedor_ctx.call() as Dictionary
 	var ctx: Dictionary = {"alvo_presente": _alvo != null,
 		"luz_ambiente": _luz_ambiente, "alvo_iluminado": _alvo_iluminado,
 		"linha_visao_livre": false, "cobertura": 0.0, "obstaculos": []}
@@ -130,9 +164,21 @@ func _montar_contexto() -> Dictionary:
 		return ctx
 	ctx["pos_alvo"] = _alvo.global_position
 	ctx["alvo_velocidade"] = _velocidade_alvo()
+	# Vetor de velocidade + frente do Marley: predição de fuga e
+	# lanterna-no-rosto precisos (sem eles a IA deriva do observado).
+	if _alvo is CharacterBody3D:
+		var v: Vector3 = (_alvo as CharacterBody3D).velocity
+		v.y = 0.0
+		ctx["vel_alvo"] = v
+	var frente_alvo: Vector3 = _alvo.global_transform.basis.z
+	frente_alvo.y = 0.0
+	if frente_alvo.length() > 0.05:
+		ctx["frente_alvo"] = frente_alvo.normalized()
 	ctx["alvo_agachado"] = _alvo_agachado()
 	ctx["linha_visao_livre"] = _linha_visao_livre()
 	ctx["obstaculos"] = _sondar_obstaculos()
+	if not esconderijos.is_empty():
+		ctx["esconderijos"] = esconderijos
 	return ctx
 
 
@@ -145,12 +191,16 @@ func _velocidade_alvo() -> float:
 
 
 func _alvo_agachado() -> bool:
-	# player.gd: agachado_forcado (teto) + personagem.agachado (voluntário).
-	if bool(_alvo.get("agachado_forcado")):
+	# player.gd/personagem.gd são de outra frente e sem tipo
+	# compartilhado: a leitura dinâmica fica concentrada na fronteira
+	# do core (Validacao.propriedade_*), com tipo conferido.
+	# agachado_forcado (teto) + personagem.agachado (voluntário).
+	if Validacao.propriedade_bool(_alvo, &"agachado_forcado"):
 		return true
-	var personagem: Variant = _alvo.get("personagem")
-	if personagem is Node:
-		return bool((personagem as Node).get("agachado"))
+	var personagem: Object = Validacao.propriedade_objeto(_alvo,
+		&"personagem")
+	if personagem != null:
+		return Validacao.propriedade_bool(personagem, &"agachado")
 	return false
 
 

@@ -10,6 +10,8 @@ extends RefCounted
 ##   var raio: float = Furtividade.raio_ruido("corrida", false, "concreto")
 ##   var vis: float = Furtividade.visibilidade(true, 0.3, 0.6, 0.0)
 
+const Validacao := preload("res://scripts/core/validacao.gd")
+
 ## Raio audível base por tipo de ruído (metros, ar livre).
 const RAIOS_RUIDO_M: Dictionary = {
 	"passo_agachado": 1.6,
@@ -43,9 +45,10 @@ static func raio_ruido(tipo: String, agachado: bool = false,
 		t = "passo_agachado"
 	elif agachado and t == "corrida":
 		t = "passo"
-	var raio: float = float(RAIOS_RUIDO_M.get(t, 5.0))
+	var raio: float = Validacao.numero(RAIOS_RUIDO_M, t, 5.0, 0.0, 1000.0)
 	if t in ["passo", "passo_agachado", "corrida"]:
-		raio *= float(MULT_SUPERFICIE.get(superficie, 1.0))
+		raio *= Validacao.numero(MULT_SUPERFICIE, superficie, 1.0,
+			0.0, 100.0)
 	return raio
 
 
@@ -90,8 +93,8 @@ static func cobertura_segmento(pos_ameaca: Vector3, pos_alvo: Vector3,
 		return 0.0
 	var melhor: float = 0.0
 	for o: Dictionary in obstaculos:
-		var opos: Vector3 = o.get("pos", Vector3.ZERO)
-		var raio: float = float(o.get("raio", 1.0))
+		var opos: Vector3 = Validacao.vetor3(o, "pos", Vector3.ZERO)
+		var raio: float = Validacao.numero(o, "raio", 1.0, 0.0, 1000.0)
 		var c: Vector2 = Vector2(opos.x, opos.z)
 		var t: float = clampf((c - a).dot(ab) / comp2, 0.0, 1.0)
 		if t <= 0.02 or t >= 0.98:

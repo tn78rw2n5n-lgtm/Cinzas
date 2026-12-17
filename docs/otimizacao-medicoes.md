@@ -390,3 +390,513 @@ mudança de faixa por esta frente.
 - FPS/calor reais, custo das 2 luzes direcionais de preenchimento e
   dos ~255–270k tris de personagem no spawn/prólogo seguem sendo o
   teto — isso é frente de personagens/LOD, não desta.
+
+## Frente L (2026-12-17) — personagens/build + adoção do core
+
+Posse: `corpo_humano.gd`, `otimizacao.gd`, `tecido.gd`. Método: cópia
+isolada, antes/depois só com esses 3 arquivos sobre a mesma base,
+harness próprio (montagem por identidade×LOD, build do gameplay com
+tris de personagem visível no spawn, capturas Xvfb antes/depois).
+VM compartilhada com outras frentes (load ~4): tempos absolutos
+inflados, valem as razões e as contagens.
+
+### Gargalos atacados
+
+- Spawn/prólogo: 255–270k tris de personagem (Marley perto 76k +
+  Marquise perto 78k — 2º "perto" ia pro ator mais próximo — +
+  família medio 40k cada + vizinhos longe). LOD antigo: perto até
+  7m e medio até 26m p/ todo NPC.
+- Corpo medio 31,3k dos 39,4k tris: cabeça 8,8k, dedos ~5,9k, pé
+  dentro do calçado ~4,3k, torso/perna sob a roupa desenhados e
+  descartados no depth test.
+- Montagem fria 0,43–1,22s/identidade×LOD repetia topologia que não
+  depende da identidade (suavização de pesos com Dictionary+sort por
+  vértice, 2 passes/camada; erosão por varredura de triângulos;
+  contorno de borda) e cada LOD frio reconstruía morphs/camadas.
+
+### O que mudou
+
+- **Triângulo invisível não desenha** (`corpo_humano`): perto/medio
+  perdem os tris sob camisa/calça/cinto/calçado (interior erodido
+  2 anéis; a faixa de borda pintada continua cobrindo fenda) e o pé
+  dentro do calçado; cabeça sob cabelo/barba não subdivide no perto.
+  Perto 76,1k→61,7k tris, medio 39,4k→29,6k, sem mudar a imagem
+  (diff de captura antes/depois: média 0,01/255, cintura idêntica,
+  pé sem os dedos vazando sob a bota).
+- **LOD "distante" novo** (~12,6k tris): corpo far pintado + camadas
+  reais de roupa/cabelo/barba — silhueta/cor da identidade sem o
+  corpo denso. Fica entre medio (30k) e longe (4,6k).
+- **LOD agressivo fora de cutscene** (`otimizacao`): protagonista
+  perto (Média/Alta) / medio (Baixa); NPC perto só <3,4m (conversa/
+  resgate), medio até 8m, distante até 17m, longe além (Alta).
+  Orçamento de tris de personagem visível por nível
+  (105k/160k/195k) rebaixa o excedente, sem tirar "medio" de quem
+  está em conversa (≤3,6m). Oculto não conta nem troca.
+  `definir_cutscene(true, foco)`: foco+protagonista perto, distância
+  da câmera, orçamento maior (125k/185k/230k) — **integração
+  pendente do gameplay** (prólogo/diálogos); sem a chamada vale a
+  política de gameplay também no prólogo.
+- **Sombra por distância**: proxy/malha far de personagem desliga
+  além de 11/17/24m por nível (~4,3k tris de sombra cada).
+- **Montagem fria**: topologia pré-calculada 1x em `_carregar()`
+  (pesos suavizados, interiores, UV/ossos base, contorno) + cache
+  de brutas por identidade compartilhado entre LODs (LRU 6).
+  Medio frio de identidade nova 432–555ms→180–260ms; perto depois
+  do medio 220–320ms (só subdivisão); distante depois do medio
+  35–62ms; longe depois do distante ~1ms. Quente segue ~1ms.
+- **Pré-aquecimento escalonado**: `CorpoHumano.preaquecer(opcoes)` +
+  `otim.agendar_preaquecimento(callable, rotulo)` (1 tarefa/0,12s,
+  dedup por rótulo) p/ aquecer Marta/Kaick/contaminados durante
+  prólogo/menu — integração do gameplay pendente.
+- **Adoção core/pool**: pool de nós do `otimizacao` (partículas/
+  sons avulsos) agora é adaptador do `core/pool.gd` (devolução
+  dupla/estranha recusada, `estatisticas()`); `tecido` ganhou pool
+  de materiais por tipo (`obter_material`/`devolver_material`,
+  teto 12, estado da mola resetado na devolução).
+
+### Depois (mesmos pontos)
+
+| ponto | antes → depois |
+|---|---|
+| personagem perto / medio / distante / longe | 76,1k/39,4k/—/4,5k → **61,7k/29,6k/12,6k/4,5k tris** |
+| spawn, tris de personagem visível Alta | 265.855 → **183.568 (−31%)** |
+| spawn Média / Baixa | 227.614/137.409 → **183.568/99.592 (−19%/−28%)** |
+| montagem fria medio (identidade nova) | 432–555ms → **180–260ms** |
+| troca medio→perto / medio→distante (fria) | reconstruía tudo → **220–320ms / 35–62ms** |
+| build gameplay (mesma base, VM sob load) | razão **−27% a −36%** em 2 rodadas |
+| cache de malhas pós-build | 747k tris/28 entradas → 525k/26 |
+
+Spawn Alta depois: Marley perto 61,7k + família medio ~30k cada +
+vizinhos longe do mundo 31k (não registrados no LOD — frente do
+mundo). Contaminados (4× medio ocultos) e Marta seguem montados no
+build pelo gameplay; com pré-aquecimento + LOD distante eles podem
+nascer longe/distante e subir na aproximação (integração).
+
+### Riscos / só o aparelho confirma
+
+- Sem `definir_cutscene` no prólogo, família pode cair p/ distante
+  na Baixa/Média em plano aberto (identidade de silhueta/cor fica,
+  rosto vira simples). Chamar no início do prólogo e nos diálogos,
+  com o foco em quem fala.
+- Pop de LOD na aproximação (distante→medio a 8m, medio→perto a
+  3,4m): troca quente é ~1–10ms com cache; pré-aquecer os LODs de
+  quem vai ser encontrado evita o frio de 35–320ms no encontro.
+- FPS/calor reais e leitura do distante a 12–17m no iPhone 13.
+
+## Frente W (2026-12-17) — draws do cenário profundo: fusão por zona
+
+Posse: `otimizacao.gd`, `mundo.gd`, `construtor.gd`, este doc. Os
+draws que subiram com o cenário profundo (Frente R: rua 302→361,
+mercado 147→186, praça 118→159 no Alto) estavam em MeshInstance
+solto de malha única por peça — copa/tronco de árvore por semente,
+camada de casa/bloco/mercado, lataria de carro, prop CC0, placa —
+que o MultiMesh de `_fundir_estaticos` não alcança.
+
+### Método (determinístico)
+
+Cópia isolada do projeto, antes/depois só com os arquivos da
+frente, Xvfb+opengl3, diagnóstico próprio com a mesma contagem do
+`medicao.gd` (visível + `visibility_range` + frustum da AABB,
+superfícies = draws, FOV 62 = teto, não o enquadramento real),
+câmeras fixas spawn/rua/mercado/praça do farol (era depois) e
+prólogo interior (era antes), alvo da otimização na câmera (jogador
+naquele ponto), processo congelado logo após o build — sem isso
+vizinho anda e LOD de personagem troca entre rodadas (o
+não-determinismo que a Frente R registrou). Depois rodado 2x:
+draws/tris idênticos. Números absolutos não comparam com os da
+Frente R (método/alvo e árvore diferentes); vale o antes/depois.
+
+### O que mudou
+
+- **Fusão geométrica por zona/material** (`mundo._fundir_geometria`,
+  roda no fim do `montar()`): peça estática vira 1 MeshInstance por
+  célula de 20m × assinatura de material × banda de faixa × sombra
+  × grupos × classe de tamanho, geometria assada no lugar (volume,
+  cor, UV, normal e tangente idênticos). Assinatura em
+  `construtor.assinatura_fusao`: StandardMaterial3D só funde quem
+  difere no máximo no albedo (chave = todas as propriedades menos
+  albedo/vertex_color; uv1_scale/offset assam no UV), albedo/tint
+  vai pra cor de vértice e o material fundido vai branco +
+  vertex_color; shader só o vento da folhagem (tint assado). Fora:
+  emissão, heightmap, transparência alpha (alpha-scissor funde),
+  billboard, personagem, animado (varal/pombo/pássaro/bandeira/
+  ventilador/porta/rádio/itens/vizinho/cachorro/ave/papel no vento/
+  TV/vidro de era/água/janela TV-vela/puzzle da rota). Colisão não
+  é tocada (shape é irmão; 807 colisores antes e depois na cópia).
+- **Era sem atravessar**: peça de era (grupo ou nome de destruição)
+  funde sob raiz própria da mesma era (`FundidoGeoEraAntes/Depois`,
+  `aplicar_era` liga/desliga junto); casa/farol de `_casas_era`
+  fundem dentro do próprio nó (inclinação da era continua).
+- **MultiMesh pequeno absorvido** (≤320 instâncias, ≤70k vértices)
+  na mesma chave, em duas fases: lote só entra se todos os grupos
+  das instâncias forem fundir — remover lote com instância em grupo
+  não fundido apagaria geometria. Lote grande (grama/mato/pedras)
+  continua instanciado + chunking da otimização. Headless o driver
+  dummy não retém transform de instância e a absorção se recusa
+  (origens todas zero); no aparelho/opengl absorve.
+- **Faixa em bandas** (38/48/62/76/92/110/150, vale o mínimo da
+  banda) + folga até a peça mais longe do centroide (teto 7m,
+  `otim_faixa_extra`); `otim_tamanho` guarda a classe de tamanho
+  da peça pra corte de sombra/setor da otimização continuar por
+  peça, não pela célula. Marcador de faixa encolhida do setor
+  interior virou meta próprio (`otim_faixa_encolhida`) pra não
+  colidir com o `otim_faixa_base` do nó fundido.
+- **Placa** (`construtor.placa`): faixa do texto por tamanho do
+  letreiro — rua 75→48m (ilegível além disso; fundo físico fica),
+  letreiro grande (mercado/UNIT) 90m.
+
+### Depois (mesmos pontos, draws antes → depois)
+
+| ponto | Alta | Média | Baixa | tris Alta | sombra Alta |
+|---|---|---|---|---|---|
+| spawn | 443→359 (−19%) | 438→357 | 403→318 | 227k→214k (−6%) | 246→206 |
+| rua | 444→386 (−13%) | 428→370 | 360→312 | 201k→205k (+2%) | 278→220 |
+| mercado | 237→201 (−15%) | 235→200 | 206→185 | 105k→105k (−0%) | 150→116 |
+| praça do farol | 166→135 (−19%) | 164→134 | 145→118 | 89k→85k (−4%) | 117→90 |
+| prólogo interior | 389→315 (−19%) | 383→309 | 318→248 | 205k→208k (+2%) | 209→165 |
+
+Cena gameplay: MeshInstance 1.355→1.242, MultiMesh 183→83
+(instâncias 4.628→2.988 absorvidas), materiais 673→615, nós
+4.552→4.341, colisores 807 iguais. Preço honesto: tris de malhas
+únicas 579k→642k (+63k, ~9MB de vértice estimado pela expansão de
+instância) e tris contados na Baixa sobem até +18% no mercado
+(77k→91k, ainda abaixo dos 105k da Alta; escala 0,65 protege o
+fill) — AABB da célula entra no frustum desenhando peça fora do
+enquadramento, e o harness conta caixa grande de forma
+conservadora. Na Alta tris ficam −6% a +2% por ponto.
+
+### Testes e capturas
+
+- Diagnóstico antes/depois ×2 determinístico, zero SCRIPT ERROR;
+  era depois/antes e nível Alta/Média/Baixa em cada ponto (o
+  próprio diagnóstico troca era e nível). Boot headless do menu
+  zero SCRIPT ERROR; parse dos 3 arquivos limpo. Na árvore real
+  integrada (com a Frente V em paralelo) o mesmo diagnóstico deu
+  rua 389/mercado 202/praça 135 no Alto, zero SCRIPT ERROR.
+- Capturas Xvfb 960×540 antes/depois (spawn/rua/mercado/praça/
+  prólogo) em `~/workspace/frente-w-capturas/`: cena idêntica a
+  olho (copa/tronco, casa, carro, mercado, UNIT, ixora, interior);
+  diff de pixel do miolo ~5/255 médio é exposição adaptativa/HUD
+  entre as duas rodadas, não geometria. Câmera da praça cai dentro
+  de geometria nos dois lados (ponto serve pra contagem, não foto).
+
+### Riscos / só o aparelho confirma
+
+- Copa fundida perde a micro-rotação do `_process` (±0,02 rad) e a
+  fase/peso do vento no shader passam a ser da célula: balanço
+  continua, dessincronizado por zona em vez de por árvore. Conferir
+  no iPhone se árvore vizinha balançando junto incomoda.
+- Triplanar assado: padrão de textura de parede/telha desloca de
+  fase (densidade igual, ruído procedural) — captura não mostrou
+  diferença legível; conferir fachada de perto no aparelho.
+- Peça na borda da banda de faixa pode sumir até ~10m antes da
+  faixa original dela (mínimo da banda + folga do centroide);
+  placa de rua some o texto a 48m (fundo fica). Pop percebido só
+  andando no aparelho.
+- FPS/calor reais e se o ganho de draw (~−15% no Alto) aparece no
+  A15 com o enquadramento real (FOV 46) — harness é teto FOV 62.
+
+## Frente AO (2026-12-17) — streaming/build/setor
+
+Posse: `otimizacao.gd`, `construtor.gd`, este doc. Método: diagnóstico
+próprio em cópia isolada (Xvfb+opengl3, FOV 62 = teto, processo
+congelado após o build, alvo nos pontos spawn/rua/mercado/praça do
+farol era depois + prólogo interior era antes, níveis 2/1/0, HOME
+limpo por rodada — checkpoint/config persistidos mudam o estado e
+quebram o determinismo; com HOME limpo o depois rodou 2x idêntico).
+VM compartilhada com outras frentes e reiniciada no meio (cópia do
+antes perdida): tempos absolutos de build variam com o load e a base
+de personagem/gameplay andou entre antes/depois — valem contagens,
+razões e o quente×frio. llvmpipe/VM ≠ iPhone 13.
+
+### Profile de build (etapas, processo fresco)
+
+| etapa | antes | depois | leitura |
+|---|---|---|---|
+| CC0: catálogo + 19 templates | 1.421ms (load alto) | 698ms; quente 0ms | parse é 1x/sessão; aquecer no menu tira do build do gameplay |
+| `mundo.montar()` sozinho | 16,3s | 12,5s | maior fatia do build; fusão+kit+CC0 dentro |
+| Marley perto (frio) | 1,62s | 1,30s | cache de corpo quente cai pra ~ms |
+| áudio menu (violino+vento+grilos) | 94ms quente (disco) | 4,81s frio (HOME limpo) | 1ª abertura sintetiza; depois cache em disco |
+| menu build | 4,79s frio / 1,47s quente | 11,1s frio HOME limpo / **0,33s quente** | menu NÃO constrói o mundo do gameplay (só a praça dele) |
+| gameplay build | 24,4s frio / 6,5s quente | 26,2s frio HOME limpo / **2,0s quente** | frio = síntese de áudio + texturas + personagens + mundo, sob load |
+| auditoria otimizacao | 123–291ms | 53–171ms | 1 varredura só (chunking na mesma passada) |
+| troca de era `aplicar_era`+`reavaliar` | 53+65ms / 22+97ms | 34–89 + 92–170ms (load) | hitch de era segue existindo: é varredura de árvore, não frame de jogo |
+| `definir_nivel` | 6–8ms | 8–16ms (load) | troca de nível não é hitch |
+
+Menu abre rápido no quente e não monta o bairro; o congelamento que
+sobra é o `change_scene` síncrono pro gameplay (build procedural no
+`_ready`): sem tela de carregamento escalonada (frente gameplay/menu)
+o jogador vê o menu congelado pelo tempo do build frio. Mitigações
+prontas pra integração: `Construtor.cc0_aquecer()` durante o menu
+(move ~0,4–0,7s de parse CC0 pra fora do build) e o pré-aquecimento
+de personagens já agendado no prólogo. Pré-aquecimento auditado e
+corrigido: tarefa cara (medido 509ms sob load) espaça a próxima
+(intervalo 0,12→até 0,6s pelo custo), frame pesado (>34ms) não ganha
+tarefa, rótulo é liberado ao executar (reagendar volta a aquecer),
+callable inválida é pulada e a fila tem teto 64.
+
+### O que mudou
+
+- **Folga anti-pop da fusão** (`otimizacao._aplicar_faixas`): banda
+  de faixa da Frente W (76 guardava peça de até 90m, 92→110, 110→140)
+  ganha folga por banda (0,5/2/2/3,5/4,5/5m) + margem de histerese
+  proporcional. Metade da perda custava +3% de draw no spawn
+  (medido e rejeitado); 1/4 + margem cobre o pop sem devolver draw.
+- **Setor coerente com a faixa**: limite do setor decorativo =
+  max(raio do setor, faixa do nó no nível) com teto raio+25m —
+  fundido/decorativo não some pelo setor antes da própria faixa.
+  Chunk de MultiMesh ganha folga de meia célula (teto 12m) na faixa:
+  instância da borda não some com o centro da célula longe.
+- **Sombra por distância**: detalhe <1,4m projeta até 28/38/50m e
+  médio <2,6m até 45/60/80m (Baixa/Média/Alta), histerese 6m, tick
+  de setor. Estrutura, personagem e quem a regra de tamanho/material
+  desligou não religam por distância.
+- **Automática sem oscilar**: subir de nível exige pedido sustentado
+  por 3s nesta camada (descer imediato, manual imediato) — a escala
+  cruzando 0,92 no Config ligava/desligava faixa/sombra/partícula em
+  ciclo de poucos segundos. Recomendação pro Config (fora da posse):
+  banda de histerese no limiar (sobe ≥0,92, desce de nível <0,88).
+- **Memória/caches com teto** (`construtor`): malhas 1024, formas
+  384, materiais 1280, texturas 64, assinatura de fusão 1024, tint
+  CC0 256 (uso medido: 489/165/532/1/467–487/44 — assinatura cresce
+  ~20 por rebuild de gameplay, agora despeja e recalcula igual).
+  Cheio = não guarda o novo, nunca despeja o compartilhado em uso.
+- **Bug de identidade corrigido**: cache de assinatura de fusão e de
+  textura comprimida CC0 eram chaveados por `instance_id` puro —
+  id reciclado após troca de cena herdaria assinatura/cor/textura de
+  outro material. Agora valida com WeakRef. Assinatura só inclui
+  propriedade fora do padrão (chave curta, hash barato por peça;
+  semântica idêntica) e `Malha.absorver` pré-dimensiona e escreve
+  por índice (laço quente da fusão, saída idêntica).
+- **CC0 solta o base64**: template pronto apaga o `glb_b64` do
+  catálogo (~3,8MB dos 19 modelos não ficam na RAM a sessão toda;
+  `b64_pendente` no `cc0_stats`). Novo `cc0_liberar()` solta
+  templates/tints/texturas/catálogo sob pressão de memória
+  (instância viva não quebra; próximo uso relê o JSON). Colisão CC0
+  usa shape cacheada. `otimizacao._exit_tree` solta registros/
+  pools/fila e desassina o Config; `reavaliar` poda personagem/feixe
+  morto; interior registrado não duplica.
+
+### Depois (mesmos pontos; draws antes→depois, sombra Alta)
+
+| ponto | Alta | Média | Baixa | sombra draw Alta | sombra tris Alta |
+|---|---|---|---|---|---|
+| spawn | 402→400 | 401→389 | 390→363 | 209→154 (−26%) | 113,9k→87,5k |
+| rua | 428→425 | 417→418 | 376→377 | 220→168 (−24%) | 109,9k→88,0k |
+| mercado | 215→217 | 215→217 | 205→205 | 116→94 (−19%) | 52,1k→41,0k |
+| praça | 124→124 | 124→121 | 114→107 | 84→67 (−20%) | 46,5k→39,5k |
+| prólogo | 343→332 | 340→326 | 301→289 | 135→74 (−45%) | 87,6k→53,0k |
+
+Tris Alta estáveis (spawn 308k→308k, rua 208k→210k, mercado
+107k→108k, praça 73k→75k, prólogo 288k→285k; base de personagem
+andou entre as rodadas). Partículas seguem no teto 220/450/800 com
+rateio (fator 1,0 medido). Memória estática VM: menu ~46MB pós-free,
+gameplay ~118–157MB montado e ~134MB pós-free (caches quentes
+intencionais: construtor 489 malhas/532 materiais, corpo ~515k tris
+de cache, CC0 19 templates sem base64). Boot headless menu e
+gameplay: 0 SCRIPT ERROR; diagnóstico completo 0 SCRIPT ERROR.
+
+### Riscos / só o aparelho confirma
+
+- Pop residual da banda: folga cobre ~1/4 da perda + margem; peça
+  de faixa 90m na banda 76 ainda pode sumir alguns metros antes do
+  original andando pra longe — conferir rua/praça no iPhone.
+- Sombra de detalhe desligando a 50m (Alta) com histerese: se o
+  corte for lido em sombra de árvore/carro médio, subir
+  `DIST_SOMBRA_DETALHE` (uma constante).
+- Build frio de primeira abertura (áudio sintetizando + texturas +
+  mundo) é o maior congelamento; só o iPhone diz quanto, e a tela
+  de carregamento escalonada é integração de gameplay/menu.
+- FPS/calor reais e se a Automática assentou sem oscilar no A15.
+
+## Frente AU (2026-12-17) — histerese da Automática + extremos de config
+
+Posse: `scripts/configuracoes.gd`, esta seção. Implementa a
+recomendação da Frente AO: banda de histerese no limiar do Config —
+sobe pra Alta com escala ≥0,92, só sai abaixo de 0,88 (Média: sobe
+≥0,75, sai abaixo de 0,71; banda 0,04 > passo de subida 0,03).
+Manual Baixa/Média/Alta intacto (0,65/0,85/1,0), Automática 0,55–1,0
+mirando 60fps, interface nunca reduzida, tetos iPhone 13 iguais.
+Ritmo: desce na 1ª avaliação ruim (janela 0,5s, FPS médio <56, passo
+proporcional 0,05–0,20), sobe +0,03 só com folga sustentada (FPS
+>58,5 por 4 avaliações = 2s); entre 56 e 58,5 é zona morta. Entrar
+na Automática vindo de manual reinicia em 0,85/Média; permanecer
+nela entre cenas preserva a adaptação. Hitch único não despenca a
+escala: frame >0,25s reseta a janela sem amostrar e a pior amostra
+de cada janela sai da média; delta NaN/INF/negativo é ignorado.
+
+Sinais só em mudança efetiva: `aplicar_qualidade` reaplica recursos
+sempre (cena nova), mas `qualidade_mudou` só emite se o nível mudou
+ou entrou ouvinte novo desde a última emissão (menu voltando do
+gameplay conecta e chama aplicar pra sincronizar atmosfera/sombra do
+farol — sem isso ele ficaria com default). `definir_*` repetido já
+era no-op.
+
+Extremos: tipo errado/fora de faixa em arquivo (novo, legado ou
+backup) cai em clamp/padrão sem apagar vizinho válido; campo
+desconhecido de build futura é preservado na regravação; arquivo de
+versão futura é recusado na leitura e NÃO é sobrescrito ao salvar
+(opções valem em memória, aviso 1x no log); principal corrompido lê
+backup e o próximo `salvar()` repara o principal; tudo corrompido
+mantém opções em memória. Atribuição direta fora de faixa é limitada
+por setter (qualidade 99→3, volume NaN→padrão etc.). `salvar()`
+repetido sem mudança é no-op (não reescreve nem rotaciona backup;
+arquivo apagado por fora é regravado; carregar+salvar sem mudança
+também é no-op).
+
+Medições (harness headless temporário, sequência FPS simulada
+chamando `_process`, HOME limpo): 58 PASS, 0 SCRIPT ERROR; regressão
+`teste_core` 125 PASS. Subida a 60fps sustentado de 0,85/Média:
+Alta em 9,5s incluindo aquecimento de 3s (escala 0,94, 1 emissão);
+alternar 60/57fps por 20s em Alta: 0 trocas de nível; pairar escala
+0,88–0,93 (e 0,71–0,76): 1 troca só, a subida inicial. Descida:
+30fps de Alta pra Baixa em 1,0s (emissões Média, Baixa), piso 0,55;
+50fps sai da Alta em até 1,0s (janela de avaliação); recuperação a
+60fps sobe Média→Alta com 1 emissão por nível, sem oscilar. Só o
+iPhone 13 confirma se a Automática assentou sem oscilar no A15 com
+carga real (a camada da otimização ainda exige 3s sustentados pra
+subir de nível, por cima desta banda).
+
+## Frente BP (2026-12-17) — medição final da Operação Marley
+
+Posse: `scripts/otimizacao.gd` (sem correção — ver veredito) e esta
+seção. Nada publicado. Método: cópia isolada da árvore (manifest md5
+conferido antes/depois; mundo editado em paralelo durante a rodada
+foi recopiado e a medição refeita — a tabela é da cópia final, com a
+integração CC0 da Frente BV já dentro), HOME isolado fora do `/tmp`
+(cheio), Xvfb+opengl3 com `disable_3d` (llvmpipe renderizando a cena
+cheia levava dezenas de segundos por frame e estourou 900s só
+esperando frame; a contagem é manual e o driver continua retendo
+transform de MultiMesh). Estado **real** da cena: gameplay usa a
+`Otimizacao` que ele mesmo cria (sem a segunda otimização artificial
+do `medicao.gd` antigo) e o menu mede como o jogo é (só Config, sem
+otimização — linha artificial separada abaixo). Contagem da mesma
+família W/AO: visível + `visibility_range`+margem + frustum da AABB,
+superfícies = draws, tris reais × instâncias, FOV 62 (teto, não o
+enquadramento FOV 46 real), sombra do sol à parte (1 conjunto de
+passes; PSSM2 real redesenha por split). Diferença declarada:
+`SHADOWS_ONLY` fora do passe principal na tabela; a comparação com
+W/AO usa a contagem compatível que o inclui (spawn Alta 432 draws /
+373.685 tris compatíveis vs 429 / 360.536 da tabela). Sequência fixa
+spawn→rua→mercado→praça (era depois, família do prólogo ainda em
+cena no spawn = pior caso histórico) e prólogo interior (era antes)
+por último, Alta→Média→Baixa em cada ponto, cena congelada após o
+build, alvo da otimização na câmera do ponto. Praça: câmera
+(56; 2,1; 27)→(63; 5; 33) — a coordenada exata de W/AO não ficou
+registrada, delta da praça é indicativo. Rodado 2× na cópia final:
+contagens idênticas nos 15 pontos do gameplay (e menu idêntico em 3
+rodadas). VM compartilhada (load 1–6, outras frentes): tempos de
+parede são teto pessimista; llvmpipe/VM ≠ iPhone 13 — valem
+contagens e razões.
+
+### Tabela final (draws/tris do passe principal)
+
+| ponto | nível | draws | tris | sombra draws/tris | materiais | partículas (sist/emit) | personagem tris (n) |
+|---|---|---|---|---|---|---|---|
+| menu | Alta | 376 | 130.974 | 148 / 43.654 | 118 | 6 / 434 | 0 (0) |
+| menu | Média | 376 | 117.842 | 148 / 43.654 | 118 | 6 / 304 | 0 (0) |
+| menu | Baixa | 306 | 100.498 | 0 / 0 | 108 | 2 / 108 | 0 (0) |
+| spawn | Alta | 429 | 360.536 | 222 / 122.136 | 335 | 1 / 130 | 189.475 (6) |
+| spawn | Média | 426 | 324.877 | 144 / 72.015 | 334 | 1 / 91 | 157.010 (6) |
+| spawn | Baixa | 411 | 266.878 | 0 / 0 | 329 | 0 / 0 | 106.511 (6) |
+| rua | Alta | 386 | 227.849 | 214 / 118.607 | 233 | 4 / 254 | 14.950 (3) |
+| rua | Média | 379 | 217.631 | 191 / 101.216 | 231 | 5 / 283 | 14.950 (3) |
+| rua | Baixa | 336 | 187.263 | 0 / 0 | 209 | 3 / 83 | 14.950 (3) |
+| mercado | Alta | 218 | 146.292 | 115 / 66.566 | 166 | 2 / 166 | 5.906 (1) |
+| mercado | Média | 217 | 139.424 | 102 / 55.885 | 165 | 2 / 116 | 5.906 (1) |
+| mercado | Baixa | 208 | 128.552 | 0 / 0 | 159 | 1 / 6 | 5.906 (1) |
+| praça do farol | Alta | 112 | 63.130 | 73 / 37.652 | 84 | 0 / 0 | 0 (0) |
+| praça do farol | Média | 110 | 56.030 | 69 / 34.480 | 83 | 0 / 0 | 0 (0) |
+| praça do farol | Baixa | 100 | 50.398 | 0 / 0 | 78 | 0 / 0 | 0 (0) |
+| prólogo interior | Alta | 343 | 268.659 | 85 / 66.870 | 285 | 0 / 0 | 131.602 (8) |
+| prólogo interior | Média | 340 | 268.653 | 83 / 66.798 | 285 | 0 / 0 | 131.602 (8) |
+| prólogo interior | Baixa | 315 | 221.342 | 0 / 0 | 277 | 0 / 0 | 84.625 (8) |
+
+Cena: menu 592 nós, 392 MeshInstance + 19 MultiMesh (3.218
+instâncias), 131 materiais, 133 texturas ≈ 6,3MB, 8 sistemas de
+partículas (674 emitindo na Alta, cena inteira). Gameplay era
+depois: 4.700 nós, 1.315 MeshInstance + 93 MultiMesh (3.249
+instâncias), 827 colisores, 883 materiais, 206 texturas ≈ 33,9MB
+em RGBA na VM (no iOS o construtor comprime CC0 pra ASTC 4x4:
+ordem de 8–9MB), 876 malhas únicas / 702k tris, 10 sistemas de
+partículas, CC0 catálogo 45 / templates 45 / 107 instâncias /
+base64 pendente 0. Auditoria da otimização 56–80ms, 717 setores
+(825 na era antes), 14 luzes posicionais gerenciadas (0–2 ativas
+nos pontos, teto 2/4/6 respeitado).
+
+### Delta vs W/AO: volume novo, não regressão da otimização
+
+Comparando a contagem compatível (com `SHADOWS_ONLY`) na Alta com a
+AO: draws spawn +8%, rua −9%, mercado +0%, praça −10%, prólogo +5%;
+tris spawn +21%, rua +8%, mercado +35%, praça −16%, prólogo +0%;
+sombra draws +9% a +44% e sombra tris +26% a +62% fora da praça
+(−5%). Contra a W os draws voltaram ao patamar dela em rua/mercado
+e ficaram acima em spawn/prólogo. Leitura com prova A/B: só a
+integração CC0 da BV (medida antes/depois na mesma sessão de
+trabalho) somou +22 draws / +27,6k tris de mundo no spawn, +16 /
++31,2k na rua, +15 / +28,0k no mercado e +25 / +22,2k no prólogo,
+com tris de personagem **idênticos** e praça inalterada — ou seja,
+o delta é volume colocado (interior/CC0 45, cenário profundo,
+praça AR), consumindo parte do ganho de sombra da AO, não
+regressão do `otimizacao.gd`. O corte de sombra por distância
+segue funcionando onde deve: praça Alta desliga 107 sombras de
+detalhe/médio por distância (210 na Baixa), spawn Média corta a
+sombra pra 144 draws / 72k tris (−41% de tris vs Alta). Menu com
+otimização artificial (comparável ao histórico 450/430/345 draws):
+390/384/303 draws (−11% a −13%) mas 126,8k/112,8k/94,0k tris
+(+30% a +54% de volume da praça do menu) e sombra Alta 124 draws
+(−25%) / 42,9k tris. No menu **real** a Média não alivia draws nem
+sombra (376/148, igual à Alta; só tris de vegetação, partículas e
+escala caem) porque o menu não instancia a otimização — integrar
+isso é posse do menu; a linha artificial mostra o tamanho do
+prêmio (sombra Média 104 vs 148 draws).
+
+### Orçamentos conferidos
+
+- **LOD de personagem**: spawn Alta 3 perto / 193,6k de 195k do
+  orçamento (família em conversa na casa; no jogo real pós-prólogo
+  ela está escondida e no prólogo vale cutscene com teto 230k),
+  Média 160,6k (piso de conversa, +0,4% sobre 160k), Baixa 103k de
+  105k. Prólogo sem cutscene no harness: 119k (Alta/Média, LOD
+  idêntico — Média alivia por escala 0,85, não por personagem),
+  69k na Baixa. Rua/mercado/praça: só Marley perto no orçamento
+  (76,8k), personagem visível no frustum 0–15k.
+- **Partículas**: teto 220/450/800 respeitado em todos os pontos
+  (máximo de cena 552 na Alta, mercado; fator de orçamento 1,0 —
+  a base já cabe, quem manda é o ratio 0,35/0,7/1,0).
+- **Automática (AU)**: aqui só níveis manuais; a histerese segue a
+  medição da AU (58 PASS) + 3s sustentados desta camada pra subir.
+
+### Build e memória
+
+Build quente de verdade (2ª montagem no mesmo processo, caches
+estáticos quentes — o estado menu→gameplay do jogador): menu
+0,24–0,39s, gameplay 1,4–2,1s nesta VM (AO: 0,33s / 2,0s —
+comparável). Processo fresco com HOME quente: menu 1,4–4,9s,
+gameplay 10,1–21,5s de parede sob load de outras frentes (o
+primeiro build do gameplay paga parse CC0 dos 45, personagens e
+mundo; o pré-aquecimento do menu move parte disso pra fora do
+caminho). HOME limpo (1ª abertura, síntese de áudio + texturas,
+load alto): menu 27,1s, gameplay 46,6s de parede na VM — teto
+pessimista, não previsão pro A15. Memória estática VM: menu
+~53MB; gameplay 115–140MB logo após montar e 250MB (depois) /
+294MB (antes) após a medição encher os caches de LOD (corpo 31
+entradas / 620k tris de cache, construtor dentro dos tetos da AO,
+áudio PCM 1,9MB). VRAM do llvmpipe (105–110MB) não é a do iPhone.
+O risco de memória é cache+textura, não vazamento: tetos existem,
+`cc0_liberar()` existe e ninguém chama — se o aparelho acusar
+pressão, é o primeiro botão.
+
+### Veredito e boot
+
+Nenhuma regressão clara e segura pra corrigir no
+`otimizacao.gd`: orçamentos, tetos, setores e corte de sombra se
+comportam como projetado; o custo que subiu é volume novo
+medido. Mexer em constante de LOD/sombra sem o aparelho trocaria
+pop/identidade por número de harness — não feito. Boot menu e
+gameplay (headless 240/300 frames + menu em Xvfb): exit 0, **0
+SCRIPT ERROR**; harness completo idem nas duas rodadas. Só o
+iPhone 13 confirma: FPS/calor por nível com FOV 46 real
+(principalmente spawn/prólogo na Alta e o menu na Média sem corte
+de sombra), se a Automática assenta, tempo real do primeiro build
+e pressão de memória com os caches cheios.

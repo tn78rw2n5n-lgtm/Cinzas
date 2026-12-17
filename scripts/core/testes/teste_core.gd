@@ -25,6 +25,7 @@ func _init() -> void:
 	_testar_pool()
 	_testar_validacao()
 	_testar_configuracoes()
+	_testar_extremos()
 	print("TESTE_CORE: %d passaram, %d falharam" % [_passou, _falhou])
 	quit(0 if _falhou == 0 else 1)
 
@@ -40,7 +41,7 @@ func _checar(condicao: bool, nome: String) -> void:
 
 func _testar_maquina_estados() -> void:
 	print("[maquina_estados]")
-	var fsm: RefCounted = MaquinaEstados.new()
+	var fsm: MaquinaEstados = MaquinaEstados.new()
 	var ordem: Array[String] = []
 	_checar(fsm.registrar_estado(0, "porta",
 		func(_de: int, _para: int, _ctx: Dictionary) -> void: ordem.append("entrou_porta"),
@@ -79,7 +80,7 @@ func _testar_maquina_estados() -> void:
 
 func _testar_eventos() -> void:
 	print("[eventos]")
-	var bus: RefCounted = Eventos.new()
+	var bus: Eventos = Eventos.new()
 	_checar(bus.definir_evento(&"dano", [TYPE_INT, TYPE_STRING]), "define evento tipado")
 	_checar(not bus.definir_evento(&"dano", []), "redefinir evento recusado")
 	var recebidos: Array = []
@@ -156,7 +157,7 @@ func _testar_salvamento() -> void:
 func _testar_pool() -> void:
 	print("[pool]")
 	var contador: Array[int] = [0]
-	var pool: RefCounted = Pool.new(
+	var pool: Pool = Pool.new(
 		func() -> RefCounted:
 			contador[0] += 1
 			return RefCounted.new(),
@@ -216,6 +217,27 @@ func _testar_validacao() -> void:
 	no.queue_free()
 	_checar(not Validacao.no_valido(no), "no_valido false na fila de liberação")
 	pai.free()
+	# Leitores novos (Frente O): vetor3/dicionario/lista/propriedade.
+	_checar(Validacao.vetor3({"p": Vector3(1, 2, 3)}, "p",
+		Vector3.ZERO) == Vector3(1, 2, 3), "vetor3 válido")
+	_checar(Validacao.vetor3({"p": "longe"}, "p", Vector3(9, 0, 0))
+		== Vector3(9, 0, 0), "vetor3 tipo errado usa padrão")
+	_checar(Validacao.dicionario({"s": {"hp": 5}}, "s") == {"hp": 5},
+		"dicionario válido")
+	_checar(Validacao.dicionario({"s": 7}, "s").is_empty(),
+		"dicionario tipo errado retorna {}")
+	_checar(Validacao.lista({"e": ["a"]}, "e") == ["a"], "lista válida")
+	_checar(Validacao.lista({"e": "a"}, "e").is_empty(),
+		"lista tipo errado retorna []")
+	var alvo: Node3D = Node3D.new()
+	alvo.set_meta("x", 1)
+	_checar(Validacao.propriedade_bool(alvo, &"visible", false),
+		"propriedade_bool lê bool real")
+	_checar(not Validacao.propriedade_bool(alvo, &"nao_existe", false),
+		"propriedade_bool ausente usa padrão")
+	_checar(Validacao.propriedade_objeto(alvo, &"nao_existe") == null,
+		"propriedade_objeto ausente retorna null")
+	alvo.free()
 
 
 func _testar_configuracoes() -> void:
@@ -280,3 +302,205 @@ func _testar_configuracoes() -> void:
 		instancia.free()
 	Salvamento.apagar(caminho_novo)
 	DirAccess.remove_absolute(ProjectSettings.globalize_path(caminho_legado))
+
+
+## Extremos (Frente AF): save truncado/tipos errados/backup bom
+## preservado, abuso de pool/eventos/FSM, NaN na validação.
+func _testar_extremos() -> void:
+	print("[extremos]")
+	var caminho: String = PASTA + "/extremo.json"
+	Salvamento.apagar(caminho)
+	# Arquivo truncado no meio do JSON: cai pro backup, sem crash.
+	Salvamento.salvar(caminho, {"v": 1}, 1)
+	Salvamento.salvar(caminho, {"v": 2}, 1)
+	var f: FileAccess = FileAccess.open(caminho, FileAccess.READ)
+	var texto: String = f.get_as_text()
+	f.close()
+	var fw: FileAccess = FileAccess.open(caminho, FileAccess.WRITE)
+	fw.store_string(texto.substr(0, texto.length() / 2))
+	fw.close()
+	var r: Dictionary = Salvamento.carregar(caminho)
+	_checar(bool(r["ok"]) and r["origem"] == "backup"
+		and int(r["dados"]["v"]) == 1,
+		"principal truncado cai pro backup")
+	# Salvar por cima do principal corrompido NÃO destrói o backup bom.
+	Salvamento.salvar(caminho, {"v": 3}, 1)
+	r = Salvamento.carregar(caminho)
+	_checar(bool(r["ok"]) and int(r["dados"]["v"]) == 3,
+		"save novo sobre principal corrompido grava")
+	var fb: FileAccess = FileAccess.open(caminho + ".bak", FileAccess.READ)
+	var texto_bak: String = fb.get_as_text()
+	fb.close()
+	_checar(texto_bak.contains("checksum"),
+		"backup anterior preservado (não virou o arquivo corrompido)")
+	# Envelopes com tipos errados: tudo recusa sem crash.
+	for lixo: String in ["", "null", "[]", "42", "\"texto\"",
+			"{\"versao\": \"um\", \"dados\": \"{}\", \"checksum\": \"x\"}",
+			"{\"versao\": 1, \"dados\": {\"v\": 1}, \"checksum\": \"x\"}",
+			"{\"versao\": -3, \"dados\": \"{}\", \"checksum\": \"x\"}"]:
+		var fl: FileAccess = FileAccess.open(caminho, FileAccess.WRITE)
+		fl.store_string(lixo)
+		fl.close()
+		Salvamento.apagar(caminho + ".bak")
+		_checar(not bool(Salvamento.carregar(caminho)["ok"]),
+			"envelope inválido recusado: %s" % lixo.substr(0, 24))
+	# Payload que não é Dictionary mesmo com checksum certo.
+	var payload: String = "[1,2,3]"
+	var envelope: String = JSON.stringify({"versao": 1,
+		"checksum": payload.sha256_text(), "dados": payload})
+	var fp: FileAccess = FileAccess.open(caminho, FileAccess.WRITE)
+	fp.store_string(envelope)
+	fp.close()
+	_checar(not bool(Salvamento.carregar(caminho)["ok"]),
+		"payload não-Dictionary recusado")
+	# Versão futura no principal com backup válido: usa o backup.
+	Salvamento.apagar(caminho)
+	Salvamento.salvar(caminho, {"v": 1}, 1)
+	Salvamento.salvar(caminho, {"v": 99}, 99)
+	r = Salvamento.carregar(caminho, 1)
+	_checar(bool(r["ok"]) and r["origem"] == "backup"
+		and int(r["dados"]["v"]) == 1,
+		"versão futura cai pro backup suportado")
+	# Salvar com versão inválida/caminho impossível: erro, sem crash,
+	# e o save anterior fica intacto.
+	_checar(Salvamento.salvar(caminho, {"v": 5}, 0)
+		== ERR_INVALID_PARAMETER, "salvar versão 0 recusado")
+	_checar(Salvamento.salvar(PASTA + "/sem/pasta/save.json",
+		{"v": 5}, 1) != OK, "salvar em pasta inexistente retorna erro")
+	_checar(Salvamento.salvar("", {"v": 5}, 1) == ERR_INVALID_PARAMETER,
+		"salvar caminho vazio recusado")
+	# .tmp órfão nunca é tratado como save.
+	Salvamento.apagar(caminho)
+	var ft: FileAccess = FileAccess.open(caminho + ".tmp", FileAccess.WRITE)
+	ft.store_string(envelope)
+	ft.close()
+	_checar(not Salvamento.existe(caminho)
+		and not bool(Salvamento.carregar(caminho)["ok"]),
+		"temporário órfão ignorado")
+	Salvamento.apagar(caminho)
+	# Migrador que devolve lixo mantém os dados originais.
+	Salvamento.salvar(caminho, {"v": 7}, 1)
+	r = Salvamento.carregar(caminho, 2,
+		func(_d: Dictionary, _v: int) -> Variant: return "lixo")
+	_checar(bool(r["ok"]) and int(r["dados"]["v"]) == 7,
+		"migrador inválido não perde os dados")
+	Salvamento.apagar(caminho)
+
+	# Validação: NaN/INF/faixa invertida/objeto liberado.
+	_checar(Validacao.numero({"x": NAN}, "x", 0.8, 0.0, 1.0) == 0.8,
+		"numero NaN cai no padrão")
+	_checar(Validacao.numero({"x": INF}, "x", 0.8, 0.0, 1.0) == 1.0,
+		"numero INF limita no teto")
+	_checar(Validacao.numero({"x": 0.5}, "x", 0.8, 1.0, 0.0) == 0.5,
+		"numero com faixa invertida não quebra")
+	_checar(Validacao.inteiro({"x": 1e30}, "x", 3, 0, 10) == 10,
+		"inteiro gigante limita antes de converter")
+	_checar(Validacao.inteiro({"x": NAN}, "x", 3, 0, 10) == 3,
+		"inteiro NaN cai no padrão")
+	_checar(Validacao.delta_seguro(NAN) == 0.0
+		and Validacao.delta_seguro(-1.0) == 0.0
+		and Validacao.delta_seguro(0.016) == 0.016,
+		"delta_seguro saneia frame quebrado")
+	var morto: Node = Node.new()
+	morto.free()
+	_checar(not Validacao.propriedade_bool(morto, &"visible", false)
+		and Validacao.propriedade_objeto(morto, &"visible") == null,
+		"propriedade_* em objeto liberado usa padrão")
+
+	# Eventos sob abuso: esquema lixo, ouvinte que se desassina,
+	# ouvinte novo durante emissão, recursão, ouvinte liberado.
+	var bus: Eventos = Eventos.new()
+	_checar(not bus.definir_evento(&"lixo", [999])
+		and not bus.definir_evento(&"lixo2", ["int"])
+		and not bus.definir_evento(&"lixo3", [-1]),
+		"esquema de tipos inválido recusado na declaração")
+	bus.definir_evento(&"ping", [])
+	var contagem: Array[int] = [0]
+	var suporte: Array = [Callable()]
+	suporte[0] = func() -> void:
+		contagem[0] += 1
+		bus.desassinar(&"ping", suporte[0])
+	bus.assinar(&"ping", suporte[0])
+	bus.emitir(&"ping", [])
+	bus.emitir(&"ping", [])
+	_checar(contagem[0] == 1, "ouvinte que se desassina roda uma vez")
+	var tardio: Array[int] = [0]
+	var assina_tardio: Callable = func() -> void:
+		bus.assinar(&"ping", func() -> void: tardio[0] += 1)
+	bus.assinar(&"ping", assina_tardio)
+	bus.emitir(&"ping", [])
+	_checar(tardio[0] == 0,
+		"ouvinte assinado durante emissão espera a próxima")
+	bus.limpar()
+	var recursao: Array[int] = [0]
+	var recursivo: Callable
+	recursivo = func() -> void:
+		recursao[0] += 1
+		bus.emitir(&"ping", [])
+	bus.assinar(&"ping", recursivo)
+	bus.emitir(&"ping", [])
+	_checar(recursao[0] == Eventos.PROFUNDIDADE_MAX,
+		"emissão recursiva para no teto, sem stack overflow")
+	bus.limpar()
+	var no_ouvinte: Node = Node.new()
+	bus.assinar(&"ping", Callable(no_ouvinte, "queue_free"))
+	no_ouvinte.free()
+	_checar(bus.emitir(&"ping", []) == 0 and bus.assinantes(&"ping") == 0,
+		"ouvinte liberado é descartado na emissão")
+
+	# Pool sob abuso: capacidade 0, preaquecer negativo, objeto
+	# liberado guardado, fábrica devolvendo a mesma instância.
+	var pool0: Pool = Pool.new(func() -> RefCounted: return RefCounted.new(),
+		Callable(), Callable(), 0)
+	var obj0: Variant = pool0.pegar()
+	_checar(pool0.devolver(obj0) and pool0.disponiveis() == 0,
+		"capacidade 0 descarta na devolução")
+	pool0.preaquecer(-5)
+	_checar(pool0.disponiveis() == 0, "preaquecer negativo é no-op")
+	var criados_no: Array[int] = [0]
+	var pool_no: Pool = Pool.new(
+		func() -> Node:
+			criados_no[0] += 1
+			return Node.new(),
+		Callable(), Callable(), 4)
+	var no1: Variant = pool_no.pegar()
+	pool_no.devolver(no1)
+	(no1 as Node).free()
+	var no2: Variant = pool_no.pegar()
+	_checar(no2 != null and is_instance_valid(no2) and criados_no[0] == 2,
+		"livre liberado por fora não é reentregue")
+	pool_no.devolver(no2)
+	pool_no.esvaziar()
+	(no2 as Node).free()
+	var unico: RefCounted = RefCounted.new()
+	var pool_dup: Pool = Pool.new(func() -> RefCounted: return unico)
+	var primeiro: Variant = pool_dup.pegar()
+	_checar(primeiro == unico and pool_dup.pegar() == null,
+		"fábrica devolvendo instância em uso é recusada")
+
+	# FSM sob abuso: id sentinela, guarda não-bool, histórico limitado,
+	# transição encadeada de dentro do ao_entrar.
+	var fsm: MaquinaEstados = MaquinaEstados.new()
+	_checar(not fsm.registrar_estado(MaquinaEstados.SEM_ESTADO, "nulo"),
+		"registrar SEM_ESTADO recusado")
+	fsm.registrar_estado(0, "a")
+	fsm.registrar_estado(1, "b")
+	fsm.permitir(0, 1, func(_d: int, _p: int, _c: Dictionary) -> Variant:
+		return "sim")
+	fsm.iniciar(0)
+	_checar(not fsm.ir_para(1), "guarda não-bool veta (só true libera)")
+	fsm.permitir(0, 1)
+	fsm.permitir(1, 0)
+	for i: int in 40:
+		fsm.ir_para(1 if fsm.atual() == 0 else 0)
+	_checar(fsm.historico().size() == 32, "histórico limitado a 32")
+	var fsm2: MaquinaEstados = MaquinaEstados.new()
+	fsm2.registrar_estado(0, "inicio")
+	fsm2.registrar_estado(1, "meio",
+		func(_d: int, _p: int, _c: Dictionary) -> void: fsm2.ir_para(2))
+	fsm2.registrar_estado(2, "fim")
+	fsm2.permitir(0, 1)
+	fsm2.permitir(1, 2)
+	fsm2.iniciar(0)
+	_checar(fsm2.ir_para(1) and fsm2.atual() == 2,
+		"transição encadeada no ao_entrar termina no estado certo")

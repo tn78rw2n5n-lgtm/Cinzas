@@ -8,11 +8,18 @@ extends Node3D
 
 const C := preload("res://scripts/construtor.gd")
 const Visual := preload("res://scripts/visual.gd")
+const Audio := preload("res://scripts/audio_sintetico.gd")
 
 var porta: Node3D
 var escombros_marta: Node3D
 var escombros_spawn: Node3D
 var itens: Dictionary = {}  # id -> Node3D (pertences na casa)
+## Loot de sobrevivência (Frente AK): id -> Node3D, grupo
+## "loot_sobrevivencia", meta pickup_id/item/quantidade/
+## texto_interacao prontas p/ a frente de integração registrar o
+## pickup no gameplay (padrão pickup:<id> de lá). Fora de `itens`
+## de propósito: pertences têm fluxo próprio (etapa PERTENCES).
+var loot_sobrevivencia: Dictionary = {}
 var pos_spawn: Vector3 = Vector3(0.0, 0.1, -11.0)
 var pos_porta_inicial: Vector3 = Vector3(8.6, 0.0, -2.6)
 var pos_vao: Vector3 = Vector3(14.0, 0.0, 6.0)
@@ -46,6 +53,9 @@ var _exposicao_alvo: float = 1.0
 var _exposicao_timer: float = 0.0
 var _probe_casa: ReflectionProbe
 var _probe_mercado: ReflectionProbe
+var _efeitos_cena_para: Node  # otimizacao ja usada p/ efeitos (dedup)
+var _efeitos_cena: Array = []  # GPUParticles3D de criar_efeito (Frente V)
+var _emissores_localizados: Array = []  # [{no, era}] fogo/mar/TV (Frente AK)
 
 
 ## OmniLight padrão do mundo (antes: bloco de 7 linhas copiado em 8
@@ -130,12 +140,20 @@ func montar() -> void:
 	_detalhes_rua()
 	_planta_bairro()
 	_rota_capitulo1()
+	_loot_sobrevivencia()
 	_vegetacao()
 	_vida_ambiente()
 	_era_antes_props()
 	_era_depois_props()
 	_vida_cidade()
+	_modelos_cc0_rua()
+	_cc0_novos_bv()
 	_limites_perimetro()
+	_entulho_detalhado(Vector3(10.5, 0, -4.6), 2.0, 1101)
+	_entulho_detalhado(Vector3(-20.0, 0, -5.7), 2.0, 1102)
+	_entulho_detalhado(Vector3(44.9, 0, -4.1), 1.8, 1103)
+	_entulho_detalhado(Vector3(46.2, 0, 6.2), 2.4, 1104)
+	_entulho_detalhado(Vector3(-15.8, 0, 6.0), 2.6, 1105)
 	_fechar_lotes()
 	_radio_escombros()
 	_decals_e_contato()
@@ -144,12 +162,13 @@ func montar() -> void:
 	_chao_planar()
 	_aplicar_lod()
 	_fundir_estaticos()
+	_fundir_geometria()
+	_fundir_interior_bw()
+	_superficies_acusticas()
 	# Qualidade (frente E) manda nos niveis; aqui so reagimos ao sinal
 	# p/ parallax/feixes sem tocar em configuracoes.gd.
-	var cfg: Node = get_node_or_null("/root/Config")
-	if cfg != null and cfg.has_signal("qualidade_mudou"):
-		cfg.connect("qualidade_mudou", _ao_mudar_qualidade_visual)
-		_ao_mudar_qualidade_visual(Visual.nivel())
+	_conectar_qualidade()
+	_ao_mudar_qualidade_visual(Visual.nivel())
 
 
 func _process(delta: float) -> void:
@@ -197,25 +216,31 @@ func _process(delta: float) -> void:
 			(dados_ave[2] as Node3D).rotation.z = -bater
 	_atualizar_exposicao(delta)
 	_atualizar_vida(delta)
+	# LOD dos vizinhos + efeitos de cena: registra/cria quando a
+	# otimizacao do gameplay existir (irma do mundo, nasce depois do
+	# montar); checagem barata 2x/s ate os dois ligarem.
+	if _lod_vizinhos_para == null or _efeitos_cena_para == null:
+		_lod_checagem_t -= delta
+		if _lod_checagem_t <= 0.0:
+			_lod_checagem_t = 0.5
+			var pai: Node = get_parent()
+			if pai != null:
+				var otim_irma: Node = pai.get_node_or_null("Otimizacao")
+				registrar_vizinhos_lod(otim_irma)
+				_criar_efeitos_cena(otim_irma)
 
 
 func _ambiente() -> void:
 	# GI indireta equivalente (Mobile nao tem SDFGI/VoxelGI/SSAO/fog
 	# volumetrico): ceu procedural como IBL (ambient + reflexo), sol
 	# quente com sombra PCF, preenchimento frio do ceu, rebote quente
-	# do chao (color bleeding aproximado), fog de profundidade+altura,
-	# ACES + grading dessaturado pos-apocaliptico e bloom moderado.
+	# do chao (color bleeding aproximado). Estrutura/modo/distancia de
+	# sombra/grupos moram aqui; TODOS os valores de atmosfera (ceu,
+	# fog, ACES, glow, grading, energia/cor das 3 luzes) vem do perfil
+	# unico da Frente Z (visual.aplicar_atmosfera) — menu/antes/depois
+	# sao o mesmo filme. Nenhuma luz nova: sol + frio + rebote de sempre.
 	_ceu_mat = ProceduralSkyMaterial.new()
 	var ceu_mat: ProceduralSkyMaterial = _ceu_mat
-	ceu_mat.sky_top_color = Color(0.3, 0.4, 0.54)
-	ceu_mat.sky_horizon_color = Color(0.8, 0.67, 0.5)
-	ceu_mat.sky_curve = 0.11
-	ceu_mat.sky_energy_multiplier = 1.05
-	ceu_mat.ground_bottom_color = Color(0.15, 0.13, 0.11)
-	ceu_mat.ground_horizon_color = Color(0.58, 0.5, 0.42)
-	ceu_mat.ground_curve = 0.07
-	ceu_mat.sun_angle_max = 16.0
-	ceu_mat.sun_curve = 0.07
 	var ceu := Sky.new()
 	ceu.sky_material = ceu_mat
 	ceu.process_mode = Sky.PROCESS_MODE_AUTOMATIC
@@ -223,33 +248,8 @@ func _ambiente() -> void:
 	var env: Environment = _env
 	env.background_mode = Environment.BG_SKY
 	env.sky = ceu
-	env.background_energy_multiplier = 1.0
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
-	env.ambient_light_energy = 0.58
-	env.ambient_light_sky_contribution = 0.85
 	env.reflected_light_source = Environment.REFLECTION_SOURCE_SKY
-	env.fog_enabled = true
-	env.fog_light_color = Color(0.72, 0.63, 0.52)
-	env.fog_light_energy = 0.95
-	env.fog_sun_scatter = 0.32
-	env.fog_density = 0.0068
-	env.fog_sky_affect = 0.55
-	env.fog_height = 7.0
-	env.fog_height_density = 0.01
-	env.tonemap_mode = Environment.TONE_MAPPER_ACES
-	env.tonemap_exposure = 1.0
-	# Branco mais alto = rolloff de highlight mais suave (pele/ceu nao
-	# estouram no ACES); glow contido p/ nao lavar rosto em close.
-	env.tonemap_white = 1.25
-	env.glow_enabled = true
-	env.glow_intensity = 0.25
-	env.glow_strength = 0.65
-	env.glow_bloom = 0.03
-	env.glow_blend_mode = Environment.GLOW_BLEND_MODE_SOFTLIGHT
-	env.adjustment_enabled = true
-	env.adjustment_brightness = 1.0
-	env.adjustment_contrast = 1.06
-	env.adjustment_saturation = 0.80
 	var ambiente := WorldEnvironment.new()
 	ambiente.name = "Ambiente"
 	ambiente.environment = env
@@ -258,36 +258,28 @@ func _ambiente() -> void:
 	_sol = DirectionalLight3D.new()
 	var sol: DirectionalLight3D = _sol
 	sol.name = "Sol"
-	sol.rotation_degrees = Vector3(-38.0, -30.0, 0.0)
-	sol.light_color = Color(1.0, 0.84, 0.64)
-	sol.light_energy = 1.25
 	sol.shadow_enabled = true
 	sol.directional_shadow_max_distance = 70.0
 	sol.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS
 	sol.directional_shadow_blend_splits = true
 	sol.directional_shadow_split_1 = 0.14
-	sol.shadow_bias = 0.05
-	sol.shadow_normal_bias = 1.2
-	sol.shadow_blur = 1.1
 	sol.add_to_group("sol")
 	add_child(sol)
 	# Preenchimento frio (ceu oposto ao sol), sem sombra.
 	_luz_fria = DirectionalLight3D.new()
 	_luz_fria.name = "CeuFrio"
-	_luz_fria.rotation_degrees = Vector3(-42.0, 132.0, 0.0)
-	_luz_fria.light_color = Color(0.45, 0.58, 0.85)
-	_luz_fria.light_energy = 0.22
 	_luz_fria.shadow_enabled = false
 	add_child(_luz_fria)
 	# Rebote quente do asfalto/terra (color bleeding): luz fraca vindo
 	# de baixo, tinge fachadas sombreadas de ocre como GI faria.
 	_luz_rebote = DirectionalLight3D.new()
 	_luz_rebote.name = "ReboteChao"
-	_luz_rebote.rotation_degrees = Vector3(58.0, -24.0, 0.0)
-	_luz_rebote.light_color = Color(0.85, 0.62, 0.42)
-	_luz_rebote.light_energy = 0.16
 	_luz_rebote.shadow_enabled = false
 	add_child(_luz_rebote)
+	# Mundo monta na era depois; aplicar_era reaplica o perfil da era
+	# e _ao_mudar_qualidade_visual reaplica na troca de qualidade.
+	Visual.aplicar_atmosfera(env, ceu_mat, "depois", Visual.nivel(),
+		sol, _luz_fria, _luz_rebote)
 
 func _base(x0: float, x1: float, z0: float, z1: float, cor: Color) -> void:
 	C.caixa(self, "Base", Vector3((x0 + x1) * 0.5, -0.55, (z0 + z1) * 0.5),
@@ -313,6 +305,11 @@ func _chao_e_rua() -> void:
 	_base(13, 15, -21.5, 1.2, terra)
 	_base(13, 15, 10.8, 24, terra)
 	_base(13, 15, 28, 38, terra)
+	# Bolsao NE da praca do farol (Frente AR): chao ate as faces
+	# recuadas dos aterros (norte z=40,4 / leste x=70,4) e o canto
+	# sudeste sobre o fim soterrado do Canal 4.
+	_base(42, 72.8, 28, 42.8, terra)
+	_base(68, 72.8, 21.5, 28, terra)
 	# Asfalto rachado da Josino + calçadas com meio-fio.
 	var asfalto: Color = Color(0.23, 0.23, 0.24)
 	for trecho: Array in [[-40.0, -30.0], [-26.0, 13.0], [15.0, 68.0]]:
@@ -323,8 +320,11 @@ func _chao_e_rua() -> void:
 		C.caixa(self, "CalcadaNorte", Vector3(cx, 0.03, 11.6), Vector3(larg, 0.18, 3.0), Color(0.48, 0.46, 0.42), true, Vector3.ZERO, 0.95, 0.0, 0.0, 0.0, "calcada")
 		# Meio-fio só visual e rente à calçada: com colisão e topo a
 		# 0,19m ele virava degrau de 17cm que travava a cápsula.
-		C.caixa(self, "MeioFioSul", Vector3(cx, 0.05, 1.85), Vector3(larg, 0.18, 0.22), Color(0.62, 0.6, 0.56), false, Vector3.ZERO, 0.92, 0.0, 0.0, 0.0, "concreto")
-		C.caixa(self, "MeioFioNorte", Vector3(cx, 0.05, 10.15), Vector3(larg, 0.18, 0.22), Color(0.62, 0.6, 0.56), false, Vector3.ZERO, 0.92, 0.0, 0.0, 0.0, "concreto")
+		C.caixa(self, "MeioFioSul", Vector3(cx, 0.05, 1.85), Vector3(larg, 0.18, 0.22), Color(0.9, 0.88, 0.84), false, Vector3.ZERO, 0.92, 0.0, 0.0, 0.0, "meio_fio")
+		C.caixa(self, "MeioFioNorte", Vector3(cx, 0.05, 10.15), Vector3(larg, 0.18, 0.22), Color(0.9, 0.88, 0.84), false, Vector3.ZERO, 0.92, 0.0, 0.0, 0.0, "meio_fio")
+		# Sarjeta: faixa de asfalto escuro/oleoso rente ao meio-fio.
+		C.caixa(self, "SarjetaSul", Vector3(cx, 0.028, 2.25), Vector3(larg, 0.025, 0.55), Color(0.16, 0.16, 0.17), false, Vector3.ZERO, 0.85, 0.0, 0.0, 0.0, "asfalto_remendado")
+		C.caixa(self, "SarjetaNorte", Vector3(cx, 0.028, 9.75), Vector3(larg, 0.025, 0.55), Color(0.16, 0.16, 0.17), false, Vector3.ZERO, 0.85, 0.0, 0.0, 0.0, "asfalto_remendado")
 	# Av. Murilo Dantas: avenida larga a leste, cruzando a Josino.
 	C.caixa(self, "AsfaltoMurilo", Vector3(59, -0.04, 1.2), Vector3(8.4, 0.12, 45.4), asfalto, true, Vector3.ZERO, 0.96, 0.0, 0.0, 0.0, "asfalto")
 	C.caixa(self, "CanteiroMurilo", Vector3(59, 0.1, 1.2), Vector3(1.1, 0.24, 45.4), Color(0.34, 0.4, 0.24), true, Vector3.ZERO, 0.98, 0.0, 0.0, 0.0, "terra")
@@ -334,8 +334,8 @@ func _chao_e_rua() -> void:
 	C.caixa(self, "AvAdelNunes", Vector3(20, -0.03, 22.4), Vector3(92, 0.12, 3.2), asfalto, true, Vector3.ZERO, 0.96, 0.0, 0.0, 0.0, "asfalto")
 	C.caixa(self, "AvJoseTomaz", Vector3(20, -0.03, -19.9), Vector3(92, 0.12, 3.2), asfalto, true, Vector3.ZERO, 0.96, 0.0, 0.0, 0.0, "asfalto")
 	for cic: Array in [[20.0, 20.55, 92.0, 0.0], [20.0, -18.05, 92.0, 0.0]]:
-		C.caixa(self, "Ciclovia", Vector3(cic[0], 0.035, cic[1]), Vector3(cic[2], 0.03, 1.1), Color(0.5, 0.2, 0.16), false)
-	C.caixa(self, "CicloviaCanal3", Vector3(-22.55, 0.035, -2), Vector3(1.1, 0.03, 62), Color(0.5, 0.2, 0.16), false)
+		C.caixa(self, "Ciclovia", Vector3(cic[0], 0.035, cic[1]), Vector3(cic[2], 0.03, 1.1), Color(1.0, 0.98, 0.96), false, Vector3.ZERO, 0.9, 0.0, 0.0, 0.0, "ciclovia")
+	C.caixa(self, "CicloviaCanal3", Vector3(-22.55, 0.035, -2), Vector3(1.1, 0.03, 62), Color(1.0, 0.98, 0.96), false, Vector3.ZERO, 0.9, 0.0, 0.0, 0.0, "ciclovia")
 	# Faixas desbotadas da Josino e da Murilo (MultiMesh: 1 draw call,
 	# fora do grupo de vegetação pra não sumirem na qualidade Baixa).
 	var malha_faixa := BoxMesh.new()
@@ -374,6 +374,47 @@ func _chao_e_rua() -> void:
 		juntas.append(Transform3D(Basis.IDENTITY, Vector3(jx, 0.125, 0.4)))
 		juntas.append(Transform3D(Basis.IDENTITY, Vector3(jx, 0.125, 11.6)))
 	C.multimesh(self, "JuntasCalcada", malha_junta, Color(0.3, 0.29, 0.26), juntas, 42.0, "")
+	# Remendos retangulares de asfalto novo (fundidos, 1 draw) com junta
+	# de betume nas bordas; alinhados a rua como remendo de prefeitura.
+	var rng_rua := RandomNumberGenerator.new()
+	rng_rua.seed = 90210
+	var remendos := C.Malha.new()
+	for i: int in 16:
+		var rx: float = rng_rua.randf_range(-23, 62)
+		if rx > 11.5 and rx < 16.5:
+			continue
+		var rz: float = rng_rua.randf_range(3.0, 9.0)
+		var rcomp: float = rng_rua.randf_range(2.2, 4.6)
+		var rlarg: float = rng_rua.randf_range(1.2, 2.2)
+		remendos.caixa(Vector3(rx, 0.032, rz), Vector3(rcomp, 0.028, rlarg),
+			Color(0.32, 0.32, 0.34).darkened(rng_rua.randf_range(0, 0.25)))
+		for borda: float in [-1.0, 1.0]:
+			remendos.caixa(Vector3(rx, 0.048, rz + borda * rlarg * 0.5),
+				Vector3(rcomp, 0.012, 0.09), Color(0.07, 0.07, 0.08))
+			remendos.caixa(Vector3(rx + borda * rcomp * 0.5, 0.048, rz),
+				Vector3(0.09, 0.012, rlarg), Color(0.07, 0.07, 0.08))
+	for i: int in 6:
+		var rz2: float = rng_rua.randf_range(-16, 20)
+		remendos.caixa(Vector3(rng_rua.randf_range(56.5, 61.5), 0.032, rz2),
+			Vector3(rng_rua.randf_range(1.4, 2.4), 0.028, rng_rua.randf_range(2.4, 4.2)),
+			Color(0.32, 0.32, 0.34).darkened(rng_rua.randf_range(0, 0.25)))
+	var remendos_mi: MeshInstance3D = remendos.fechar("RemendosAsfalto",
+		C.material_vertice("asfalto_remendado", 0.92), false)
+	remendos_mi.set_meta("otim_isento", true)
+	remendos_mi.visibility_range_end = 75.0
+	remendos_mi.visibility_range_end_margin = 8.0
+	add_child(remendos_mi)
+	# Juntas de dilatacao do meio-fio a cada ~3m (1 MultiMesh).
+	var malha_junta_mf := BoxMesh.new()
+	malha_junta_mf.size = Vector3(0.05, 0.19, 0.24)
+	var juntas_mf: Array = []
+	for i: int in 30:
+		var jx2: float = -24.0 + float(i) * 3.0
+		if jx2 > 12.5 and jx2 < 15.5:
+			continue
+		juntas_mf.append(Transform3D(Basis.IDENTITY, Vector3(jx2, 0.05, 1.85)))
+		juntas_mf.append(Transform3D(Basis.IDENTITY, Vector3(jx2, 0.05, 10.15)))
+	C.multimesh(self, "JuntasMeioFio", malha_junta_mf, Color(0.36, 0.35, 0.32), juntas_mf, 48.0, "")
 
 
 func _parede(nome: String, pos: Vector3, tam: Vector3, cor: Color, rot: Vector3 = Vector3.ZERO) -> void:
@@ -397,19 +438,140 @@ func _casa_marley() -> void:
 	_parede("CasaVerga", Vector3(0.1, 2.75, -7), Vector3(3.6, 0.7, 0.3), parede)
 	# Janela quebrada na frente (vidro estilhaçado sem colisão fina).
 	C.caixa(self, "JanelaQuebrada", Vector3(-3.1, 1.8, -6.82), Vector3(1.4, 1.1, 0.04), Color(0.5, 0.62, 0.68, 0.35), false, Vector3.ZERO, 0.15, 0.3, 0.0, 0.0, "vidro")
-	# Divisórias internas com vãos (quarto/cozinha).
-	_parede("Divisoria1", Vector3(-1.2, 1.4, -12.6), Vector3(0.22, 2.8, 4.8), parede_int)
+	# Divisórias internas com vãos (quarto/cozinha). Frente BD: a
+	# Divisoria1 era contínua (z -15..-10,2) e o único acesso ao
+	# quarto era a fresta de 0,5m entre o braço do sofá e a divisória
+	# — cápsula de 0,68m não passava e a mochila (raio 1,7m) ficava
+	# inalcançável a pé (scan BFS). Agora há vão de porta de 1,15m
+	# (z -11,35..-10,2) com batente; o trecho sul guarda fotos/
+	# espelho/poster nos mesmos lugares de antes.
+	_parede("Divisoria1", Vector3(-1.2, 1.4, -13.175), Vector3(0.22, 2.8, 3.65), parede_int)
+	_parede("Divisoria1Norte", Vector3(-1.2, 1.4, -10.12), Vector3(0.22, 2.8, 0.16), parede_int)
 	_parede("Divisoria2", Vector3(2.2, 1.4, -11.4), Vector3(4.4, 2.8, 0.22), parede_int)
+	# Batente da porta do quarto + verga sobre o vão.
+	var batente := C.Malha.new()
+	var cor_batente := Color(0.55, 0.42, 0.29)
+	batente.caixa(Vector3(-1.2, 1.05, -11.35), Vector3(0.3, 2.1, 0.09), cor_batente)
+	batente.caixa(Vector3(-1.2, 2.16, -10.78), Vector3(0.3, 0.12, 1.24), cor_batente)
+	var batente_mi: MeshInstance3D = batente.fechar("BatenteQuarto",
+		C.material_vertice("madeira", 0.85))
+	batente_mi.set_meta("otim_isento", true)
+	add_child(batente_mi)
 	# Laje/telhado desabado inclinado sobre a sala (sem atravessar: tem colisão).
 	C.caixa(self, "LajeCaida", Vector3(-1.6, 2.98, -9.4), Vector3(5.6, 0.22, 4.2), Color(0.52, 0.46, 0.4), true, Vector3(10, 0, -5), 0.95, 0.0, 0.0, 0.0, "concreto")
 	C.caixa(self, "TelhaCaida", Vector3(2.8, 0.35, -8.6), Vector3(2.6, 0.16, 2.0), Color(0.6, 0.34, 0.24), true, Vector3(-6, 18, 4), 0.95, 0.0, 0.0, 0.0, "telha")
-	# Móveis tombados/quebrados.
-	C.caixa(self, "Sofa", Vector3(-2.9, 0.42, -9.2), Vector3(2.1, 0.75, 0.9), Color(0.32, 0.36, 0.42), true, Vector3(0, 12, 3), 0.98, 0.0, 0.0, 0.0, "tecido")
-	C.caixa(self, "TVQuebrada", Vector3(-2.7, 0.5, -7.7), Vector3(1.25, 0.75, 0.08), Color(0.06, 0.07, 0.09), true, Vector3(72, 8, 0), 0.25, 0.2)
-	C.caixa(self, "MesaCozinha", Vector3(3.1, 0.68, -13.4), Vector3(1.5, 0.09, 0.95), Color(0.45, 0.32, 0.2), true, Vector3(0, -9, 5), 0.85, 0.0, 0.0, 0.0, "madeira")
-	C.caixa(self, "GeladeiraCaida", Vector3(3.9, 0.42, -12.2), Vector3(0.75, 0.8, 1.7), Color(0.85, 0.86, 0.84), true, Vector3(0, 14, 0), 0.4, 0.3, 0.0, 0.0, "metal_ferrugem")
-	C.caixa(self, "Cama", Vector3(-3.55, 0.35, -13.9), Vector3(1.5, 0.55, 2.1), Color(0.5, 0.46, 0.52), true, Vector3(0, 4, -2), 0.98, 0.0, 0.0, 0.7)
+	# Móveis tombados/quebrados: modelos CC0 profissionais (mesmos das
+	# versões íntegras da era antes, com tint de poeira/cinza e tombo).
+	# Nomes Sofa/MesaCozinha/Cama/TVQuebrada seguem em NOMES_DESTRUICAO.
+	C.modelo_cc0(self, "sofa", "Sofa", Vector3(-2.9, 0.03, -9.2),
+		Vector3(0, 10, 2), Vector3(0.79, 0.88, 0.85),
+		{"cor": Color(0.74, 0.71, 0.68), "colisao": Vector3(2.6, 0.95, 0.85),
+		"fallback_tam": Vector3(2.66, 0.85, 1.06),
+		"fallback_cor": Color(0.32, 0.36, 0.42)})
+	C.modelo_cc0(self, "tv_tubo", "TVQuebrada", Vector3(-2.7, 0.3, -7.75),
+		Vector3(66, 14, 8), Vector3.ONE * 1.7,
+		{"cor": Color(0.7, 0.69, 0.67), "colisao": Vector3(0.4, 0.42, 0.35),
+		"fallback_tam": Vector3(0.4, 0.42, 0.35),
+		"fallback_cor": Color(0.06, 0.07, 0.09)})
+	C.modelo_cc0(self, "mesa_jantar", "MesaCozinha", Vector3(3.1, 0.02, -13.4),
+		Vector3(2, -9, 4), Vector3(0.66, 0.85, 0.66),
+		{"cor": Color(0.76, 0.72, 0.68), "colisao": Vector3(2.2, 0.85, 1.35),
+		"fallback_tam": Vector3(2.26, 0.88, 1.39),
+		"fallback_cor": Color(0.45, 0.32, 0.2)})
+	# Cadeiras da cozinha depois: uma torta, uma caída de costas.
+	# (A torta saiu de cima da geladeira caída: 2,35/-12,62 era o
+	# lugar onde o corpo dela agora deita.)
+	C.modelo_cc0(self, "cadeira_madeira", "CadeiraCozinhaTorta",
+		Vector3(1.55, 0.02, -12.9), Vector3(0, 168, 6), Vector3.ONE,
+		{"cor": Color(0.74, 0.71, 0.68), "colisao": Vector3(0.42, 0.9, 0.5),
+		"fallback_tam": Vector3(0.43, 0.96, 0.54),
+		"fallback_cor": Color(0.5, 0.36, 0.22)})
+	C.modelo_cc0(self, "cadeira_madeira", "CadeiraCozinhaCaida",
+		Vector3(3.35, 0.26, -14.05), Vector3(84, 12, 0), Vector3.ONE,
+		{"cor": Color(0.72, 0.69, 0.66),
+		"fallback_tam": Vector3(0.43, 0.96, 0.54),
+		"fallback_cor": Color(0.5, 0.36, 0.22)})
+	# Geladeira caída (sem CC0 de geladeira no catálogo). Frente BD:
+	# ela deitava ao longo de Z e invadia fogão e mesa ao mesmo
+	# tempo (1,7m não cabe no vão de 0,68m entre os dois). Agora
+	# caiu de costas pra cozinha, como a frente -X dela manda:
+	# comprimento em X, topo encostado na parede leste, porta do
+	# freezer fechada, porta principal ARRANCADA (a folha está no
+	# chão em _era_depois_props) mostrando a cavidade com
+	# prateleiras e potes, borracha de vedação, dobradiças, pés e
+	# poça do degelo na ponta oeste. Sem bloquear a rota: sobra a
+	# faixa norte (divisória) e o corredor oeste da mesa.
+	var geladeira := Node3D.new()
+	geladeira.name = "GeladeiraCaida"
+	geladeira.set_meta("rotulo", "GeladeiraCaida")
+	geladeira.position = Vector3(3.38, 0.37, -12.58)
+	geladeira.rotation_degrees = Vector3(0, -4, 0)
+	add_child(geladeira)
+	C.caixa(geladeira, "CorpoGeladeiraCaida", Vector3.ZERO,
+		Vector3(1.72, 0.7, 0.7), Color(0.8, 0.8, 0.78), true,
+		Vector3.ZERO, 0.42, 0.25, 0.0, 0.0, "metal_ferrugem")
+	var gel_detalhe := C.Malha.new()
+	var cor_porta_gel := Color(0.84, 0.84, 0.82)
+	# Porta do freezer (ponta leste) + friso + puxador.
+	gel_detalhe.caixa(Vector3(0.56, 0.365, 0), Vector3(0.56, 0.03, 0.62), cor_porta_gel)
+	gel_detalhe.caixa(Vector3(0.26, 0.37, 0), Vector3(0.035, 0.035, 0.62),
+		Color(0.5, 0.51, 0.5))
+	gel_detalhe.viga(Vector3(0.34, 0.42, -0.14), Vector3(0.34, 0.42, 0.14),
+		0.016, Color(0.62, 0.63, 0.62), 8)
+	# Cavidade da porta arrancada: fundo escuro, vedação, prateleiras.
+	gel_detalhe.caixa(Vector3(-0.3, 0.355, 0), Vector3(1.02, 0.025, 0.58),
+		Color(0.32, 0.34, 0.33))
+	for lado_ved: float in [-1.0, 1.0]:
+		gel_detalhe.caixa(Vector3(-0.3, 0.375, lado_ved * 0.3),
+			Vector3(1.06, 0.03, 0.045), Color(0.55, 0.56, 0.54))
+		gel_detalhe.caixa(Vector3(-0.3 + lado_ved * 0.53, 0.375, 0),
+			Vector3(0.045, 0.03, 0.6), Color(0.55, 0.56, 0.54))
+	for i: int in 3:
+		gel_detalhe.caixa(Vector3(-0.62 + float(i) * 0.32, 0.385, 0),
+			Vector3(0.025, 0.035, 0.54), Color(0.68, 0.7, 0.68))
+	# Potes/garrafa tombados dentro da cavidade (sem marca).
+	gel_detalhe.cilindro(Vector3(-0.55, 0.42, -0.14), 0.055, 0.055, 0.16,
+		Color(0.72, 0.5, 0.3), 10, Basis(Vector3.BACK, PI * 0.5))
+	gel_detalhe.cilindro(Vector3(-0.18, 0.42, 0.13), 0.045, 0.045, 0.2,
+		Color(0.4, 0.55, 0.45), 10, Basis(Vector3.BACK, PI * 0.5))
+	gel_detalhe.caixa(Vector3(-0.38, 0.41, 0.16), Vector3(0.16, 0.07, 0.12),
+		Color(0.78, 0.72, 0.55), Basis(Vector3.UP, 0.4))
+	# Dobradiças expostas + pés na ponta oeste (base da geladeira).
+	for dz_dob: float in [-0.24, 0.24]:
+		gel_detalhe.caixa(Vector3(0.24, 0.39, dz_dob), Vector3(0.07, 0.04, 0.07),
+			Color(0.45, 0.46, 0.45))
+		gel_detalhe.cilindro(Vector3(-0.88, -0.18, dz_dob), 0.035, 0.04, 0.09,
+			Color(0.2, 0.2, 0.21), 8, Basis(Vector3.BACK, PI * 0.5))
+	var gel_mi: MeshInstance3D = gel_detalhe.fechar("DetalheGeladeiraCaida",
+		C.material_vertice("generico", 0.45, 0.2))
+	gel_mi.set_meta("otim_isento", true)
+	geladeira.add_child(gel_mi)
+	C.caixa(self, "PocaDegelo", Vector3(2.28, 0.085, -12.28),
+		Vector3(0.85, 0.015, 0.62), Color(0.3, 0.36, 0.38, 0.8), false,
+		Vector3(0, 18, 0), 0.12, 0.2)
+	C.caixa(self, "PocaDegelo2", Vector3(2.62, 0.085, -12.95),
+		Vector3(0.5, 0.015, 0.4), Color(0.3, 0.36, 0.38, 0.65), false,
+		Vector3(0, -24, 0), 0.12, 0.2)
+	# Cama de ferro CC0 enferrujada + colchão sujo torto por cima.
+	C.modelo_cc0(self, "cama_ferro", "Cama", Vector3(-3.55, 0.02, -13.9),
+		Vector3(0, 3, -1), Vector3(1.35, 0.92, 1.0),
+		{"cor": Color(0.8, 0.74, 0.7), "colisao": Vector3(0.9, 0.75, 2.0),
+		"fallback_tam": Vector3(0.9, 1.16, 2.0),
+		"fallback_cor": Color(0.5, 0.46, 0.52)})
+	C.caixa(self, "ColchaoSujo", Vector3(-3.55, 0.52, -13.85),
+		Vector3(1.18, 0.2, 1.9), Color(0.58, 0.54, 0.48), false,
+		Vector3(1, 5, -2), 0.99, 0.0, 0.0, 0.0, "tecido")
+	C.caixa(self, "LencolCaido", Vector3(-2.92, 0.34, -13.4),
+		Vector3(0.05, 0.5, 0.9), Color(0.66, 0.62, 0.55), false,
+		Vector3(0, 4, 3), 0.99, 0.0, 0.0, 0.0, "tecido")
+	# Guarda-roupa torto com porta aberta e roupa caindo.
 	C.caixa(self, "GuardaRoupa", Vector3(-4.0, 1.05, -11.6), Vector3(0.7, 2.1, 1.6), Color(0.4, 0.28, 0.18), true, Vector3(0, 0, 3), 0.85, 0.0, 0.0, 0.0, "madeira")
+	C.caixa(self, "PortaGuardaAberta", Vector3(-3.62, 1.0, -12.48),
+		Vector3(0.04, 1.9, 0.72), Color(0.44, 0.31, 0.2), false,
+		Vector3(0, -38, 2), 0.85, 0.0, 0.0, 0.0, "madeira")
+	C.caixa(self, "RoupaGuardaCaindo", Vector3(-3.6, 0.55, -11.9),
+		Vector3(0.08, 0.85, 0.4), Color(0.42, 0.48, 0.58), false,
+		Vector3(0, 6, 4), 0.99, 0.0, 0.0, 0.0, "tecido")
 	# Escombros onde Marley acorda (removidos na sequência de abertura).
 	escombros_spawn = Node3D.new()
 	escombros_spawn.name = "EscombrosSpawn"
@@ -425,10 +587,10 @@ func _casa_marley() -> void:
 	_luz_casa = _luz_omni(Vector3(0, 2.4, -10.5), Color(1.0, 0.91, 0.8), 0.7, 9.0)
 	_entulho_casa()
 	# Pertences SEM marcador: objetos reais nos cômodos.
-	itens["mochila"] = _item_mochila(Vector3(-3.0, 0.72, -13.8))
+	itens["mochila"] = _item_mochila(Vector3(-3.05, 0.66, -13.8))
 	itens["faca"] = _item_faca(Vector3(3.0, 0.8, -13.3))
 	itens["garrafa"] = _item_garrafa(Vector3(3.55, 0.8, -13.6))
-	itens["foto"] = _item_foto(Vector3(-2.4, 0.86, -9.0))
+	itens["foto"] = _item_foto(Vector3(-2.35, 0.52, -9.02))
 
 
 func _item_mochila(pos: Vector3) -> Node3D:
@@ -437,6 +599,11 @@ func _item_mochila(pos: Vector3) -> Node3D:
 	add_child(raiz)
 	C.caixa(raiz, "Mochila", Vector3.ZERO, Vector3(0.42, 0.55, 0.26), Color(0.2, 0.3, 0.22), false, Vector3(-12, 20, 0))
 	C.caixa(raiz, "BolsoMochila", Vector3(0, -0.08, 0.16), Vector3(0.3, 0.28, 0.08), Color(0.16, 0.24, 0.18), false, Vector3(-12, 20, 0))
+	C.caixa(raiz, "FechoMochila", Vector3(0, 0.2, 0.14), Vector3(0.34, 0.07, 0.03), Color(0.13, 0.19, 0.15), false, Vector3(-12, 20, 0))
+	for lado_alca_i: float in [-1.0, 1.0]:
+		C.caixa(raiz, "AlcaMochila", Vector3(lado_alca_i * 0.11, 0.05, -0.16),
+			Vector3(0.07, 0.42, 0.03), Color(0.14, 0.21, 0.16), false,
+			Vector3(-6, 20, lado_alca_i * 4.0))
 	return raiz
 
 
@@ -468,6 +635,104 @@ func _item_foto(pos: Vector3) -> Node3D:
 	return raiz
 
 
+## Loot de sobrevivência (Frente AK): fonte no mundo dos ingredientes
+## de crafting da Frente AF (pano+alcool -> bandagem,
+## kit_incompleto+alcool -> kit_medico). Pontos plausíveis FORA do
+## caminho crítico (casa/mercado/avenida), visual simples e
+## reconhecível, SEM colisão (nunca trava rota), só era depois.
+## Interação/pickup é do gameplay: cada raiz vai no grupo
+## "loot_sobrevivencia" e em loot_sobrevivencia[id], com meta
+## pickup_id/item/quantidade/texto_interacao pronta p/ registrar
+## como pickup:<id> (mesmo padrão dos pickups de lá) e esconder ao
+## pegar. Coordenadas/ids documentados em docs/cenario.md (AK).
+## otim_isento na raiz: a fusão de estáticos não dissolve o item.
+func _loot_sobrevivencia() -> void:
+	# [id, item, posição (base do objeto), giro_y, texto]
+	var definicoes: Array = [
+		["pano_casa", "pano", Vector3(-3.35, 0.78, -12.15), 18.0,
+			"Pegar pano limpo"],
+		["alcool_casa", "alcool", Vector3(3.95, 0.97, -14.72), 0.0,
+			"Pegar álcool"],
+		["pano_mercado", "pano", Vector3(41.4, 1.62, -10.5), -24.0,
+			"Pegar pano limpo"],
+		["alcool_mercado", "alcool", Vector3(36.6, 1.62, -10.5), 0.0,
+			"Pegar álcool"],
+		["kit_incompleto_mercado", "kit_incompleto",
+			Vector3(42.3, 0.92, -9.2), -14.0,
+			"Pegar kit incompleto"],
+		["alcool_farmacia", "alcool", Vector3(5.9, 0.03, 13.55), 0.0,
+			"Pegar álcool"],
+		["kit_incompleto_posto", "kit_incompleto",
+			Vector3(27.9, 0.03, 13.55), 32.0,
+			"Pegar kit incompleto"],
+		["pano_avenida", "pano", Vector3(21.6, 0.13, -4.35), -38.0,
+			"Pegar pano limpo"],
+	]
+	for definicao: Array in definicoes:
+		var id: String = String(definicao[0])
+		var item: String = String(definicao[1])
+		var raiz := Node3D.new()
+		raiz.name = "Loot_" + id
+		raiz.position = definicao[2]
+		raiz.rotation_degrees = Vector3(0, float(definicao[3]), 0)
+		raiz.set_meta("otim_isento", true)
+		raiz.set_meta("pickup_id", id)
+		raiz.set_meta("item", item)
+		raiz.set_meta("quantidade", 1)
+		raiz.set_meta("texto_interacao", String(definicao[4]))
+		raiz.add_to_group("loot_sobrevivencia")
+		_depois(raiz)
+		add_child(raiz)
+		match item:
+			"pano":
+				# Pilha de panos dobrados com faixa azul: lê de longe
+				# como tecido limpo, não como entulho.
+				for camada: int in 3:
+					C.caixa(raiz, "PanoDobrado",
+						Vector3(0, 0.025 + float(camada) * 0.045, 0),
+						Vector3(0.34, 0.045, 0.26),
+						Color(0.88, 0.87, 0.82).darkened(
+							float(camada) * 0.05),
+						false, Vector3(0, float(camada) * 7.0, 0),
+						0.99, 0.0, 0.0, 0.0, "tecido")
+				C.caixa(raiz, "FaixaPano", Vector3(0, 0.145, 0),
+					Vector3(0.35, 0.02, 0.07), Color(0.25, 0.45, 0.7),
+					false, Vector3(0, 14, 0))
+			"alcool":
+				# Frasco de álcool: corpo translúcido azulado, rótulo
+				# branco e tampa azul (distinto da garrafa de água).
+				C.cilindro(raiz, "FrascoAlcool", Vector3(0, 0.13, 0),
+					0.055, 0.065, 0.26, Color(0.55, 0.75, 0.85, 0.8),
+					false, Vector3.ZERO, 12, 0.18)
+				C.cilindro(raiz, "RotuloAlcool", Vector3(0, 0.12, 0),
+					0.067, 0.067, 0.11, Color(0.93, 0.92, 0.88),
+					false, Vector3.ZERO, 12, 0.7)
+				C.cilindro(raiz, "TampaAlcool", Vector3(0, 0.29, 0),
+					0.032, 0.032, 0.06, Color(0.15, 0.3, 0.75),
+					false, Vector3.ZERO, 10, 0.45)
+			"kit_incompleto":
+				# Caixa de primeiros socorros ABERTA e com vão vazio:
+				# cruz vermelha lê "kit", tampa aberta + slot escuro
+				# lê "incompleto" (o completo do gameplay é fechado).
+				C.caixa(raiz, "CaixaKitIncompleto",
+					Vector3(0, 0.09, 0), Vector3(0.42, 0.18, 0.32),
+					Color(0.85, 0.84, 0.8), false)
+				C.caixa(raiz, "VaoKitIncompleto",
+					Vector3(0.08, 0.185, 0), Vector3(0.2, 0.02, 0.24),
+					Color(0.16, 0.15, 0.14), false)
+				C.caixa(raiz, "CruzKitIncompletoH",
+					Vector3(-0.11, 0.185, 0), Vector3(0.16, 0.02, 0.055),
+					Color(0.72, 0.16, 0.14), false)
+				C.caixa(raiz, "CruzKitIncompletoV",
+					Vector3(-0.11, 0.185, 0), Vector3(0.055, 0.02, 0.16),
+					Color(0.72, 0.16, 0.14), false)
+				C.caixa(raiz, "TampaKitIncompleto",
+					Vector3(0, 0.24, -0.24), Vector3(0.42, 0.03, 0.32),
+					Color(0.8, 0.79, 0.75), false,
+					Vector3(-58, 0, 0))
+		loot_sobrevivencia[id] = raiz
+
+
 func _entulho(centro: Vector3, quantidade: int, raio: float) -> void:
 	# Visual em lote MultiMesh (1 draw call pra ~180 pedaços), colisão
 	# separada por pedaço. Mesma sequência de RNG da versão antiga.
@@ -475,67 +740,54 @@ func _entulho(centro: Vector3, quantidade: int, raio: float) -> void:
 		var tam: float = _rng.randf_range(0.3, 1.1)
 		var pos: Vector3 = centro + Vector3(_rng.randf_range(-raio, raio), tam * 0.2, _rng.randf_range(-raio * 0.7, raio * 0.7))
 		var tamanho := Vector3(tam, tam * 0.5, tam * 0.75)
+		var sorteio: float = _rng.randf()
 		var cor: Color = Color(0.45, 0.42, 0.38).darkened(_rng.randf_range(0, 0.4))
+		if sorteio < 0.3:
+			cor = Color(0.58, 0.3, 0.2).darkened(_rng.randf_range(0, 0.35))  # tijolo
+		elif sorteio < 0.45:
+			cor = Color(0.6, 0.36, 0.24).darkened(_rng.randf_range(0, 0.3))  # telha
 		var rot := Vector3(_rng.randf_range(-12, 12), _rng.randf_range(0, 180), _rng.randf_range(-9, 9))
 		_peca_lote("EntulhoLote", pos, tamanho, rot, cor)
 		_colisao_caixa("Entulho", pos, tamanho, rot)
 
 
 func _casa_vizinha(x: float, cor: Color, destruida: float) -> void:
-	# Casa sergipana: telhado ceramico de 4 aguas com beiral/calha,
-	# janelas com moldura e grade, porta com degrau, ar-condicionado.
-	# destruida 0..1 inclina/derruba (eras registradas).
-	var inclina: float = destruida * 3.5
-	var corpo_casa: Node3D = C.caixa(self, "CasaVizinha", Vector3(x, 1.6, -11), Vector3(7.6, 3.2, 7.6), cor, true, Vector3(0, 0, inclina), 0.95, 0.0, 0.0, 0.0, "reboco")
-	_casas_era.append({"no": corpo_casa, "pos_antes": Vector3(x, 1.6, -11), "rot_antes": Vector3.ZERO,
-		"pos_depois": Vector3(x, 1.6, -11), "rot_depois": Vector3(0, 0, inclina)})
-	var telhado_malha := C.Malha.new()
-	telhado_malha.telhado_quatro_aguas(Vector3.ZERO, 7.6, 7.6, 1.65,
-		Color(0.56, 0.32, 0.22), Color(0.66, 0.4, 0.27), 0.62)
-	# Calha + condutor na frente.
-	telhado_malha.viga(Vector3(-4.35, -0.22, 4.42), Vector3(4.35, -0.22, 4.42),
-		0.07, Color(0.55, 0.56, 0.57), 6)
-	telhado_malha.viga(Vector3(4.1, -0.22, 4.42), Vector3(4.1, -3.1, 4.0),
-		0.045, Color(0.5, 0.51, 0.52), 6)
-	var telhado_casa: MeshInstance3D = telhado_malha.fechar("Telhado",
-		C.material_vertice("telha", 0.92))
-	telhado_casa.set_meta("otim_isento", true)
-	telhado_casa.position = Vector3(x, 3.2 - destruida * 0.9, -11)
-	telhado_casa.rotation_degrees = Vector3(destruida * 10.0, 0, inclina * 1.6)
-	add_child(telhado_casa)
-	_casas_era.append({"no": telhado_casa, "pos_antes": Vector3(x, 3.2, -11), "rot_antes": Vector3.ZERO,
-		"pos_depois": Vector3(x, 3.2 - destruida * 0.9, -11), "rot_depois": Vector3(destruida * 10.0, 0, inclina * 1.6)})
-	# Colisao do telhado (caixa inclinada fiel ao volume).
-	var corpo_telhado := StaticBody3D.new()
-	corpo_telhado.name = "ColisaoTelhado"
-	var forma_t := BoxShape3D.new()
-	forma_t.size = Vector3(8.6, 0.5, 8.6)
-	var cs_t := CollisionShape3D.new()
-	cs_t.shape = forma_t
-	cs_t.position = Vector3(0, 0.45, 0)
-	corpo_telhado.add_child(cs_t)
-	telhado_casa.add_child(corpo_telhado)
-	# Porta com moldura e degrau; janelas com moldura, grade e peitoril.
-	C.caixa(self, "MolduraPorta", Vector3(x - 1.6, 1.12, -7.18), Vector3(1.2, 2.3, 0.1), cor.darkened(0.28), false)
-	C.caixa(self, "PortaCasa", Vector3(x - 1.6, 1.05, -7.12), Vector3(0.95, 2.1, 0.08), Color(0.35, 0.22, 0.14), false, Vector3.ZERO, 0.85, 0.0, 0.0, 0.0, "madeira")
-	C.caixa(self, "DegrauPorta", Vector3(x - 1.6, 0.09, -6.8), Vector3(1.4, 0.18, 0.6), Color(0.55, 0.52, 0.47), true, Vector3.ZERO, 0.95, 0.0, 0.0, 0.0, "concreto")
-	for lado: float in [-2.4, 1.8]:
-		C.caixa(self, "MolduraJanela", Vector3(x + lado, 1.9, -7.19), Vector3(1.38, 1.28, 0.09), Color(0.88, 0.86, 0.8), false)
-		var janela: Node3D = C.caixa(self, "JanelaCasa", Vector3(x + lado, 1.9, -7.14), Vector3(1.15, 1.05, 0.06),
-			Color(0.16, 0.2, 0.24) if destruida > 0.4 else Color(0.45, 0.58, 0.64), false, Vector3.ZERO, 0.2, 0.3)
-		_janelas_era.append({"no": janela.get_child(0) as MeshInstance3D,
+	# Casa sergipana do kit (frente R): fachada/varanda ou platibanda/
+	# grade/portao/telha ceramica fundidos em 5 draws, estilo e cor de
+	# detalhe variando por casa. Era antes: reta e vidro aceso; depois:
+	# leve inclinacao, vidro escuro, fuligem/rachadura do modelo.
+	var estilos: Dictionary = {
+		-34.5: ["platibanda", Color(0.2, 0.42, 0.4), "64"],
+		-20.0: ["grade", Color(0.42, 0.26, 0.34), "96"],
+		-10.5: ["varanda", Color(0.16, 0.38, 0.34), "142"],
+		10.5: ["platibanda", Color(0.5, 0.3, 0.18), "158"],
+		23.0: ["varanda", Color(0.55, 0.36, 0.2), "231"],
+		50.5: ["varanda", Color(0.24, 0.36, 0.52), "310"],
+	}
+	var cfg: Array = estilos.get(x, ["varanda", cor.darkened(0.3), ""])
+	var modelo: Dictionary = C.modelo_casa_sergipana({
+		"cor": cor,
+		"cor_detalhe": cfg[1],
+		"estilo": cfg[0],
+		"destruida": destruida,
+		"semente": int(absf(x) * 37.0) + 11,
+		"numero": cfg[2],
+		# vizinha leste: muro continuo (a porta-ponte encosta nela)
+		"portao": x != 10.5,
+		"portao_aberto_depois": x in [-20.0, -10.5, 23.0],
+	})
+	var casa := modelo["raiz"] as Node3D
+	casa.position = Vector3(x, 0, -11)
+	add_child(casa)
+	_casas_era.append({"no": casa, "pos_antes": Vector3(x, 0, -11),
+		"rot_antes": Vector3.ZERO,
+		"pos_depois": Vector3(x, -destruida * 0.1, -11),
+		"rot_depois": Vector3(destruida * 0.8, 0, destruida * 1.7)})
+	var vidro := modelo["vidro"] as MeshInstance3D
+	if vidro != null:
+		_janelas_era.append({"no": vidro,
 			"mat_antes": C.material(Color(1.0, 0.8, 0.5), 0.4, 0.0, 0.9),
-			"mat_depois": (janela.get_child(0) as MeshInstance3D).material_override})
-		# Grade de ferro + peitoril.
-		for barra: int in 4:
-			C.cilindro(self, "GradeJanela", Vector3(x + lado - 0.42 + float(barra) * 0.28, 1.9, -7.06),
-				0.018, 0.018, 1.05, Color(0.25, 0.25, 0.27), false, Vector3.ZERO, 5, 0.5)
-		C.caixa(self, "Peitoril", Vector3(x + lado, 1.32, -7.08), Vector3(1.45, 0.09, 0.22), Color(0.85, 0.83, 0.78), false)
-	# Ar-condicionado de janela (assinatura da casa brasileira).
-	C.caixa(self, "ArCondicionado", Vector3(x + 3.1, 2.35, -7.0), Vector3(0.72, 0.52, 0.42),
-		Color(0.78, 0.79, 0.78), false, Vector3(0, 0, destruida * 7.0), 0.55, 0.3)
-	C.caixa(self, "GradeAr", Vector3(x + 3.1, 2.35, -6.78), Vector3(0.6, 0.4, 0.03),
-		Color(0.3, 0.31, 0.32), false, Vector3(0, 0, destruida * 7.0), 0.6, 0.4)
+			"mat_depois": vidro.material_override})
 	if destruida > 0.5:
 		_entulho(Vector3(x, 0, -6.2), 10, 2.6)
 
@@ -545,6 +797,7 @@ func _casas_vizinhas() -> void:
 	_casa_vizinha(10.5, Color(0.68, 0.55, 0.42), 0.75)  # porta solta encostada aqui
 	_casa_vizinha(-20.0, Color(0.62, 0.5, 0.55), 0.9)
 	# Lado norte da rua: fachadas/lojas fechadas e prédio baixo.
+	var fachadas_norte: Array = [C.Malha.new(), C.Malha.new()]
 	for i: int in 6:
 		var x: float = -18.0 + float(i) * 11.0
 		var alt: float = _rng.randf_range(4.5, 8.0)
@@ -557,6 +810,46 @@ func _casas_vizinhas() -> void:
 		var malha_janela_predio := BoxMesh.new()
 		malha_janela_predio.size = Vector3(1.2, 1.3, 0.06)
 		C.multimesh(self, "JanelasPredioNorte", malha_janela_predio, Color(0.14, 0.17, 0.2), janelas_predio, 80.0, "")
+		# Fachada sergipana do predio baixo: platibanda com pingadeira,
+		# faixa, marquise sobre a loja, grade nas janelas do terreo,
+		# splits e condutor — tudo fundido na malha unica do norte.
+		var cor_predio: Color = Color(0.52, 0.48, 0.44)
+		fachadas_norte[0 if i < 3 else 1].caixa(Vector3(x, alt + 0.32, 15.05), Vector3(9.5, 0.64, 0.22),
+			cor_predio.darkened(0.08))
+		fachadas_norte[0 if i < 3 else 1].caixa(Vector3(x, alt + 0.68, 15.02), Vector3(9.7, 0.09, 0.36),
+			cor_predio.darkened(0.3))
+		fachadas_norte[0 if i < 3 else 1].caixa(Vector3(x, 3.25, 14.96), Vector3(9.5, 0.24, 0.12),
+			cor_predio.darkened(0.22))
+		fachadas_norte[0 if i < 3 else 1].caixa(Vector3(x, 0.26, 14.98), Vector3(9.5, 0.52, 0.1),
+			Color(0.34, 0.37, 0.4))
+		fachadas_norte[0 if i < 3 else 1].caixa(Vector3(x, 2.98, 14.55), Vector3(8.6, 0.1, 0.95),
+			Color(0.46, 0.42, 0.38), Basis(Vector3.RIGHT, 0.1))
+		for j2: int in 4:
+			var jx2: float = x - 3.3 + float(j2) * 2.2
+			fachadas_norte[0 if i < 3 else 1].caixa(Vector3(jx2, 1.75, 14.96), Vector3(1.34, 1.44, 0.08),
+				Color(0.86, 0.84, 0.78))
+			for barra_n: int in 4:
+				fachadas_norte[0 if i < 3 else 1].viga(
+					Vector3(jx2 - 0.45 + float(barra_n) * 0.3, 1.12, 14.88),
+					Vector3(jx2 - 0.45 + float(barra_n) * 0.3, 2.38, 14.88),
+					0.015, Color(0.16, 0.17, 0.19), 4)
+		for ac_n: int in 2:
+			var acx: float = x - 2.4 + float(ac_n) * 4.8
+			fachadas_norte[0 if i < 3 else 1].caixa(Vector3(acx, alt - 1.1, 14.78),
+				Vector3(0.82, 0.56, 0.34), Color(0.8, 0.81, 0.8))
+			fachadas_norte[0 if i < 3 else 1].viga(Vector3(acx + 0.44, alt - 1.2, 14.9),
+				Vector3(acx + 0.44, 0.4, 14.92), 0.026, Color(0.72, 0.71, 0.68), 5)
+		fachadas_norte[0 if i < 3 else 1].viga(Vector3(x - 4.6, alt - 0.1, 14.92),
+			Vector3(x + 4.6, alt - 0.1, 14.92), 0.06, Color(0.55, 0.56, 0.57), 6)
+		fachadas_norte[0 if i < 3 else 1].viga(Vector3(x + 4.55, alt - 0.1, 14.92),
+			Vector3(x + 4.55, 0.15, 14.95), 0.042, Color(0.5, 0.51, 0.52), 6)
+	for zona_fn: int in 2:
+		var fachada_norte_mi: MeshInstance3D = fachadas_norte[zona_fn].fechar(
+			"FachadaNorte", C.material_vertice("generico", 0.9))
+		fachada_norte_mi.set_meta("otim_isento", true)
+		fachada_norte_mi.visibility_range_end = 105.0
+		fachada_norte_mi.visibility_range_end_margin = 8.0
+		add_child(fachada_norte_mi)
 	# Porta de madeira solta (a futura ponte), encostada na casa vizinha.
 	porta = Node3D.new()
 	porta.name = "PortaMadeira"
@@ -582,22 +875,25 @@ func _carro(pos: Vector3, rot_y: float, cor: Color, queimado: bool) -> void:
 
 
 func _arvore_caida(pos: Vector3, rot_y: float) -> void:
-	var arvore := Node3D.new()
-	arvore.position = pos
-	arvore.rotation_degrees = Vector3(0, rot_y, 0)
+	# Arvore morta do kit tombada (tronco + galhos recursivos), era depois.
+	var modelo: Dictionary = C.modelo_arvore("morta",
+		_rng.randi_range(1, 99999), false, 1.0)
+	var arvore := modelo["raiz"] as Node3D
+	arvore.position = pos + Vector3(0, 0.3, 0)
+	arvore.rotation_degrees = Vector3(0, rot_y, 83.0)
+	_depois(arvore)
 	add_child(arvore)
-	C.cilindro(arvore, "TroncoCaido", Vector3(0, 0.32, 0), 0.16, 0.26, 5.2, Color(0.3, 0.21, 0.14), true, Vector3(0, 0, 88), 10, 0.95, "tronco")
-	for i: int in 4:
-		C.esfera(arvore, "CopaSeca", Vector3(2.4 + _rng.randf_range(-0.7, 0.9), 0.7 + _rng.randf_range(0, 0.6), _rng.randf_range(-0.9, 0.9)),
-			_rng.randf_range(0.8, 1.25), Color(0.42, 0.44, 0.28).darkened(_rng.randf_range(0, 0.3)), Vector3(1, 0.75, 1), true, 0.98, "folhagem")
+	for no_arv: Node in arvore.find_children("*", "MeshInstance3D", true, false):
+		(no_arv as MeshInstance3D).set_meta("otim_isento", true)
+		(no_arv as MeshInstance3D).visibility_range_end = 85.0
+		(no_arv as MeshInstance3D).visibility_range_end_margin = 8.0
+	_colisao_caixa("TroncoCaido", pos + Vector3(0, 0.35, 0),
+		Vector3(5.4, 0.7, 0.8), Vector3(0, -rot_y, 0))
+	_entulho(pos + Vector3(0, 0, 0.8), 5, 1.4)
 
 
 func _arvore_em_pe(pos: Vector3, viva: bool) -> void:
-	C.cilindro(self, "Tronco", pos + Vector3(0, 1.7, 0), 0.14, 0.24, 3.4, Color(0.32, 0.23, 0.15), true, Vector3(_rng.randf_range(-3, 3), 0, _rng.randf_range(-3, 3)), 10, 0.95, "tronco")
-	var cor_copa: Color = Color(0.2, 0.38, 0.16) if viva else Color(0.36, 0.32, 0.18)
-	for i: int in 3:
-		C.esfera(self, "Copa", pos + Vector3(_rng.randf_range(-0.8, 0.8), 3.9 + float(i) * 0.55, _rng.randf_range(-0.8, 0.8)),
-			_rng.randf_range(1.1, 1.6), cor_copa.lerp(Color.WHITE, 0.3).darkened(_rng.randf_range(0, 0.25)), Vector3(1, 0.8, 1), false, 0.98, "folhagem")
+	_arvore_modelo("copa" if viva else "morta", pos, viva, 1.0)
 
 
 func _rua_e_limites() -> void:
@@ -639,7 +935,9 @@ func _vao() -> void:
 	# Vão/vala na rua: cratera real (fundo 1,7m abaixo), bordas quebradas.
 	# Sem a porta-ponte não atravessa; cair lá dentro tem rampa de entulho
 	# pra voltar (sem travar o jogador).
-	C.caixa(self, "FundoVala", Vector3(14, -1.85, 6), Vector3(2.4, 0.3, 9.6), Color(0.22, 0.19, 0.16))
+	# Fundo molhado (AguaVala por cima): passo/pouso aqui é água.
+	var fundo_vala: Node3D = C.caixa(self, "FundoVala", Vector3(14, -1.85, 6), Vector3(2.4, 0.3, 9.6), Color(0.22, 0.19, 0.16))
+	fundo_vala.set_meta("superficie", "agua")
 	C.caixa(self, "ParedeValaOeste", Vector3(12.9, -0.85, 6), Vector3(0.25, 1.9, 9.6), Color(0.3, 0.26, 0.21))
 	C.caixa(self, "ParedeValaLeste", Vector3(15.1, -0.85, 6), Vector3(0.25, 1.9, 9.6), Color(0.3, 0.26, 0.21))
 	# Tampa visual do asfalto sobre a vala removida: bordas rachadas.
@@ -672,6 +970,144 @@ func _casa_marta() -> void:
 			Vector3(_rng.randf_range(-14, 14), _rng.randf_range(0, 180), _rng.randf_range(-10, 10)))
 
 
+## Colisão em caixa sob um pai de era (a de _colisao_caixa nasce na
+## raiz do mundo e não desligaria na era antes).
+func _colisao_em(pai: Node, nome: String, pos: Vector3,
+		tamanho: Vector3, rot_graus: Vector3 = Vector3.ZERO) -> void:
+	var corpo := StaticBody3D.new()
+	corpo.name = nome
+	corpo.set_meta("rotulo", nome)
+	corpo.position = pos
+	corpo.rotation_degrees = rot_graus
+	var forma := BoxShape3D.new()
+	forma.size = tamanho
+	var cs := CollisionShape3D.new()
+	cs.shape = forma
+	corpo.add_child(cs)
+	pai.add_child(corpo)
+
+
+func _ponto_local(centro: Vector3, base: Basis, p: Vector3) -> Vector3:
+	return centro + base * p
+
+
+## Gôndola de mercado desenhada numa Malha só (Frente BD): antes era
+## um bloco sólido de 1,9x1,6x0,5. Estrutura de verdade — laterais,
+## painel central, 4 prateleiras dos dois lados, testeira — e
+## produtos SEM marca (caixa/lata/garrafa com faixa de rótulo lisa).
+## `depois`: fileiras com buracos, peças tombadas e poeira no tint;
+## `antes`: fileiras cheias e alinhadas. Topo a 1,60m (o loot de
+## sobrevivência apoia a 1,62m). Colisão é caixa fiel separada.
+func _gondola_na_malha(malha: C.Malha, centro: Vector3, rot_y: float,
+		depois: bool, semente: int) -> void:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = semente
+	var base := Basis(Vector3.UP, deg_to_rad(rot_y))
+	var poeira: float = 0.72 if depois else 1.0
+	var cor_estrutura := Color(0.62, 0.64, 0.66) * poeira
+	var cor_painel := Color(0.5, 0.52, 0.55) * poeira
+	var cores_produto: Array[Color] = [
+		Color(0.78, 0.55, 0.25), Color(0.5, 0.65, 0.4),
+		Color(0.72, 0.36, 0.3), Color(0.4, 0.55, 0.75),
+		Color(0.85, 0.78, 0.6), Color(0.6, 0.42, 0.62)]
+	# Laterais, painel central, base e testeira.
+	for lado: float in [-1.0, 1.0]:
+		malha.caixa(_ponto_local(centro, base, Vector3(lado * 0.92, 0.8, 0)),
+			Vector3(0.06, 1.6, 0.5), cor_estrutura, base)
+	malha.caixa(_ponto_local(centro, base, Vector3(0, 0.86, 0)), Vector3(1.8, 1.44, 0.05),
+		cor_painel, base)
+	malha.caixa(_ponto_local(centro, base, Vector3(0, 0.07, 0)), Vector3(1.9, 0.14, 0.52),
+		cor_estrutura.darkened(0.15), base)
+	malha.caixa(_ponto_local(centro, base, Vector3(0, 1.585, 0)), Vector3(1.9, 0.05, 0.52),
+		cor_estrutura, base)
+	# Prateleiras + produtos dos dois lados.
+	for nivel: int in 4:
+		var y_prat: float = 0.16 + float(nivel) * 0.38
+		for lado_z: float in [-1.0, 1.0]:
+			malha.caixa(_ponto_local(centro, base, Vector3(0, y_prat, lado_z * 0.14)),
+				Vector3(1.8, 0.035, 0.26), cor_estrutura, base)
+			malha.caixa(_ponto_local(centro, base, Vector3(0, y_prat + 0.035, lado_z * 0.265)),
+				Vector3(1.8, 0.05, 0.02), cor_painel, base)
+			var x: float = -0.8
+			while x < 0.78:
+				var largura: float = rng.randf_range(0.13, 0.22)
+				var cor: Color = cores_produto[rng.randi() % cores_produto.size()] * poeira
+				var falta: bool = depois and rng.randf() < 0.42
+				if not falta:
+					var altura: float = rng.randf_range(0.2, 0.3)
+					var pos_p := Vector3(x + largura * 0.5,
+						y_prat + 0.02 + altura * 0.5, lado_z * 0.15)
+					var tipo: int = rng.randi() % 3
+					if tipo == 0:
+						malha.caixa(_ponto_local(centro, base, pos_p),
+							Vector3(largura, altura, 0.16), cor, base)
+						malha.caixa(_ponto_local(centro, base, pos_p + Vector3(0, altura * 0.12,
+							lado_z * 0.085)), Vector3(largura * 0.92,
+							altura * 0.34, 0.012),
+							Color(0.92, 0.9, 0.84) * poeira, base)
+					elif tipo == 1:
+						malha.cilindro(_ponto_local(centro, base, pos_p), largura * 0.36,
+							largura * 0.36, altura, cor, 10, base)
+						malha.cilindro(_ponto_local(centro, base, pos_p), largura * 0.375,
+							largura * 0.375, altura * 0.4,
+							Color(0.92, 0.9, 0.84) * poeira, 10, base)
+					else:
+						malha.cilindro(_ponto_local(centro, base, pos_p - Vector3(0, altura * 0.12, 0)),
+							largura * 0.34, largura * 0.4, altura * 0.76, cor, 10, base)
+						malha.cilindro(_ponto_local(centro, base, pos_p + Vector3(0, altura * 0.4, 0)),
+							0.022, 0.03, altura * 0.24, cor.darkened(0.25), 8, base)
+				x += largura + rng.randf_range(0.015, 0.05)
+	# Depois: uma caixa tombada no topo e poeira acumulada nas bordas.
+	if depois:
+		malha.caixa(_ponto_local(centro, base, Vector3(-0.55, 1.68, 0.05)),
+			Vector3(0.34, 0.16, 0.24), Color(0.55, 0.46, 0.34),
+			base * Basis(Vector3.UP, 0.5) * Basis(Vector3.BACK, 0.18))
+
+
+## Carrinho de mercado aramado numa Malha (cesto trapezoidal de
+## barras, alça, chassi e rodinhas). `tombo_z` deita o conjunto.
+func _carrinho_na_malha(malha: C.Malha, centro: Vector3, rot_y: float,
+		tombo_z: float, poeira: float) -> void:
+	var base := Basis(Vector3.UP, deg_to_rad(rot_y)) \
+		* Basis(Vector3.BACK, deg_to_rad(tombo_z))
+	var cor := Color(0.62, 0.64, 0.67) * poeira
+	var p := func(v: Vector3) -> Vector3:
+		return centro + base * v
+	# Cesto: fundo menor que a boca, barras verticais e aros.
+	for nivel: int in 3:
+		var t: float = float(nivel) / 2.0
+		var y: float = 0.08 + t * 0.42
+		var hx: float = lerpf(0.34, 0.46, t)
+		var hz: float = lerpf(0.2, 0.29, t)
+		for lado: float in [-1.0, 1.0]:
+			malha.viga(p.call(Vector3(-hx, y, lado * hz)),
+				p.call(Vector3(hx, y, lado * hz)), 0.012, cor, 5)
+			malha.viga(p.call(Vector3(lado * hx, y, -hz)),
+				p.call(Vector3(lado * hx, y, hz)), 0.012, cor, 5)
+	for i: int in 7:
+		var x: float = -0.42 + float(i) * 0.14
+		for lado: float in [-1.0, 1.0]:
+			malha.viga(p.call(Vector3(x * 0.78, 0.08, lado * 0.2)),
+				p.call(Vector3(x, 0.5, lado * 0.29)), 0.009, cor, 5)
+	for i: int in 5:
+		var z: float = -0.24 + float(i) * 0.12
+		for lado: float in [-1.0, 1.0]:
+			malha.viga(p.call(Vector3(lado * 0.34, 0.08, z * 0.82)),
+				p.call(Vector3(lado * 0.46, 0.5, z)), 0.009, cor, 5)
+	# Alça, chassi e rodinhas.
+	malha.viga(p.call(Vector3(-0.52, 0.56, -0.24)),
+		p.call(Vector3(-0.52, 0.56, 0.24)), 0.02, Color(0.62, 0.2, 0.16) * poeira, 7)
+	for lado: float in [-1.0, 1.0]:
+		malha.viga(p.call(Vector3(-0.46, 0.5, lado * 0.24)),
+			p.call(Vector3(-0.52, 0.56, lado * 0.24)), 0.012, cor, 5)
+		malha.viga(p.call(Vector3(-0.3, 0.04, lado * 0.2)),
+			p.call(Vector3(0.34, 0.04, lado * 0.2)), 0.014, cor, 5)
+		for x_roda: float in [-0.28, 0.32]:
+			malha.cilindro(p.call(Vector3(x_roda, -0.03, lado * 0.2)),
+				0.055, 0.055, 0.035, Color(0.14, 0.14, 0.15) * poeira, 10,
+				base * Basis(Vector3.RIGHT, PI * 0.5))
+
+
 func _mercado_ultra() -> void:
 	# Fachada do Mercado Ultra (primeiro grande destino): letreiro, vitrines
 	# quebradas, porta de enrolar torta, carrinhos tombados.
@@ -688,26 +1124,176 @@ func _mercado_ultra() -> void:
 	# Vitrines quebradas e porta de enrolar meio aberta/torta.
 	for lado: float in [-1.0, 1.0]:
 		C.caixa(self, "Vitrine", Vector3(39.0 + lado * 3.55, 1.5, -5.78), Vector3(2.4, 2.6, 0.06), Color(0.32, 0.42, 0.48, 0.24), false, Vector3.ZERO, 0.15, 0.3, 0.0, 0.0, "vidro")
-	C.caixa(self, "PortaEnrolar", Vector3(39, 2.88, -5.85), Vector3(4.3, 1.65, 0.09), Color(0.55, 0.57, 0.6), true, Vector3(0, 0, 2.5), 0.45, 0.6, 0.0, 0.0, "metal_ferrugem")
-	# Interior escuro visível: prateleiras tombadas.
-	for i: int in 3:
-		C.caixa(self, "Prateleira", Vector3(36.6 + float(i) * 2.4, 0.8, -10.5), Vector3(1.9, 1.6, 0.5),
-			Color(0.42, 0.4, 0.38), true, Vector3(_rng.randf_range(-7, 7), _rng.randf_range(-12, 12), _rng.randf_range(-5, 5)))
-	# Interior explorável: piso, balcão, freezer tombado, produtos caídos.
+	# Porta de enrolar CC0 meio descida e torta (Frente BV, no
+	# lugar da caixa procedural): lâminas de verdade escaladas pro
+	# vão de 4,2m, borda inferior a ~2,0m — passa por baixo em pé.
+	# Nome em NOMES_DESTRUICAO: some no antes (lá ela está enrolada
+	# aberta, em _mercado_antes). Colisão em unidade do modelo.
+	C.modelo_cc0(self, "porta_enrolar", "PortaEnrolar",
+		Vector3(39, 2.02, -6.02), Vector3(0, 0, 2.0),
+		Vector3(3.9, 0.68, 1.0),
+		{"cor": Color(0.72, 0.7, 0.67), "lod": 85.0,
+		"colisao": Vector3(1.08, 2.4, 0.2),
+		"fallback_tam": Vector3(1.08, 2.4, 0.3),
+		"fallback_cor": Color(0.55, 0.57, 0.6)})
+	# Interior explorável: piso nas duas eras; o resto é só-depois
+	# (Frente BD: gôndolas/balcão/freezer tombados NÃO tinham tag de
+	# era e apareciam dentro do mercado funcionando do prólogo).
 	C.caixa(self, "PisoMercado", Vector3(39, 0.04, -11), Vector3(9.4, 0.09, 9.6), Color(0.58, 0.57, 0.54), true, Vector3.ZERO, 0.5, 0.0, 0.0, 0.0, "ceramica")
-	C.caixa(self, "BalcaoMercado", Vector3(36.2, 0.55, -7.6), Vector3(2.6, 1.1, 0.8), Color(0.7, 0.73, 0.76), true, Vector3(0, 4, 0), 0.5, 0.4, 0.0, 0.0, "metal_ferrugem")
-	C.caixa(self, "CaixaRegistradora", Vector3(35.7, 1.28, -7.6), Vector3(0.45, 0.35, 0.4), Color(0.2, 0.2, 0.22), false, Vector3(0, 18, 6), 0.5, 0.4)
-	C.caixa(self, "FreezerTombado", Vector3(42.3, 0.45, -9.2), Vector3(1.9, 0.85, 0.9), Color(0.88, 0.9, 0.9), true, Vector3(0, -14, 4), 0.4, 0.35, 0.0, 0.0, "metal_ferrugem")
-	for i: int in 8:
-		C.caixa(self, "ProdutoCaido", Vector3(37.4 + float(i % 4) * 0.85, 0.16, -8.9 - float(i / 4) * 1.3),
-			Vector3(0.32, 0.22, 0.24), [Color(0.75, 0.55, 0.25), Color(0.5, 0.65, 0.4), Color(0.7, 0.35, 0.3), Color(0.4, 0.55, 0.75)][i % 4],
-			false, Vector3(0, float(i) * 39.0, 0))
+	var interior_depois := Node3D.new()
+	interior_depois.name = "MercadoDepoisInterior"
+	add_child(interior_depois)
+	_depois(interior_depois)
+	# Tudo que é detalhe funde numa Malha só (1 draw): gôndolas com
+	# produtos, balcão, registradora, freezer, produtos caídos,
+	# cacos e poeira. Colisão fiel em caixas separadas, sem mesh.
+	var malha_mercado := C.Malha.new()
+	var giros_gondola: Array[float] = [-7.0, 3.0, 9.0]
+	for i: int in 3:
+		var centro_g := Vector3(36.6 + float(i) * 2.4, 0.02, -10.5)
+		_gondola_na_malha(malha_mercado, centro_g, giros_gondola[i], true, 7100 + i)
+		_colisao_em(interior_depois, "Prateleira",
+			centro_g + Vector3(0, 0.8, 0), Vector3(1.9, 1.6, 0.52),
+			Vector3(0, giros_gondola[i], 0))
+	# Balcão (tampo a 1,10m: a pistola do gameplay apoia a 1,16m em
+	# 36,6/-7,5, trecho central do tampo livre de propósito).
+	var base_balcao := Basis(Vector3.UP, deg_to_rad(4.0))
+	var centro_balcao := Vector3(36.2, 0, -7.6)
+	var cor_balcao := Color(0.58, 0.6, 0.62)
+	malha_mercado.caixa(_ponto_local(centro_balcao, base_balcao, Vector3(0, 0.52, 0)),
+		Vector3(2.6, 1.04, 0.8), cor_balcao, base_balcao)
+	malha_mercado.caixa(_ponto_local(centro_balcao, base_balcao, Vector3(0, 1.07, 0)),
+		Vector3(2.72, 0.06, 0.9), Color(0.42, 0.4, 0.38), base_balcao)
+	malha_mercado.caixa(_ponto_local(centro_balcao, base_balcao, Vector3(0, 0.1, 0.41)),
+		Vector3(2.6, 0.2, 0.03), cor_balcao.darkened(0.25), base_balcao)
+	# Vitrine frontal: moldura + prateleira interna com potes.
+	for lado_v: float in [-1.0, 1.0]:
+		malha_mercado.caixa(_ponto_local(centro_balcao, base_balcao,
+			Vector3(lado_v * 0.85, 0.62, 0.415)), Vector3(0.05, 0.62, 0.03),
+			Color(0.35, 0.36, 0.38), base_balcao)
+	malha_mercado.caixa(_ponto_local(centro_balcao, base_balcao, Vector3(0, 0.93, 0.415)),
+		Vector3(1.75, 0.05, 0.03), Color(0.35, 0.36, 0.38), base_balcao)
+	malha_mercado.caixa(_ponto_local(centro_balcao, base_balcao, Vector3(0, 0.55, 0.3)),
+		Vector3(1.7, 0.03, 0.22), cor_balcao.darkened(0.1), base_balcao)
+	for i: int in 4:
+		malha_mercado.cilindro(_ponto_local(centro_balcao, base_balcao,
+			Vector3(-0.6 + float(i) * 0.4, 0.66, 0.3)), 0.07, 0.07, 0.18,
+			[Color(0.72, 0.45, 0.3), Color(0.5, 0.62, 0.42),
+			Color(0.75, 0.65, 0.4), Color(0.55, 0.4, 0.55)][i] * 0.75, 10, base_balcao)
+	# Gaveta do caixa aberta e vazia (saqueado), ponta leste do balcão.
+	malha_mercado.caixa(_ponto_local(centro_balcao, base_balcao, Vector3(1.02, 0.86, 0.52)),
+		Vector3(0.5, 0.05, 0.42), Color(0.3, 0.3, 0.32), base_balcao)
+	malha_mercado.caixa(_ponto_local(centro_balcao, base_balcao, Vector3(1.02, 0.92, 0.72)),
+		Vector3(0.5, 0.16, 0.03), Color(0.34, 0.34, 0.36), base_balcao)
+	for lado_g: float in [-1.0, 1.0]:
+		malha_mercado.caixa(_ponto_local(centro_balcao, base_balcao,
+			Vector3(1.02 + lado_g * 0.24, 0.92, 0.52)), Vector3(0.03, 0.16, 0.42),
+			Color(0.34, 0.34, 0.36), base_balcao)
+	_colisao_em(interior_depois, "BalcaoMercado",
+		centro_balcao + Vector3(0, 0.55, 0), Vector3(2.65, 1.1, 0.85),
+		Vector3(0, 4, 0))
+	# Registradora tombada: corpo, display, teclas e gaveta entreaberta.
+	var base_reg := Basis(Vector3.UP, deg_to_rad(18.0)) * Basis(Vector3.BACK, deg_to_rad(6.0))
+	var centro_reg := Vector3(35.7, 1.1, -7.6)
+	malha_mercado.caixa(_ponto_local(centro_reg, base_reg, Vector3(0, 0.14, 0)),
+		Vector3(0.45, 0.28, 0.4), Color(0.2, 0.2, 0.22), base_reg)
+	malha_mercado.caixa(_ponto_local(centro_reg, base_reg, Vector3(0, 0.34, -0.1)),
+		Vector3(0.34, 0.16, 0.05), Color(0.16, 0.2, 0.18), base_reg)
+	for linha: int in 3:
+		for tecla: int in 5:
+			malha_mercado.caixa(_ponto_local(centro_reg, base_reg,
+				Vector3(-0.14 + float(tecla) * 0.07, 0.29 - float(linha) * 0.035,
+				0.08 + float(linha) * 0.055)), Vector3(0.05, 0.02, 0.04),
+				Color(0.55, 0.55, 0.52), base_reg)
+	malha_mercado.caixa(_ponto_local(centro_reg, base_reg, Vector3(0, 0.05, 0.3)),
+		Vector3(0.4, 0.09, 0.24), Color(0.26, 0.26, 0.28), base_reg)
+	# Freezer horizontal tombado: corpo, tampa de vidro aberta,
+	# interior escuro com gelo e poça (kit incompleto apoia no topo
+	# fechado a 0,92m — a tampa aberta fica na metade norte).
+	var base_freezer := Basis(Vector3.UP, deg_to_rad(-14.0))
+	var centro_freezer := Vector3(42.3, 0, -9.2)
+	malha_mercado.caixa(_ponto_local(centro_freezer, base_freezer, Vector3(0, 0.44, 0)),
+		Vector3(1.9, 0.88, 0.9), Color(0.72, 0.74, 0.74), base_freezer)
+	malha_mercado.caixa(_ponto_local(centro_freezer, base_freezer, Vector3(0, 0.89, 0.22)),
+		Vector3(1.78, 0.04, 0.42), Color(0.78, 0.8, 0.8), base_freezer)
+	malha_mercado.caixa(_ponto_local(centro_freezer, base_freezer, Vector3(0, 0.87, -0.22)),
+		Vector3(1.7, 0.05, 0.4), Color(0.3, 0.36, 0.38), base_freezer)
+	malha_mercado.caixa(_ponto_local(centro_freezer, base_freezer, Vector3(-0.4, 0.92, -0.22)),
+		Vector3(0.7, 0.06, 0.3), Color(0.82, 0.88, 0.9), base_freezer)
+	malha_mercado.caixa(_ponto_local(centro_freezer, base_freezer, Vector3(0, 1.12, -0.52)),
+		Vector3(1.78, 0.04, 0.44), Color(0.55, 0.62, 0.66),
+		base_freezer * Basis(Vector3.RIGHT, deg_to_rad(-52.0)))
+	malha_mercado.caixa(_ponto_local(centro_freezer, base_freezer, Vector3(0, 0.18, 0.46)),
+		Vector3(1.7, 0.22, 0.03), Color(0.4, 0.42, 0.44), base_freezer)
+	_colisao_em(interior_depois, "FreezerTombado",
+		centro_freezer + Vector3(0, 0.45, 0), Vector3(1.9, 0.9, 0.92),
+		Vector3(0, -14, 0))
+	# Produtos caídos (caixa/lata/garrafa sem marca, sem colisão:
+	# pisa por cima, nunca trava a rota), cacos da vitrine e poeira.
+	var rng_mercado := RandomNumberGenerator.new()
+	rng_mercado.seed = 7201
+	for i: int in 14:
+		var pos_prod := Vector3(36.9 + float(i % 5) * 0.95 + rng_mercado.randf_range(-0.2, 0.2),
+			0.14, -8.75 - float(i / 5) * 1.15 + rng_mercado.randf_range(-0.25, 0.25))
+		var cor_prod: Color = [Color(0.75, 0.55, 0.25), Color(0.5, 0.65, 0.4),
+			Color(0.7, 0.35, 0.3), Color(0.4, 0.55, 0.75)][i % 4] * 0.8
+		var giro_prod := Basis(Vector3.UP, rng_mercado.randf() * TAU)
+		if i % 3 == 0:
+			malha_mercado.cilindro(pos_prod, 0.055, 0.055, 0.24, cor_prod, 10,
+				giro_prod * Basis(Vector3.BACK, PI * 0.5))
+		elif i % 3 == 1:
+			malha_mercado.caixa(pos_prod, Vector3(0.3, 0.2, 0.22), cor_prod,
+				giro_prod * Basis(Vector3.RIGHT, rng_mercado.randf_range(-0.3, 0.3)))
+			malha_mercado.caixa(pos_prod + Vector3(0, 0.105, 0),
+				Vector3(0.26, 0.015, 0.18), Color(0.88, 0.86, 0.8), giro_prod)
+		else:
+			malha_mercado.cilindro(pos_prod + Vector3(0, 0.02, 0), 0.04, 0.055,
+				0.3, cor_prod, 10, giro_prod * Basis(Vector3.BACK, PI * 0.5))
+	for i: int in 10:
+		malha_mercado.caixa(Vector3(37.2 + rng_mercado.randf() * 3.6, 0.1,
+			-6.6 - rng_mercado.randf() * 1.1), Vector3(0.2, 0.015, 0.14),
+			Color(0.55, 0.65, 0.7), Basis(Vector3.UP, rng_mercado.randf() * TAU))
+	for pos_poeira: Vector3 in [Vector3(36.4, 0.095, -9.4), Vector3(39.2, 0.095, -12.6),
+			Vector3(42.0, 0.095, -11.2), Vector3(38.2, 0.095, -14.6)]:
+		malha_mercado.cilindro(pos_poeira, 0.85, 1.05, 0.025,
+			Color(0.52, 0.48, 0.42), 14)
+	# Caixa de papelão amassada e saco rasgado num canto (fora da rota).
+	malha_mercado.caixa(Vector3(34.9, 0.24, -13.9), Vector3(0.72, 0.46, 0.58),
+		Color(0.58, 0.47, 0.33), Basis(Vector3.UP, 0.4) * Basis(Vector3.BACK, 0.1))
+	malha_mercado.caixa(Vector3(34.82, 0.5, -13.85), Vector3(0.6, 0.03, 0.44),
+		Color(0.64, 0.52, 0.37), Basis(Vector3.UP, 0.15) * Basis(Vector3.RIGHT, -0.5))
+	malha_mercado.cilindro(Vector3(43.1, 0.16, -13.6), 0.22, 0.34, 0.3,
+		Color(0.8, 0.76, 0.66), 12)
+	malha_mercado.cilindro(Vector3(42.75, 0.1, -13.35), 0.3, 0.42, 0.06,
+		Color(0.9, 0.88, 0.8), 12)
+	var mercado_mi: MeshInstance3D = malha_mercado.fechar("InteriorMercadoDepois",
+		C.material_vertice("generico", 0.72, 0.12))
+	mercado_mi.set_meta("otim_isento", true)
+	mercado_mi.visibility_range_end = 40.0  # Frente BW: interior atras de parede
+	mercado_mi.visibility_range_end_margin = 5.0
+	interior_depois.add_child(mercado_mi)
+	# Vidro da vitrine do balcão (transparente: draw próprio).
+	C.caixa(interior_depois, "VitrineBalcao",
+		_ponto_local(centro_balcao, base_balcao, Vector3(0, 0.62, 0.42)),
+		Vector3(1.7, 0.6, 0.02), Color(0.5, 0.62, 0.68, 0.28), false,
+		Vector3(0, 4, 0), 0.15, 0.3, 0.0, 0.0, "vidro")
 	_luz_omni(Vector3(39, 3.6, -10.5), Color(0.9, 0.92, 0.95), 0.7, 11.0)
-	# Carrinhos de mercado tombados na calçada.
+	# Carrinhos de mercado tombados na calçada: cesto aramado de
+	# verdade (antes: caixa lisa), 1 draw pros dois, colisão fiel.
+	var malha_carrinhos := C.Malha.new()
 	for i: int in 2:
 		var cx: float = 36.8 + float(i) * 4.4
-		C.caixa(self, "Carrinho", Vector3(cx, 0.42, -3.6), Vector3(0.95, 0.7, 0.6), Color(0.6, 0.62, 0.65), true,
-			Vector3(0, _rng.randf_range(0, 180), 78), 0.4, 0.7)
+		var giro_carrinho: float = [24.0, 158.0][i]
+		_carrinho_na_malha(malha_carrinhos, Vector3(cx, 0.34, -3.6),
+			giro_carrinho, 78.0, 0.72)
+		_colisao_em(interior_depois, "Carrinho", Vector3(cx, 0.36, -3.6),
+			Vector3(0.95, 0.7, 0.62), Vector3(0, giro_carrinho, 0))
+	var carrinhos_mi: MeshInstance3D = malha_carrinhos.fechar("CarrinhosTombados",
+		C.material_vertice("metal_ferrugem", 0.5, 0.55))
+	carrinhos_mi.set_meta("otim_isento", true)
+	carrinhos_mi.visibility_range_end = 40.0  # Frente BW
+	carrinhos_mi.visibility_range_end_margin = 5.0
+	interior_depois.add_child(carrinhos_mi)
 
 
 func _placas_e_postes() -> void:
@@ -722,85 +1308,229 @@ func _placas_e_postes() -> void:
 	C.placa(self, String(C.NOMES["canal_5"]), Vector3(31.5, 2.8, -18.2), 180.0, 52)
 	C.cilindro(self, "PostePlaca5", Vector3(4.0, 1.5, 20.6), 0.05, 0.05, 3.0, Color(0.4, 0.42, 0.45), true, Vector3.ZERO, 8, 0.5)
 	C.placa(self, String(C.NOMES["canal_4"]), Vector3(4.0, 2.8, 20.6), 180.0, 56)
-	for px: float in [-12.0, 2.0, 24.0, 38.0]:
-		C.cilindro(self, "Poste", Vector3(px, 3.1, 11.2), 0.09, 0.12, 6.2, Color(0.42, 0.4, 0.38), true,
-			Vector3(_rng.randf_range(-4, 4), 0, _rng.randf_range(-6, 6)), 10)
-		C.caixa(self, "BracoPoste", Vector3(px + 0.7, 6.0, 10.6), Vector3(1.6, 0.09, 0.09), Color(0.35, 0.35, 0.36), false)
-		# Luminária acesa na noite do prólogo (emissiva, sem custo de luz).
-		var luminaria: Node3D = C.esfera(self, "LuminariaPoste", Vector3(px + 1.42, 5.88, 10.6), 0.17, Color(1.0, 0.82, 0.52), Vector3(1.25, 0.62, 1), false, 0.5)
-		(luminaria.get_child(0) as MeshInstance3D).material_override = C.material(Color(1.0, 0.82, 0.52), 0.5, 0.0, 1.8)
-		_antes(luminaria)
-		# Luz de verdade do poste na noite do prologo: poca quente na
-		# rua pros vizinhos/cachorro lerem (so era antes).
-		_luz_omni(Vector3(px + 1.42, 5.7, 10.6), Color(1.0, 0.86, 0.64),
+	# Postes/luminarias sao do kit fundido em _avenida_detalhes; aqui
+	# so a luz quente de verdade na noite do prologo (poca na rua pros
+	# vizinhos/cachorro lerem, so era antes).
+	for px: float in [-12.0, 2.0, 26.0, 38.0]:
+		_luz_omni(Vector3(px, 6.7, 9.3), Color(1.0, 0.86, 0.64),
 			0.6, 11.0, 1.25, 1)
 
 
 # ================================================================ AVENIDA
-## Avenida larga sergipana: ciclovia vermelha, canteiro, postes com
-## fiacao em catenaria (fundida, 1 draw) e faixas — fotos do usuario.
+## Avenida larga sergipana: ciclovia vermelha PBR, postes de concreto
+## do kit (fundidos), fiacao completa em catenaria — 3 fases + neutro
+## nas cruzetas, cabo telefonico mais baixo, ramais aereos pras casas/
+## lojas — e um fio caido na era depois. Fotos do usuario.
+func _catenaria(malha: C.Malha, a: Vector3, b: Vector3, queda: float,
+		cor: Color, raio: float = 0.022, segmentos: int = 10) -> void:
+	var anterior := Vector3.ZERO
+	for seg: int in segmentos + 1:
+		var t: float = float(seg) / float(segmentos)
+		var p: Vector3 = a.lerp(b, t) + Vector3(0, -sin(t * PI) * queda, 0)
+		if seg > 0:
+			malha.viga(anterior, p, raio, cor, 4)
+		anterior = p
+
+
 func _avenida_detalhes() -> void:
-	var malha := C.Malha.new()
-	# Ciclovia vermelha na borda norte da avenida principal + leste da
-	# avenida do farol, com tracejado branco.
-	malha.caixa(Vector3(14, 0.045, 9.55), Vector3(104, 0.05, 1.15),
-		Color(0.52, 0.2, 0.16))
-	malha.caixa(Vector3(63.1, 0.045, 2), Vector3(1.15, 0.05, 52),
-		Color(0.52, 0.2, 0.16))
+	# Ciclovia vermelha PBR (material proprio) nas duas avenidas +
+	# tracejado branco gasto.
+	var ciclovia := C.Malha.new()
+	ciclovia.caixa(Vector3(14, 0.045, 9.55), Vector3(104, 0.05, 1.15),
+		Color(1.0, 0.98, 0.96))
+	ciclovia.caixa(Vector3(63.1, 0.045, 2), Vector3(1.15, 0.05, 52),
+		Color(1.0, 0.98, 0.96))
+	var ciclovia_mi: MeshInstance3D = ciclovia.fechar("CicloviaAvenida",
+		C.material_vertice("ciclovia", 0.9), false)
+	ciclovia_mi.set_meta("otim_isento", true)
+	ciclovia_mi.visibility_range_end = 110.0
+	ciclovia_mi.visibility_range_end_margin = 8.0
+	add_child(ciclovia_mi)
+	var tracejado := C.Malha.new()
 	for i: int in 24:
-		malha.caixa(Vector3(-34.0 + float(i) * 4.2, 0.085, 9.55),
-			Vector3(1.6, 0.02, 0.15), Color(0.8, 0.78, 0.7))
+		tracejado.caixa(Vector3(-34.0 + float(i) * 4.2, 0.085, 9.55),
+			Vector3(1.6, 0.02, 0.15), Color(0.92, 0.9, 0.84))
 	for i: int in 12:
-		malha.caixa(Vector3(63.1, 0.085, -20.0 + float(i) * 4.2),
-			Vector3(0.15, 0.02, 1.6), Color(0.8, 0.78, 0.7))
-	# Fiacao: postes existentes ganham cruzetas e fios em catenaria
-	# ao longo das duas avenidas (3 fios, queda suave, um trecho caido).
-	var topos: Array = []
-	for px: float in [-24.0, -12.0, 2.0, 14.0, 26.0, 38.0, 50.0]:
-		var topo := Vector3(px, 6.9, 11.2)
-		topos.append(topo)
-		if px not in [-12.0, 2.0, 24.0, 38.0]:
-			C.cilindro(self, "Poste", Vector3(px, 3.1, 11.2), 0.09, 0.12, 6.2,
-				Color(0.42, 0.4, 0.38), true, Vector3(0, 0, _rng.randf_range(-3, 3)), 9)
-		malha.caixa(topo + Vector3(0, -0.15, 0), Vector3(0.12, 0.12, 1.9),
-			Color(0.36, 0.34, 0.32))
-	for i: int in topos.size() - 1:
-		var a: Vector3 = topos[i]
-		var b: Vector3 = topos[i + 1]
-		for fio_z: float in [-0.8, 0.0, 0.8]:
-			var queda: float = 2.6 if i == 3 else 1.0
-			var anterior := Vector3.ZERO
-			for seg: int in 9:
-				var t: float = float(seg) / 8.0
-				var p: Vector3 = a.lerp(b, t) + Vector3(0,
-					-sin(t * PI) * queda, fio_z)
-				if seg > 0:
-					malha.viga(anterior, p, 0.022, Color(0.07, 0.07, 0.08), 4)
-				anterior = p
-	var topos_m: Array = []
-	for pz: float in [-16.0, -4.0, 8.0, 20.0]:
-		var topo_m := Vector3(54.6, 6.9, pz)
-		topos_m.append(topo_m)
-		C.cilindro(self, "Poste", Vector3(54.6, 3.1, pz), 0.09, 0.12, 6.2,
-			Color(0.42, 0.4, 0.38), true, Vector3(_rng.randf_range(-3, 3), 0, 0), 9)
-		malha.caixa(topo_m + Vector3(0, -0.15, 0), Vector3(1.9, 0.12, 0.12),
-			Color(0.36, 0.34, 0.32))
-	for i: int in topos_m.size() - 1:
-		var a2: Vector3 = topos_m[i]
-		var b2: Vector3 = topos_m[i + 1]
-		for fio_x: float in [-0.8, 0.0, 0.8]:
-			var anterior2 := Vector3.ZERO
-			for seg: int in 9:
-				var t2: float = float(seg) / 8.0
-				var p2: Vector3 = a2.lerp(b2, t2) + Vector3(fio_x,
-					-sin(t2 * PI) * 1.0, 0)
-				if seg > 0:
-					malha.viga(anterior2, p2, 0.022, Color(0.07, 0.07, 0.08), 4)
-				anterior2 = p2
-	var mi: MeshInstance3D = malha.fechar("AvenidaDetalhes",
-		C.material_vertice("asfalto", 0.95), false)
-	mi.set_meta("otim_isento", true)
-	add_child(mi)
+		tracejado.caixa(Vector3(63.1, 0.085, -20.0 + float(i) * 4.2),
+			Vector3(0.15, 0.02, 1.6), Color(0.92, 0.9, 0.84))
+	# Simbolo de bicicleta pintado (simplificado: duas rodas + quadro)
+	# a cada ~17m na ciclovia principal.
+	for bx: float in [-18.0, 6.0, 30.0, 52.0]:
+		for roda: float in [-0.32, 0.32]:
+			tracejado.anel(Vector3(bx + roda, 0.088, 9.55), 0.13, 0.19,
+				Color(0.92, 0.9, 0.84), 14, 0.0)
+		tracejado.caixa(Vector3(bx, 0.088, 9.55), Vector3(0.55, 0.012, 0.07),
+			Color(0.92, 0.9, 0.84), Basis(Vector3.UP, 0.5))
+	var tracejado_mi: MeshInstance3D = tracejado.fechar("TracejadoCiclovia",
+		C.material_vertice("faixa_pintura", 0.9), false)
+	tracejado_mi.set_meta("otim_isento", true)
+	tracejado_mi.visibility_range_end = 80.0
+	tracejado_mi.visibility_range_end_margin = 8.0
+	add_child(tracejado_mi)
+
+	# Postes de concreto do kit fundidos por zona (oeste/leste/Murilo)
+	# p/ o frustum cortar a metade fora de tela: 3 malhas por zona.
+	var malhas_poste: Array = []
+	var fiacoes: Array = []
+	for zona_i: int in 3:
+		malhas_poste.append({"concreto": C.Malha.new(),
+			"detalhe": C.Malha.new(), "vidro": C.Malha.new()})
+		fiacoes.append(C.Malha.new())
+	var cor_fio := Color(0.07, 0.07, 0.08)
+	var postes_x: Array = [-24.0, -12.0, 2.0, 14.0, 26.0, 38.0, 50.0]
+	for px: float in postes_x:
+		C.poste_na_malha(malhas_poste[0 if px < 14.0 else 1], Vector3(px, 0, 11.2), {
+			"rot_y": 180.0, "semente": int(px * 13.0) + 40,
+			"transformador": px in [-12.0, 26.0],
+			"luminaria": px in [-12.0, 2.0, 14.0, 26.0, 38.0]})
+		_colisao_caixa("Poste", Vector3(px, 3.4, 11.2),
+			Vector3(0.36, 6.8, 0.36), Vector3.ZERO)
+	# Fiacao da avenida principal: fases na cruzeta alta, neutro na
+	# baixa, telefonico abaixo com flecha maior.
+	for i: int in postes_x.size() - 1:
+		var xa: float = postes_x[i]
+		var xb: float = postes_x[i + 1]
+		var fiacao: C.Malha = fiacoes[0 if xa < 14.0 else 1]
+		for fio_x: float in [-0.82, 0.0, 0.82]:
+			_catenaria(fiacao, Vector3(xa + fio_x, 7.27, 11.2),
+				Vector3(xb + fio_x, 7.27, 11.2), 0.85, cor_fio)
+		_catenaria(fiacao, Vector3(xa - 0.66, 6.37, 11.2),
+			Vector3(xb - 0.66, 6.37, 11.2), 0.95, cor_fio, 0.018)
+		_catenaria(fiacao, Vector3(xa, 5.55, 11.48),
+			Vector3(xb, 5.55, 11.48), 1.25, Color(0.1, 0.1, 0.11), 0.03)
+	# Ramais aereos: postes -> lojas do norte e casas do sul.
+	for ramal: Array in [[-12.0, Vector3(-10.5, 3.5, -6.9)],
+			[2.0, Vector3(3.4, 3.5, -6.9)],
+			[24.0, Vector3(23.0, 3.5, -6.9)],
+			[38.0, Vector3(39.0, 4.3, -5.9)],
+			[-12.0, Vector3(-7.0, 4.4, 14.9)],
+			[14.0, Vector3(15.0, 4.4, 14.9)],
+			[38.0, Vector3(37.0, 4.4, 14.9)]]:
+		_catenaria(fiacoes[0 if float(ramal[0]) < 14.0 else 1],
+			Vector3(float(ramal[0]), 6.1, 11.2),
+			ramal[1], 1.1, cor_fio, 0.018, 12)
+	# Avenida do farol (Murilo): postes no canteiro oeste + fiacao.
+	var postes_z: Array = [-16.0, -4.0, 8.0, 20.0]
+	for pz: float in postes_z:
+		C.poste_na_malha(malhas_poste[2], Vector3(54.6, 0, pz), {
+			"rot_y": 90.0, "semente": int(pz * 17.0) + 90,
+			"transformador": pz == 8.0, "luminaria": true})
+		_colisao_caixa("Poste", Vector3(54.6, 3.4, pz),
+			Vector3(0.36, 6.8, 0.36), Vector3.ZERO)
+	for i: int in postes_z.size() - 1:
+		var za: float = postes_z[i]
+		var zb: float = postes_z[i + 1]
+		for fio_z: float in [-0.82, 0.0, 0.82]:
+			_catenaria(fiacoes[2], Vector3(54.6, 7.27, za + fio_z),
+				Vector3(54.6, 7.27, zb + fio_z), 0.85, cor_fio)
+		_catenaria(fiacoes[2], Vector3(54.88, 5.55, za),
+			Vector3(54.88, 5.55, zb), 1.25, Color(0.1, 0.1, 0.11), 0.03)
+	for zona_f: int in 3:
+		var fiacao_mi: MeshInstance3D = fiacoes[zona_f].fechar("FiacaoAvenida",
+			C.material_vertice("generico", 0.7), false)
+		fiacao_mi.set_meta("otim_isento", true)
+		fiacao_mi.visibility_range_end = 130.0
+		fiacao_mi.visibility_range_end_margin = 10.0
+		add_child(fiacao_mi)
+	# Fio caido da era depois: fase despencando do poste x=14 ate o
+	# asfalto + enrolado no chao (antes a fiacao esta inteira).
+	var fio_caido := C.Malha.new()
+	_catenaria(fio_caido, Vector3(14.82, 7.27, 11.2),
+		Vector3(19.5, 0.06, 8.6), 1.6, cor_fio, 0.024, 14)
+	for volta: int in 22:
+		var t_v: float = float(volta) / 22.0
+		var ang_v: float = t_v * TAU * 2.6
+		var raio_v: float = lerpf(0.85, 0.25, t_v)
+		var p_v := Vector3(19.5 + cos(ang_v) * raio_v, 0.05,
+			8.6 + sin(ang_v) * raio_v * 0.7)
+		var t_v2: float = float(volta + 1) / 22.0
+		var ang_v2: float = t_v2 * TAU * 2.6
+		var raio_v2: float = lerpf(0.85, 0.25, t_v2)
+		fio_caido.viga(p_v, Vector3(19.5 + cos(ang_v2) * raio_v2, 0.05,
+			8.6 + sin(ang_v2) * raio_v2 * 0.7), 0.024, cor_fio, 4)
+	var fio_caido_mi: MeshInstance3D = fio_caido.fechar("FioCaido",
+		C.material_vertice("generico", 0.7), false)
+	fio_caido_mi.set_meta("otim_isento", true)
+	fio_caido_mi.visibility_range_end = 70.0
+	fio_caido_mi.visibility_range_end_margin = 8.0
+	_depois(fio_caido_mi)
+	add_child(fio_caido_mi)
+	# Fecha as malhas dos postes (concreto/detalhe/vidro).
+	var camadas_poste: Array = [
+		["concreto", "PostesConcreto", C.material_vertice("concreto", 0.94)],
+		["detalhe", "PostesDetalhe", C.material_vertice("generico", 0.7, 0.3)],
+		["vidro", "PostesVidro", C.material_vertice("generico", 0.3, 0.2)],
+	]
+	for zona_p: int in 3:
+		for camada_p: Array in camadas_poste:
+			var mi_p: MeshInstance3D = (malhas_poste[zona_p][camada_p[0]] as C.Malha).fechar(
+				String(camada_p[1]), camada_p[2], camada_p[0] == "concreto")
+			mi_p.set_meta("otim_isento", true)
+			mi_p.visibility_range_end = 125.0
+			mi_p.visibility_range_end_margin = 10.0
+			add_child(mi_p)
+
+	# Balizadores flexiveis laranja da ciclovia (retos antes; alguns
+	# tombados depois) + tachoes refletivos.
+	var bal_antes := C.Malha.new()
+	var bal_depois := C.Malha.new()
+	var rng_bal := RandomNumberGenerator.new()
+	rng_bal.seed = 5150
+	for i: int in 13:
+		var bx2: float = -22.0 + float(i) * 6.4
+		if bx2 > 11.5 and bx2 < 16.5:
+			continue
+		for malha_bal: C.Malha in [bal_antes, bal_depois]:
+			malha_bal.cilindro(Vector3(bx2, 0.05, 8.88), 0.09, 0.11, 0.1,
+				Color(0.14, 0.14, 0.15), 9)
+		var tombado: bool = rng_bal.randf() < 0.35
+		bal_antes.viga(Vector3(bx2, 0.08, 8.88), Vector3(bx2, 0.82, 8.88),
+			0.045, Color(0.85, 0.42, 0.12), 7)
+		bal_antes.viga(Vector3(bx2, 0.6, 8.88), Vector3(bx2, 0.74, 8.88),
+			0.05, Color(0.92, 0.9, 0.85), 7)
+		if tombado:
+			var ponta_t := Vector3(bx2 + rng_bal.randf_range(-0.5, 0.5), 0.1,
+				8.88 + rng_bal.randf_range(-0.45, 0.45))
+			bal_depois.viga(Vector3(bx2, 0.08, 8.88), ponta_t,
+				0.045, Color(0.78, 0.38, 0.11), 7)
+		else:
+			bal_depois.viga(Vector3(bx2, 0.08, 8.88), Vector3(bx2, 0.82, 8.88),
+				0.045, Color(0.82, 0.4, 0.12), 7)
+			bal_depois.viga(Vector3(bx2, 0.6, 8.88), Vector3(bx2, 0.74, 8.88),
+				0.05, Color(0.88, 0.86, 0.8), 7)
+	var bal_antes_mi: MeshInstance3D = bal_antes.fechar("BalizadoresAntes",
+		C.material_vertice("generico", 0.6), false)
+	bal_antes_mi.set_meta("otim_isento", true)
+	bal_antes_mi.visibility_range_end = 62.0
+	bal_antes_mi.visibility_range_end_margin = 6.0
+	_antes(bal_antes_mi)
+	add_child(bal_antes_mi)
+	var bal_depois_mi: MeshInstance3D = bal_depois.fechar("BalizadoresDepois",
+		C.material_vertice("generico", 0.65), false)
+	bal_depois_mi.set_meta("otim_isento", true)
+	bal_depois_mi.visibility_range_end = 62.0
+	bal_depois_mi.visibility_range_end_margin = 6.0
+	_depois(bal_depois_mi)
+	add_child(bal_depois_mi)
+	var malha_tachao := BoxMesh.new()
+	malha_tachao.size = Vector3(0.14, 0.05, 0.1)
+	var tachoes: Array = []
+	for i: int in 24:
+		tachoes.append(Transform3D(Basis.IDENTITY,
+			Vector3(-32.0 + float(i) * 4.2, 0.09, 8.98)))
+	for i: int in 12:
+		tachoes.append(Transform3D(Basis(Vector3.UP, PI * 0.5),
+			Vector3(62.55, 0.09, -20.0 + float(i) * 4.2)))
+	C.multimesh(self, "TachoesCiclovia", malha_tachao,
+		Color(0.85, 0.68, 0.16), tachoes, 48.0, "")
+	# Placas do cruzamento (nomes parametrizaveis em C.NOMES).
+	C.placa(self, String(C.NOMES["avenida_principal"]),
+		Vector3(54.2, 2.15, 10.6), 90.0, 64)
+	C.placa(self, String(C.NOMES["farol"]) + " ->",
+		Vector3(53.4, 2.5, 12.6), 180.0, 64,
+		Color(0.95, 0.93, 0.85), Color(0.1, 0.3, 0.42))
+	C.cilindro(self, "PostePlacaFarolDir", Vector3(53.4, 1.25, 12.6),
+		0.05, 0.05, 2.5, Color(0.4, 0.42, 0.45), true, Vector3.ZERO, 8, 0.5)
 
 
 # ================================================================ ROTA CAP. 1
@@ -827,7 +1557,8 @@ func _rota_capitulo1() -> void:
 		0.05, 0.06, 1.15, Color(0.4, 0.42, 0.45), true, Vector3(0, 0, 9), 8, 0.5)
 
 	# Puzzle VIGA: viga de concreto atravessada na avenida do farol,
-	# apoiada em entulho — passagem por baixo na lateral (1,4m livres).
+	# apoiada em entulho — passagem por baixo agachado: fundo a 1,275m
+	# (centro 1,55 - meia altura 0,275; capsula agachada tem 1,22m).
 	var viga := C.Malha.new()
 	viga.caixa(Vector3(58.2, 1.55, 17.0), Vector3(7.6, 0.55, 0.6),
 		Color(0.5, 0.48, 0.44), Basis(Vector3.UP, 0.1))
@@ -891,11 +1622,17 @@ func _rota_capitulo1() -> void:
 	C.caixa(self, "TabuasCordaColisao", Vector3(56.4, 0.5, 26.0),
 		Vector3(0.9, 0.12, 5.0), Color(0.5, 0.4, 0.28), true)
 
-	# Ultimo obstaculo antes da praca: alambrado tombado + escombros
-	# com abertura lateral (a passagem estreita fica no predio caido).
+	# Ultimo obstaculo antes da praca: alambrado tombado + escombros.
+	# A abertura fica ALINHADA a fenda do predio desabado (x~59, entre
+	# as metades 55,6 e 62,4): antes ela era o segmento i==3 (x~61,2)
+	# e desembocava na face sul do predio (z~29,27), enquanto o
+	# segmento i==2 (x=59) selava a boca sul da fenda — puzzle
+	# alambrado -> passagem estreita impossivel a pe (bug Frente X).
+	# Agora i==2 e a abertura (vao ~57,9..60,1) e i==3 fecha a face
+	# do predio: sem atalho novo, laterais seguem geometria real.
 	for i: int in 5:
-		if i == 3:
-			continue  # abertura de passagem
+		if i == 2:
+			continue  # abertura de passagem, alinhada a fenda (x=59)
 		var ax: float = 54.6 + float(i) * 2.2
 		C.caixa(self, "AlambradoRota", Vector3(ax, 0.95, 29.6),
 			Vector3(2.15, 1.9, 0.05), Color(0.55, 0.58, 0.6, 0.4), true,
@@ -935,7 +1672,9 @@ func _canais() -> void:
 
 func _canal_horizontal(zc: float, nome: String) -> void:
 	var concreto: Color = Color(0.52, 0.5, 0.46)
-	C.caixa(self, nome + "Leito", Vector3(14, -2.15, zc), Vector3(108, 0.3, 4.4), Color(0.24, 0.22, 0.19), true, Vector3.ZERO, 0.98, 0.0, 0.0, 0.0, "pedra")
+	# Leito sob a lâmina d'água: pisar no canal é passo de água.
+	var leito_h: Node3D = C.caixa(self, nome + "Leito", Vector3(14, -2.15, zc), Vector3(108, 0.3, 4.4), Color(0.24, 0.22, 0.19), true, Vector3.ZERO, 0.98, 0.0, 0.0, 0.0, "pedra")
+	leito_h.set_meta("superficie", "agua")
 	var agua := MeshInstance3D.new()
 	agua.name = nome + "Agua"
 	var malha_agua := BoxMesh.new()
@@ -978,7 +1717,8 @@ func _canal_horizontal(zc: float, nome: String) -> void:
 
 func _canal_vertical(xc: float, nome: String) -> void:
 	var concreto: Color = Color(0.52, 0.5, 0.46)
-	C.caixa(self, nome + "Leito", Vector3(xc, -2.15, -1), Vector3(4.4, 0.3, 78), Color(0.24, 0.22, 0.19), true, Vector3.ZERO, 0.98, 0.0, 0.0, 0.0, "pedra")
+	var leito_v: Node3D = C.caixa(self, nome + "Leito", Vector3(xc, -2.15, -1), Vector3(4.4, 0.3, 78), Color(0.24, 0.22, 0.19), true, Vector3.ZERO, 0.98, 0.0, 0.0, 0.0, "pedra")
+	leito_v.set_meta("superficie", "agua")
 	var agua := MeshInstance3D.new()
 	agua.name = nome + "Agua"
 	var malha_agua := BoxMesh.new()
@@ -1013,12 +1753,30 @@ func _pontes_e_cacamba() -> void:
 	# Ponte do Canal 4 na Murilo: íntegra, mas o norte está soterrado.
 	C.caixa(self, "PonteCanal4", Vector3(59, -0.06, 26), Vector3(8.4, 0.35, 5.2), concreto, true, Vector3.ZERO, 0.95, 0.0, 0.0, 0.0, "concreto")
 	# Predio desabado com PASSAGEM ESTREITA no meio (fenda fisica de
-	# 1,3m entre as duas metades — puzzle do Capitulo 1, sem parede
-	# invisivel: da pra ver a praca do farol pela fresta).
-	C.caixa(self, "PredioDesabadoNorte", Vector3(55.6, 2.4, 32.5), Vector3(5.6, 4.8, 6), Color(0.44, 0.41, 0.38), true, Vector3(-5, 7, 4), 0.95, 0.0, 0.0, 0.0, "concreto")
-	C.caixa(self, "PredioDesabadoNorte", Vector3(62.4, 2.2, 32.5), Vector3(5.6, 4.4, 6), Color(0.42, 0.39, 0.36), true, Vector3(4, -6, -5), 0.95, 0.0, 0.0, 0.0, "concreto")
-	C.caixa(self, "LajePassagem", Vector3(59, 3.1, 32.5), Vector3(2.6, 0.35, 5.4), Color(0.47, 0.44, 0.4), true, Vector3(2, 3, -4), 0.95, 0.0, 0.0, 0.0, "concreto")
-	_entulho(Vector3(59, 0, 29.6), 14, 2.6)
+	# ~1,3m entre as duas metades — puzzle do Capitulo 1, sem parede
+	# invisivel: da pra ver a praca do farol pela fresta). Giro Y das
+	# metades e pequeno de proposito (1,5/-1,5): com 7/-6 a fenda era
+	# cunha que fechava de 1,60m na boca sul pra 0,37m na saida norte
+	# e a capsula do Marley (0,68m) nao atravessava a pe (medido AK).
+	# O tombo visual segue nos giros X/Z. Vao medido (raio y=1,0):
+	# 1,30m na boca sul (z=29,6) estreitando ate 1,07m (z=34,0).
+	# Profundidade 4,8 e centro z=31,9 tambem sao de proposito: com
+	# 6m/32,5 a face norte (z=35,5) + a perna sudoeste do farol
+	# (x~59, z~35,6) selavam a saida pra praca (BFS de capsula AK);
+	# agora sai desviando da perna visivel, como gente faria.
+	C.caixa(self, "PredioDesabadoNorte", Vector3(55.5, 2.4, 31.9), Vector3(5.6, 4.8, 4.8), Color(0.44, 0.41, 0.38), true, Vector3(-5, 1.5, 4), 0.95, 0.0, 0.0, 0.0, "concreto")
+	# Frente AR: metade leste estreitada (x59,7..62,5; antes ate
+	# 65,3) — a caixa antiga cobria o centro da praca/farol (63,33),
+	# o carro de cobertura e selava a faixa sul. A face oeste
+	# (x=59,7) e o giro Y nao mudam: fenda da AK intacta. A massa
+	# que saiu vira laje caida baixa a sudeste, fora do centro.
+	C.caixa(self, "PredioDesabadoNorte", Vector3(61.1, 2.2, 31.9), Vector3(2.8, 4.4, 4.8), Color(0.42, 0.39, 0.36), true, Vector3(4, -1.5, -5), 0.95, 0.0, 0.0, 0.0, "concreto")
+	C.caixa(self, "LajeCaidaPraca", Vector3(63.6, 0.55, 29.9), Vector3(1.8, 1.1, 1.7), Color(0.44, 0.41, 0.38), true, Vector3(7, -9, -6), 0.95, 0.0, 0.0, 0.0, "concreto")
+	C.caixa(self, "LajePassagem", Vector3(59, 3.1, 31.9), Vector3(2.6, 0.35, 4.6), Color(0.47, 0.44, 0.4), true, Vector3(2, 3, -4), 0.95, 0.0, 0.0, 0.0, "concreto")
+	# Entulho emoldurando a boca, nao dentro dela: pilha no eixo
+	# (antes centro 59,29,6) punha peca de ate ~0,5m bem na entrada.
+	_entulho(Vector3(56.6, 0, 29.8), 7, 1.4)
+	_entulho(Vector3(61.4, 0, 29.8), 7, 1.4)
 	# Ponte do Canal 5 na Murilo: quebrada (sul fechado por ali).
 	C.caixa(self, "PonteCanal5Caida", Vector3(59, -1.3, -23.5), Vector3(7.6, 0.32, 4.8), concreto.darkened(0.15), true, Vector3(11, -3, 0), 0.95, 0.0, 0.0, 0.0, "concreto")
 	# Pontes inteiras na era antes (depois estão caídas, acima).
@@ -1105,7 +1863,9 @@ func _planta_bairro() -> void:
 	for i: int in 10:
 		var bx: float = -38.0 + float(i) * 11.5
 		var alt: float = _rng.randf_range(9.0, 20.0)
-		var fundo: Node3D = C.caixa(self, "SilhuetaFundo", Vector3(bx, alt * 0.5, 36.5), Vector3(9, alt, 7),
+		# Frente AR: z=44,5 atras dos aterros (norte z=37,4 e bolsao
+		# da praca z=40,4); em 36,5 as silhuetas caiam dentro da praca.
+		var fundo: Node3D = C.caixa(self, "SilhuetaFundo", Vector3(bx, alt * 0.5, 44.5), Vector3(9, alt, 7),
 			Color(0.45, 0.44, 0.46).darkened(_rng.randf_range(0, 0.2)), false, Vector3.ZERO, 0.95, 0.0, 0.0, 0.3)
 		fundo.add_to_group("decor_distante")
 	for i: int in 6:
@@ -1119,19 +1879,78 @@ func _casa_sobrado(x: float, z: float, cor: Color, destruida: float) -> void:
 	# Sobrado de 2 pavimentos com varanda, telhado de duas águas e portão.
 	var corpo: Node3D = C.caixa(self, "Sobrado", Vector3(x, 3.0, z), Vector3(7.4, 6.0, 7.4), cor, true,
 		Vector3(0, 0, destruida * 2.2), 0.95, 0.0, 0.0, 0.0, "reboco")
-	C.telhado(self, "TelhadoSobrado", Vector3(x, 6.0 - destruida * 1.1, z), 8.2, 1.7, 8.2,
-		Color(0.56, 0.32, 0.23), true, Vector3(destruida * 7.0, 0, destruida * 4.0))
+	var telha_sobrado := C.Malha.new()
+	var parede_sobrado := C.Malha.new()
+	telha_sobrado.telhado_duas_aguas(Vector3(x, 6.0 - destruida * 1.1, z),
+		7.4, 7.4, 1.7, Color(0.56, 0.32, 0.23), Color(0.66, 0.4, 0.27),
+		0.55, parede_sobrado, cor)
+	var telha_sobrado_mi: MeshInstance3D = telha_sobrado.fechar(
+		"TelhadoSobrado", C.material_vertice("telha", 0.92))
+	telha_sobrado_mi.set_meta("otim_isento", true)
+	telha_sobrado_mi.visibility_range_end = 150.0
+	telha_sobrado_mi.visibility_range_end_margin = 8.0
+	add_child(telha_sobrado_mi)
+	var parede_sobrado_mi: MeshInstance3D = parede_sobrado.fechar(
+		"OitaoSobrado", C.material_vertice("reboco", 0.94))
+	parede_sobrado_mi.set_meta("otim_isento", true)
+	parede_sobrado_mi.visibility_range_end = 150.0
+	parede_sobrado_mi.visibility_range_end_margin = 8.0
+	add_child(parede_sobrado_mi)
+	_colisao_caixa("ColisaoTelhadoSobrado", Vector3(x, 6.4 - destruida * 1.1, z),
+		Vector3(8.2, 0.5, 8.2), Vector3.ZERO)
 	# Varanda com guarda-corpo.
 	C.caixa(self, "VarandaLaje", Vector3(x, 3.05, z + 4.3), Vector3(6.4, 0.18, 1.4), cor.darkened(0.1))
-	C.caixa(self, "VarandaGrade", Vector3(x, 3.6, z + 4.95), Vector3(6.4, 0.9, 0.07), Color(0.3, 0.3, 0.32), true, Vector3.ZERO, 0.5, 0.5)
+	var grade_sobrado := C.Malha.new()
+	grade_sobrado.viga(Vector3(x - 3.2, 4.05, z + 4.95),
+		Vector3(x + 3.2, 4.05, z + 4.95), 0.028, Color(0.16, 0.17, 0.19), 5)
+	for barra_s: int in 33:
+		var bx_s: float = x - 3.2 + float(barra_s) * 0.2
+		grade_sobrado.viga(Vector3(bx_s, 3.14, z + 4.95),
+			Vector3(bx_s, 4.05, z + 4.95), 0.013, Color(0.16, 0.17, 0.19), 4)
+	for janela_s: Array in [[-2.2, 1.9], [1.9, 1.9], [-2.2, 4.7], [0.0, 4.7], [2.2, 4.7]]:
+		grade_sobrado.caixa(Vector3(x + janela_s[0], janela_s[1], z + 3.72),
+			Vector3(1.38, 1.38, 0.08), Color(0.88, 0.86, 0.8))
+		for barra_js: int in 4:
+			grade_sobrado.viga(
+				Vector3(x + janela_s[0] - 0.42 + float(barra_js) * 0.28,
+					janela_s[1] - 0.55, z + 3.82),
+				Vector3(x + janela_s[0] - 0.42 + float(barra_js) * 0.28,
+					janela_s[1] + 0.55, z + 3.82), 0.014, Color(0.16, 0.17, 0.19), 4)
+	if destruida > 0.35:
+		grade_sobrado.quad_gradiente(Vector3(x - 3.7, 6.0, z + 3.73),
+			Vector3(x + 3.7, 6.0, z + 3.73), Vector3(x + 3.7, 2.4, z + 3.73),
+			Vector3(x - 3.7, 2.4, z + 3.73), Color(0.1, 0.1, 0.1),
+			Color(0.1, 0.1, 0.1), cor, cor)
+	var grade_sobrado_mi: MeshInstance3D = grade_sobrado.fechar(
+		"GradeSobrado", C.material_vertice("generico", 0.6, 0.4), false)
+	grade_sobrado_mi.set_meta("otim_isento", true)
+	grade_sobrado_mi.visibility_range_end = 95.0
+	grade_sobrado_mi.visibility_range_end_margin = 8.0
+	add_child(grade_sobrado_mi)
+	_colisao_caixa("VarandaGrade", Vector3(x, 3.6, z + 4.95),
+		Vector3(6.4, 0.9, 0.08), Vector3.ZERO)
 	for px: float in [-2.9, 2.9]:
 		C.cilindro(self, "PilarVaranda", Vector3(x + px, 1.5, z + 4.85), 0.11, 0.11, 3.0, cor.darkened(0.05), true, Vector3.ZERO, 10)
 	C.caixa(self, "PortaSobrado", Vector3(x - 1.8, 1.05, z + 3.74), Vector3(0.95, 2.1, 0.08), Color(0.32, 0.2, 0.13), false)
 	for janela: Array in [[-2.2, 1.9], [1.9, 1.9], [-2.2, 4.7], [0.0, 4.7], [2.2, 4.7]]:
 		C.caixa(self, "JanelaSobrado", Vector3(x + janela[0], janela[1], z + 3.74), Vector3(1.15, 1.15, 0.06),
 			Color(0.15, 0.19, 0.23) if destruida > 0.4 else Color(0.45, 0.58, 0.64), false, Vector3.ZERO, 0.2, 0.3)
-	# Portão de grade na frente.
-	C.caixa(self, "PortaoSobrado", Vector3(x + 1.6, 1.0, z + 5.6), Vector3(2.6, 2.0, 0.07), Color(0.28, 0.28, 0.3), true, Vector3(0, destruida * 24.0, 0), 0.5, 0.6)
+	# Portao de grade na frente (folha com barras, torta depois).
+	var portao_sobrado := C.Malha.new()
+	var dobradica_s := Vector3(x + 0.3, 0, z + 5.6)
+	var ponta_s: Vector3 = dobradica_s + Vector3(
+		cos(deg_to_rad(destruida * 55.0)), 0,
+		sin(deg_to_rad(destruida * 55.0))) * 2.6
+	C._folha_portao(portao_sobrado, dobradica_s, ponta_s, Color(0.18, 0.19, 0.21))
+	var portao_sobrado_mi: MeshInstance3D = portao_sobrado.fechar(
+		"PortaoSobrado", C.material_vertice("generico", 0.5, 0.5), false)
+	portao_sobrado_mi.set_meta("otim_isento", true)
+	portao_sobrado_mi.visibility_range_end = 85.0
+	portao_sobrado_mi.visibility_range_end_margin = 8.0
+	add_child(portao_sobrado_mi)
+	_colisao_caixa("PortaoSobradoColisao", (dobradica_s + ponta_s) * 0.5
+		+ Vector3(0, 0.8, 0), Vector3(2.6, 1.6, 0.1),
+		Vector3(0, -destruida * 55.0, 0))
 	if destruida > 0.5:
 		_entulho(Vector3(x, 0, z + 5.2), 10, 2.4)
 
@@ -1171,6 +1990,45 @@ func _bloco_conjunto(pos: Vector3, rot_y: float, cor: Color, destruido: float) -
 			janelas_quebradas.append(Transform3D(Basis.IDENTITY, Vector3(jx, jy, -4.04)))
 	C.multimesh(bloco, "JanelasBloco", malha_janela, Color(0.42, 0.55, 0.62), janelas_vivas, 75.0, "")
 	C.multimesh(bloco, "JanelasBlocoQuebradas", malha_janela, Color(0.1, 0.12, 0.15), janelas_quebradas, 75.0, "")
+	# Detalhe fundido do bloco: platibanda/pingadeira, grade no terreo,
+	# splits, calha/condutor e varais entre sacadas.
+	var detalhe_bloco := C.Malha.new()
+	detalhe_bloco.caixa(Vector3(0, 12.85, 4.05), Vector3(16.2, 0.7, 0.22),
+		cor.darkened(0.06))
+	detalhe_bloco.caixa(Vector3(0, 13.24, 4.02), Vector3(16.4, 0.09, 0.38),
+		cor.darkened(0.28))
+	detalhe_bloco.caixa(Vector3(0, 0.26, 4.06), Vector3(16.0, 0.52, 0.1),
+		Color(0.34, 0.37, 0.4))
+	for janela_b: int in 6:
+		var jx_b: float = -6.6 + float(janela_b) * 2.65
+		for barra_b: int in 4:
+			detalhe_bloco.viga(Vector3(jx_b - 0.45 + float(barra_b) * 0.3, 1.25, 4.14),
+				Vector3(jx_b - 0.45 + float(barra_b) * 0.3, 2.55, 4.14),
+				0.014, Color(0.16, 0.17, 0.19), 4)
+	for andar_b: int in 4:
+		for ac_b: int in 2:
+			var acx_b: float = -4.0 + float(ac_b) * 8.0 + float(andar_b % 2) * 1.3
+			detalhe_bloco.caixa(Vector3(acx_b, 1.35 + float(andar_b) * 2.9, 4.32),
+				Vector3(0.8, 0.54, 0.32), Color(0.8, 0.81, 0.8))
+	for varal_b: int in 3:
+		var y_varal: float = 3.4 + float(varal_b) * 2.9
+		detalhe_bloco.viga(Vector3(-6.5, y_varal, 4.75),
+			Vector3(6.5, y_varal, 4.75), 0.012, Color(0.75, 0.74, 0.7), 4)
+	detalhe_bloco.viga(Vector3(-7.9, 12.3, 4.18), Vector3(7.9, 12.3, 4.18),
+		0.06, Color(0.55, 0.56, 0.57), 6)
+	detalhe_bloco.viga(Vector3(7.85, 12.3, 4.18), Vector3(7.85, 0.15, 4.2),
+		0.042, Color(0.5, 0.51, 0.52), 6)
+	if destruido > 0.3:
+		detalhe_bloco.quad_gradiente(Vector3(-8.0, 12.4, 4.09),
+			Vector3(8.0, 12.4, 4.09), Vector3(8.0, 7.5, 4.09),
+			Vector3(-8.0, 7.5, 4.09), Color(0.12, 0.12, 0.12),
+			Color(0.12, 0.12, 0.12), cor, cor)
+	var detalhe_bloco_mi: MeshInstance3D = detalhe_bloco.fechar(
+		"BlocoDetalhe", C.material_vertice("generico", 0.88), false)
+	detalhe_bloco_mi.set_meta("otim_isento", true)
+	detalhe_bloco_mi.visibility_range_end = 130.0
+	detalhe_bloco_mi.visibility_range_end_margin = 10.0
+	bloco.add_child(detalhe_bloco_mi)
 	# Varais e antenas (vida de conjunto), alguns caídos.
 	for i: int in 3:
 		C.cilindro(bloco, "Antena", Vector3(_rng.randf_range(-7, 7), 13.4, _rng.randf_range(-3, 3)), 0.02, 0.03, 1.9,
@@ -1185,6 +2043,22 @@ func _loja(x: float, nome: String, cor_letreiro: Color) -> void:
 	C.caixa(self, "ToldoLoja", Vector3(x, 2.95, 14.35), Vector3(5.6, 0.1, 1.3), cor_letreiro.darkened(0.15), true, Vector3(-16, 0, 0))
 	C.caixa(self, "VitrineLoja", Vector3(x - 1.4, 1.35, 14.92), Vector3(2.6, 2.3, 0.06), Color(0.45, 0.58, 0.62, 0.3), false, Vector3.ZERO, 0.15, 0.3, 0.0, 0.0, "vidro")
 	C.caixa(self, "PortaLoja", Vector3(x + 1.7, 1.1, 14.92), Vector3(1.1, 2.2, 0.08), Color(0.25, 0.25, 0.28), false, Vector3.ZERO, 0.4, 0.5)
+	# Grade de enrolar meio descida/torta + calha da marquise.
+	var grade_loja := C.Malha.new()
+	for lamina: int in 7:
+		grade_loja.caixa(Vector3(x + 1.7, 2.62 - float(lamina) * 0.17, 14.86),
+			Vector3(1.3, 0.13, 0.04), Color(0.5, 0.52, 0.55).darkened(
+				float(lamina) * 0.03), Basis(Vector3.BACK, 0.03))
+	grade_loja.viga(Vector3(x - 4.3, 3.12, 14.6), Vector3(x + 4.3, 3.12, 14.6),
+		0.055, Color(0.55, 0.56, 0.57), 6)
+	grade_loja.viga(Vector3(x + 4.25, 3.12, 14.6), Vector3(x + 4.25, 0.15, 14.85),
+		0.04, Color(0.5, 0.51, 0.52), 6)
+	var grade_loja_mi: MeshInstance3D = grade_loja.fechar("GradeLoja",
+		C.material_vertice("metal_ferrugem", 0.55, 0.5), false)
+	grade_loja_mi.set_meta("otim_isento", true)
+	grade_loja_mi.visibility_range_end = 80.0
+	grade_loja_mi.visibility_range_end_margin = 8.0
+	add_child(grade_loja_mi)
 	_entulho(Vector3(x, 0, 13.6), 5, 1.8)
 
 
@@ -1209,8 +2083,44 @@ func _praca(centro: Vector3, nome: String, largura: float = 17.0) -> void:
 	C.placa(self, nome, centro + Vector3(-7.6, 2.85, 4.2), 0.0, 64)
 	for i: int in 4:
 		var bx: float = centro.x - 6.0 + float(i) * 4.0
-		C.caixa(self, "BancoPraca", Vector3(bx, 0.45, centro.z + 2.6), Vector3(1.9, 0.12, 0.55), Color(0.42, 0.3, 0.2), true, Vector3(0, _rng.randf_range(-8, 8), 0))
-		C.caixa(self, "BancoPracaPes", Vector3(bx, 0.2, centro.z + 2.6), Vector3(1.7, 0.4, 0.45), Color(0.5, 0.48, 0.44))
+		C.modelo_cc0(self, "banco_praca", "BancoPraca",
+			Vector3(bx, 0.11, centro.z + 2.6),
+			Vector3(0, 180.0 + _rng.randf_range(-8, 8), 0),
+			Vector3(1.55, 1.0, 1.05),
+			{"cor": Color(0.88, 0.84, 0.8),
+			"colisao": Vector3(1.1, 0.85, 0.48),
+			"fallback_tam": Vector3(1.16, 0.89, 0.5),
+			"fallback_cor": Color(0.42, 0.3, 0.2)})
+	for lado_lum: float in [-1.0, 1.0]:
+		C.modelo_cc0(self, "luminaria_praca", "LuminariaPraca",
+			centro + Vector3(lado_lum * (largura * 0.5 - 1.2), 0.11, -3.4),
+			Vector3(0, lado_lum * 20.0, 0), Vector3.ONE * 1.12,
+			{"cor": Color(0.9, 0.9, 0.92), "emissao": 0.5,
+			"colisao": Vector3(0.3, 3.6, 0.3),
+			"fallback_tam": Vector3(0.7, 3.87, 0.39),
+			"fallback_cor": Color(0.12, 0.14, 0.13)})
+	# Caminho de pedra portuguesa + meio-fio da praca + ixora + ipe.
+	var caminho_praca := C.Malha.new()
+	caminho_praca.caixa(centro + Vector3(0, 0.12, 0),
+		Vector3(largura, 0.03, 1.9), Color(1.0, 0.99, 0.97))
+	caminho_praca.caixa(centro + Vector3(0, 0.12, 0),
+		Vector3(1.9, 0.03, 10.0), Color(1.0, 0.99, 0.97))
+	var caminho_mi: MeshInstance3D = caminho_praca.fechar("PracaCaminhoPedra",
+		C.material_vertice("pedra_portuguesa", 0.92), false)
+	caminho_mi.set_meta("otim_isento", true)
+	caminho_mi.visibility_range_end = 95.0
+	caminho_mi.visibility_range_end_margin = 8.0
+	add_child(caminho_mi)
+	for i: int in 4:
+		var pos_ix2: Vector3 = centro + Vector3(-6.0 + float(i) * 4.0, 0.12, -4.3)
+		var arbusto2: Dictionary = C.modelo_arbusto("ixora",
+			int(centro.x) + i * 47, _rng.randf_range(1.0, 1.35))
+		var arbusto2_no := arbusto2["raiz"] as Node3D
+		arbusto2_no.position = pos_ix2
+		add_child(arbusto2_no)
+		_copas.append(arbusto2["copa"])
+	_arvore_modelo("ipe", centro + Vector3(largura * 0.5 - 2.2, 0, 3.6),
+		true, 1.0)
 	# Academia ao ar livre / parque infantil simples, enferrujados.
 	C.cilindro(self, "BarraExercicio", centro + Vector3(5.5, 1.1, -2.5), 0.04, 0.04, 2.2, Color(0.45, 0.3, 0.2), true, Vector3(0, 0, 90), 8, 0.5)
 	C.caixa(self, "Escorregador", centro + Vector3(-5.5, 0.7, -2.8), Vector3(0.6, 0.1, 2.6), Color(0.6, 0.35, 0.18), true, Vector3(-28, 12, 0), 0.5, 0.4)
@@ -1227,14 +2137,58 @@ func _unit() -> void:
 	_entulho(pos + Vector3(-5.5, 0, 0), 10, 2.4)
 
 
+func _praca_livre(p: Vector3) -> bool:
+	# Recorte fisico da praca do farol (Frente AR): o disco antigo
+	# (r=13,5 em 63,33) vazava pro Canal 4 ao sul, pros aterros ao
+	# norte/leste e pra dentro do predio desabado. Pavimento/aneis so
+	# existem onde ha chao do bolsao NE (faces x<=70,4 / z<=40,4,
+	# margem norte do canal z>=28,4) e fora das metades do predio.
+	if p.z < 28.55 or p.x > 70.25 or p.z > 40.25:
+		return false
+	if p.x > 52.6 and p.x < 58.4 and p.z > 29.4 and p.z < 34.4:
+		return false  # metade oeste do predio desabado
+	if p.x > 59.6 and p.x < 62.6 and p.z > 29.4 and p.z < 34.4:
+		return false  # metade leste (estreitada na Frente AR)
+	return true
+
+
+func _anel_praca(malha: C.Malha, centro: Vector3, r_int: float,
+		r_ext: float, cor: Color, segmentos: int, desgaste: float) -> void:
+	# Mesmo desenho/desgaste do Malha.anel (mesma sequencia de RNG),
+	# mas cada segmento so entra se o ponto medio esta no recorte
+	# fisico da praca — anel nao flutua sobre canal nem some no aterro.
+	for i: int in segmentos:
+		var a0: float = TAU * float(i) / float(segmentos)
+		var a1: float = TAU * float(i + 1) / float(segmentos)
+		var c: Color = cor.darkened(_rng.randf() * desgaste)
+		if _rng.randf() < 0.1:
+			c = c.lerp(Color(0.45, 0.42, 0.38), 0.55)
+		var am: float = (a0 + a1) * 0.5
+		var rm: float = (r_int + r_ext) * 0.5
+		if not _praca_livre(centro + Vector3(cos(am) * rm, 0, sin(am) * rm)):
+			continue
+		var p0: Vector3 = centro + Vector3(cos(a0) * r_int, 0, sin(a0) * r_int)
+		var p1: Vector3 = centro + Vector3(cos(a1) * r_int, 0, sin(a1) * r_int)
+		var p2: Vector3 = centro + Vector3(cos(a1) * r_ext, 0, sin(a1) * r_ext)
+		var p3: Vector3 = centro + Vector3(cos(a0) * r_ext, 0, sin(a0) * r_ext)
+		malha.quad(p0, p1, p2, p3, c)
+
+
 func _farol_distante(pos: Vector3) -> void:
 	# DESTINO do Capitulo 1: farol trelicado real (30m) na praca com
 	# aneis coloridos, caminhos azuis, pergolado vermelho, bancos,
 	# luminarias e vegetacao densa — como nas fotos do usuario.
 	# Era antes: inteiro; depois: inclinado e com contraventos faltando.
+	# Frente AR: base em escala XZ 0,60 (altura segue 30m). Com a
+	# base cheia do modelo (plinto r=6,26, pernas r=5,3) o farol
+	# engolia o centro da praca, o carro de cobertura, os
+	# suprimentos e o ponto do Kaick, e vazava pros aterros/canal;
+	# esbelto como o trelicado real, plinto r=3,76 e pernas r=3,18
+	# cabem no bolsao e da pra circular a base.
 	var modelo: Dictionary = C.modelo_farol(30.0, 0.38, 17, true)
 	var farol := modelo["raiz"] as Node3D
 	farol.position = pos
+	farol.scale = Vector3(0.6, 1.0, 0.6)
 	farol.rotation_degrees = Vector3(1.6, 0, 2.6)
 	add_child(farol)
 	_casas_era.append({"no": farol, "pos_antes": pos, "rot_antes": Vector3.ZERO,
@@ -1242,36 +2196,66 @@ func _farol_distante(pos: Vector3) -> void:
 	for no: Node in farol.find_children("*", "MeshInstance3D", true, false):
 		(no as MeshInstance3D).visibility_range_end = 210.0
 		(no as MeshInstance3D).visibility_range_end_margin = 10.0
-	# Praca pavimentada com aneis/caminhos (fundido, 1 draw).
+	# Praca pavimentada com aneis/caminhos (fundido, 1 draw), recortada
+	# pelo bolsao fisico: plataforma retangular em 3 faixas (sem cobrir
+	# a fenda nem o predio) + disco/aneis so onde ha chao. Frente BD
+	# (adendo BK): o piso visual era plataforma de 0,20m SEM colisao
+	# sobre o chao fisico y=0 — pes enterrados 0,19-0,22m na praca
+	# inteira. Agora topo a 0,02m e aneis/caminhos a 0,03-0,05m
+	# (degraus de 5mm entre camadas: legiveis, sem z-fight, pe no
+	# chao); props da praca assentam a 0,02m, nao mais 0,20m.
 	var piso := C.Malha.new()
-	piso.cilindro(pos + Vector3(0, 0.1, 0), 13.5, 13.8, 0.22, Color(0.56, 0.53, 0.48), 40)
-	piso.anel(pos + Vector3(0, 0.225, 0), 6.2, 7.7, Color(0.66, 0.2, 0.13), 48, 0.22, _rng)
-	piso.anel(pos + Vector3(0, 0.23, 0), 7.7, 9.2, Color(0.82, 0.42, 0.13), 48, 0.2, _rng)
-	piso.anel(pos + Vector3(0, 0.235, 0), 9.2, 10.9, Color(0.88, 0.66, 0.16), 48, 0.2, _rng)
+	piso.caixa(Vector3(66.5, 0.01, 34.4), Vector3(7.8, 0.02, 12.0),
+		Color(0.54, 0.51, 0.46))  # faixa leste x62,6..70,4
+	piso.caixa(Vector3(61.2, 0.01, 37.4), Vector3(18.4, 0.02, 6.0),
+		Color(0.54, 0.51, 0.46))  # faixa norte z34,4..40,4
+	piso.caixa(Vector3(50.3, 0.01, 34.4), Vector3(4.6, 0.02, 12.0),
+		Color(0.54, 0.51, 0.46))  # faixa oeste x48..52,6
+	for i: int in 40:
+		var a0: float = TAU * float(i) / 40.0
+		var a1: float = TAU * float(i + 1) / 40.0
+		var am: float = (a0 + a1) * 0.5
+		if not _praca_livre(pos + Vector3(cos(am) * 5.4, 0, sin(am) * 5.4)):
+			continue
+		piso.quad(pos + Vector3(0, 0.025, 0), pos + Vector3(0, 0.025, 0),
+			pos + Vector3(cos(a1) * 10.8, 0.025, sin(a1) * 10.8),
+			pos + Vector3(cos(a0) * 10.8, 0.025, sin(a0) * 10.8),
+			Color(0.56, 0.53, 0.48))
+	_anel_praca(piso, pos + Vector3(0, 0.032, 0), 4.6, 5.9,
+		Color(0.66, 0.2, 0.13), 48, 0.22)
+	_anel_praca(piso, pos + Vector3(0, 0.037, 0), 5.9, 7.2,
+		Color(0.82, 0.42, 0.13), 48, 0.2)
+	_anel_praca(piso, pos + Vector3(0, 0.042, 0), 7.2, 8.6,
+		Color(0.88, 0.66, 0.16), 48, 0.2)
 	for cfg: Array in [[2.35, 1.0], [5.1, -1.0]]:
 		var ang_base: float = float(cfg[0])
 		var anterior_esq := Vector3.ZERO
 		var anterior_dir := Vector3.ZERO
 		for passo: int in 13:
 			var t: float = float(passo) / 12.0
-			var r: float = lerpf(10.6, 16.5, t)
+			var r: float = lerpf(7.4, 10.6, t)
 			var ang: float = ang_base + sin(t * 2.4) * 0.15 * float(cfg[1])
-			var centro_p: Vector3 = pos + Vector3(cos(ang) * r, 0.2, sin(ang) * r)
+			var centro_p: Vector3 = pos + Vector3(cos(ang) * r, 0.047, sin(ang) * r)
 			var tangente := Vector3(-sin(ang), 0, cos(ang))
 			var esq: Vector3 = centro_p - tangente * 1.1
 			var dir_p: Vector3 = centro_p + tangente * 1.1
 			if passo > 0:
-				piso.quad(anterior_esq, anterior_dir, dir_p, esq,
-					Color(0.24, 0.44, 0.62).darkened(_rng.randf() * 0.18))
+				var cor_caminho: Color = Color(0.24, 0.44, 0.62) \
+					.darkened(_rng.randf() * 0.18)
+				if _praca_livre(centro_p):
+					piso.quad(anterior_esq, anterior_dir, dir_p, esq,
+						cor_caminho)
 			anterior_esq = esq
 			anterior_dir = dir_p
 	var piso_mi: MeshInstance3D = piso.fechar("PracaFarolCores",
 		C.material_vertice("calcada", 0.94), false)
 	piso_mi.set_meta("otim_isento", true)
 	add_child(piso_mi)
-	# Pergolado vermelho + bancos + luminarias da praca.
+	# Pergolado vermelho + bancos + luminarias da praca. Posicoes
+	# explicitas dentro do bolsao (antes: aneis r=12..13 que caiam
+	# no aterro, no canal e dentro do predio desabado).
 	var perg := C.Malha.new()
-	var centro_perg: Vector3 = pos + Vector3(-9.5, 0.2, 6.5)
+	var centro_perg: Vector3 = pos + Vector3(-11.8, 0.02, 3.6)
 	var base_perg := Basis(Vector3.UP, 0.6)
 	for px: float in [-2.6, 0.0, 2.6]:
 		for pz: float in [-1.5, 1.5]:
@@ -1287,9 +2271,11 @@ func _farol_distante(pos: Vector3) -> void:
 		perg.esfera(pos_b, _rng.randf_range(0.55, 0.9),
 			Color(0.85, 0.45, 0.55) if k % 2 == 0 else Color(0.55, 0.8, 0.5),
 			Vector3(1.25, 0.55, 1.1), 10, 7)
-	for i: int in 6:
-		var ang_b: float = 0.5 + TAU * float(i) / 6.0
-		var pos_banco: Vector3 = pos + Vector3(cos(ang_b) * 12.2, 0.2, sin(ang_b) * 12.2)
+	for dados_b: Array in [[-9.8, 0.5], [-2.0, 6.3], [4.8, 5.6],
+			[6.6, -1.5], [-11.5, -1.8]]:
+		var ang_b: float = atan2(float(dados_b[1]), float(dados_b[0]))
+		var pos_banco: Vector3 = pos + Vector3(float(dados_b[0]), 0.02,
+			float(dados_b[1]))
 		var base_b := Basis(Vector3.UP, -ang_b - PI * 0.5)
 		perg.caixa(pos_banco + Vector3(0, 0.46, 0), Vector3(1.95, 0.09, 0.55),
 			Color(0.45, 0.32, 0.2), base_b)
@@ -1302,26 +2288,237 @@ func _farol_distante(pos: Vector3) -> void:
 		C.material_vertice("generico", 0.9))
 	perg_mi.set_meta("otim_isento", true)
 	add_child(perg_mi)
-	for i: int in 6:
-		var ang_l: float = 0.25 + TAU * float(i) / 6.0
-		var pos_l: Vector3 = pos + Vector3(cos(ang_l) * 13.0, 0.2, sin(ang_l) * 13.0)
-		C.cilindro(self, "LuminariaPracaFarol", pos_l + Vector3(0, 2.4, 0),
-			0.055, 0.085, 4.8, Color(0.12, 0.18, 0.14), true, Vector3.ZERO, 9, 0.5)
-		var globo: Node3D = C.esfera(self, "GloboLuminariaFarol",
-			pos_l + Vector3(0, 4.95, 0), 0.19, Color(1.0, 0.84, 0.56),
-			Vector3(1, 1.15, 1), false, 0.5)
-		(globo.get_child(0) as MeshInstance3D).material_override = \
-			C.material(Color(1.0, 0.84, 0.56), 0.5, 0.0, 1.6)
-	# Vegetacao densa ao redor da praca (arvores modelo + arbustos).
-	for i: int in 9:
-		var ang_a: float = TAU * float(i) / 9.0 + 0.35
-		var pos_a: Vector3 = pos + Vector3(cos(ang_a) * 15.5, 0, sin(ang_a) * 15.5)
-		if pos_a.x > 67.0 or pos_a.z > 37.5:
-			continue
-		_arvore_modelo("flamboyant" if i % 4 == 1 else "copa", pos_a, true,
+	for dados_l: Array in [[-11.0, 2.0], [-6.0, 7.0], [1.5, 7.0],
+			[7.0, 3.5], [7.0, -4.0]]:
+		var pos_l: Vector3 = pos + Vector3(float(dados_l[0]), 0.02,
+			float(dados_l[1]))
+		C.modelo_cc0(self, "luminaria_praca", "LuminariaPracaFarol",
+			pos_l, Vector3(0, -rad_to_deg(atan2(float(dados_l[1]),
+				float(dados_l[0]))), 0), Vector3.ONE * 1.15,
+			{"cor": Color(0.92, 0.92, 0.94), "emissao": 0.45,
+			"colisao": Vector3(0.3, 3.6, 0.3),
+			"fallback_tam": Vector3(0.7, 3.87, 0.39),
+			"fallback_cor": Color(0.12, 0.18, 0.14)})
+	# Bancos CC0 de frente pro farol (alem dos do pergolado).
+	for dados_banco: Array in [[Vector3(-10.5, 0.02, 6.8), 135.0],
+			[Vector3(6.2, 0.02, 6.4), -45.0]]:
+		C.modelo_cc0(self, "banco_praca", "BancoPracaFarol",
+			pos + (dados_banco[0] as Vector3),
+			Vector3(0, float(dados_banco[1]), 0), Vector3(1.55, 1.0, 1.05),
+			{"cor": Color(0.9, 0.86, 0.82),
+			"colisao": Vector3(1.1, 0.85, 0.48),
+			"fallback_tam": Vector3(1.16, 0.89, 0.5),
+			"fallback_cor": Color(0.42, 0.3, 0.2)})
+	# --- Praca profunda (frente R): pedra portuguesa, quiosque, parque
+	# infantil, academia ao ar livre, bicicletario, canteiros de ixora,
+	# mastro e placa informativa. Fundido em 2 malhas + era depois.
+	# Frente AR: cada peca reposicionada pra dentro do bolsao fisico
+	# (quiosque/parque/academia/bicicletario/mastro estavam no canal
+	# ou dentro dos aterros).
+	var anel_pedra := C.Malha.new()
+	_anel_praca(anel_pedra, pos + Vector3(0, 0.047, 0), 8.6, 10.8,
+		Color(1.0, 0.99, 0.97), 56, 0.05)
+	var anel_pedra_mi: MeshInstance3D = anel_pedra.fechar("PracaPedraPortuguesa",
+		C.material_vertice("pedra_portuguesa", 0.92), false)
+	anel_pedra_mi.set_meta("otim_isento", true)
+	anel_pedra_mi.visibility_range_end = 105.0
+	anel_pedra_mi.visibility_range_end_margin = 8.0
+	add_child(anel_pedra_mi)
+	var praca_det := C.Malha.new()
+	var praca_telha := C.Malha.new()
+	var praca_depois := C.Malha.new()
+	var cor_madeira_p := Color(0.42, 0.3, 0.19)
+	var cor_metal_p := Color(0.18, 0.3, 0.24)
+	# Quiosque (oeste da praca, margem norte do Canal 4): pilares,
+	# balcao, grade, telha.
+	var q := pos + Vector3(-12.5, 0.02, -3.8)
+	for qx: float in [-1.7, 1.7]:
+		for qz: float in [-1.3, 1.3]:
+			praca_det.cilindro(q + Vector3(qx, 1.35, qz), 0.09, 0.11, 2.7,
+				cor_madeira_p, 8)
+	praca_det.caixa(q + Vector3(0, 0.55, 0), Vector3(3.9, 1.1, 3.1),
+		Color(0.72, 0.66, 0.56))
+	praca_det.caixa(q + Vector3(0, 1.14, 0), Vector3(4.15, 0.09, 3.35),
+		Color(0.5, 0.42, 0.32))
+	for barra_q: int in 9:
+		praca_det.viga(q + Vector3(-1.8 + float(barra_q) * 0.45, 1.18, 1.56),
+			q + Vector3(-1.8 + float(barra_q) * 0.45, 2.55, 1.56),
+			0.016, Color(0.2, 0.21, 0.23), 4)
+	praca_telha.telhado_quatro_aguas(q + Vector3(0, 2.72, 0), 4.3, 3.5, 1.05,
+		Color(0.58, 0.33, 0.22), Color(0.68, 0.42, 0.28), 0.5)
+	_colisao_caixa("QuiosquePraca", q + Vector3(0, 1.2, 0),
+		Vector3(4.0, 2.4, 3.2), Vector3.ZERO)
+	# fuligem do quiosque na era depois
+	praca_depois.quad_gradiente(q + Vector3(-1.95, 2.6, 1.58),
+		q + Vector3(1.95, 2.6, 1.58), q + Vector3(1.95, 1.15, 1.58),
+		q + Vector3(-1.95, 1.15, 1.58), Color(0.08, 0.08, 0.08),
+		Color(0.08, 0.08, 0.08), Color(0.45, 0.4, 0.34), Color(0.45, 0.4, 0.34))
+	# Parque infantil (sudeste, faixa sul da praca): balanco, gangorra,
+	# escorregador.
+	var pq := pos + Vector3(5.2, 0.02, -6.4)
+	for lado_bq: float in [-1.9, 1.9]:
+		praca_det.viga(pq + Vector3(lado_bq, 0, -0.75),
+			pq + Vector3(lado_bq, 2.5, 0), 0.05, cor_metal_p, 6)
+		praca_det.viga(pq + Vector3(lado_bq, 0, 0.75),
+			pq + Vector3(lado_bq, 2.5, 0), 0.05, cor_metal_p, 6)
+		_colisao_caixa("BalancoPraca", pq + Vector3(lado_bq, 1.1, 0),
+			Vector3(0.18, 2.2, 1.4), Vector3.ZERO)
+	praca_det.viga(pq + Vector3(-2.1, 2.5, 0), pq + Vector3(2.1, 2.5, 0),
+		0.045, cor_metal_p, 6)
+	for balanco_i: int in 2:
+		var bx_q: float = -0.95 + float(balanco_i) * 1.9
+		if balanco_i == 0:
+			# balanco inteiro nas duas eras
+			for corda: float in [-0.24, 0.24]:
+				praca_det.viga(pq + Vector3(bx_q + corda, 2.5, 0),
+					pq + Vector3(bx_q + corda, 0.62, 0), 0.012,
+					Color(0.3, 0.3, 0.32), 4)
+			praca_det.caixa(pq + Vector3(bx_q, 0.58, 0), Vector3(0.58, 0.05, 0.3),
+				Color(0.62, 0.2, 0.16))
+		else:
+			# segundo balanco: inteiro antes (malha da praca), caido depois
+			for corda2: float in [-0.24, 0.24]:
+				praca_depois.viga(pq + Vector3(bx_q + corda2, 2.5, 0),
+					pq + Vector3(bx_q + corda2 + 0.3, 1.5, 0.25), 0.012,
+					Color(0.3, 0.3, 0.32), 4)
+			praca_depois.caixa(pq + Vector3(bx_q + 0.35, 0.12, 0.55),
+				Vector3(0.58, 0.05, 0.3), Color(0.5, 0.18, 0.14),
+				Basis(Vector3.UP, 0.7))
+	praca_det.caixa(pq + Vector3(0, 0.55, 2.6), Vector3(3.0, 0.08, 0.32),
+		Color(0.2, 0.42, 0.55), Basis(Vector3.BACK, 0.14))
+	praca_det.cilindro(pq + Vector3(0, 0.3, 2.6), 0.16, 0.2, 0.6,
+		cor_metal_p, 9)
+	praca_det.caixa(pq + Vector3(-3.4, 0.75, 1.8), Vector3(0.62, 0.08, 2.7),
+		Color(0.78, 0.55, 0.16), Basis(Vector3.RIGHT, -0.5))
+	for degrau_e: int in 4:
+		praca_det.caixa(pq + Vector3(-3.4, 0.3 + float(degrau_e) * 0.34, 3.35),
+			Vector3(0.62, 0.05, 0.24), cor_metal_p)
+	# Academia ao ar livre (faixa norte): barras paralelas, prancha,
+	# barra fixa.
+	var ac := pos + Vector3(-7.5, 0.02, 6.3)
+	for lado_ac: float in [-0.32, 0.32]:
+		praca_det.viga(ac + Vector3(-1.1, 1.05, lado_ac),
+			ac + Vector3(1.1, 1.05, lado_ac), 0.032, cor_metal_p, 6)
+		for pe_ac: float in [-1.0, 1.0]:
+			praca_det.viga(ac + Vector3(pe_ac, 0, lado_ac),
+				ac + Vector3(pe_ac, 1.05, lado_ac), 0.028, cor_metal_p, 5)
+	praca_det.caixa(ac + Vector3(2.6, 0.42, 0), Vector3(1.9, 0.08, 0.55),
+		Color(0.3, 0.34, 0.38), Basis(Vector3.BACK, 0.22))
+	for lado_bf: float in [-0.85, 0.85]:
+		praca_det.viga(ac + Vector3(4.6 + lado_bf, 0, 0),
+			ac + Vector3(4.6 + lado_bf, 2.35, 0), 0.04, cor_metal_p, 6)
+	praca_det.viga(ac + Vector3(3.65, 2.35, 0), ac + Vector3(5.55, 2.35, 0),
+		0.028, cor_metal_p, 6)
+	# Bicicletario: arcos de tubo junto a faixa norte.
+	var bc := pos + Vector3(4.2, 0.02, 6.6)
+	for arco: int in 4:
+		var ax_bc: float = float(arco) * 0.85
+		var anterior_bc := Vector3.ZERO
+		for seg_bc: int in 7:
+			var t_bc: float = float(seg_bc) / 6.0
+			var p_bc: Vector3 = bc + Vector3(ax_bc, sin(t_bc * PI) * 0.72,
+				-cos(t_bc * PI) * 0.42)
+			if seg_bc > 0:
+				praca_det.viga(anterior_bc, p_bc, 0.028,
+					Color(0.45, 0.47, 0.5), 5)
+			anterior_bc = p_bc
+	# Bebedouro (canto noroeste) + mastro (canto nordeste, pano so na
+	# era antes).
+	var beb := pos + Vector3(-12.2, 0.02, 6.6)
+	praca_det.caixa(beb + Vector3(0, 0.5, 0), Vector3(0.55, 1.0, 0.55),
+		Color(0.62, 0.64, 0.62))
+	praca_det.cilindro(beb + Vector3(0, 1.06, 0), 0.2, 0.24, 0.12,
+		Color(0.55, 0.57, 0.58), 12)
+	praca_det.viga(beb + Vector3(0, 1.12, 0), beb + Vector3(0, 1.3, 0.12),
+		0.025, Color(0.5, 0.52, 0.54), 5)
+	var mastro := pos + Vector3(6.4, 0.02, 5.2)
+	praca_det.cilindro(mastro + Vector3(0, 3.6, 0), 0.035, 0.055, 7.2,
+		Color(0.6, 0.61, 0.63), 8)
+	praca_det.esfera(mastro + Vector3(0, 7.28, 0), 0.09,
+		Color(0.75, 0.65, 0.3), Vector3.ONE, 8, 6)
+	_colisao_caixa("MastroPraca", mastro + Vector3(0, 1.5, 0),
+		Vector3(0.2, 3.0, 0.2), Vector3.ZERO)
+	var pano := C.Malha.new()
+	pano.caixa(mastro + Vector3(0.85, 6.55, 0), Vector3(1.7, 1.05, 0.03),
+		Color(0.16, 0.45, 0.3))
+	pano.caixa(mastro + Vector3(0.85, 6.55, 0.025), Vector3(0.85, 0.6, 0.015),
+		Color(0.85, 0.72, 0.2), Basis(Vector3.BACK, PI * 0.25))
+	var pano_mi: MeshInstance3D = pano.fechar("BandeiraPracaAntes",
+		C.material_vertice("tecido", 0.95), false)
+	pano_mi.set_meta("otim_isento", true)
+	pano_mi.visibility_range_end = 110.0
+	pano_mi.visibility_range_end_margin = 8.0
+	_antes(pano_mi)
+	add_child(pano_mi)
+	# Canteiros de ixora nas bordas do bolsao + placa informativa.
+	for dados_ix: Array in [[-11.0, 1.8], [-13.2, 5.8], [-4.5, 6.9],
+			[-1.5, 6.9], [6.8, 2.8], [6.9, -1.2], [-13.5, -1.5],
+			[2.8, 6.9]]:
+		var pos_ix: Vector3 = pos + Vector3(float(dados_ix[0]), 0.04,
+			float(dados_ix[1]))
+		var arbusto: Dictionary = C.modelo_arbusto("ixora",
+			700 + int(pos_ix.x) * 31, _rng.randf_range(1.15, 1.5))
+		var arbusto_no := arbusto["raiz"] as Node3D
+		arbusto_no.position = pos_ix
+		add_child(arbusto_no)
+		_copas.append(arbusto["copa"])
+	C.texto_3d(self, "QUIOSQUE", q + Vector3(0, 2.35, 1.62),
+		Vector3.ZERO, 72, 0.003, Color(0.95, 0.85, 0.5), 45.0)
+	var praca_det_mi: MeshInstance3D = praca_det.fechar("PracaFarolDetalhe",
+		C.material_vertice("generico", 0.85))
+	praca_det_mi.set_meta("otim_isento", true)
+	praca_det_mi.visibility_range_end = 100.0
+	praca_det_mi.visibility_range_end_margin = 8.0
+	add_child(praca_det_mi)
+	var praca_telha_mi: MeshInstance3D = praca_telha.fechar("QuiosqueTelha",
+		C.material_vertice("telha", 0.92))
+	praca_telha_mi.set_meta("otim_isento", true)
+	praca_telha_mi.visibility_range_end = 100.0
+	praca_telha_mi.visibility_range_end_margin = 8.0
+	add_child(praca_telha_mi)
+	var praca_depois_mi: MeshInstance3D = praca_depois.fechar("PracaFarolDepois",
+		C.material_vertice("generico", 0.9), false)
+	praca_depois_mi.set_meta("otim_isento", true)
+	praca_depois_mi.visibility_range_end = 90.0
+	praca_depois_mi.visibility_range_end_margin = 8.0
+	_depois(praca_depois_mi)
+	add_child(praca_depois_mi)
+
+	# Saida leste da praca (Puzzle 7 cooperativo): muro de escombros
+	# fisico na linha x=66,8 com portao z31,3..34,7 — exatamente o
+	# vao que a estrutura pesada do gameplay fecha (66,8,33) e abre
+	# deslizando pra leste (69,0,33). Antes nao havia muro: dava pra
+	# contornar a estrutura pelas pontas e a "saida" desembocava
+	# dentro do aterro leste. Agora fechada sela de verdade e aberta
+	# atravessa pro bolsao leste (x67,2..70,4), fechado pelo aterro.
+	C.caixa(self, "MuroEscombroSaidaSul", Vector3(66.8, 1.1, 29.85),
+		Vector3(0.7, 2.2, 2.9), Color(0.44, 0.41, 0.38), true,
+		Vector3(2, 0, -3), 0.95, 0.0, 0.0, 0.0, "concreto")
+	C.caixa(self, "MuroEscombroSaidaNorte", Vector3(66.8, 1.1, 37.55),
+		Vector3(0.7, 2.2, 5.7), Color(0.42, 0.39, 0.36), true,
+		Vector3(-2, 0, 3), 0.95, 0.0, 0.0, 0.0, "concreto")
+	C.caixa(self, "PilarPortaoSaidaSul", Vector3(66.8, 1.5, 31.15),
+		Vector3(0.9, 3.0, 0.5), Color(0.47, 0.44, 0.4), true,
+		Vector3(0, 0, -4), 0.95, 0.0, 0.0, 0.0, "concreto")
+	C.caixa(self, "PilarPortaoSaidaNorte", Vector3(66.8, 1.5, 34.85),
+		Vector3(0.9, 3.0, 0.5), Color(0.47, 0.44, 0.4), true,
+		Vector3(0, 0, 4), 0.95, 0.0, 0.0, 0.0, "concreto")
+	C.caixa(self, "VigaPortaoSaida", Vector3(66.8, 3.05, 33.0),
+		Vector3(0.6, 0.4, 4.2), Color(0.45, 0.42, 0.39), true,
+		Vector3(3, 0, 0), 0.95, 0.0, 0.0, 0.0, "concreto")
+
+	# Vegetacao da praca: arvores/palmeiras nos cantos do bolsao
+	# (antes: anel r=15,5 que plantava no aterro/canal/avenida).
+	for dados_a: Array in [[-14.2, 6.8, "flamboyant"], [7.0, 6.7, "ipe"],
+			[-14.5, -4.4, "copa"]]:
+		_arvore_modelo(String(dados_a[2]),
+			pos + Vector3(float(dados_a[0]), 0, float(dados_a[1])), true,
 			_rng.randf_range(1.05, 1.35))
-	C.placa(self, String(C.NOMES["praca_farol"]), pos + Vector3(-6.5, 2.4, -5.5), 180.0, 56)
-	C.cilindro(self, "PostePlacaFarol", pos + Vector3(-6.5, 1.2, -5.5),
+	for pos_palm: Vector3 in [pos + Vector3(-15.1, 0, 0.2),
+			pos + Vector3(6.9, 0, -8.1), pos + Vector3(-5.8, 0, 7.0)]:
+		_arvore_modelo("palmeira", pos_palm, true, 0.92)
+	C.placa(self, String(C.NOMES["praca_farol"]), pos + Vector3(-8.5, 2.4, -4.2), 180.0, 56)
+	C.cilindro(self, "PostePlacaFarol", pos + Vector3(-8.5, 1.2, -4.2),
 		0.05, 0.05, 2.4, Color(0.4, 0.42, 0.45), true, Vector3.ZERO, 8, 0.5)
 
 
@@ -1346,6 +2543,28 @@ func _vegetacao() -> void:
 	_amendoeira(Vector3(34.5, 0, -3.4), false)
 	_amendoeira(Vector3(-2.5, 0, 12.7), false)
 	_amendoeira(Vector3(46.5, 0, 12.7), true)
+	# Especies do bairro (frente R): ipe florido na avenida, palmeira
+	# imperial no canteiro da Murilo, cajueiro de copa larga, bananeira
+	# de quintal/margem e ixora florida junto aos muros.
+	_arvore_modelo("ipe", Vector3(11.0, 0, 12.75), true, 1.05)
+	_arvore_modelo("ipe", Vector3(41.5, 0, 12.75), true, 0.95)
+	_arvore_modelo("ipe", Vector3(-16.5, 0, -4.9), false, 1.0)
+	for pz_palm: float in [-10.0, 2.0, 14.0]:
+		_arvore_modelo("palmeira", Vector3(59.0, 0.22, pz_palm), true, 0.85)
+	_arvore_modelo("cajueiro", Vector3(26.0, 0, -34.5), true, 1.15)
+	_arvore_modelo("cajueiro", Vector3(-38.0, 0, 10.5), true, 1.05)
+	for pos_ban: Vector3 in [Vector3(-5.7, 0, -13.2), Vector3(25.9, 0, -14.6),
+			Vector3(35.5, 0, -18.7), Vector3(-24.8, 0, -9.0)]:
+		_arvore_modelo("bananeira", pos_ban, true, 1.0)
+	for pos_ix3: Vector3 in [Vector3(-13.6, 0, -3.7), Vector3(13.9, 0, -3.7),
+			Vector3(19.8, 0, -3.7), Vector3(33.0, 0, -4.3),
+			Vector3(45.2, 0, -4.3), Vector3(-3.9, 0, -3.7)]:
+		var arbusto3: Dictionary = C.modelo_arbusto("ixora",
+			int(pos_ix3.x * 29.0) + 300, _rng.randf_range(0.95, 1.3))
+		var arbusto3_no := arbusto3["raiz"] as Node3D
+		arbusto3_no.position = pos_ix3
+		add_child(arbusto3_no)
+		_copas.append(arbusto3["copa"])
 	# Margens dos canais: mato alto e arbustos em MultiMesh.
 	_mato_multimesh()
 	_grama_multimesh()
@@ -1386,6 +2605,11 @@ func _arvore_modelo(tipo: String, pos: Vector3, viva: bool, escala: float) -> vo
 	arvore.position = pos
 	arvore.rotation_degrees = Vector3(0, _rng.randf_range(0, 360), 0)
 	add_child(arvore)
+	for no_arv: Node in arvore.find_children("*", "MeshInstance3D", true, false):
+		var mi_arv := no_arv as MeshInstance3D
+		mi_arv.set_meta("otim_isento", true)
+		mi_arv.visibility_range_end = 62.0 if _rotulo(mi_arv) == "Copa" else 98.0
+		mi_arv.visibility_range_end_margin = 8.0
 	_copas.append(modelo["copa"])
 	# Colisao do tronco (fisica fiel, copa nao bloqueia).
 	var corpo := StaticBody3D.new()
@@ -1486,6 +2710,7 @@ func _vida_ambiente() -> void:
 	# Fogo e fumaça no carro queimado da Josino + poeira suspensa.
 	_fogo(Vector3(30, 0.7, 8.8))
 	_fogo(Vector3(-7, 0.7, 4.2))
+	_emissores_audio_localizados()
 	_poeira()
 	# Pássaros longe (silhuetas simples com asas que batem).
 	for i: int in 5:
@@ -1526,6 +2751,46 @@ func _vida_ambiente() -> void:
 		C.capsula(corpo, "CorpoCoberto", Vector3.ZERO, 0.24, 1.65, Color(0.42, 0.4, 0.38), Vector3(0, 0, 90))
 
 
+## Emissores localizados gerenciados (Frente AB, ligados na AK):
+## fonte com lugar no mundo, atenuação inversa + fade de borda +
+## orçamento de vozes do próprio áudio (teto 2/3/4 por qualidade,
+## aplicado em _ao_mudar_qualidade_visual). Criação é API estática
+## do audio_sintetico — não precisa do nó que o gameplay monta, por
+## isso nasce aqui no montar (síntese dos loops sai do caminho de
+## gameplay; cache em disco da 2ª abertura). Era via definir_ativo
+## em aplicar_era: fogo só depois, TV só antes, mar nas duas.
+## Posições: fogo nos mesmos pontos visuais do _fogo/efeitos de cena
+## (carro queimado da Josino e prateleiras do mercado), mar na
+## direção da praia a partir da praça do farol, TV na janela da
+## vizinha oeste (fachada z~-7, audível da calçada/casa).
+func _emissores_audio_localizados() -> void:
+	var definicoes: Array = [
+		# [nome, tipo, posição, era]
+		["EmissorFogoCarro", "fogo", Vector3(30, 0.7, 8.8), "depois"],
+		["EmissorFogoMercado", "fogo", Vector3(37.8, 0.7, -10.2),
+			"depois"],
+		["EmissorMarFarol", "mar", Vector3(78, 1.0, 42), "ambas"],
+		["EmissorTVJanela", "tv_janela", Vector3(-10.5, 1.8, -6.9),
+			"antes"],
+	]
+	for definicao: Array in definicoes:
+		var emissor: AudioStreamPlayer3D = \
+			Audio.criar_emissor_localizado(String(definicao[1]),
+				definicao[2])
+		if emissor == null:
+			continue
+		emissor.name = String(definicao[0])
+		emissor.set_meta("emissor_tipo", String(definicao[1]))
+		emissor.set_meta("emissor_era", String(definicao[3]))
+		add_child(emissor)
+		_emissores_localizados.append(
+			{"no": emissor, "era": String(definicao[3])})
+		# Mundo monta na era depois: TV já nasce desligada (fade
+		# nem começa); aplicar_era mantém a verdade daí em diante.
+		if String(definicao[3]) == "antes":
+			emissor.call("definir_ativo", false)
+
+
 func _fogo(pos: Vector3) -> void:
 	var chamas: GPUParticles3D = _particulas_esfera(self, "Fogo", pos, 42, 0.85, 55.0,
 		Color(1.0, 0.5, 0.15, 0.8), 0.16, 8, Vector3(0, 1, 0), 16.0,
@@ -1544,15 +2809,98 @@ func _fogo(pos: Vector3) -> void:
 
 func _poeira() -> void:
 	# Poeira suspensa no ar do bairro (cinematográfico, barato).
-	# Esfera 5x3 em vez de 6x4: grão de 3,5cm não mostra faceta e
-	# são 220 instâncias transparentes (24 tris -> ~15 por grão).
+	# Esfera 5x3 em vez de 6x4: grão de 3,5cm não mostra faceta.
+	# Amount 170 (era 220): abre orçamento pros efeitos de cena da
+	# Frente V (fogo/fumaça do mercado + cinzas) sem o fator global
+	# da otimizacao diluir todo mundo na Baixa/Média — medido em
+	# docs/audio.md.
 	var poeira: GPUParticles3D = _particulas_esfera(self, "Poeira",
-		Vector3(14, 2.2, 2), 220, 6.0, 65.0, Color(0.85, 0.76, 0.62, 0.28),
+		Vector3(14, 2.2, 2), 170, 6.0, 65.0, Color(0.85, 0.76, 0.62, 0.28),
 		0.035, 5, Vector3(1, -0.08, 0.2), 24.0, 0.25, 0.7, Vector3.ZERO,
 		0.35, 0.9)
 	var mat := poeira.process_material as ParticleProcessMaterial
 	mat.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_BOX
 	mat.emission_box_extents = Vector3(34, 2.4, 16)
+
+
+## Lajes acústicas finas (Frente V): onde o visual já diz a superfície
+## mas o colisor debaixo dizia outra coisa, o passo agora ouve certo.
+## Cacos de vidro (MultiMesh sem colisão) ganham laje de 4cm com meta
+## "superficie"="vidro" nos dois focos de caco do _decals_e_contato —
+## só era depois (antes não há caco; aplicar_era desliga a colisão).
+## Areia de obra parada na calçada norte da Josino: laje arenosa nas
+## duas eras (obra existia antes; depois ninguém recolheu). Água não
+## precisa de laje: leitos dos canais e fundo da vala já levam a meta
+## direto no colisor. O player lê a meta antes do rótulo.
+func _superficies_acusticas() -> void:
+	for centro_caco: Vector3 in [Vector3(39, 0, -4.9),
+			Vector3(-3.1, 0, -6.1)]:
+		var laje_vidro: Node3D = C.caixa(self, "CacosVidroChao",
+			centro_caco + Vector3(0, 0.02, 0), Vector3(5.4, 0.04, 1.6),
+			Color(0.55, 0.68, 0.72, 0.35), true, Vector3.ZERO,
+			0.15, 0.3, 0.0, 0.0, "vidro")
+		laje_vidro.set_meta("superficie", "vidro")
+		_depois(laje_vidro)
+	var laje_areia: Node3D = C.caixa(self, "AreiaObra",
+		Vector3(21, 0.15, 11.4), Vector3(3.4, 0.06, 1.9),
+		Color(0.76, 0.66, 0.47), true, Vector3.ZERO,
+		0.98, 0.0, 0.0, 0.5)
+	laje_areia.set_meta("superficie", "areia")
+	# Monte baixo ao lado da laje (visual; quem pisa é a laje).
+	var monte: Node3D = C.esfera(self, "MonteAreia",
+		Vector3(22.9, 0.1, 12.35), 0.85, Color(0.74, 0.64, 0.45),
+		Vector3(1.15, 0.32, 0.8), false, 0.98, "", 12)
+	monte.set_meta("superficie", "areia")
+
+
+## Efeitos de cena da Frente V via otimizacao.criar_efeito (orçamento
+## de partículas/setor/qualidade já resolvidos lá): fogo + fumaça no
+## mercado (prateleiras e porta de enrolar) e cinzas caindo sobre a
+## Josino em três trechos. Só era depois — raiz _depois, aplicar_era
+## liga/desliga visibilidade e emitting junto. Amounts abaixo do
+## padrão do tipo de propósito: o total da cena já encosta no teto
+## na Baixa/Média e o fator global diluiria poeira/feixe aprovados
+## (contas em docs/audio.md). Chamado pelo poll do _process quando a
+## otimizacao irmã aparece; dedup por instância. Retorna quantos.
+func _criar_efeitos_cena(otim: Node) -> int:
+	if otim == null or not otim.has_method("criar_efeito"):
+		return 0
+	if _efeitos_cena_para == otim:
+		return _efeitos_cena.size()
+	_efeitos_cena_para = otim
+	var raiz: Node3D = _depois(Node3D.new())
+	raiz.name = "EfeitosCenaDepois"
+	add_child(raiz)
+	# [tipo, posição, amount] — mercado x34..44,z-16..-6; rua z~6.
+	var definicoes: Array = [
+		["fogo", Vector3(37.8, 0.45, -10.2), 44],
+		["fumaca", Vector3(37.8, 1.15, -10.2), 30],
+		["fumaca", Vector3(41.6, 1.9, -6.5), 22],
+		["cinzas", Vector3(-6, 3.6, 6), 22],
+		["cinzas", Vector3(16, 3.6, 6), 22],
+		["cinzas", Vector3(38, 3.6, 6), 22],
+	]
+	for definicao: Array in definicoes:
+		var emissor := Node3D.new()
+		emissor.name = "Emissor_" + String(definicao[0])
+		emissor.position = definicao[1]
+		raiz.add_child(emissor)
+		var efeito := otim.call("criar_efeito",
+			String(definicao[0]), emissor) as GPUParticles3D
+		if efeito == null:
+			continue
+		efeito.amount = int(definicao[2])
+		_efeitos_cena.append(efeito)
+	# Nasce na era corrente (gameplay cria a otimizacao e já entra no
+	# prólogo): antes = raiz escondida e nada emitindo.
+	raiz.visible = not era_antes
+	for efeito_cena: GPUParticles3D in _efeitos_cena:
+		efeito_cena.emitting = not era_antes
+	# Amount mudou depois do registro: reaplica o orçamento global
+	# (sem reauditar a cena inteira no meio do prólogo).
+	if otim.has_method("reaplicar_orcamento_particulas"):
+		otim.call("reaplicar_orcamento_particulas")
+	return _efeitos_cena.size()
 
 
 # ================================================================ LOD
@@ -1563,6 +2911,50 @@ func _aplicar_lod() -> void:
 		var mi := no as MeshInstance3D
 		if mi.is_in_group("visual_detalhe") or mi.is_in_group("visual_feixe"):
 			continue  # faixa propria definida na criacao (frente D)
+		if mi.has_meta("otim_isento") and bool(mi.get_meta("otim_isento")) \
+				and mi.visibility_range_end > 0.0:
+			continue  # LOD explicito do modelo fundido (frente R)
+		# Frente BW: CC0 tem faixa explicita (opcao lod do
+		# modelo_cc0, meta otim_isento na RAIZ) que esta passada
+		# sobrescrevia com 48/80/130 — miudo de interior desenhava
+		# do outro lado do bairro. Agora vale o menor entre a
+		# faixa explicita e a tabela por comodo x tamanho da raiz:
+		# miudo some longe, eletro grande fica. Sombra de CC0 de
+		# interior desliga (sol nao le dentro de casa/mercado; o
+		# contato ja vem do AO assado) — so desliga, nunca religa.
+		var raiz_cc0: Node3D = _raiz_cc0(mi)
+		if raiz_cc0 != null:
+			var zona_cc0: String = _zona_bw(raiz_cc0.global_position)
+			if zona_cc0 != "praca":
+				var tam_cc0: float = _tam_raiz_cc0(raiz_cc0)
+				var teto_cc0: float = 130.0
+				if zona_cc0 == "casa":
+					teto_cc0 = 24.0 if tam_cc0 < 0.65 else \
+						(30.0 if tam_cc0 < 1.3 else 34.0)
+				elif zona_cc0 == "quintal":
+					teto_cc0 = 28.0 if tam_cc0 < 0.65 else \
+						(34.0 if tam_cc0 < 1.3 else 44.0)
+				elif zona_cc0 == "mercado_dentro":
+					teto_cc0 = 28.0 if tam_cc0 < 0.65 else \
+						(32.0 if tam_cc0 < 1.3 else \
+						(44.0 if tam_cc0 < 2.6 else 85.0))
+				else:  # rua/mercado frente: dressing some, marco fica
+					teto_cc0 = 32.0 if tam_cc0 < 0.65 else \
+						(44.0 if tam_cc0 < 1.3 else 130.0)
+				var faixa_cc0: float = teto_cc0
+				if mi.visibility_range_end > 0.0:
+					faixa_cc0 = minf(mi.visibility_range_end, teto_cc0)
+				mi.visibility_range_end = faixa_cc0
+				mi.visibility_range_end_margin = clampf(
+					faixa_cc0 * 0.1, 2.0, 4.0)
+				if zona_cc0 == "casa" or (zona_cc0 == "mercado_dentro" \
+						and tam_cc0 < 2.6):
+					mi.cast_shadow = \
+						GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+				elif tam_cc0 < 0.85:
+					mi.cast_shadow = \
+						GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+				continue
 		var nome: String = _rotulo(mi.get_parent())
 		# Tamanho real aproximado: detalhe pequeno some cedo de verdade.
 		# (Antes quase tudo caía no padrão de 130m e o bairro inteiro,
@@ -1575,7 +2967,8 @@ func _aplicar_lod() -> void:
 		if nome in ["FioPoste", "SacoLixo", "PneuCanal", "CacoCasa", "CacoVidro", "ProdutoCaido", "LivroEstante", "ColunaJornal"]:
 			mi.visibility_range_end = 38.0
 		elif nome in ["Entulho", "Pedaco", "JanelaCasa", "JanelaPredio", "JanelaSobrado", "Copa", "FolhaCoqueiro", "Antena", "BancoPraca",
-				"Quadro", "FotoQuadro", "FotoCorredor", "Prato", "Xicara", "RoupaVaral", "Pombo", "CorpoPombo", "TampaBueiro", "LixeiraRua", "Placa"]:
+				"Quadro", "FotoQuadro", "FotoCorredor", "Prato", "Xicara", "RoupaVaral", "Pombo", "CorpoPombo", "TampaBueiro", "LixeiraRua", "Placa",
+				"ArbustoModelo", "PisoTatil", "TachaoCiclovia"]:
 			mi.visibility_range_end = 62.0
 		elif nome in ["SilhuetaFundo", "SilhuetaFundoSul", "FaixaFarol", "LanternaFarol"]:
 			mi.visibility_range_end = 190.0
@@ -1611,7 +3004,11 @@ const NOMES_DESTRUICAO: Array[String] = [
 	"Carroceria", "Cabine", "Roda", "TroncoCaido", "CopaSeca",
 	"Carrinho", "Pedras", "PortaEnrolar", "Vitrine", "Passaro",
 	"Sofa", "MesaCozinha", "GeladeiraCaida", "Cama", "GuardaRoupa",
-	"CacoCasa", "PlantaSala",
+	"CacoCasa", "PlantaSala", "CadeiraCozinhaTorta",
+	"CadeiraCozinhaCaida", "ColchaoSujo", "LencolCaido",
+	"PortaGuardaAberta", "RoupaGuardaCaindo", "PocaDegelo", "PocaDegelo2",
+	"CarroCobertoDepois", "CadeiraPlasticoCaida",
+	"CadeiraPlasticoSuja",
 ]
 
 
@@ -1673,6 +3070,12 @@ func aplicar_era(antes: bool) -> void:
 		_definir_era_no(porta, not antes)
 	if radio != null:
 		_definir_era_no(radio, not antes)
+	# Efeitos de cena (Frente V): a passada acima já herdou o emitting
+	# da raiz era_depois; reafirma porque o setor da otimizacao pode
+	# ter mexido no emitting entre uma troca de era e outra.
+	for efeito_cena: GPUParticles3D in _efeitos_cena:
+		if is_instance_valid(efeito_cena):
+			efeito_cena.emitting = not antes
 	# Cachorro recomeca a rotina no territorio da era (sem atravessar
 	# o mapa na troca): antes no quintal/calcada, depois na rua.
 	if not _cachorro.is_empty():
@@ -1696,37 +3099,27 @@ func aplicar_era(antes: bool) -> void:
 		_ventilador.rotation.z = 0.0 if antes else deg_to_rad(4.0)
 	if _luz_casa != null:
 		_luz_casa.light_energy = 0.40 if antes else 0.7
-	if _env != null:
-		_env.fog_enabled = not antes
-		# Antes: ambiente quente neutro (rebote de parede clara), nao
-		# o azul do ceu noturno sujando a pele; depois: ceu manda.
-		_env.ambient_light_energy = 0.80 if antes else 0.58
-		_env.ambient_light_sky_contribution = 0.3 if antes else 0.85
-		_env.ambient_light_color = Color(0.60, 0.58, 0.55)
-		# Antes: cor natural de casa a noite, sem laranja saturado e
-		# sem contraste esmagando rosto; depois: dessaturado.
-		_env.adjustment_saturation = 0.92 if antes else 0.82
-		_env.adjustment_contrast = 1.0 if antes else 1.04
-		_env.adjustment_brightness = 1.03 if antes else 1.0
-		_env.glow_intensity = 0.16 if antes else 0.25
-		_env.glow_bloom = 0.015 if antes else 0.03
-	_exposicao_atual = 1.12 if antes else 1.0
-	if _luz_fria != null:
-		_luz_fria.light_energy = 0.16 if antes else 0.22  # luar frio contido no prologo
-	if _luz_rebote != null:
-		_luz_rebote.light_energy = 0.0 if antes else 0.16
+	# Atmosfera da era pelo perfil unico (Frente Z): ceu/fog/ACES/
+	# glow/grading e as 3 luzes existentes; exposicao do perfil
+	# (antes 1,08 / depois 1,0) vira o ponto de partida do adaptativo.
+	Visual.aplicar_atmosfera(_env, _ceu_mat,
+		"antes" if antes else "depois", Visual.nivel(),
+		_sol, _luz_fria, _luz_rebote)
+	_exposicao_atual = 1.08 if antes else 1.0
+	_exposicao_alvo = _exposicao_atual
 	if _probe_casa != null:
 		_probe_casa.intensity = 0.25 if antes else 0.55
 	if _probe_mercado != null:
 		_probe_mercado.intensity = 0.25 if antes else 0.5
-	if _ceu_mat != null:
-		# Prólogo é uma noite qualquer: céu azul-escuro, luz quente de casa.
-		_ceu_mat.sky_top_color = Color(0.04, 0.07, 0.16) if antes else Color(0.3, 0.4, 0.54)
-		_ceu_mat.sky_horizon_color = Color(0.16, 0.2, 0.34) if antes else Color(0.8, 0.67, 0.5)
-	if _sol != null:
-		_sol.light_energy = 0.3 if antes else 1.25
-		_sol.light_color = Color(0.65, 0.75, 1.0) if antes else Color(1.0, 0.84, 0.64)
-		_sol.rotation_degrees = Vector3(-52.0, -25.0, 0.0) if antes else Vector3(-38.0, -30.0, 0.0)
+	# Emissores localizados por era: fogo so depois, TV so antes,
+	# mar nas duas (definir_ativo apaga com fade e libera a voz).
+	for entrada_e: Dictionary in _emissores_localizados:
+		var emissor_e: Node = entrada_e["no"]
+		if is_instance_valid(emissor_e) \
+				and emissor_e.has_method("definir_ativo"):
+			var era_e: String = String(entrada_e["era"])
+			emissor_e.call("definir_ativo",
+				era_e == "ambas" or (era_e == "antes") == antes)
 
 
 func _antes(raiz: Node3D) -> Node3D:
@@ -1744,7 +3137,19 @@ func _depois(raiz: Node3D) -> Node3D:
 
 func _era_antes_props() -> void:
 	# Telhado inteiro da casa do Marley + calha.
-	_antes(C.telhado(self, "TelhadoCasaAntes", Vector3(0, 3.1, -11), 9.9, 1.6, 8.7, Color(0.6, 0.34, 0.24), false))
+	var telhado_casa_malha := C.Malha.new()
+	telhado_casa_malha.telhado_quatro_aguas(Vector3(0, 3.08, -11),
+		9.3, 8.1, 1.75, Color(0.58, 0.32, 0.21), Color(0.68, 0.4, 0.27), 0.55)
+	# Calha na frente + condutor na esquina (casa brasileira).
+	telhado_casa_malha.viga(Vector3(-5.15, 2.9, -6.42),
+		Vector3(5.15, 2.9, -6.42), 0.07, Color(0.55, 0.56, 0.57), 6)
+	telhado_casa_malha.viga(Vector3(4.95, 2.9, -6.42),
+		Vector3(4.95, 0.15, -6.75), 0.045, Color(0.5, 0.51, 0.52), 6)
+	var telhado_casa_antes: MeshInstance3D = telhado_casa_malha.fechar(
+		"TelhadoCasaAntes", C.material_vertice("telha", 0.92))
+	telhado_casa_antes.set_meta("otim_isento", true)
+	add_child(telhado_casa_antes)
+	_antes(telhado_casa_antes)
 	_antes(C.caixa(self, "ForroCasaAntes", Vector3(0, 3.04, -11), Vector3(9.2, 0.09, 8.2), Color(0.92, 0.9, 0.85), false, Vector3.ZERO, 0.94, 0.0, 0.0, 0.0, "tinta"))
 	# TV ligada na sala (tela emissiva de noticiário) sobre o rack.
 	var tv: Node3D = _antes(Node3D.new())
@@ -1884,21 +3289,16 @@ func _era_antes_props() -> void:
 		C.cilindro(jantar, "CopoMesa", pos_prato + Vector3(-0.17, 0.055, -0.1), 0.04, 0.033, 0.11, Color(0.82, 0.9, 0.94, 0.42), false, Vector3.ZERO, 12, 0.15, "vidro")
 		C.cilindro(jantar, "SucoCopo", pos_prato + Vector3(-0.17, 0.04, -0.1), 0.034, 0.03, 0.07, Color(0.92, 0.6, 0.2), false, Vector3.ZERO, 10, 0.4)
 	# Lugares da mesa: oeste (Marquise/Marley, Josias) e cabeceiras
-	# norte/sul (Amaric, Marquise) — as antigas cadeiras leste
-	# (3,9/-12,6 e 3,95/-14,2) nasciam DENTRO da geladeira e da pia.
+	# norte/sul (Amaric, Marquise) — cadeiras de madeira CC0 nos
+	# mesmos lugares dos atores (norte encara -Z, sul encara +Z).
 	for pos_cadeira: Vector3 in [Vector3(2.3, 0, -12.55), Vector3(3.32, 0, -12.52), Vector3(2.35, 0, -14.25), Vector3(3.32, 0, -14.18)]:
-		C.caixa(jantar, "CadeiraMesa", pos_cadeira + Vector3(0, 0.45, 0), Vector3(0.46, 0.06, 0.46), Color(0.5, 0.36, 0.22), false, Vector3.ZERO, 0.82, 0.0, 0.0, 0.0, "madeira")
-		var lado_encosto: float = -0.2 if pos_cadeira.z < -13.4 else 0.2
-		# Encosto de ripas: montantes + duas travessas curvas de leve.
-		for px_enc: float in [-0.19, 0.19]:
-			C.caixa(jantar, "MontanteCadeira", pos_cadeira + Vector3(px_enc, 0.75, lado_encosto),
-				Vector3(0.05, 0.62, 0.05), Color(0.46, 0.33, 0.2), false, Vector3(lado_encosto * 14.0, 0, 0), 0.82, 0.0, 0.0, 0.0, "madeira")
-		C.caixa(jantar, "EncostoCadeira", pos_cadeira + Vector3(0, 1.0, lado_encosto * 1.14), Vector3(0.44, 0.13, 0.04), Color(0.5, 0.36, 0.22), false, Vector3(lado_encosto * 14.0, 0, 0), 0.82, 0.0, 0.0, 0.0, "madeira")
-		C.caixa(jantar, "RipaCadeira", pos_cadeira + Vector3(0, 0.76, lado_encosto * 1.05), Vector3(0.4, 0.09, 0.035), Color(0.48, 0.34, 0.21), false, Vector3(lado_encosto * 14.0, 0, 0), 0.82, 0.0, 0.0, 0.0, "madeira")
-		for px: float in [-0.18, 0.18]:
-			for pz: float in [-0.18, 0.18]:
-				C.cilindro(jantar, "PeCadeira", pos_cadeira + Vector3(px, 0.22, pz), 0.024, 0.02, 0.44, Color(0.42, 0.3, 0.19), false, Vector3.ZERO, 8)
-		C.caixa(jantar, "TravessaCadeira", pos_cadeira + Vector3(0, 0.16, 0.18), Vector3(0.36, 0.035, 0.035), Color(0.42, 0.3, 0.19), false)
+		var encara_sul: bool = pos_cadeira.z < -13.4
+		C.modelo_cc0(jantar, "cadeira_madeira", "CadeiraMesa",
+			pos_cadeira + Vector3(0, 0.02, 0),
+			Vector3(0, 0 if encara_sul else 180, 0), Vector3.ONE,
+			{"cor": Color(0.96, 0.92, 0.88),
+			"fallback_tam": Vector3(0.43, 0.96, 0.54),
+			"fallback_cor": Color(0.5, 0.36, 0.22)})
 	# Janelas acesas nas vizinhas: bairro vivo na noite do prólogo.
 	var acesas: Node3D = _antes(Node3D.new())
 	acesas.name = "JanelasAcesas"
@@ -1948,38 +3348,74 @@ func _decoracao_casa() -> void:
 		C.caixa(self, "PassePartout", Vector3(qx, 2.05, -14.772), Vector3(0.76, 0.56, 0.015), Color(0.92, 0.9, 0.84), false)
 		_plano_imagem(self, "FotoQuadro", Vector3(qx, 2.05, -14.76), Vector2(0.68, 0.48),
 			Vector3.ZERO, ["praia", "familia", "farol"][i])
-	# Cortina da janela da frente.
-	C.caixa(self, "Cortina", Vector3(-3.85, 1.85, -7.24), Vector3(0.55, 1.5, 0.06), Color(0.78, 0.7, 0.58), false, Vector3(0, 0, 2), 0.99, 0.0, 0.0, 0.7)
-	C.caixa(self, "Cortina2", Vector3(-2.35, 1.85, -7.24), Vector3(0.55, 1.5, 0.06), Color(0.78, 0.7, 0.58), false, Vector3(0, 0, -3), 0.99, 0.0, 0.0, 0.7)
+	# Cortina da janela da frente: só-antes (depois resta a queimada
+	# de _era_depois_props; as duas juntas viravam painel duplicado).
+	# Pregas estreitas e alternadas pra ler tecido, não tábua.
+	var cortina_antes := Node3D.new()
+	cortina_antes.name = "CortinaAntes"
+	add_child(cortina_antes)
+	_antes(cortina_antes)
+	for i: int in 9:
+		var cx_cortina: float = -3.98 + float(i) * 0.22
+		if i >= 5:
+			cx_cortina += 0.34  # abertura no meio, sobre a TV
+		C.caixa(cortina_antes, "PregaCortina", Vector3(cx_cortina, 1.82,
+			-7.24 + float(i % 2) * 0.045), Vector3(0.17, 1.56, 0.035),
+			Color(0.78, 0.7, 0.58).darkened(float(i % 2) * 0.14), false,
+			Vector3(0, 0, 1.5 if i % 2 == 0 else -1.5), 0.99, 0.0, 0.0, 0.7)
 	C.cilindro(self, "VaralCortina", Vector3(-3.1, 2.68, -7.24), 0.02, 0.02, 2.1, Color(0.45, 0.4, 0.35), false, Vector3(0, 0, 90), 8, 0.5)
-	for i: int in 6:
-		C.caixa(self, "PregaCortina", Vector3(-4.02 + float(i) * 0.37, 1.85, -7.2), Vector3(0.09, 1.48, 0.03), Color(0.68, 0.6, 0.48), false, Vector3(0, 0, 1.5), 0.99)
 	# Cozinha: armario com portas, fogao branco de 4 bocas, pia com
 	# cuba, xicaras e panela sobre a boca (a chama do antes fica nela).
-	C.caixa(self, "ArmarioCozinha", Vector3(4.05, 2.05, -13.6), Vector3(0.55, 0.95, 2.2), Color(0.8, 0.76, 0.68), true, Vector3.ZERO, 0.75)
+	# Armário encurtado na Frente BV (termina em z=-12,86) pra abrir
+	# o topo da geladeira pro micro-ondas, sem invadir o eletro.
+	C.caixa(self, "ArmarioCozinha", Vector3(4.05, 2.05, -13.78), Vector3(0.55, 0.95, 1.84), Color(0.8, 0.76, 0.68), true, Vector3.ZERO, 0.75)
 	for i: int in 3:
-		C.caixa(self, "PortaArmarioCozinha", Vector3(3.765, 2.05, -14.32 + float(i) * 0.72), Vector3(0.025, 0.85, 0.66), Color(0.84, 0.8, 0.72), false, Vector3.ZERO, 0.72)
-		C.cilindro(self, "PuxadorArmario", Vector3(3.74, 1.72, -14.32 + float(i) * 0.72), 0.012, 0.012, 0.14, Color(0.6, 0.58, 0.5), false, Vector3(90, 0, 0), 8, 0.4)
-	C.caixa(self, "Fogao", Vector3(3.95, 0.45, -11.9), Vector3(0.7, 0.9, 0.75), Color(0.9, 0.9, 0.87), true, Vector3.ZERO, 0.38, 0.15)
-	C.caixa(self, "TampoFogao", Vector3(3.95, 0.915, -11.9), Vector3(0.72, 0.03, 0.77), Color(0.24, 0.24, 0.26), false, Vector3.ZERO, 0.45, 0.3)
-	C.caixa(self, "PainelFogao", Vector3(3.59, 0.82, -11.9), Vector3(0.025, 0.14, 0.7), Color(0.84, 0.84, 0.81), false, Vector3.ZERO, 0.4, 0.2)
-	for i: int in 5:
-		C.cilindro(self, "BotaoFogao", Vector3(3.565, 0.82, -12.16 + float(i) * 0.13), 0.026, 0.026, 0.035, Color(0.16, 0.16, 0.17), false, Vector3(0, 0, 90), 10, 0.5)
-	C.cilindro(self, "PuxadorForno", Vector3(3.55, 0.7, -11.9), 0.018, 0.018, 0.58, Color(0.66, 0.67, 0.66), false, Vector3(90, 0, 0), 10, 0.35)
+		C.caixa(self, "PortaArmarioCozinha", Vector3(3.765, 2.05, -14.38 + float(i) * 0.6), Vector3(0.025, 0.85, 0.54), Color(0.84, 0.8, 0.72), false, Vector3.ZERO, 0.72)
+		C.cilindro(self, "PuxadorArmario", Vector3(3.74, 1.72, -14.38 + float(i) * 0.6), 0.012, 0.012, 0.14, Color(0.6, 0.58, 0.5), false, Vector3(90, 0, 0), 8, 0.4)
+	# Fogao branco CC0 (frente -X pra cozinha), limpo antes e
+	# empoeirado depois; panela/chaleira/chama apoiam no tampo dele.
+	_antes(C.modelo_cc0(self, "fogao", "FogaoAntes",
+		Vector3(4.0, 0.02, -11.9), Vector3(0, -90, 0),
+		Vector3(1.22, 1.02, 1.22),
+		{"cor": Color(1.02, 1.0, 0.98), "colisao": Vector3(0.5, 0.86, 0.62),
+		"fallback_tam": Vector3(0.5, 0.86, 0.65),
+		"fallback_cor": Color(0.9, 0.9, 0.87)}))
+	_depois(C.modelo_cc0(self, "fogao", "FogaoDepois",
+		Vector3(4.0, 0.02, -11.9), Vector3(0, -88, 1.5),
+		Vector3(1.22, 1.02, 1.22),
+		{"cor": Color(0.74, 0.71, 0.67), "colisao": Vector3(0.5, 0.86, 0.62),
+		"fallback_tam": Vector3(0.5, 0.86, 0.65),
+		"fallback_cor": Color(0.72, 0.71, 0.68)}))
 	C.caixa(self, "PiaCozinha", Vector3(3.95, 0.46, -14.3), Vector3(0.75, 0.92, 1.1), Color(0.78, 0.76, 0.7), true, Vector3.ZERO, 0.7)
 	C.caixa(self, "TampoPia", Vector3(3.95, 0.94, -14.3), Vector3(0.8, 0.045, 1.16), Color(0.72, 0.71, 0.67), false, Vector3.ZERO, 0.3, 0.45)
 	C.caixa(self, "CubaPia", Vector3(3.92, 0.955, -14.3), Vector3(0.52, 0.03, 0.72), Color(0.63, 0.64, 0.63), false, Vector3.ZERO, 0.3, 0.55)
 	for i: int in 2:
 		C.caixa(self, "PortaBalcaoPia", Vector3(3.565, 0.46, -14.57 + float(i) * 0.54), Vector3(0.025, 0.78, 0.48), Color(0.82, 0.8, 0.74), false, Vector3.ZERO, 0.72)
-	C.cilindro(self, "Panela", Vector3(3.79, 1.0, -12.07), 0.14, 0.125, 0.15, Color(0.62, 0.64, 0.66), false, Vector3.ZERO, 16, 0.3)
-	C.cilindro(self, "TampaPanela", Vector3(3.79, 1.085, -12.07), 0.145, 0.145, 0.03, Color(0.7, 0.72, 0.74), false, Vector3.ZERO, 16, 0.28)
-	C.esfera(self, "BotaoTampaPanela", Vector3(3.79, 1.12, -12.07), 0.028, Color(0.14, 0.14, 0.15), Vector3.ONE, false, 0.5, "", 10)
+	C.cilindro(self, "Panela", Vector3(3.82, 0.96, -12.05), 0.14, 0.125, 0.15, Color(0.62, 0.64, 0.66), false, Vector3.ZERO, 16, 0.3)
+	C.cilindro(self, "TampaPanela", Vector3(3.82, 1.045, -12.05), 0.145, 0.145, 0.03, Color(0.7, 0.72, 0.74), false, Vector3.ZERO, 16, 0.28)
+	C.esfera(self, "BotaoTampaPanela", Vector3(3.82, 1.08, -12.05), 0.028, Color(0.14, 0.14, 0.15), Vector3.ONE, false, 0.5, "", 10)
 	for lado_alca: float in [-1.0, 1.0]:
-		C.cilindro(self, "AlcaPanela", Vector3(3.79 + lado_alca * 0.16, 1.03, -12.07), 0.014, 0.014, 0.09, Color(0.2, 0.2, 0.21), false, Vector3(0, 0, 90), 8, 0.5)
-	C.cilindro(self, "Chaleira", Vector3(4.11, 1.0, -11.73), 0.085, 0.105, 0.16, Color(0.68, 0.7, 0.72), false, Vector3.ZERO, 14, 0.3)
+		C.cilindro(self, "AlcaPanela", Vector3(3.82 + lado_alca * 0.16, 0.99, -12.05), 0.014, 0.014, 0.09, Color(0.2, 0.2, 0.21), false, Vector3(0, 0, 90), 8, 0.5)
+	C.cilindro(self, "Chaleira", Vector3(4.12, 0.96, -11.72), 0.085, 0.105, 0.16, Color(0.68, 0.7, 0.72), false, Vector3.ZERO, 14, 0.3)
+	# Prateleira da cozinha com xícaras e potes (Frente BD: as
+	# xícaras ficavam a 0,56m, enterradas dentro da mesa de 0,75m).
+	var prateleira_cozinha := C.Malha.new()
+	prateleira_cozinha.caixa(Vector3(1.55, 1.52, -14.78),
+		Vector3(1.15, 0.045, 0.26), Color(0.52, 0.38, 0.24))
+	for lado_prat: float in [-1.0, 1.0]:
+		prateleira_cozinha.caixa(Vector3(1.55 + lado_prat * 0.45, 1.4, -14.82),
+			Vector3(0.04, 0.2, 0.18), Color(0.35, 0.3, 0.26))
+	var prateleira_mi: MeshInstance3D = prateleira_cozinha.fechar(
+		"PrateleiraCozinha", C.material_vertice("madeira", 0.82))
+	prateleira_mi.set_meta("otim_isento", true)
+	add_child(prateleira_mi)
 	for i: int in 3:
-		C.cilindro(self, "Xicara", Vector3(2.75 + float(i) * 0.32, 0.56, -13.05), 0.045, 0.035, 0.09,
+		C.cilindro(self, "Xicara", Vector3(1.22 + float(i) * 0.24, 1.59, -14.78), 0.045, 0.035, 0.09,
 			[Color(0.8, 0.35, 0.3), Color(0.3, 0.5, 0.75), Color(0.9, 0.85, 0.75)][i], false, Vector3.ZERO, 10, 0.4)
+	for i: int in 2:
+		C.cilindro(self, "PoteCozinha", Vector3(1.92 + float(i) * 0.2, 1.63, -14.78),
+			0.07, 0.075, 0.17, [Color(0.85, 0.8, 0.68), Color(0.62, 0.5, 0.38)][i],
+			false, Vector3.ZERO, 12, 0.5)
 	# Quarto: escrivaninha, cadeira, abajur, pôster, violão encostado.
 	C.caixa(self, "Escrivaninha", Vector3(-3.4, 0.74, -12.2), Vector3(1.4, 0.06, 0.7), Color(0.52, 0.38, 0.24), true, Vector3.ZERO, 0.82, 0.0, 0.0, 0.0, "madeira")
 	C.caixa(self, "GaveteiroEscrivaninha", Vector3(-3.82, 0.37, -12.2), Vector3(0.5, 0.68, 0.62), Color(0.48, 0.34, 0.21), true, Vector3.ZERO, 0.85, 0.0, 0.0, 0.0, "madeira")
@@ -1989,31 +3425,65 @@ func _decoracao_casa() -> void:
 	for px_esc: float in [-2.82]:
 		for pz_esc: float in [-12.45, -11.95]:
 			C.cilindro(self, "PeEscrivaninha", Vector3(px_esc, 0.36, pz_esc), 0.03, 0.025, 0.72, Color(0.44, 0.31, 0.2), false, Vector3.ZERO, 8)
-	C.caixa(self, "Cadeira", Vector3(-3.3, 0.45, -11.55), Vector3(0.48, 0.06, 0.46), Color(0.46, 0.33, 0.21), true, Vector3.ZERO, 0.85, 0.0, 0.0, 0.0, "madeira")
-	for px_cad: float in [-0.19, 0.19]:
-		C.caixa(self, "MontanteCadeiraQuarto", Vector3(-3.3 + px_cad, 0.75, -11.34), Vector3(0.05, 0.62, 0.05), Color(0.44, 0.31, 0.2), false)
-		for pz_cad: float in [-0.18, 0.18]:
-			C.cilindro(self, "PeCadeiraQuarto", Vector3(-3.3 + px_cad, 0.22, -11.55 + pz_cad), 0.024, 0.02, 0.44, Color(0.42, 0.3, 0.19), false, Vector3.ZERO, 8)
-	C.caixa(self, "EncostoCadeiraQuarto", Vector3(-3.3, 1.0, -11.34), Vector3(0.44, 0.13, 0.04), Color(0.48, 0.35, 0.22), false, Vector3.ZERO, 0.85, 0.0, 0.0, 0.0, "madeira")
-	C.caixa(self, "RipaCadeiraQuarto", Vector3(-3.3, 0.76, -11.34), Vector3(0.4, 0.09, 0.035), Color(0.46, 0.33, 0.21), false, Vector3.ZERO, 0.85, 0.0, 0.0, 0.0, "madeira")
+	C.modelo_cc0(self, "cadeira_madeira", "CadeiraQuarto",
+		Vector3(-3.3, 0.02, -11.52), Vector3(0, 180, 0), Vector3.ONE,
+		{"cor": Color(0.88, 0.82, 0.76), "colisao": Vector3(0.42, 0.9, 0.5),
+		"fallback_tam": Vector3(0.43, 0.96, 0.54),
+		"fallback_cor": Color(0.46, 0.33, 0.21)})
+	# Luminária articulada CC0 na escrivaninha (acesa no antes pelo
+	# emissivo do bulbo; depois é só o objeto empoeirado pelo contexto).
+	_antes(C.modelo_cc0(self, "luminaria_mesa", "LuminariaMesaAntes",
+		Vector3(-3.88, 0.77, -12.38), Vector3(0, 125, 0),
+		Vector3.ONE * 0.55,
+		{"cor": Color(0.95, 0.92, 0.9), "emissao": 0.9, "sombra": false,
+		"fallback_tam": Vector3(0.2, 0.89, 0.61),
+		"fallback_cor": Color(0.8, 0.4, 0.15)}))
+	_depois(C.modelo_cc0(self, "luminaria_mesa", "LuminariaMesaDepois",
+		Vector3(-3.88, 0.77, -12.38), Vector3(0, 118, 4),
+		Vector3.ONE * 0.55,
+		{"cor": Color(0.72, 0.69, 0.65), "sombra": false,
+		"fallback_tam": Vector3(0.2, 0.89, 0.61),
+		"fallback_cor": Color(0.6, 0.42, 0.3)}))
 	C.cilindro(self, "BaseAbajur", Vector3(-3.9, 0.8, -12.3), 0.09, 0.11, 0.05, Color(0.4, 0.36, 0.3), false, Vector3.ZERO, 12, 0.5)
 	C.cilindro(self, "Abajur", Vector3(-3.9, 1.02, -12.3), 0.11, 0.15, 0.3, Color(0.85, 0.7, 0.45), false, Vector3.ZERO, 12, 0.9)
 	_plano_imagem(self, "PosterQuarto", Vector3(-4.3, 2.0, -13.8), Vector2(0.8, 1.1),
 		Vector3(0, 90, 0), "poster")
-	C.esfera(self, "Violao", Vector3(-4.05, 0.42, -10.4), 0.3, Color(0.55, 0.36, 0.2), Vector3(0.75, 1.1, 0.32), false, 0.7)
+	var violao := C.Malha.new()
+	violao.esfera(Vector3(-4.05, 0.36, -10.42), 0.3, Color(0.58, 0.38, 0.21),
+		Vector3(0.78, 1.05, 0.34), 16, 10)
+	violao.esfera(Vector3(-4.05, 0.62, -10.42), 0.21, Color(0.6, 0.4, 0.22),
+		Vector3(0.82, 0.95, 0.36), 16, 10)
+	violao.cilindro(Vector3(-3.99, 0.58, -10.42), 0.075, 0.075, 0.03,
+		Color(0.12, 0.08, 0.05), 14, Basis(Vector3.BACK, PI * 0.5))
+	violao.caixa(Vector3(-4.02, 0.94, -10.42), Vector3(0.07, 0.52, 0.045),
+		Color(0.36, 0.24, 0.15), Basis(Vector3.BACK, 0.1))
+	violao.caixa(Vector3(-3.97, 1.24, -10.42), Vector3(0.09, 0.16, 0.05),
+		Color(0.3, 0.2, 0.13), Basis(Vector3.BACK, 0.28))
+	violao.caixa(Vector3(-3.98, 0.3, -10.42), Vector3(0.03, 0.16, 0.02),
+		Color(0.2, 0.14, 0.09))
+	var violao_mi: MeshInstance3D = violao.fechar("Violao",
+		C.material_vertice("madeira", 0.7))
+	violao_mi.set_meta("otim_isento", true)
+	add_child(violao_mi)
 	# Planta no canto da sala + ventilador de teto parado/torto.
-	C.cilindro(self, "VasoPlanta", Vector3(0.9, 0.24, -7.7), 0.2, 0.15, 0.48, Color(0.6, 0.32, 0.2), true, Vector3.ZERO, 12)
-	C.esfera(self, "PlantaSala", Vector3(0.9, 0.85, -7.7), 0.42, Color(0.2, 0.4, 0.18), Vector3(1, 0.85, 1), false, 0.98)
-	var vent := Node3D.new()
-	vent.name = "VentiladorTeto"
-	vent.position = Vector3(-1.5, 2.95, -10.5)
-	vent.rotation_degrees = Vector3(7, 0, 4)  # torto depois; reto e girando antes
-	add_child(vent)
+	# Planta de vaso CC0: depois murcha/empoeirada e torta (o nome
+	# PlantaSala ja esta em NOMES_DESTRUICAO); antes, viva, em
+	# _moveis_antes no mesmo lugar.
+	C.modelo_cc0(self, "planta_vaso", "PlantaSala", Vector3(0.9, 0.02, -7.7),
+		Vector3(3, 20, 5), Vector3.ONE * 1.18,
+		{"cor": Color(0.66, 0.6, 0.46), "colisao": Vector3(0.42, 0.5, 0.42),
+		"fallback_tam": Vector3(0.69, 0.83, 0.66),
+		"fallback_cor": Color(0.35, 0.42, 0.25)})
+	# Ventilador de teto CC0 (Frente BV): origem no teto, pendura
+	# 0,52m — pás a ~2,52m, acima da cápsula. Mesmo nó nas duas
+	# eras: _process gira no antes, aplicar_era entorta no depois.
+	var vent: Node3D = C.modelo_cc0(self, "ventilador_teto",
+		"VentiladorTeto", Vector3(-1.5, 3.03, -10.5),
+		Vector3(7, 0, 4), Vector3.ONE * 0.95,
+		{"cor": Color(0.92, 0.9, 0.87), "sombra": false, "lod": 42.0,
+		"fallback_tam": Vector3(1.39, 0.49, 1.39),
+		"fallback_cor": Color(0.62, 0.6, 0.58)})
 	_ventilador = vent
-	C.cilindro(vent, "MotorVentilador", Vector3.ZERO, 0.16, 0.16, 0.22, Color(0.5, 0.5, 0.52), false, Vector3.ZERO, 12, 0.5)
-	for i: int in 3:
-		C.caixa(vent, "PaVentilador", Vector3(cos(float(i) * TAU / 3.0) * 0.55, -0.06, sin(float(i) * TAU / 3.0) * 0.55),
-			Vector3(0.95, 0.03, 0.24), Color(0.62, 0.6, 0.58), false, Vector3(0, -rad_to_deg(float(i) * TAU / 3.0), 0))
 	_decoracao_casa_extra()
 
 
@@ -2036,9 +3506,10 @@ func _radio_escombros() -> void:
 ## caixas com colisão sobre o spawn e os vãos das divisórias, travando
 ## a saída da casa. Pilhas nos cantos + cacos baixos sem colisão.
 func _entulho_casa() -> void:
+	# (Frente BD: saíram as pilhas de 4,05/-12,8 — dentro da
+	# geladeira caída — e -1,75/-14,45 — dentro do criado-mudo.)
 	var pilhas: Array = [
 		[Vector3(-4.0, 0, -7.9), 0.9], [Vector3(4.0, 0, -10.7), 0.8],
-		[Vector3(4.05, 0, -12.8), 0.7], [Vector3(-1.75, 0, -14.45), 0.65],
 		[Vector3(-4.05, 0, -10.6), 0.6],
 	]
 	for pilha: Array in pilhas:
@@ -2059,19 +3530,77 @@ func _entulho_casa() -> void:
 ## continua lá, suja pelo contexto). Versões íntegras/quebradas de móveis
 ## grandes ficam em _era_antes_props/_era_depois_props.
 func _decoracao_casa_extra() -> void:
-	# Sala: foto grande da família na divisória (de frente pro sofá).
-	C.caixa(self, "QuadroFamilia", Vector3(1.7, 2.02, -11.26), Vector3(1.15, 0.85, 0.05), Color(0.32, 0.22, 0.14), false)
-	C.caixa(self, "PassePartoutFamilia", Vector3(1.7, 2.02, -11.232), Vector3(1.04, 0.74, 0.015), Color(0.92, 0.9, 0.84), false)
-	_plano_imagem(self, "FotoFamiliaGrande", Vector3(1.7, 2.02, -11.22), Vector2(0.96, 0.66),
+	# Sala: foto grande da família na divisória (de frente pro sofá),
+	# só-antes — depois ela é o quadro caído no chão da sala.
+	var quadro_antes := Node3D.new()
+	quadro_antes.name = "QuadroFamiliaAntes"
+	add_child(quadro_antes)
+	_antes(quadro_antes)
+	C.caixa(quadro_antes, "QuadroFamilia", Vector3(1.7, 2.02, -11.26), Vector3(1.15, 0.85, 0.05), Color(0.32, 0.22, 0.14), false)
+	C.caixa(quadro_antes, "PassePartoutFamilia", Vector3(1.7, 2.02, -11.232), Vector3(1.04, 0.74, 0.015), Color(0.92, 0.9, 0.84), false)
+	_plano_imagem(quadro_antes, "FotoFamiliaGrande", Vector3(1.7, 2.02, -11.22), Vector2(0.96, 0.66),
 		Vector3.ZERO, "familia")
+	# Depois: só o prego e a marca clara onde o quadro estava.
+	var marca_quadro := Node3D.new()
+	marca_quadro.name = "MarcaQuadroDepois"
+	add_child(marca_quadro)
+	_depois(marca_quadro)
+	C.caixa(marca_quadro, "MarcaClaraQuadro", Vector3(1.7, 2.02, -11.275),
+		Vector3(1.12, 0.82, 0.012), Color(0.96, 0.94, 0.89, 0.5), false)
+	C.cilindro(marca_quadro, "PregoQuadro", Vector3(1.7, 2.42, -11.24),
+		0.008, 0.008, 0.07, Color(0.4, 0.4, 0.42), false,
+		Vector3(90, 0, 0), 6, 0.4)
 	# Relógio de parede + estante de livros na parede leste da sala.
-	C.cilindro(self, "RelogioParede", Vector3(4.3, 2.25, -9.0), 0.26, 0.26, 0.05, Color(0.88, 0.86, 0.8), false, Vector3(0, 0, 90), 20, 0.5)
-	C.caixa(self, "PonteiroRelogio", Vector3(4.26, 2.32, -9.0), Vector3(0.02, 0.17, 0.03), Color(0.1, 0.1, 0.1), false, Vector3(24, 0, 0))
-	C.caixa(self, "EstanteLivros", Vector3(4.12, 0.95, -8.35), Vector3(0.42, 1.9, 1.1), Color(0.42, 0.3, 0.19), true, Vector3.ZERO, 0.85, 0.0, 0.0, 0.0, "madeira")
+	var relogio := C.Malha.new()
+	var centro_relogio := Vector3(4.3, 2.25, -9.0)
+	var base_relogio := Basis(Vector3.BACK, PI * 0.5)
+	relogio.cilindro(centro_relogio, 0.27, 0.27, 0.055,
+		Color(0.3, 0.24, 0.18), 24, base_relogio)
+	relogio.cilindro(centro_relogio + Vector3(-0.032, 0, 0), 0.24, 0.24, 0.02,
+		Color(0.93, 0.91, 0.85), 24, base_relogio)
+	for hora: int in 12:
+		var ang: float = float(hora) * TAU / 12.0
+		var dir_marca := Vector3(0, cos(ang), sin(ang))
+		relogio.caixa(centro_relogio + Vector3(-0.045, 0, 0) + dir_marca * 0.2,
+			Vector3(0.012, 0.045 if hora % 3 == 0 else 0.028, 0.016),
+			Color(0.12, 0.12, 0.13), Basis(Vector3.RIGHT, -ang))
+	# 19h07: a hora em que a casa parou (jantar do prólogo).
+	for ponteiro: Array in [[0.13, 0.028, 19.12], [0.19, 0.02, 1.4]]:
+		var ang_p: float = float(ponteiro[2]) * TAU / 12.0
+		var dir_p := Vector3(0, cos(ang_p), sin(ang_p))
+		relogio.caixa(centro_relogio + Vector3(-0.05, 0, 0)
+			+ dir_p * float(ponteiro[0]) * 0.5,
+			Vector3(0.012, float(ponteiro[0]), float(ponteiro[1])),
+			Color(0.1, 0.1, 0.11), Basis(Vector3.RIGHT, -ang_p))
+	relogio.cilindro(centro_relogio + Vector3(-0.055, 0, 0), 0.022, 0.022, 0.02,
+		Color(0.62, 0.2, 0.16), 10, base_relogio)
+	var relogio_mi: MeshInstance3D = relogio.fechar("RelogioParede",
+		C.material_vertice("generico", 0.5))
+	relogio_mi.set_meta("otim_isento", true)
+	add_child(relogio_mi)
+	C.modelo_cc0(self, "estante", "EstanteLivros", Vector3(4.08, 0.02, -8.35),
+		Vector3(0, -90, 0), Vector3(0.92, 0.92, 0.78),
+		{"cor": Color(0.92, 0.88, 0.84), "colisao": Vector3(1.3, 2.0, 0.55),
+		"fallback_tam": Vector3(1.37, 2.06, 0.58),
+		"fallback_cor": Color(0.42, 0.3, 0.19)})
+	# Aparador CC0 na parede oeste da sala + mesinha no canto do sofá.
+	C.modelo_cc0(self, "armario", "AparadorSala", Vector3(-4.0, 0.02, -8.02),
+		Vector3(0, 90, 0), Vector3.ONE,
+		{"cor": Color(0.94, 0.9, 0.86), "colisao": Vector3(1.15, 1.15, 0.6),
+		"fallback_tam": Vector3(1.19, 1.18, 0.62),
+		"fallback_cor": Color(0.8, 0.76, 0.68)})
+	C.modelo_cc0(self, "mesinha", "MesinhaSofa", Vector3(-1.45, 0.02, -9.35),
+		Vector3(0, -12, 0), Vector3.ONE * 0.95,
+		{"cor": Color(0.92, 0.88, 0.84), "colisao": Vector3(0.52, 0.52, 0.42),
+		"fallback_tam": Vector3(0.55, 0.55, 0.45),
+		"fallback_cor": Color(0.5, 0.37, 0.24)})
+	C.caixa(self, "LivroMesinha", Vector3(-1.45, 0.56, -9.35),
+		Vector3(0.3, 0.05, 0.22), Color(0.3, 0.5, 0.38), false,
+		Vector3(0, -24, 0))
 	var cores_livro: Array[Color] = [Color(0.65, 0.3, 0.25), Color(0.25, 0.42, 0.65), Color(0.3, 0.55, 0.35), Color(0.8, 0.62, 0.3), Color(0.5, 0.35, 0.6), Color(0.75, 0.72, 0.65)]
 	for prateleira: int in 3:
 		for i: int in 6:
-			C.caixa(self, "LivroEstante", Vector3(3.94, 0.42 + float(prateleira) * 0.58, -8.78 + float(i) * 0.16),
+			C.caixa(self, "LivroEstante", Vector3(3.94, 0.36 + float(prateleira) * 0.54, -8.78 + float(i) * 0.16),
 				Vector3(0.2, 0.34, 0.09), cores_livro[(i + prateleira * 2) % 6], false, Vector3(0, 0, float(i % 3) - 1.0))
 	# Corredor: tapete, fotos na divisória e porta do banheiro ao fundo.
 	C.caixa(self, "TapeteCorredor", Vector3(-0.45, 0.09, -12.6), Vector3(1.0, 0.03, 2.7), Color(0.4, 0.32, 0.42), false, Vector3.ZERO, 0.99, 0.0, 0.0, 0.0, "tecido")
@@ -2082,15 +3611,8 @@ func _decoracao_casa_extra() -> void:
 			Vector3(0, 90, 0), ["retrato", "campo"][i])
 	C.caixa(self, "PortaBanheiro", Vector3(-0.45, 1.05, -14.8), Vector3(0.82, 2.1, 0.07), Color(0.68, 0.64, 0.56), false, Vector3.ZERO, 0.8, 0.0, 0.0, 0.4)
 	C.esfera(self, "MacanetaBanheiro", Vector3(-0.16, 1.05, -14.72), 0.035, Color(0.62, 0.58, 0.45), Vector3.ONE, false, 0.35)
-	# Cozinha: bocas do fogão, forno, torneira, escorredor, calendário.
-	for bx: float in [-0.16, 0.16]:
-		for bz: float in [-0.17, 0.17]:
-			C.cilindro(self, "BocaFogao", Vector3(3.95 + bx, 0.935, -11.9 + bz), 0.085, 0.09, 0.025, Color(0.08, 0.08, 0.09), false, Vector3.ZERO, 14, 0.6)
-			C.cilindro(self, "CentroBocaFogao", Vector3(3.95 + bx, 0.95, -11.9 + bz), 0.032, 0.032, 0.02, Color(0.3, 0.3, 0.32), false, Vector3.ZERO, 10, 0.5)
-			C.caixa(self, "GradeFogao", Vector3(3.95 + bx, 0.955, -11.9 + bz), Vector3(0.24, 0.018, 0.035), Color(0.1, 0.1, 0.11), false, Vector3.ZERO, 0.65, 0.4)
-			C.caixa(self, "GradeFogaoCruz", Vector3(3.95 + bx, 0.955, -11.9 + bz), Vector3(0.035, 0.018, 0.24), Color(0.1, 0.1, 0.11), false, Vector3.ZERO, 0.65, 0.4)
-	C.caixa(self, "MolduraForno", Vector3(3.59, 0.42, -11.9), Vector3(0.025, 0.56, 0.64), Color(0.82, 0.82, 0.79), false, Vector3.ZERO, 0.4, 0.2)
-	C.caixa(self, "VidroForno", Vector3(3.575, 0.42, -11.9), Vector3(0.02, 0.46, 0.54), Color(0.13, 0.15, 0.18), false, Vector3.ZERO, 0.18, 0.4)
+	# Cozinha: torneira, escorredor, calendário (bocas/forno são do
+	# modelo CC0 do fogão).
 	C.cilindro(self, "TorneiraPia", Vector3(4.18, 1.12, -14.3), 0.025, 0.025, 0.3, Color(0.7, 0.72, 0.75), false, Vector3.ZERO, 8, 0.3)
 	C.cilindro(self, "BicaPia", Vector3(4.02, 1.26, -14.3), 0.02, 0.02, 0.32, Color(0.7, 0.72, 0.75), false, Vector3(0, 0, 90), 8, 0.3)
 	for i: int in 3:
@@ -2099,20 +3621,46 @@ func _decoracao_casa_extra() -> void:
 	C.texto_3d(self, "DEZEMBRO", Vector3(2.7, 2.18, -14.79), Vector3.ZERO, 56, 0.0016, Color(0.65, 0.18, 0.14), 18.0)
 	for i: int in 4:
 		C.caixa(self, "LinhaCalendario", Vector3(2.7, 1.92 - float(i) * 0.13, -14.8), Vector3(0.44, 0.045, 0.012), Color(0.55, 0.58, 0.62), false)
-	C.cilindro(self, "LixeiraCozinha", Vector3(2.45, 0.26, -14.45), 0.17, 0.14, 0.52, Color(0.44, 0.55, 0.56), true, Vector3.ZERO, 12, 0.6)
-	C.cilindro(self, "TampaLixeira", Vector3(2.45, 0.535, -14.45), 0.175, 0.175, 0.035, Color(0.38, 0.48, 0.5), false, Vector3.ZERO, 12, 0.55)
-	C.caixa(self, "PanoPrato", Vector3(3.53, 0.56, -12.14), Vector3(0.025, 0.34, 0.22), Color(0.86, 0.82, 0.72), false, Vector3(0, 0, 3), 0.99, 0.0, 0.0, 0.0, "tecido")
-	C.caixa(self, "BarraPanoPrato", Vector3(3.515, 0.44, -12.14), Vector3(0.012, 0.05, 0.22), Color(0.68, 0.34, 0.3), false)
+	C.cilindro(self, "LixeiraCozinha", Vector3(1.15, 0.26, -14.55), 0.17, 0.14, 0.52, Color(0.44, 0.55, 0.56), true, Vector3.ZERO, 12, 0.6)
+	C.cilindro(self, "TampaLixeira", Vector3(1.15, 0.535, -14.55), 0.175, 0.175, 0.035, Color(0.38, 0.48, 0.5), false, Vector3.ZERO, 12, 0.55)
+	C.caixa(self, "PanoPrato", Vector3(3.56, 0.56, -11.95), Vector3(0.025, 0.34, 0.22), Color(0.86, 0.82, 0.72), false, Vector3(0, 0, 3), 0.99, 0.0, 0.0, 0.0, "tecido")
+	C.caixa(self, "BarraPanoPrato", Vector3(3.545, 0.44, -11.95), Vector3(0.012, 0.05, 0.22), Color(0.68, 0.34, 0.3), false)
 	# Quarto: criado-mudo, livros/caderno na escrivaninha, tapete, espelho.
-	C.caixa(self, "CriadoMudo", Vector3(-1.7, 0.3, -14.45), Vector3(0.55, 0.6, 0.45), Color(0.44, 0.31, 0.2), true, Vector3.ZERO, 0.85, 0.0, 0.0, 0.0, "madeira")
-	C.caixa(self, "LivroCriado", Vector3(-1.7, 0.64, -14.45), Vector3(0.3, 0.05, 0.22), Color(0.3, 0.42, 0.62), false, Vector3(0, 14, 0))
+	C.modelo_cc0(self, "mesinha", "CriadoMudo", Vector3(-1.7, 0.02, -14.45),
+		Vector3.ZERO, Vector3(1.0, 1.08, 1.0),
+		{"cor": Color(0.9, 0.86, 0.82), "colisao": Vector3(0.52, 0.55, 0.42),
+		"fallback_tam": Vector3(0.55, 0.55, 0.45),
+		"fallback_cor": Color(0.44, 0.31, 0.2)})
+	# Livro na frente do criado-mudo: o fundo do tampo é do boombox
+	# CC0 (Frente BV, em _cc0_novos_bv).
+	C.caixa(self, "LivroCriado", Vector3(-1.7, 0.63, -14.32), Vector3(0.3, 0.05, 0.22), Color(0.3, 0.42, 0.62), false, Vector3(0, 14, 0))
 	C.caixa(self, "CadernoEscrivaninha", Vector3(-3.3, 0.79, -12.2), Vector3(0.42, 0.03, 0.3), Color(0.92, 0.9, 0.84), false, Vector3(0, -8, 0))
 	C.caixa(self, "LivroEscrivaninha", Vector3(-3.68, 0.82, -12.02), Vector3(0.3, 0.09, 0.22), Color(0.62, 0.3, 0.26), false, Vector3(0, 20, 0))
 	C.caixa(self, "TapeteQuarto", Vector3(-2.6, 0.09, -12.3), Vector3(1.7, 0.03, 1.15), Color(0.36, 0.46, 0.54), false, Vector3(0, -2, 0), 0.99, 0.0, 0.0, 0.0, "tecido")
-	C.caixa(self, "EspelhoQuarto", Vector3(-1.34, 1.75, -11.15), Vector3(0.04, 1.25, 0.62), Color(0.62, 0.72, 0.78), false, Vector3.ZERO, 0.12, 0.6)
+	C.caixa(self, "EspelhoQuarto", Vector3(-1.34, 1.75, -11.78), Vector3(0.04, 1.25, 0.62), Color(0.62, 0.72, 0.78), false, Vector3.ZERO, 0.12, 0.6)
 	_plano_imagem(self, "PosterQuarto2", Vector3(-1.34, 2.0, -13.7), Vector2(0.8, 1.05),
 		Vector3(0, -90, 0), "farol")
 	C.caixa(self, "RoupaCadeira", Vector3(-3.3, 0.82, -11.38), Vector3(0.44, 0.52, 0.06), Color(0.38, 0.52, 0.74), false, Vector3(4, 0, 2), 0.99, 0.0, 0.0, 0.0, "tecido")
+	# Porta-retrato da família, caneca e carregador na escrivaninha
+	# (o celular do Marley carrega aqui; loot pano apoia a oeste).
+	C.caixa(self, "PortaRetrato", Vector3(-2.95, 0.88, -12.42),
+		Vector3(0.2, 0.26, 0.025), Color(0.35, 0.24, 0.15), false,
+		Vector3(-8, -18, 0))
+	_plano_imagem(self, "FotoPortaRetrato", Vector3(-2.935, 0.88, -12.375),
+		Vector2(0.16, 0.21), Vector3(-8, -18, 0), "familia")
+	C.cilindro(self, "CanecaEscrivaninha", Vector3(-3.05, 0.825, -12.05),
+		0.045, 0.04, 0.11, Color(0.72, 0.32, 0.26), false, Vector3.ZERO, 12, 0.4)
+	var cabo := C.Malha.new()
+	cabo.caixa(Vector3(-3.62, 0.8, -12.48), Vector3(0.07, 0.05, 0.05),
+		Color(0.9, 0.9, 0.88))
+	cabo.viga(Vector3(-3.62, 0.79, -12.45), Vector3(-3.45, 0.775, -12.3),
+		0.008, Color(0.88, 0.88, 0.86), 5)
+	cabo.viga(Vector3(-3.45, 0.775, -12.3), Vector3(-3.28, 0.775, -12.38),
+		0.008, Color(0.88, 0.88, 0.86), 5)
+	var cabo_mi: MeshInstance3D = cabo.fechar("CarregadorEscrivaninha",
+		C.material_vertice("generico", 0.6))
+	cabo_mi.set_meta("otim_isento", true)
+	add_child(cabo_mi)
 	# Rodapes de madeira clara em todos os comodos + soleira da porta.
 	var cor_rodape := Color(0.78, 0.7, 0.58)
 	C.caixa(self, "RodapeSala", Vector3(0, 0.13, -7.22), Vector3(8.8, 0.14, 0.05), cor_rodape, false)
@@ -2121,7 +3669,7 @@ func _decoracao_casa_extra() -> void:
 	C.caixa(self, "RodapeLeste", Vector3(4.32, 0.13, -11), Vector3(0.05, 0.14, 7.8), cor_rodape, false)
 	C.caixa(self, "RodapeDivisoriaSala", Vector3(2.2, 0.13, -11.27), Vector3(4.4, 0.14, 0.05), cor_rodape, false)
 	C.caixa(self, "RodapeDivisoriaCozinha", Vector3(2.2, 0.13, -11.53), Vector3(4.4, 0.14, 0.05), cor_rodape, false)
-	C.caixa(self, "RodapeCorredor", Vector3(-1.06, 0.13, -12.9), Vector3(0.05, 0.14, 3.6), cor_rodape, false)
+	C.caixa(self, "RodapeCorredor", Vector3(-1.06, 0.13, -13.2), Vector3(0.05, 0.14, 3.0), cor_rodape, false)
 	C.caixa(self, "RodapeQuarto", Vector3(-1.34, 0.13, -13.4), Vector3(0.05, 0.14, 2.6), cor_rodape, false)
 	C.caixa(self, "SoleiraPorta", Vector3(0.1, 0.08, -7.0), Vector3(2.2, 0.05, 0.5), Color(0.55, 0.5, 0.44), false)
 
@@ -2129,25 +3677,38 @@ func _decoracao_casa_extra() -> void:
 ## Muros baixos de frente das casas (z=-2,9) com portões: a porta de
 ## madeira fica encostada no muro da vizinha, não flutuando na calçada.
 func _muros_frente() -> void:
+	# Muro+grade da casa do Marley (as vizinhas tem o conjunto integrado
+	# no modelo_casa_sergipana). Vao do portao x -0,75..1,05 preservado.
 	var cor_muro: Color = Color(0.66, 0.58, 0.48)
-	var trechos: Array = [
-		[-4.6, -0.75], [1.05, 4.6],            # casa do Marley (portão x -0,75..1,05)
-		[-14.2, -11.2], [-9.8, -6.8],          # vizinha oeste
-		[6.8, 14.2],                            # vizinha leste (porta encostada)
-		[19.4, 22.25], [23.75, 26.6],          # Dona Marta (vão x=23)
-		[-23.8, -20.7], [-19.3, -16.2],        # casa do fundo oeste
-	]
-	for trecho: Array in trechos:
+	var malha_muro := C.Malha.new()
+	for trecho: Array in [[-4.6, -0.75], [1.05, 4.6]]:
 		var x0: float = trecho[0]
 		var x1: float = trecho[1]
-		C.caixa(self, "MuroFrente", Vector3((x0 + x1) * 0.5, 0.52, -2.9), Vector3(x1 - x0, 1.05, 0.18), cor_muro, true, Vector3.ZERO, 0.95, 0.0, 0.0, 0.0, "reboco")
-		C.caixa(self, "GradeMuro", Vector3((x0 + x1) * 0.5, 1.22, -2.9), Vector3(x1 - x0, 0.34, 0.04), Color(0.3, 0.3, 0.32, 0.45), false, Vector3.ZERO, 0.5, 0.5)
-	# Portões de grade abertos/tortos depois (o do Marley tem versão antes).
-	for pos_portao: Array in [[-10.5, -52.0], [23.0, 38.0]]:
-		var px: float = pos_portao[0]
-		var giro: float = pos_portao[1]
-		C.caixa(self, "PortaoGrade", Vector3(px - 0.62, 0.72, -3.35), Vector3(1.25, 1.35, 0.05),
-			Color(0.32, 0.32, 0.34, 0.55), true, Vector3(0, giro, 2), 0.5, 0.6)
+		malha_muro.caixa(Vector3((x0 + x1) * 0.5, 0.52, -2.9),
+			Vector3(x1 - x0, 1.04, 0.18), cor_muro)
+		malha_muro.caixa(Vector3((x0 + x1) * 0.5, 1.08, -2.9),
+			Vector3(x1 - x0, 0.09, 0.26), cor_muro.darkened(0.18))
+		malha_muro.viga(Vector3(x0, 1.52, -2.9), Vector3(x1, 1.52, -2.9),
+			0.022, Color(0.16, 0.17, 0.19), 4)
+		var n_barras: int = maxi(2, int((x1 - x0) / 0.15))
+		for b_m: int in n_barras + 1:
+			var bx_m: float = x0 + (x1 - x0) * float(b_m) / float(n_barras)
+			malha_muro.viga(Vector3(bx_m, 1.1, -2.9), Vector3(bx_m, 1.52, -2.9),
+				0.013, Color(0.16, 0.17, 0.19), 4)
+		_colisao_caixa("MuroFrente", Vector3((x0 + x1) * 0.5, 0.75, -2.9),
+			Vector3(x1 - x0, 1.5, 0.2), Vector3.ZERO)
+	for lado_p: float in [-1.0, 1.0]:
+		var px_p: float = 0.15 + lado_p * 1.07
+		malha_muro.caixa(Vector3(px_p, 0.85, -2.9), Vector3(0.34, 1.7, 0.34),
+			cor_muro.darkened(0.1))
+		malha_muro.caixa(Vector3(px_p, 1.76, -2.9), Vector3(0.46, 0.12, 0.46),
+			cor_muro.darkened(0.22))
+	var muro_mi: MeshInstance3D = malha_muro.fechar("MuroFrenteMarley",
+		C.material_vertice("reboco", 0.94))
+	muro_mi.set_meta("otim_isento", true)
+	muro_mi.visibility_range_end = 95.0
+	muro_mi.visibility_range_end_margin = 8.0
+	add_child(muro_mi)
 
 
 ## Detalhes de rua do bairro: ponto de ônibus, faixas de pedestre,
@@ -2163,7 +3724,7 @@ func _detalhes_rua() -> void:
 	C.caixa(ponto, "CoberturaPonto", Vector3(0, 2.58, 0.1), Vector3(4.0, 0.09, 1.5), Color(0.3, 0.45, 0.55), true, Vector3(-5, 0, 3), 0.6, 0.3)
 	C.caixa(ponto, "BancoPonto", Vector3(0, 0.48, 0.5), Vector3(3.2, 0.09, 0.45), Color(0.45, 0.34, 0.22), true)
 	C.cilindro(self, "PostePlacaOnibus", Vector3(1.4, 1.4, 11.0), 0.045, 0.045, 2.8, Color(0.4, 0.42, 0.45), true, Vector3.ZERO, 8, 0.5)
-	C.placa(self, "ÔNIBUS", Vector3(1.4, 2.65, 11.0), 180.0, 72, Color(0.95, 0.93, 0.88), Color(0.14, 0.32, 0.55))
+	C.placa(self, String(C.NOMES["ponto_onibus"]), Vector3(1.4, 2.65, 11.0), 180.0, 72, Color(0.95, 0.93, 0.88), Color(0.14, 0.32, 0.55))
 	# Faixas de pedestre (frente do mercado e da escola) em MultiMesh.
 	var malha_listra := BoxMesh.new()
 	malha_listra.size = Vector3(0.55, 0.02, 6.8)
@@ -2171,10 +3732,53 @@ func _detalhes_rua() -> void:
 	for i: int in 5:
 		listras.append(Transform3D(Basis.IDENTITY, Vector3(36.6 + float(i) * 1.2, 0.035, 6.0)))
 		listras.append(Transform3D(Basis.IDENTITY, Vector3(-9.4 + float(i) * 1.2, 0.035, 6.0)))
-	C.multimesh(self, "FaixasPedestre", malha_listra, Color(0.78, 0.76, 0.68), listras, 65.0, "")
-	# Bueiros, lombada, meio-fio amarelo (visual, sem travar o passo).
-	for pos_bueiro: Vector3 in [Vector3(-9, 0.03, 3.2), Vector3(9, 0.03, 8.8), Vector3(24, 0.03, 3.0), Vector3(44, 0.03, 8.6)]:
-		C.cilindro(self, "TampaBueiro", pos_bueiro, 0.42, 0.42, 0.04, Color(0.28, 0.28, 0.3), false, Vector3.ZERO, 16, 0.6)
+	C.multimesh(self, "FaixasPedestre", malha_listra, Color.WHITE, listras, 65.0, "", [], Visual.material_superficie("faixa_pintura", Color(0.92, 0.9, 0.84), 1.6))
+	# Bueiros com tampa ranhurada + bocas de lobo na sarjeta, lombada,
+	# meio-fio amarelo (visual, sem travar o passo). Fundido: 1 draw.
+	var malha_bueiro := C.Malha.new()
+	for pos_bueiro: Vector3 in [Vector3(-9, 0.03, 3.2), Vector3(9, 0.03, 8.8), Vector3(24, 0.03, 3.0), Vector3(44, 0.03, 8.6), Vector3(57.2, 0.03, -8.0), Vector3(60.8, 0.03, 14.0)]:
+		malha_bueiro.cilindro(pos_bueiro, 0.42, 0.44, 0.045, Color(0.26, 0.26, 0.28), 14)
+		malha_bueiro.anel(pos_bueiro + Vector3(0, 0.028, 0), 0.3, 0.4,
+			Color(0.34, 0.34, 0.36), 14, 0.0)
+		for ranhura: int in 5:
+			malha_bueiro.caixa(pos_bueiro + Vector3(-0.24 + float(ranhura) * 0.12, 0.03, 0),
+				Vector3(0.05, 0.012, 0.52), Color(0.12, 0.12, 0.13))
+	for pos_boca: Vector3 in [Vector3(-14, 0, 2.0), Vector3(18, 0, 2.0), Vector3(33, 0, 10.0), Vector3(52, 0, 2.0)]:
+		# boca de lobo: abertura escura sob o meio-fio + grade de barras
+		malha_bueiro.caixa(pos_boca + Vector3(0, 0.16, 0), Vector3(1.1, 0.3, 0.3),
+			Color(0.05, 0.05, 0.06))
+		for barra_b: int in 6:
+			malha_bueiro.viga(pos_boca + Vector3(-0.45 + float(barra_b) * 0.18, 0.03, -0.12),
+				pos_boca + Vector3(-0.45 + float(barra_b) * 0.18, 0.3, -0.12),
+				0.018, Color(0.3, 0.3, 0.32), 4)
+	var bueiro_mi: MeshInstance3D = malha_bueiro.fechar("BueirosRua",
+		C.material_vertice("metal_ferrugem", 0.6, 0.5), false)
+	bueiro_mi.set_meta("otim_isento", true)
+	bueiro_mi.visibility_range_end = 55.0
+	bueiro_mi.visibility_range_end_margin = 6.0
+	add_child(bueiro_mi)
+	# Piso tatil amarelo (pontos) no ponto de onibus e travessias +
+	# rampas de acessibilidade nas esquinas das faixas.
+	var malha_tatil := C.Malha.new()
+	for centro_tatil: Vector3 in [Vector3(-1.5, 0.13, 10.9), Vector3(39, 0.13, 1.5),
+			Vector3(-7, 0.13, 1.5), Vector3(39, 0.13, 10.5)]:
+		malha_tatil.caixa(centro_tatil, Vector3(2.4, 0.025, 0.4),
+			Color(0.82, 0.62, 0.14))
+		for px_t: int in 6:
+			for pz_t: int in 2:
+				malha_tatil.cilindro(centro_tatil + Vector3(
+					-0.9 + float(px_t) * 0.36, 0.025, -0.1 + float(pz_t) * 0.2),
+					0.035, 0.045, 0.03, Color(0.88, 0.68, 0.18), 6)
+	var tatil_mi: MeshInstance3D = malha_tatil.fechar("PisoTatil",
+		C.material_vertice("generico", 0.85), false)
+	tatil_mi.set_meta("otim_isento", true)
+	tatil_mi.visibility_range_end = 48.0
+	tatil_mi.visibility_range_end_margin = 6.0
+	add_child(tatil_mi)
+	for pos_rampa: Array in [[Vector3(39, 0, 1.7), 0.0], [Vector3(-7, 0, 1.7), 0.0],
+			[Vector3(39, 0, 10.3), 180.0]]:
+		C.rampa(self, "RampaEsquina", pos_rampa[0], 1.6, 0.85, 0.14,
+			Color(0.54, 0.52, 0.48), float(pos_rampa[1]))
 	C.caixa(self, "Lombada", Vector3(27.5, 0.05, 6.0), Vector3(0.7, 0.1, 7.6), Color(0.35, 0.33, 0.3), false, Vector3.ZERO, 0.95, 0.0, 0.0, 0.6)
 	for trecho_amarelo: Array in [[34.5, 43.5], [-11.0, -3.0]]:
 		var ax0: float = trecho_amarelo[0]
@@ -2191,7 +3795,7 @@ func _detalhes_rua() -> void:
 	C.cilindro(self, "PostePlacaBeco", Vector3(29.9, 1.5, -16.1), 0.05, 0.05, 3.0, Color(0.4, 0.42, 0.45), true, Vector3.ZERO, 8, 0.5)
 	C.placa(self, String(C.NOMES["beco_sul"]), Vector3(29.9, 2.85, -16.1), 0.0, 60)
 	C.cilindro(self, "PostePlacaCanal", Vector3(28.6, 1.3, -20.3), 0.045, 0.045, 2.6, Color(0.4, 0.42, 0.45), true, Vector3(0, 0, 4), 8, 0.5)
-	C.placa(self, "Canal 5 · perigo", Vector3(28.6, 2.45, -20.3), 0.0, 56, Color(0.95, 0.9, 0.8), Color(0.62, 0.16, 0.12))
+	C.placa(self, String(C.NOMES["perigo_canal_5"]), Vector3(28.6, 2.45, -20.3), 0.0, 56, Color(0.95, 0.9, 0.8), Color(0.62, 0.16, 0.12))
 	# Bandeira da escola: inteira antes, rasgada balançando depois.
 	C.cilindro(self, "MastroBandeira", Vector3(-12.8, 3.0, 13.7), 0.04, 0.05, 6.0, Color(0.55, 0.56, 0.58), true, Vector3.ZERO, 8, 0.45)
 	_bandeira = Node3D.new()
@@ -2221,14 +3825,25 @@ func _detalhes_rua() -> void:
 ## no vazio (não há respawn). Físico e visível — zero parede invisível.
 func _limites_perimetro() -> void:
 	var terra: Color = Color(0.4, 0.36, 0.3)
-	C.caixa(self, "AterroLimiteNorte", Vector3(14, 0, 38.6), Vector3(112, 5.0, 2.4), terra, true, Vector3.ZERO, 0.98, 0.0, 0.0, 0.0, "terra")
+	# Frente AR — bolsao NE da praca do farol: os aterros norte/leste
+	# recuam so no trecho da praca (faces z=40,4 / x=70,4) com degraus
+	# de escombro fechando os cantos. Antes as faces z=37,4/x=67,4
+	# cortavam a praca: suprimentos/foto dentro do aterro norte e a
+	# estrutura cooperativa aberta dentro do aterro leste. O bolsao
+	# continua fechado por geometria fisica — sem fuga do mapa.
+	C.caixa(self, "AterroLimiteNorte", Vector3(1, 0, 38.6), Vector3(86, 5.0, 2.4), terra, true, Vector3.ZERO, 0.98, 0.0, 0.0, 0.0, "terra")
+	C.caixa(self, "AterroPracaNorte", Vector3(57.4, 0, 41.6), Vector3(30.8, 5.0, 2.4), terra, true, Vector3.ZERO, 0.98, 0.0, 0.0, 0.0, "terra")
+	C.caixa(self, "AterroDegrauNoroeste", Vector3(43.2, 0, 40.1), Vector3(2.4, 5.0, 5.4), terra, true, Vector3.ZERO, 0.98, 0.0, 0.0, 0.0, "terra")
 	C.caixa(self, "AterroLimiteSul", Vector3(14, 0, -40.6), Vector3(112, 5.0, 2.4), terra, true, Vector3.ZERO, 0.98, 0.0, 0.0, 0.0, "terra")
 	C.caixa(self, "AterroLimiteOeste", Vector3(-40.6, 0, -1), Vector3(2.4, 5.0, 82), terra, true, Vector3.ZERO, 0.98, 0.0, 0.0, 0.0, "terra")
-	C.caixa(self, "AterroLimiteLeste", Vector3(68.6, 0, -1), Vector3(2.4, 5.0, 82), terra, true, Vector3.ZERO, 0.98, 0.0, 0.0, 0.0, "terra")
+	C.caixa(self, "AterroLimiteLeste", Vector3(68.6, 0, -9), Vector3(2.4, 5.0, 66), terra, true, Vector3.ZERO, 0.98, 0.0, 0.0, 0.0, "terra")
+	C.caixa(self, "AterroPracaLeste", Vector3(71.6, 0, 32.4), Vector3(2.4, 5.0, 20.8), terra, true, Vector3.ZERO, 0.98, 0.0, 0.0, 0.0, "terra")
+	C.caixa(self, "AterroDegrauSudeste", Vector3(70.1, 0, 23.2), Vector3(5.4, 5.0, 2.4), terra, true, Vector3.ZERO, 0.98, 0.0, 0.0, 0.0, "terra")
 	# Topo irregular de entulho pra não ler como parede lisa.
 	for i: int in 14:
 		var bx: float = -36.0 + float(i) * 7.6
-		C.caixa(self, "EntulhoAterro", Vector3(bx, 2.75, 38.6), Vector3(3.4, 1.1, 2.0), terra.darkened(0.14), false, Vector3(0, float(i) * 23.0, 3))
+		var z_topo: float = 41.6 if bx > 44.0 else 38.6
+		C.caixa(self, "EntulhoAterro", Vector3(bx, 2.75, z_topo), Vector3(3.4, 1.1, 2.0), terra.darkened(0.14), false, Vector3(0, float(i) * 23.0, 3))
 		C.caixa(self, "EntulhoAterro", Vector3(bx + 3.0, 2.75, -40.6), Vector3(3.4, 1.1, 2.0), terra.darkened(0.1), false, Vector3(0, float(i) * 31.0, -3))
 
 
@@ -2240,8 +3855,12 @@ func _era_depois_props() -> void:
 	add_child(raiz)
 	_depois(raiz)
 	# Fuligem no teto/parede da cozinha e rachaduras na sala.
-	C.caixa(raiz, "FuligemCozinha", Vector3(3.4, 2.72, -13.2), Vector3(2.2, 0.5, 2.6), Color(0.05, 0.05, 0.05, 0.55), false)
-	C.caixa(raiz, "FuligemParede", Vector3(4.32, 1.9, -12.6), Vector3(0.04, 1.7, 1.8), Color(0.06, 0.06, 0.06, 0.5), false)
+	for mancha: Array in [[Vector3(3.6, 2.78, -12.6), Vector3(1.7, 0.34, 1.6), 0.34],
+			[Vector3(3.1, 2.82, -13.9), Vector3(1.4, 0.26, 1.3), 0.26],
+			[Vector3(4.32, 2.15, -12.3), Vector3(0.04, 1.15, 1.3), 0.3],
+			[Vector3(4.32, 1.55, -13.4), Vector3(0.04, 0.8, 1.0), 0.2]]:
+		C.caixa(raiz, "FuligemCozinha", mancha[0], mancha[1],
+			Color(0.06, 0.06, 0.06, float(mancha[2])), false)
 	for i: int in 3:
 		C.caixa(raiz, "RachaduraParede", Vector3(-2.4 + float(i) * 0.5, 2.2 - float(i) * 0.42, -7.18),
 			Vector3(0.05, 0.85, 0.03), Color(0.16, 0.14, 0.12), false, Vector3(0, 0, 18.0 - float(i) * 14.0))
@@ -2252,11 +3871,11 @@ func _era_depois_props() -> void:
 	for i: int in 5:
 		C.caixa(raiz, "CacoVidro", Vector3(1.1 + float(i) * 0.24, 0.1, -10.05 + float(i % 2) * 0.3),
 			Vector3(0.16, 0.015, 0.11), Color(0.6, 0.72, 0.78, 0.5), false, Vector3(0, float(i) * 37.0, 0), 0.15, 0.3)
-	# Cadeira da cozinha tombada + pratos quebrados no piso.
-	C.caixa(raiz, "CadeiraTombada", Vector3(2.35, 0.24, -12.35), Vector3(0.46, 0.08, 0.46), Color(0.42, 0.3, 0.2), false, Vector3(0, 30, 82))
-	C.caixa(raiz, "EncostoTombado", Vector3(2.18, 0.3, -12.5), Vector3(0.46, 0.62, 0.06), Color(0.42, 0.3, 0.2), false, Vector3(0, 30, 82))
+	# Pratos quebrados no piso a oeste da mesa (as cadeiras torta/
+	# caída são os modelos CC0; a caixa "tombada" duplicava as duas
+	# e os pratos ficavam embaixo da geladeira caída).
 	for i: int in 4:
-		C.cilindro(raiz, "PratoQuebrado", Vector3(2.7 + float(i) * 0.34, 0.1, -12.75 + float(i % 2) * 0.28),
+		C.cilindro(raiz, "PratoQuebrado", Vector3(1.72 + float(i) * 0.3, 0.1, -13.25 + float(i % 2) * 0.3),
 			0.11, 0.09, 0.02, Color(0.82, 0.8, 0.75), false, Vector3(6, 0, float(i) * 9.0), 10, 0.4)
 	# Cortina queimada (metade preta) e planta murcha no vaso.
 	C.caixa(raiz, "CortinaQueimada", Vector3(-3.1, 1.55, -7.2), Vector3(1.15, 0.95, 0.05), Color(0.1, 0.09, 0.08), false, Vector3(0, 0, 5), 0.99)
@@ -2267,12 +3886,12 @@ func _era_depois_props() -> void:
 		Color(0.6, 0.42, 0.28), Vector3(1.0, 0.5, 0.9), false, 0.99, "tecido", 12)
 	almofada_caida.rotation_degrees = Vector3(18, 40, 8)
 	C.caixa(raiz, "CobertorChao", Vector3(-2.45, 0.12, -13.15), Vector3(0.95, 0.09, 0.8), Color(0.28, 0.4, 0.54), false, Vector3(3, 28, -2), 0.99, 0.0, 0.0, 0.0, "tecido")
-	C.caixa(raiz, "PortaGeladeiraCaida", Vector3(3.15, 0.14, -11.55), Vector3(0.62, 0.06, 0.95), Color(0.8, 0.8, 0.77), false, Vector3(4, -32, 0), 0.45, 0.2)
+	C.caixa(raiz, "PortaGeladeiraCaida", Vector3(1.82, 0.13, -12.78), Vector3(0.62, 0.06, 0.95), Color(0.8, 0.8, 0.77), false, Vector3(4, -32, 0), 0.45, 0.2)
 	C.caixa(raiz, "PortaGuardaAberta", Vector3(-3.5, 1.02, -10.72), Vector3(0.04, 1.9, 0.72), Color(0.44, 0.31, 0.2), false, Vector3(0, 52, 3), 0.88, 0.0, 0.0, 0.0, "madeira")
 	# Rack da TV quebrado onde a TV caiu.
 	C.caixa(raiz, "RackQuebrado", Vector3(-2.72, 0.22, -7.95), Vector3(1.65, 0.42, 0.44), Color(0.34, 0.24, 0.16), true, Vector3(3, -7, 5), 0.9, 0.0, 0.0, 0.45)
 	# Jornal queimado na mesa (o íntegro é do prólogo).
-	C.caixa(raiz, "JornalQueimado", Vector3(3.02, 0.53, -13.32), Vector3(0.55, 0.02, 0.4), Color(0.14, 0.12, 0.1), false, Vector3(0, -14, 2))
+	C.caixa(raiz, "JornalQueimado", Vector3(2.72, 0.79, -13.68), Vector3(0.55, 0.02, 0.4), Color(0.14, 0.12, 0.1), false, Vector3(0, -14, 2))
 	# Quintal: varal caído com roupa suja, bicicleta tombada, correio torto.
 	C.cilindro(raiz, "PosteVaralCaido", Vector3(-4.6, 0.16, -4.75), 0.035, 0.035, 1.9, Color(0.3, 0.22, 0.15), false, Vector3(0, 18, 88), 8)
 	C.cilindro(raiz, "PosteVaralPe", Vector3(-1.85, 0.8, -4.7), 0.035, 0.035, 1.7, Color(0.3, 0.22, 0.15), false, Vector3(0, 0, 13), 8)
@@ -2284,6 +3903,72 @@ func _era_depois_props() -> void:
 	C.caixa(raiz, "QuadroBicicleta", Vector3(4.05, 0.34, -6.22), Vector3(0.75, 0.05, 0.05), Color(0.5, 0.2, 0.18), false, Vector3(0, -24, 8), 0.5, 0.5)
 	C.caixa(raiz, "CaixaCorreioTorta", Vector3(1.35, 0.78, -2.72), Vector3(0.34, 0.3, 0.5), Color(0.55, 0.3, 0.2), false, Vector3(9, 14, 12), 0.6, 0.4)
 	C.cilindro(raiz, "PosteCorreio", Vector3(1.35, 0.32, -2.78), 0.035, 0.035, 0.7, Color(0.35, 0.28, 0.2), false, Vector3(0, 0, 10), 8)
+	# Poeira assentada nos tampos (depois): filme fino translúcido
+	# sobre mesinha, criado-mudo, escrivaninha, estante e armário —
+	# sem colisão e sem cobrir os pertences/loot que apoiam neles.
+	var poeira_malha := C.Malha.new()
+	for poeira_tampo: Array in [
+			[Vector3(-1.45, 0.545, -9.35), Vector3(0.52, 0.012, 0.42)],
+			[Vector3(-1.7, 0.62, -14.45), Vector3(0.5, 0.012, 0.4)],
+			[Vector3(-3.55, 0.775, -12.42), Vector3(0.7, 0.012, 0.4)],
+			[Vector3(4.08, 1.925, -8.35), Vector3(0.42, 0.012, 1.2)],
+			[Vector3(4.05, 2.53, -13.78), Vector3(0.5, 0.012, 1.8)],
+			[Vector3(3.95, 0.97, -13.82), Vector3(0.7, 0.012, 0.18)]]:
+		poeira_malha.caixa(poeira_tampo[0], poeira_tampo[1],
+			Color(0.72, 0.68, 0.6, 0.42))
+	var mat_poeira: StandardMaterial3D = C.material_vertice(
+		"generico", 0.98).duplicate() as StandardMaterial3D
+	mat_poeira.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	var poeira_mi: MeshInstance3D = poeira_malha.fechar("PoeiraTampos", mat_poeira)
+	poeira_mi.set_meta("otim_isento", true)
+	poeira_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	raiz.add_child(poeira_mi)
+	# Detalhe depois numa Malha só (1 draw): vidro do relógio
+	# rachado (mesmo 19h07 do antes), antenas da TV, gaveta do
+	# guarda-roupa e porta do quarto arrancada.
+	var detalhe_depois := C.Malha.new()
+	for i: int in 4:
+		var ang_r: float = 0.6 + float(i) * 1.35
+		var dir_r := Vector3(0, cos(ang_r), sin(ang_r))
+		detalhe_depois.viga(Vector3(4.235, 2.25, -9.0),
+			Vector3(4.235, 2.25, -9.0) + dir_r * 0.2, 0.004,
+			Color(0.85, 0.88, 0.9), 4)
+	# Antenas tortas da TV de tubo caída.
+	detalhe_depois.viga(Vector3(-2.72, 0.82, -7.8), Vector3(-3.15, 1.45, -7.62),
+		0.008, Color(0.62, 0.64, 0.66), 5)
+	detalhe_depois.viga(Vector3(-3.15, 1.45, -7.62), Vector3(-3.02, 1.62, -7.55),
+		0.007, Color(0.62, 0.64, 0.66), 5)
+	detalhe_depois.viga(Vector3(-2.72, 0.82, -7.8), Vector3(-2.3, 1.38, -7.95),
+		0.008, Color(0.58, 0.6, 0.62), 5)
+	# Travesseiro sujo no pé da cama de ferro (os limpos são do antes).
+	var travesseiro_sujo: Node3D = C.esfera(raiz, "TravesseiroSujo",
+		Vector3(-3.85, 0.68, -13.05), 0.28, Color(0.62, 0.58, 0.5),
+		Vector3(1.05, 0.42, 0.75), false, 0.99, "tecido", 12)
+	travesseiro_sujo.rotation_degrees = Vector3(8, 24, -6)
+	# Gaveta do guarda-roupa aberta com roupa dobrada.
+	detalhe_depois.caixa(Vector3(-3.42, 0.32, -11.15), Vector3(0.5, 0.04, 0.72),
+		Color(0.44, 0.31, 0.2))
+	detalhe_depois.caixa(Vector3(-3.18, 0.42, -11.15), Vector3(0.04, 0.24, 0.72),
+		Color(0.48, 0.34, 0.22))
+	for lado_gav: float in [-1.0, 1.0]:
+		detalhe_depois.caixa(Vector3(-3.42, 0.42, -11.15 + lado_gav * 0.35),
+			Vector3(0.5, 0.24, 0.035), Color(0.44, 0.31, 0.2))
+	detalhe_depois.caixa(Vector3(-3.44, 0.42, -11.28), Vector3(0.4, 0.14, 0.3),
+		Color(0.5, 0.56, 0.66))
+	detalhe_depois.caixa(Vector3(-3.44, 0.42, -10.98), Vector3(0.4, 0.14, 0.26),
+		Color(0.68, 0.6, 0.48))
+	# Porta do quarto arrancada e encostada na divisória (fora da
+	# rota da faixa livre x -2,5..-1,3, sem colisão própria: a
+	# divisória atrás dela já colide).
+	detalhe_depois.caixa(Vector3(-1.52, 0.95, -12.3),
+		Vector3(0.05, 1.9, 0.82), Color(0.5, 0.36, 0.23),
+		Basis(Vector3.BACK, deg_to_rad(-7.0)))
+	detalhe_depois.esfera(Vector3(-1.62, 1.02, -11.98), 0.035,
+		Color(0.6, 0.55, 0.42), Vector3.ONE, 10, 8)
+	var detalhe_mi: MeshInstance3D = detalhe_depois.fechar(
+		"DetalheCasaDepois", C.material_vertice("generico", 0.7, 0.15))
+	detalhe_mi.set_meta("otim_isento", true)
+	raiz.add_child(detalhe_mi)
 	# Portão do Marley aberto e torto depois da bomba.
 	C.caixa(raiz, "PortaoMarleyAberto", Vector3(1.28, 0.72, -3.62), Vector3(1.7, 1.35, 0.05),
 		Color(0.32, 0.32, 0.34, 0.55), true, Vector3(0, 74, 3), 0.5, 0.6)
@@ -2297,62 +3982,64 @@ func _moveis_antes() -> void:
 	raiz.name = "MoveisAntes"
 	add_child(raiz)
 	_antes(raiz)
-	# Sofa de tecido com assentos e encostos macios (esferas achatadas
-	# leem como espuma; caixa pura lia como bloco). Marley deita nele.
-	var cor_sofa := Color(0.42, 0.5, 0.6)
-	var cor_sofa_esc := Color(0.38, 0.46, 0.56)
-	C.caixa(raiz, "SofaAntes", Vector3(-2.9, 0.24, -9.2), Vector3(2.1, 0.42, 0.92), cor_sofa_esc, false, Vector3.ZERO, 0.98, 0.0, 0.0, 0.0, "tecido")
-	C.caixa(raiz, "EncostoSofa", Vector3(-2.9, 0.66, -9.6), Vector3(2.1, 0.66, 0.22), cor_sofa_esc, false, Vector3(-4, 0, 0), 0.98, 0.0, 0.0, 0.0, "tecido")
+	# Sofa CC0 integro (o mesmo do depois, limpo e reto): Marley deita
+	# nele, Amaric senta — assento ~0,45m como o procedural antigo.
+	C.modelo_cc0(raiz, "sofa", "SofaAntes", Vector3(-2.9, 0.02, -9.2),
+		Vector3.ZERO, Vector3(0.79, 0.88, 0.85),
+		{"cor": Color(1.03, 0.99, 0.95),
+		"fallback_tam": Vector3(2.66, 0.85, 1.06),
+		"fallback_cor": Color(0.42, 0.5, 0.6)})
 	for i: int in 2:
-		var cx_assento: float = -3.4 + float(i) * 1.0
-		var assento: Node3D = C.esfera(raiz, "AssentoSofa", Vector3(cx_assento, 0.45, -9.14), 0.46, cor_sofa, Vector3(1.06, 0.27, 0.9), false, 0.98, "tecido", 16)
-		assento.rotation_degrees = Vector3(2, 0, 0)
-		var encosto_macio: Node3D = C.esfera(raiz, "EncostoMacioSofa", Vector3(cx_assento, 0.7, -9.46), 0.44, cor_sofa, Vector3(1.08, 0.62, 0.3), false, 0.98, "tecido", 16)
-		encosto_macio.rotation_degrees = Vector3(-10, 0, 0)
-	for lado: float in [-1.0, 1.0]:
-		C.caixa(raiz, "BracoSofa", Vector3(-2.9 + lado * 1.02, 0.46, -9.2), Vector3(0.26, 0.46, 0.92), cor_sofa_esc, false, Vector3.ZERO, 0.98, 0.0, 0.0, 0.0, "tecido")
-		C.capsula(raiz, "RoloBracoSofa", Vector3(-2.9 + lado * 1.02, 0.72, -9.2), 0.13, 0.92, cor_sofa, Vector3(90, 0, 0), 0.98, 12)
-		for pz_pe: float in [-0.36, 0.36]:
-			C.cilindro(raiz, "PeSofa", Vector3(-2.9 + lado * 0.95, 0.035, -9.2 + pz_pe), 0.03, 0.025, 0.07, Color(0.28, 0.2, 0.14), false, Vector3.ZERO, 8)
-	for i: int in 2:
-		var almofada: Node3D = C.esfera(raiz, "AlmofadaSofa", Vector3(-3.62 + float(i) * 1.44, 0.64, -9.26), 0.24,
+		var almofada: Node3D = C.esfera(raiz, "AlmofadaSofa", Vector3(-3.62 + float(i) * 1.44, 0.62, -9.3), 0.24,
 			[Color(0.78, 0.52, 0.3), Color(0.46, 0.6, 0.5)][i], Vector3(1.0, 0.95, 0.42), false, 0.99, "tecido", 14)
 		almofada.rotation_degrees = Vector3(-12, float(i) * 14.0 - 7.0, float(i) * 8.0 - 4.0)
-	C.caixa(raiz, "MantaSofa", Vector3(-1.88, 0.82, -9.2), Vector3(0.36, 0.05, 0.82), Color(0.64, 0.42, 0.37), false, Vector3(0, 4, 0), 0.99, 0.0, 0.0, 0.0, "tecido")
-	C.caixa(raiz, "MantaSofaCaida", Vector3(-1.7, 0.6, -9.2), Vector3(0.04, 0.42, 0.74), Color(0.6, 0.4, 0.35), false, Vector3(0, 4, -3), 0.99, 0.0, 0.0, 0.0, "tecido")
+	C.caixa(raiz, "MantaSofa", Vector3(-1.92, 0.74, -9.2), Vector3(0.3, 0.04, 0.7), Color(0.55, 0.36, 0.32), false, Vector3(0, 4, 0), 0.99, 0.0, 0.0, 0.0, "tecido")
+	C.caixa(raiz, "MantaSofaCaida", Vector3(-1.76, 0.56, -9.2), Vector3(0.03, 0.34, 0.62), Color(0.52, 0.34, 0.3), false, Vector3(0, 4, -3), 0.99, 0.0, 0.0, 0.0, "tecido")
 	C.caixa(raiz, "TapeteLimpo", Vector3(-2.7, 0.115, -8.8), Vector3(2.45, 0.02, 1.65), Color(0.56, 0.33, 0.35), false, Vector3.ZERO, 0.99, 0.0, 0.0, 0.0, "tecido")
-	C.esfera(raiz, "PlantaVerdeAntes", Vector3(0.9, 0.88, -7.7), 0.44, Color(0.2, 0.44, 0.18), Vector3(1, 0.88, 1), false, 0.98)
-	# Mesa da cozinha nivelada com pernas (a posta/jornal apoiam nela).
-	C.caixa(raiz, "MesaCozinhaAntes", Vector3(3.1, 0.71, -13.4), Vector3(1.5, 0.07, 0.95), Color(0.56, 0.41, 0.26), false, Vector3.ZERO, 0.78, 0.0, 0.0, 0.0, "madeira")
-	C.caixa(raiz, "SaiaMesa", Vector3(3.1, 0.64, -13.4), Vector3(1.34, 0.09, 0.8), Color(0.48, 0.34, 0.21), false, Vector3.ZERO, 0.82, 0.0, 0.0, 0.0, "madeira")
-	for px: float in [-0.66, 0.66]:
-		for pz: float in [-0.38, 0.38]:
-			C.cilindro(raiz, "PeMesa", Vector3(3.1 + px, 0.35, -13.4 + pz), 0.035, 0.035, 0.7, Color(0.42, 0.3, 0.19), false, Vector3.ZERO, 8)
-	# Geladeira branca em pe: duas portas com friso, puxadores, grade
-	# inferior, imas, foto e recado (frente encara -X, pra cozinha).
-	C.caixa(raiz, "GeladeiraAntes", Vector3(4.02, 0.92, -12.55), Vector3(0.72, 1.84, 0.68), Color(0.88, 0.88, 0.85), false, Vector3.ZERO, 0.38, 0.18)
-	C.caixa(raiz, "PortaFreezer", Vector3(3.65, 1.5, -12.55), Vector3(0.035, 0.6, 0.62), Color(0.9, 0.9, 0.87), false, Vector3.ZERO, 0.36, 0.18)
-	C.caixa(raiz, "PortaGeladeira", Vector3(3.65, 0.72, -12.55), Vector3(0.035, 0.92, 0.62), Color(0.9, 0.9, 0.87), false, Vector3.ZERO, 0.36, 0.18)
-	C.caixa(raiz, "FrisoGeladeira", Vector3(3.645, 1.185, -12.55), Vector3(0.02, 0.025, 0.62), Color(0.55, 0.56, 0.54), false, Vector3.ZERO, 0.5, 0.3)
-	for py_pux: float in [1.32, 1.02]:
-		C.cilindro(raiz, "PuxadorGeladeira", Vector3(3.6, py_pux, -12.28), 0.016, 0.016, 0.3, Color(0.68, 0.69, 0.68), false, Vector3.ZERO, 10, 0.35)
-	C.caixa(raiz, "GradeGeladeira", Vector3(3.66, 0.09, -12.55), Vector3(0.03, 0.14, 0.6), Color(0.3, 0.3, 0.31), false, Vector3.ZERO, 0.7)
-	_plano_imagem(raiz, "FotoGeladeira", Vector3(3.63, 1.52, -12.72), Vector2(0.26, 0.2),
+	C.modelo_cc0(raiz, "planta_vaso", "PlantaVerdeAntes",
+		Vector3(0.9, 0.02, -7.7), Vector3(0, 20, 0), Vector3.ONE * 1.18,
+		{"cor": Color(1.02, 1.05, 0.98),
+		"fallback_tam": Vector3(0.69, 0.83, 0.66),
+		"fallback_cor": Color(0.2, 0.44, 0.18)})
+	# Mesa de jantar CC0 com toalha xadrez (a posta/jornal apoiam no
+	# tampo a 0,75m, mesmo lugar da mesa procedural antiga).
+	C.modelo_cc0(raiz, "mesa_jantar", "MesaCozinhaAntes",
+		Vector3(3.1, 0.02, -13.4), Vector3.ZERO, Vector3(0.66, 0.85, 0.66),
+		{"cor": Color(1.02, 1.0, 0.97),
+		"fallback_tam": Vector3(2.26, 0.88, 1.39),
+		"fallback_cor": Color(0.56, 0.41, 0.26)})
+	# Geladeira duplex CC0 em pé (Frente BV, substitui a procedural:
+	# dobradiça/gaxeta/puxador de verdade, freezer embaixo). Frente
+	# +Z do modelo girada pra -X (pra cozinha); 0,65m de largura,
+	# topo a 1,87m — o micro-ondas apoia nele. Ímãs/foto/recado
+	# seguem por cima, na face nova (x=3,60). Sem colisão como os
+	# outros móveis do antes (prólogo encenado); a caída do depois
+	# mantém a colisão dela.
+	C.modelo_cc0(raiz, "geladeira", "GeladeiraAntes",
+		Vector3(3.97, 0.02, -12.55), Vector3(0, -90, 0),
+		Vector3(1.08, 1.0, 0.95),
+		{"cor": Color(1.0, 0.99, 0.97), "lod": 42.0,
+		"fallback_tam": Vector3(0.65, 1.85, 0.73),
+		"fallback_cor": Color(0.88, 0.88, 0.85)})
+	_plano_imagem(raiz, "FotoGeladeira", Vector3(3.595, 1.52, -12.72), Vector2(0.26, 0.2),
 		Vector3(0, -90, 0), "familia")
 	for i: int in 5:
-		C.cilindro(raiz, "ImaGeladeira", Vector3(3.63, 1.15 + float(i % 3) * 0.22, -12.78 + float(i) * 0.13), 0.028, 0.028, 0.02,
+		C.cilindro(raiz, "ImaGeladeira", Vector3(3.595, 1.15 + float(i % 3) * 0.22, -12.78 + float(i) * 0.13), 0.028, 0.028, 0.02,
 			[Color(0.8, 0.3, 0.25), Color(0.3, 0.55, 0.8), Color(0.9, 0.75, 0.25), Color(0.35, 0.65, 0.4), Color(0.7, 0.4, 0.65)][i], false, Vector3(0, 0, 90), 10, 0.4)
-	C.caixa(raiz, "RecadoGeladeira", Vector3(3.63, 1.08, -12.68), Vector3(0.02, 0.24, 0.3), Color(0.92, 0.9, 0.8), false, Vector3(0, 0, 3))
-	C.texto_3d(raiz, "volto já\n— pai", Vector3(3.6, 1.08, -12.68), Vector3(0, -90, 0), 48, 0.0013, Color(0.2, 0.25, 0.45), 14.0)
+	C.caixa(raiz, "RecadoGeladeira", Vector3(3.595, 1.08, -12.68), Vector3(0.02, 0.24, 0.3), Color(0.92, 0.9, 0.8), false, Vector3(0, 0, 3))
+	C.texto_3d(raiz, "volto já\n— pai", Vector3(3.565, 1.08, -12.68), Vector3(0, -90, 0), 48, 0.0013, Color(0.2, 0.25, 0.45), 14.0)
 	# Fogão com chama azul e panela no fogo.
-	var chama: Node3D = C.cilindro(raiz, "ChamaFogao", Vector3(3.79, 0.95, -12.07), 0.085, 0.1, 0.045, Color(0.3, 0.55, 1.0), false, Vector3.ZERO, 14, 0.4)
+	var chama: Node3D = C.cilindro(raiz, "ChamaFogao", Vector3(3.82, 0.905, -12.05), 0.085, 0.1, 0.045, Color(0.3, 0.55, 1.0), false, Vector3.ZERO, 14, 0.4)
 	(chama.get_child(0) as MeshInstance3D).material_override = C.material(Color(0.3, 0.55, 1.0), 0.4, 0.0, 1.6)
 	# Cama arrumada: estrado e cabeceira de madeira, colchao, colcha
 	# com caimento na lateral, lencol dobrado e dois travesseiros.
-	C.caixa(raiz, "EstradoCama", Vector3(-3.55, 0.2, -13.9), Vector3(1.54, 0.34, 2.14), Color(0.48, 0.34, 0.21), false, Vector3.ZERO, 0.85, 0.0, 0.0, 0.0, "madeira")
-	C.caixa(raiz, "CabeceiraCama", Vector3(-3.55, 0.72, -14.92), Vector3(1.54, 1.05, 0.09), Color(0.52, 0.37, 0.23), false, Vector3.ZERO, 0.85, 0.0, 0.0, 0.0, "madeira")
+	# Estrado/cabeceira na mesma largura da cama de ferro do depois
+	# (1,34m medidos): antes era plataforma de 1,54m sobrando dos
+	# lados e as ripas liam flutuando na parede clara.
+	C.caixa(raiz, "EstradoCama", Vector3(-3.55, 0.2, -13.9), Vector3(1.4, 0.34, 2.06), Color(0.44, 0.31, 0.19), false, Vector3.ZERO, 0.85, 0.0, 0.0, 0.0, "madeira")
+	C.caixa(raiz, "CabeceiraCama", Vector3(-3.55, 0.72, -14.92), Vector3(1.4, 1.05, 0.09), Color(0.42, 0.29, 0.18), false, Vector3.ZERO, 0.85, 0.0, 0.0, 0.0, "madeira")
 	for i: int in 3:
-		C.caixa(raiz, "RipaCabeceira", Vector3(-3.55, 0.55 + float(i) * 0.3, -14.865), Vector3(1.36, 0.13, 0.03), Color(0.46, 0.32, 0.2), false, Vector3.ZERO, 0.85, 0.0, 0.0, 0.0, "madeira")
+		C.caixa(raiz, "RipaCabeceira", Vector3(-3.55, 0.55 + float(i) * 0.3, -14.865), Vector3(1.24, 0.13, 0.03), Color(0.52, 0.37, 0.23), false, Vector3.ZERO, 0.85, 0.0, 0.0, 0.0, "madeira")
 	var colchao: Node3D = C.esfera(raiz, "CamaAntes", Vector3(-3.55, 0.44, -13.88), 0.5, Color(0.88, 0.86, 0.8), Vector3(1.48, 0.36, 2.06), false, 0.98, "tecido", 16)
 	colchao.rotation_degrees = Vector3.ZERO
 	C.caixa(raiz, "CobertorCama", Vector3(-3.55, 0.6, -13.52), Vector3(1.46, 0.07, 1.28), Color(0.42, 0.55, 0.68), false, Vector3(0, 1.5, 0), 0.99, 0.0, 0.0, 0.0, "tecido")
@@ -2364,7 +4051,38 @@ func _moveis_antes() -> void:
 		var travesseiro: Node3D = C.esfera(raiz, "TravesseiroCama", Vector3(-3.88 + float(i) * 0.66, 0.66, -14.52), 0.28,
 			Color(0.93, 0.91, 0.85), Vector3(1.08, 0.46, 0.78), false, 0.99, "tecido", 14)
 		travesseiro.rotation_degrees = Vector3(-14, float(i) * 6.0 - 3.0, 0)
-	C.caixa(raiz, "MochilaAntes", Vector3(-2.05, 0.3, -13.35), Vector3(0.42, 0.55, 0.26), Color(0.22, 0.34, 0.25), false, Vector3(-10, -24, 0))
+	# Mochila encostada na cama com bolso/alças (antes: bloco verde).
+	var mochila_antes := Node3D.new()
+	mochila_antes.name = "MochilaAntes"
+	mochila_antes.position = Vector3(-2.05, 0.3, -13.35)
+	mochila_antes.rotation_degrees = Vector3(-10, -24, 0)
+	raiz.add_child(mochila_antes)
+	C.caixa(mochila_antes, "CorpoMochilaAntes", Vector3.ZERO,
+		Vector3(0.42, 0.55, 0.26), Color(0.22, 0.34, 0.25), false)
+	C.caixa(mochila_antes, "BolsoMochilaAntes", Vector3(0, -0.08, 0.16),
+		Vector3(0.3, 0.28, 0.08), Color(0.17, 0.27, 0.2), false)
+	C.caixa(mochila_antes, "FechoMochilaAntes", Vector3(0, 0.2, 0.14),
+		Vector3(0.34, 0.07, 0.03), Color(0.14, 0.2, 0.16), false)
+	for lado_alca_m: float in [-1.0, 1.0]:
+		C.caixa(mochila_antes, "AlcaMochilaAntes",
+			Vector3(lado_alca_m * 0.11, 0.05, -0.16), Vector3(0.07, 0.42, 0.03),
+			Color(0.15, 0.22, 0.17), false, Vector3(6, 0, lado_alca_m * 4.0))
+	# Porta do quarto aberta encostada na divisória (depois: arrancada;
+	# semiaberta ela tapava o plano QUARTO_GERAL do prólogo).
+	var porta_quarto := Node3D.new()
+	porta_quarto.name = "PortaQuartoAntes"
+	porta_quarto.position = Vector3(-1.2, 0, -11.35)
+	porta_quarto.rotation_degrees = Vector3(0, -168, 0)  # aberta, encostada na divisória
+	raiz.add_child(porta_quarto)
+	C.caixa(porta_quarto, "FolhaPortaQuarto", Vector3(0, 1.02, 0.55),
+		Vector3(0.045, 2.04, 1.06), Color(0.56, 0.41, 0.27), false,
+		Vector3.ZERO, 0.85, 0.0, 0.0, 0.0, "madeira")
+	C.caixa(porta_quarto, "MolduraPortaQuarto", Vector3(-0.035, 1.35, 0.55),
+		Vector3(0.02, 0.95, 0.8), Color(0.5, 0.36, 0.23), false)
+	C.caixa(porta_quarto, "MolduraPortaQuartoBaixa", Vector3(-0.035, 0.5, 0.55),
+		Vector3(0.02, 0.6, 0.8), Color(0.5, 0.36, 0.23), false)
+	C.esfera(porta_quarto, "MacanetaPortaQuarto", Vector3(-0.07, 1.02, 0.98),
+		0.035, Color(0.65, 0.58, 0.42), Vector3.ONE, false, 0.35)
 	# Guarda-roupa reto com portas e puxadores.
 	C.caixa(raiz, "GuardaRoupaAntes", Vector3(-4.02, 1.05, -11.6), Vector3(0.68, 2.1, 1.6), Color(0.52, 0.38, 0.25), false, Vector3.ZERO, 0.82, 0.0, 0.0, 0.0, "madeira")
 	C.caixa(raiz, "CornijaGuardaRoupa", Vector3(-4.0, 2.13, -11.6), Vector3(0.74, 0.07, 1.68), Color(0.46, 0.32, 0.2), false, Vector3.ZERO, 0.82, 0.0, 0.0, 0.0, "madeira")
@@ -2379,17 +4097,30 @@ func _moveis_antes() -> void:
 	(abajur.get_child(0) as MeshInstance3D).material_override = C.material(Color(1.0, 0.8, 0.5), 0.8, 0.0, 1.1)
 	# Luz vazando embaixo da porta do banheiro.
 	C.caixa(raiz, "LuzBanheiro", Vector3(-0.45, 0.1, -14.74), Vector3(0.78, 0.035, 0.05), Color(1.0, 0.82, 0.52), false, Vector3.ZERO, 0.6, 0.0, 1.2)
-	# Carros estacionados na rua (a rua não nasce vazia).
-	for dados: Array in [[Vector3(-13.5, 0, 3.4), 4.0, Color(0.62, 0.3, 0.26)], [Vector3(24.5, 0, 8.7), 178.0, Color(0.35, 0.45, 0.6)], [Vector3(44.5, 0, 3.4), -3.0, Color(0.72, 0.7, 0.66)]]:
-		var carro_e := Node3D.new()
+	# Carros estacionados na rua (a rua não nasce vazia): hatch do kit
+	# + um sob lona CC0 em frente a casa vizinha oeste.
+	for dados: Array in [[Vector3(24.5, 0, 8.7), 178.0, Color(0.35, 0.45, 0.6)], [Vector3(44.5, 0, 3.4), -3.0, Color(0.72, 0.7, 0.66)]]:
+		var carro_e: Node3D = C.modelo_carro(dados[2], false, 0.0,
+			int(dados[0].x), false)
 		carro_e.position = dados[0]
 		carro_e.rotation_degrees = Vector3(0, dados[1], 0)
 		raiz.add_child(carro_e)
-		C.caixa(carro_e, "CarroEstacionado", Vector3(0, 0.55, 0), Vector3(4.1, 0.75, 1.75), dados[2], false, Vector3.ZERO, 0.35, 0.55, 0.0, 0.3)
-		C.caixa(carro_e, "CabineEstacionado", Vector3(-0.15, 1.12, 0), Vector3(2.1, 0.62, 1.6), Color(0.3, 0.45, 0.55), false, Vector3.ZERO, 0.18, 0.4)
-		for sx: float in [-1.35, 1.35]:
-			for sz: float in [-0.82, 0.82]:
-				C.cilindro(carro_e, "RodaEstacionado", Vector3(sx, 0.34, sz), 0.34, 0.34, 0.24, Color(0.06, 0.06, 0.06), false, Vector3(90, 0, 0), 16)
+	C.modelo_cc0(raiz, "carro_coberto", "CarroCobertoAntes",
+		Vector3(-13.5, 0.02, 3.55), Vector3(0, 88, 0), Vector3.ONE,
+		{"cor": Color(0.96, 0.97, 1.0), "colisao": Vector3(1.75, 1.35, 4.3),
+		"fallback_tam": Vector3(1.79, 1.41, 4.38),
+		"fallback_cor": Color(0.35, 0.37, 0.4)})
+	# Cadeiras de plastico no quintal da frente (antes, limpas).
+	C.modelo_cc0(raiz, "cadeira_plastico", "CadeiraPlasticoQuintal1",
+		Vector3(-2.7, 0.02, -3.85), Vector3(0, 158, 0), Vector3.ONE,
+		{"cor": Color(1.0, 1.0, 1.0),
+		"fallback_tam": Vector3(0.64, 0.88, 0.63),
+		"fallback_cor": Color(0.92, 0.92, 0.9)})
+	C.modelo_cc0(raiz, "cadeira_plastico", "CadeiraPlasticoQuintal2",
+		Vector3(-1.75, 0.02, -4.15), Vector3(0, 196, 0), Vector3.ONE,
+		{"cor": Color(0.85, 0.92, 1.05),
+		"fallback_tam": Vector3(0.64, 0.88, 0.63),
+		"fallback_cor": Color(0.85, 0.9, 0.95)})
 	# Bandeira inteira da escola.
 	C.caixa(raiz, "BandeiraAntes", Vector3(-12.14, 5.55, 13.7), Vector3(1.32, 0.78, 0.03), Color(0.18, 0.52, 0.3), false, Vector3(0, 0, -2), 0.98)
 	C.caixa(raiz, "LosangoBandeiraAntes", Vector3(-12.2, 5.57, 13.73), Vector3(0.58, 0.42, 0.015), Color(0.88, 0.74, 0.2), false, Vector3(0, 0, 45), 0.98)
@@ -2405,13 +4136,74 @@ func _mercado_antes() -> void:
 	for lado: float in [-1.0, 1.0]:
 		C.caixa(raiz, "VitrineInteira", Vector3(39.0 + lado * 3.55, 1.5, -5.8), Vector3(2.4, 2.6, 0.05), Color(0.85, 0.9, 0.92, 0.32), false, Vector3.ZERO, 0.12, 0.3, 0.35)
 	C.caixa(raiz, "PortaEnrolarAberta", Vector3(39, 3.32, -5.85), Vector3(4.3, 0.35, 0.09), Color(0.6, 0.62, 0.65), false, Vector3.ZERO, 0.45, 0.6)
-	C.caixa(raiz, "InteriorAceso", Vector3(39, 2.2, -12.5), Vector3(8.6, 4.2, 0.2), Color(1.0, 0.94, 0.8), false, Vector3.ZERO, 0.8, 0.0, 0.55)
+	# Interior funcionando (Frente BD: substitui a parede branca
+	# "InteriorAceso" que tapava a loja e deixava as gôndolas
+	# tombadas do depois visíveis no prólogo): mesmas gôndolas nos
+	# mesmos lugares, retas e cheias, balcão limpo, freezer fechado
+	# e luminárias de teto — tudo numa Malha só (1 draw).
+	var malha_antes := C.Malha.new()
+	for i: int in 3:
+		_gondola_na_malha(malha_antes, Vector3(36.6 + float(i) * 2.4, 0.02, -10.5),
+			0.0, false, 7100 + i)
+	var base_balcao_a := Basis.IDENTITY
+	var centro_balcao_a := Vector3(36.2, 0, -7.6)
+	malha_antes.caixa(_ponto_local(centro_balcao_a, base_balcao_a, Vector3(0, 0.52, 0)),
+		Vector3(2.6, 1.04, 0.8), Color(0.78, 0.8, 0.82), base_balcao_a)
+	malha_antes.caixa(_ponto_local(centro_balcao_a, base_balcao_a, Vector3(0, 1.07, 0)),
+		Vector3(2.72, 0.06, 0.9), Color(0.55, 0.5, 0.44), base_balcao_a)
+	malha_antes.caixa(_ponto_local(centro_balcao_a, base_balcao_a, Vector3(0, 0.93, 0.415)),
+		Vector3(1.75, 0.05, 0.03), Color(0.45, 0.46, 0.48), base_balcao_a)
+	for i: int in 4:
+		malha_antes.cilindro(_ponto_local(centro_balcao_a, base_balcao_a,
+			Vector3(-0.6 + float(i) * 0.4, 0.66, 0.3)), 0.07, 0.07, 0.18,
+			[Color(0.72, 0.45, 0.3), Color(0.5, 0.62, 0.42),
+			Color(0.75, 0.65, 0.4), Color(0.55, 0.4, 0.55)][i], 10, base_balcao_a)
+	# Registradora fechada e freezer em pé com tampa de vidro.
+	malha_antes.caixa(Vector3(35.7, 1.24, -7.6), Vector3(0.45, 0.28, 0.4),
+		Color(0.24, 0.24, 0.26))
+	malha_antes.caixa(Vector3(35.7, 1.44, -7.72), Vector3(0.34, 0.16, 0.05),
+		Color(0.35, 0.55, 0.45))
+	malha_antes.caixa(Vector3(42.3, 0.44, -9.2), Vector3(1.9, 0.88, 0.9),
+		Color(0.9, 0.91, 0.91))
+	malha_antes.caixa(Vector3(42.3, 0.9, -9.2), Vector3(1.78, 0.04, 0.8),
+		Color(0.72, 0.8, 0.84))
+	malha_antes.caixa(Vector3(42.3, 0.2, -8.73), Vector3(1.7, 0.24, 0.03),
+		Color(0.55, 0.62, 0.68))
+	# Caixas de reposição no fundo + placa de corredor sem marca.
+	for i: int in 3:
+		malha_antes.caixa(Vector3(36.2 + float(i) * 0.85, 0.26, -14.9),
+			Vector3(0.78, 0.5, 0.6), Color(0.66, 0.54, 0.38),
+			Basis(Vector3.UP, float(i) * 0.12 - 0.1))
+	malha_antes.caixa(Vector3(39, 2.45, -10.5), Vector3(2.6, 0.42, 0.05),
+		Color(0.85, 0.72, 0.3))
+	var mercado_antes_mi: MeshInstance3D = malha_antes.fechar("InteriorMercadoAntes",
+		C.material_vertice("generico", 0.65, 0.1))
+	mercado_antes_mi.set_meta("otim_isento", true)
+	mercado_antes_mi.visibility_range_end = 40.0  # Frente BW
+	mercado_antes_mi.visibility_range_end_margin = 5.0
+	raiz.add_child(mercado_antes_mi)
+	# Luminárias de teto acesas (malha emissiva única).
+	var malha_luz := C.Malha.new()
+	for i: int in 3:
+		malha_luz.caixa(Vector3(36.6 + float(i) * 2.4, 4.35, -10.5),
+			Vector3(1.7, 0.07, 0.32), Color(1.0, 0.97, 0.88))
+	var luz_mi: MeshInstance3D = malha_luz.fechar("LuminariasMercadoAntes",
+		C.material(Color(1.0, 0.97, 0.88), 0.6, 0.0, 1.3))
+	luz_mi.set_meta("otim_isento", true)
+	raiz.add_child(luz_mi)
 	for i: int in 3:
 		var cx: float = 34.85 + float(i) * 1.05
 		C.caixa(raiz, "CartazPreco", Vector3(cx, 1.85, -5.72), Vector3(0.85, 1.1, 0.03), Color(0.95, 0.85, 0.3), false, Vector3(0, 0, float(i) * 2.0 - 2.0))
 		C.texto_3d(raiz, ["OFERTA\nARROZ 5kg", "OFERTA\nFEIJÃO 1kg", "OFERTA\nCAFÉ 500g"][i], Vector3(cx, 1.85, -5.69), Vector3.ZERO, 56, 0.0018, Color(0.62, 0.14, 0.1), 34.0)
+	# Carrinhos enfileirados aramados (1 draw).
+	var malha_fileira := C.Malha.new()
 	for i: int in 3:
-		C.caixa(raiz, "CarrinhoFileira", Vector3(42.6, 0.5, -4.6 + float(i) * 0.85), Vector3(0.95, 0.72, 0.6), Color(0.65, 0.67, 0.7), false, Vector3.ZERO, 0.4, 0.7)
+		_carrinho_na_malha(malha_fileira, Vector3(42.6, 0.12, -4.6 + float(i) * 0.85),
+			90.0, 0.0, 1.0)
+	var fileira_mi: MeshInstance3D = malha_fileira.fechar("CarrinhosFileira",
+		C.material_vertice("metal_ferrugem", 0.45, 0.55))
+	fileira_mi.set_meta("otim_isento", true)
+	raiz.add_child(fileira_mi)
 
 
 ## Vegetação/mundo vivo extra em MultiMesh (RNG próprio pra não deslocar
@@ -2476,6 +4268,66 @@ func _vegetacao_extra() -> void:
 	mmi_trep.add_to_group("visual_vento")
 
 
+## Escombro detalhado de um ponto de destruicao (frente R): tijolos,
+## telhas curvas, vergalhoes tortos, viga de madeira e monte de poeira
+## fundidos em 1 draw, era depois, com colisao baixa fiel ao monte.
+func _entulho_detalhado(centro: Vector3, raio: float, semente: int) -> void:
+	var rng_e := RandomNumberGenerator.new()
+	rng_e.seed = semente
+	var malha_e := C.Malha.new()
+	# monte de poeira/entulho miudo (cone achatado)
+	malha_e.cilindro(centro + Vector3(0, 0.16, 0), raio * 0.35, raio * 0.95,
+		0.34, Color(0.5, 0.46, 0.4), 14)
+	for i: int in 46:
+		var ang_e: float = rng_e.randf() * TAU
+		var dist_e: float = pow(rng_e.randf(), 0.6) * raio
+		var pos_e: Vector3 = centro + Vector3(cos(ang_e) * dist_e,
+			0.32 * (1.0 - dist_e / raio) + 0.06, sin(ang_e) * dist_e * 0.75)
+		var base_e := Basis.from_euler(Vector3(
+			rng_e.randf_range(-0.4, 0.4), rng_e.randf() * TAU,
+			rng_e.randf_range(-0.4, 0.4)))
+		var sorteio_e: float = rng_e.randf()
+		if sorteio_e < 0.42:
+			malha_e.caixa(pos_e, Vector3(0.24, 0.09, 0.12),
+				Color(0.58, 0.3, 0.2).darkened(rng_e.randf_range(0, 0.35)), base_e)
+		elif sorteio_e < 0.68:
+			malha_e.caixa(pos_e, Vector3(0.3, 0.035, 0.22),
+				Color(0.6, 0.36, 0.24).darkened(rng_e.randf_range(0, 0.3)), base_e)
+		elif sorteio_e < 0.88:
+			var tam_e: float = rng_e.randf_range(0.25, 0.6)
+			malha_e.caixa(pos_e, Vector3(tam_e, tam_e * 0.55, tam_e * 0.75),
+				Color(0.5, 0.47, 0.42).darkened(rng_e.randf_range(0, 0.35)), base_e)
+		else:
+			malha_e.viga(pos_e, pos_e + Vector3(rng_e.randf_range(-0.5, 0.5),
+				rng_e.randf_range(0.15, 0.55), rng_e.randf_range(-0.5, 0.5)),
+				0.016, Color(0.42, 0.28, 0.18), 4)
+	for viga_e: int in 3:
+		var pos_v: Vector3 = centro + Vector3(rng_e.randf_range(-raio, raio) * 0.6,
+			0.22, rng_e.randf_range(-raio, raio) * 0.45)
+		malha_e.caixa(pos_v, Vector3(rng_e.randf_range(1.6, 2.6), 0.14, 0.18),
+			Color(0.36, 0.25, 0.16), Basis(Vector3.UP, rng_e.randf() * TAU)
+			* Basis(Vector3.BACK, rng_e.randf_range(-0.16, 0.16)))
+	var mi_e: MeshInstance3D = malha_e.fechar("EntulhoDetalhado",
+		C.material_vertice("pedra", 0.96))
+	mi_e.set_meta("otim_isento", true)
+	mi_e.visibility_range_end = 68.0
+	mi_e.visibility_range_end_margin = 8.0
+	_depois(mi_e)
+	add_child(mi_e)
+	var corpo_e := _depois(Node3D.new())
+	corpo_e.name = "ColisaoEntulhoDetalhado"
+	add_child(corpo_e)
+	var corpo_sb := StaticBody3D.new()
+	var forma_e := CylinderShape3D.new()
+	forma_e.radius = raio * 0.8
+	forma_e.height = 0.55
+	var cs_e := CollisionShape3D.new()
+	cs_e.shape = forma_e
+	cs_e.position = centro + Vector3(0, 0.27, 0)
+	corpo_sb.add_child(cs_e)
+	corpo_e.add_child(corpo_sb)
+
+
 ## Peças repetidas com colisão (entulho, mureta, talude): visual junta
 ## num MultiMesh por lote com cor por instância; a colisão continua
 ## sendo caixa por peça (física fiel, desenho barato).
@@ -2519,9 +4371,48 @@ func _fechar_lotes() -> void:
 
 ## Qualidade mudou: parallax fora na Baixa, feixes so Media/Alta.
 ## (AA/upscaling/resolucao sao da frente E em configuracoes.gd.)
+func _conectar_qualidade() -> void:
+	if not is_inside_tree():
+		return
+	var cfg: Node = get_node_or_null("/root/Config")
+	if cfg != null and cfg.has_signal("qualidade_mudou") \
+			and not cfg.is_connected("qualidade_mudou",
+				_ao_mudar_qualidade_visual):
+		cfg.connect("qualidade_mudou", _ao_mudar_qualidade_visual)
+
+
+func _enter_tree() -> void:
+	# Reconecta ao voltar pra arvore (montar() pode ter rodado fora
+	# dela ou o no ter saido/voltado entre cenas).
+	_conectar_qualidade()
+
+
+func _exit_tree() -> void:
+	# Fora da arvore o mundo nao recebe qualidade_mudou: sem isso o
+	# sinal chamava get_tree() num no orfao e gerava SCRIPT ERROR
+	# (adendo AV, reproduziu 2x).
+	var cfg: Node = get_node_or_null("/root/Config")
+	if cfg != null and cfg.has_signal("qualidade_mudou") \
+			and cfg.is_connected("qualidade_mudou",
+				_ao_mudar_qualidade_visual):
+		cfg.disconnect("qualidade_mudou", _ao_mudar_qualidade_visual)
+
+
 func _ao_mudar_qualidade_visual(nivel: int) -> void:
 	_nivel_vida = nivel
+	if not is_inside_tree():
+		return
 	Visual.aplicar_qualidade(nivel)
+	# Atmosfera por qualidade (Frente Z): glow/fog/blur do perfil da
+	# era corrente. A exposicao adaptativa em curso e preservada (o
+	# perfil so define o ponto de partida na troca de era).
+	if _env != null:
+		Visual.aplicar_atmosfera(_env, _ceu_mat,
+			"antes" if era_antes else "depois", nivel,
+			_sol, _luz_fria, _luz_rebote)
+		_env.tonemap_exposure = _exposicao_atual
+	# Teto de emissores localizados audiveis: 2/3/4 (Frente AB).
+	Audio.definir_qualidade_emissores(nivel)
 	for no: Node in get_tree().get_nodes_in_group("visual_feixe"):
 		var n3 := no as Node3D
 		if n3 != null and not era_antes:
@@ -2544,7 +4435,7 @@ func _atualizar_exposicao(delta: float) -> void:
 	_exposicao_timer -= delta
 	if _exposicao_timer <= 0.0:
 		_exposicao_timer = 0.1
-		_exposicao_alvo = 1.07 if era_antes else 1.0
+		_exposicao_alvo = 1.08 if era_antes else 1.0
 		if not era_antes:
 			var cam: Camera3D = get_viewport().get_camera_3d()
 			if cam != null:
@@ -2605,6 +4496,27 @@ func _decals_e_contato() -> void:
 	for pos_carro: Vector3 in [Vector3(-7, 0.045, 4.2), Vector3(4.5, 0.045, 8.6), Vector3(30, 0.045, 8.8), Vector3(47, 0.045, 6.0)]:
 		Visual.decal(depois, "oleo", pos_carro, Vector3(-90, rng.randf_range(0, 180), 0), Vector2(4.6, 3.0), 0.95)
 		Visual.decal(depois, "fuligem", pos_carro + Vector3(0, 0.012, 0), Vector3(-90, rng.randf_range(0, 180), 0), Vector2(5.6, 3.8), 0.7)
+	# Cinza assentada na rua/calcada/praca (veu claro da era depois).
+	for i: int in 13:
+		var px_c: float = rng.randf_range(-24, 62)
+		if px_c > 12.2 and px_c < 15.8:
+			continue
+		Visual.decal(depois, "cinza", Vector3(px_c, 0.05, rng.randf_range(2.4, 9.6)),
+			Vector3(-90, rng.randf_range(0, 360), 0),
+			Vector2(rng.randf_range(2.4, 5.0), rng.randf_range(1.8, 3.4)),
+			0.65 if i % 2 == 0 else 0.8, 46.0)
+	for i: int in 5:
+		Visual.decal(depois, "cinza",
+			Vector3(rng.randf_range(-22, 60), 0.145, rng.randf_range(-0.8, 1.4)),
+			Vector3(-90, rng.randf_range(0, 360), 0), Vector2(2.6, 1.6), 0.7, 42.0)
+	for pos_cinza_praca: Vector3 in [Vector3(58, 0.26, 28), Vector3(68, 0.26, 38),
+			Vector3(65, 0.26, 35.5)]:
+		Visual.decal(depois, "cinza", pos_cinza_praca,
+			Vector3(-90, rng.randf_range(0, 360), 0), Vector2(5.5, 4.0), 0.55, 55.0)
+	# Fuligem nas fachadas das lojas do norte.
+	for x_loja: float in [-7.0, 4.0, 15.0, 26.0, 37.0]:
+		Visual.decal(depois, "fuligem", Vector3(x_loja, 3.4, 14.9),
+			Vector3(0, 180, 0), Vector2(4.6, 1.7), 0.65, 55.0)
 	# Marcas de pneu (frenagem/arrasto) ao longo da Josino.
 	for dados: Array in [[-2.0, 4.6, 88.0], [8.0, 7.4, 92.0], [21.0, 5.2, 86.0], [33.0, 7.8, 95.0], [44.0, 5.6, 90.0]]:
 		Visual.decal(depois, "pneu", Vector3(dados[0], 0.045, dados[1]), Vector3(-90, dados[2], 0), Vector2(1.1, 7.5), 0.75, 52.0)
@@ -2649,6 +4561,9 @@ func _decals_e_contato() -> void:
 	contato.append([Vector3(3.95, 0.085, -12.55), Vector2(1.3, 1.2), 0.0])
 	contato.append([Vector3(39, 0.1, -15.4), Vector2(9.4, 1.5), 0.0])
 	contato.append([Vector3(39, 0.1, -6.7), Vector2(9.4, 1.4), 0.0])
+	contato.append([Vector3(50.5, 0.26, 29.2), Vector2(5.2, 4.2), 0.0])
+	contato.append([Vector3(68.2, 0.26, 26.6), Vector2(5.4, 3.4), 0.0])
+	contato.append([Vector3(63, 0.24, 33), Vector2(9.0, 9.0), 0.0])
 	Visual.sombras_contato(self, "SombrasContato", contato, 0.8)
 	# Detritos decorativos sem colisor e fora do caminho (calcadas,
 	# margens, frente das vitrines): papeis e cacos de vidro.
@@ -2748,8 +4663,10 @@ func _chao_planar() -> void:
 		"AsfaltoJosino": "asfalto", "AsfaltoMurilo": "asfalto",
 		"AvCaculaBarreto": "asfalto", "AvAdelNunes": "asfalto",
 		"AvJoseTomaz": "asfalto", "CalcadaSul": "calcada",
-		"CalcadaNorte": "calcada", "MeioFioSul": "concreto",
-		"MeioFioNorte": "concreto", "LajeCaida": "concreto",
+		"CalcadaNorte": "calcada", "MeioFioSul": "meio_fio",
+		"MeioFioNorte": "meio_fio", "LajeCaida": "concreto",
+		"Ciclovia": "ciclovia", "CicloviaCanal3": "ciclovia",
+		"SarjetaSul": "asfalto_remendado", "SarjetaNorte": "asfalto_remendado",
 	}
 	for no: Node in find_children("*", "MeshInstance3D", true, false):
 		var mi := no as MeshInstance3D
@@ -3027,10 +4944,841 @@ func _assinatura_fusao(mi: MeshInstance3D, rotulo: String) -> Dictionary:
 		"material_fusao": mat_fusao}
 
 
+## Fusão geométrica por zona/material (Frente W): o que o MultiMesh de
+## _fundir_estaticos não alcança — malha única por peça (copa/tronco de
+## árvore por semente, camada de casa/bloco/mercado, lataria de carro,
+## prop CC0) — vira 1 MeshInstance por célula de 20m × material ×
+## faixa × sombra × grupos, com a geometria assada no lugar (volume,
+## cor, UV, normal e tangente idênticos; albedo/tint vai pra cor de
+## vértice via C.assinatura_fusao). Draws do cenário profundo caem
+## sem tirar volume: a geometria é a mesma, só a submissão junta
+## (tris contados sobem um pouco pela AABB da célula no frustum —
+## medido em docs/otimizacao-medicoes.md, Frente W). Seguro por construção, igual ao _fundir_estaticos:
+## - colisão não é tocada (shape é irmão; só o desenho funde);
+## - era: peça de era (grupo ou nome de destruição) funde sob raiz
+##   própria da mesma era (aplicar_era liga/desliga junto; colisão
+##   fica nos nós originais); casa/farol que mudam de transform
+##   entre eras (_casas_era) fundem dentro do próprio nó
+##   (geometria relativa, inclinação da era continua valendo);
+## - animado/referenciado fora: varal, pombos, pássaros, bandeira,
+##   ventilador, porta-ponte, rádio, itens, vizinhos/cachorro/aves,
+##   papéis no vento, TV, vidro que troca de material entre eras,
+##   água (offset animado), janelas TV/vela e puzzles da rota
+##   (viga/corda/alambrado) são excluídos por ancestral/rótulo;
+## - faixa de visibilidade, cast_shadow e grupos (visual_detalhe/
+##   visual_vento/decor_distante/vegetacao_densa) entram na chave e
+##   são preservados no nó fundido, p/ otimizacao auditar igual.
+##   Faixa entra em bandas (mínimo da banda) e ganha folga até a
+##   peça mais longe do centroide (teto 7m; sem isso peça na borda
+##   sumiria antes da faixa dela); meta otim_tamanho guarda a
+##   classe de tamanho da peça (corte de sombra da otimizacao
+##   continua por peça, não pela célula). MultiMesh pequeno
+##   (<=320 instâncias) é absorvido na mesma chave em duas fases;
+##   lote grande continua instanciado + chunking.
+## - copa fundida perde a micro-rotação do _process (±0,02 rad) e a
+##   fase/peso do vento no shader passam a ser da célula — balanço
+##   continua, dessincronizado por zona em vez de por árvore.
+const CELULA_FUSAO_GEO: float = 20.0
+var _fundidos_geo_total: int = 0
+var _fundidos_geo_grupos: int = 0
+
+
+var _raiz_fusao_antes: Node3D
+var _raiz_fusao_depois: Node3D
+
+
+## Raiz de era da fusão geométrica: peças de era (grupo era_antes/
+## era_depois ou nome de destruição) fundem sob uma raiz própria da
+## mesma era — aplicar_era liga/desliga a raiz fundida junto, e a
+## colisão continua nos nós originais (que seguem existindo).
+func _raiz_fusao_era(antes: bool) -> Node3D:
+	if antes:
+		if _raiz_fusao_antes == null:
+			_raiz_fusao_antes = Node3D.new()
+			_raiz_fusao_antes.name = "FundidoGeoEraAntes"
+			_raiz_fusao_antes.add_to_group("era_antes")
+			_raiz_fusao_antes.visible = false  # mundo monta no depois
+			add_child(_raiz_fusao_antes)
+		return _raiz_fusao_antes
+	if _raiz_fusao_depois == null:
+		_raiz_fusao_depois = Node3D.new()
+		_raiz_fusao_depois.name = "FundidoGeoEraDepois"
+		_raiz_fusao_depois.add_to_group("era_depois")
+		add_child(_raiz_fusao_depois)
+	return _raiz_fusao_depois
+
+
+## Banda de faixa de visibilidade da fusão: sem isso cada faixa
+## explícita (62/68/76/85/88/92...) vira um nó fundido próprio e a
+## fusão fragmenta. Vale o mínimo da banda; a folga de meia célula
+## devolve a diferença na prática (peça some no máximo ~10m antes).
+func _banda_faixa(faixa: float) -> float:
+	if faixa <= 40.0:
+		return 38.0
+	if faixa <= 55.0:
+		return 48.0
+	if faixa <= 70.0:
+		return 62.0
+	if faixa <= 90.0:
+		return 76.0
+	if faixa <= 110.0:
+		return 92.0
+	if faixa <= 140.0:
+		return 110.0
+	return 150.0
+
+
+func _fundir_geometria() -> void:
+	var excluidos: Dictionary = {}
+	for lista: Array in [_roupas_varal, _pombos, _vento_itens]:
+		for n: Variant in lista:
+			if n is Node:
+				excluidos[n] = true
+	for dados_ave: Array in _passaros:
+		if dados_ave[0] is Node:
+			excluidos[dados_ave[0]] = true
+	for n2: Node in [_bandeira, _ventilador, porta, radio]:
+		if n2 != null:
+			excluidos[n2] = true
+	for id: String in itens.keys():
+		if itens[id] is Node:
+			excluidos[itens[id]] = true
+	for vizinho: Dictionary in _vizinhos:
+		if vizinho.get("no") is Node:
+			excluidos[vizinho["no"]] = true
+	if _cachorro.get("no") is Node:
+		excluidos[_cachorro["no"]] = true
+	for ave_parada: Dictionary in _aves_paradas:
+		if ave_parada.get("no") is Node:
+			excluidos[ave_parada["no"]] = true
+	var casas_era_set: Dictionary = {}
+	for entrada: Dictionary in _casas_era:
+		casas_era_set[entrada["no"]] = true
+	var janelas_era_set: Dictionary = {}
+	for entrada_j: Dictionary in _janelas_era:
+		janelas_era_set[entrada_j["no"]] = true
+
+	# Pai de fusão de um nó: {} = fora (animado/personagem/excluído);
+	# {pai, local} — local=true só casa/farol de era (geometria
+	# relativa ao nó, sem célula); era/destruição vai pra raiz de era
+	# da fusão e funde por célula igual ao resto do bairro.
+	var pai_de := func(no: Node) -> Dictionary:
+		var pai_fusao: Node = self
+		var local: bool = false
+		var era: int = -1  # -1 nenhuma, 0 depois, 1 antes
+		var ancestral: Node = no
+		while ancestral != null and ancestral != self:
+			if excluidos.has(ancestral) or janelas_era_set.has(ancestral):
+				return {}
+			if ancestral.is_in_group("personagem"):
+				return {}
+			var script: Script = ancestral.get_script() as Script
+			if script != null and (script.resource_path.ends_with(
+					"personagem.gd") or script.resource_path.ends_with(
+					"corpo_humano.gd")):
+				return {}
+			if casas_era_set.has(ancestral):
+				pai_fusao = ancestral
+				local = true
+			if ancestral.is_in_group("era_antes"):
+				era = 1
+			elif ancestral.is_in_group("era_depois") \
+					or _rotulo(ancestral) in NOMES_DESTRUICAO:
+				era = 0
+			ancestral = ancestral.get_parent()
+		if not local and era >= 0:
+			pai_fusao = _raiz_fusao_era(era == 1)
+		return {"pai": pai_fusao, "local": local}
+
+	var grupos: Dictionary = {}
+	# Chave do grupo de um item (peça ou instância).
+	var chave_de := func(pai_fusao: Node, local: bool,
+			pos_global: Vector3, assinatura: Dictionary, faixa: float,
+			sombra: GeometryInstance3D.ShadowCastingSetting,
+			grupos_str: String, classe_tam: int,
+			com_tangente: bool) -> String:
+		var celula: String = "local"
+		if not local:
+			celula = "%d,%d" % [floori(pos_global.x / CELULA_FUSAO_GEO),
+				floori(pos_global.z / CELULA_FUSAO_GEO)]
+		return "%d|%s|%s|%.0f|%d|%s|%d|%d" % [
+			pai_fusao.get_instance_id(), celula, assinatura["chave"],
+			faixa, int(sombra), grupos_str, classe_tam,
+			1 if com_tangente else 0]
+	# Registra um item no grupo da sua chave.
+	var registrar := func(pai_fusao: Node, local: bool,
+			pos_global: Vector3, assinatura: Dictionary, faixa: float,
+			sombra: GeometryInstance3D.ShadowCastingSetting,
+			grupos_str: String, classe_tam: int, com_tangente: bool,
+			rotulo: String, item: Dictionary, verts: int) -> void:
+		var celula: String = "local"
+		if not local:
+			celula = "%d,%d" % [floori(pos_global.x / CELULA_FUSAO_GEO),
+				floori(pos_global.z / CELULA_FUSAO_GEO)]
+		var chave: String = chave_de.call(pai_fusao, local, pos_global,
+			assinatura, faixa, sombra, grupos_str, classe_tam,
+			com_tangente)
+		if not grupos.has(chave):
+			grupos[chave] = {"pai": pai_fusao, "local": local,
+				"celula": celula, "itens": [], "assinatura": assinatura,
+				"faixa": faixa, "sombra": sombra, "grupos": grupos_str,
+				"classe_tam": classe_tam, "com_tangente": com_tangente,
+				"rotulo": rotulo, "verts": 0, "remover": {}}
+		(grupos[chave]["itens"] as Array).append(item)
+		grupos[chave]["verts"] = int(grupos[chave]["verts"]) + verts
+		if item.has("remover"):
+			(grupos[chave]["remover"] as Dictionary)[item["remover"]] = true
+
+	for no: Node in find_children("*", "MeshInstance3D", true, false):
+		var mi := no as MeshInstance3D
+		if mi.mesh == null or mi.material_override == null \
+				or mi.mesh.get_surface_count() != 1 \
+				or (mi.mesh is ArrayMesh and (mi.mesh as ArrayMesh) \
+					.get_blend_shape_count() > 0) \
+				or mi.skin != null \
+				or not mi.visible or mi.visibility_range_begin > 0.0 \
+				or mi.get_child_count() > 0 \
+				or mi.is_in_group("visual_feixe"):
+			continue
+		if mi.material_override == _agua_mat \
+				or mi.material_override == _janela_tv_mat \
+				or mi.material_override == _janela_vela_mat:
+			continue
+		var rotulo: String = _rotulo(mi.get_parent())
+		if rotulo == "":
+			rotulo = _rotulo(mi)
+		if rotulo in ["TVLigada", "TelaTV", "VigaPuzzle", "CordaCanal4",
+				"AlambradoRota", "TabuaCapo"] \
+				or rotulo.begins_with("Agua"):
+			continue
+		var arrays: Array = mi.mesh.surface_get_arrays(0)
+		var posicoes: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
+		if posicoes == null or posicoes.is_empty() \
+				or posicoes.size() > 24000:
+			continue  # peça gigante sozinha já é 1 draw; não duplica
+		var destino: Dictionary = pai_de.call(mi)
+		if destino.is_empty():
+			continue
+		var assinatura: Dictionary = C.assinatura_fusao(mi.material_override)
+		if assinatura.is_empty():
+			continue
+		var tangentes_orig: Variant = arrays[Mesh.ARRAY_TANGENT]
+		var com_tangente: bool = tangentes_orig != null \
+			and (tangentes_orig as PackedFloat32Array).size() >= 4
+		var escala: Vector3 = mi.global_transform.basis.get_scale()
+		var caixa_tam: Vector3 = mi.mesh.get_aabb().size
+		var tamanho: float = maxf(caixa_tam.x * absf(escala.x),
+			maxf(caixa_tam.y * absf(escala.y), caixa_tam.z * absf(escala.z)))
+		var classe_tam: int = 0 if tamanho < 0.85 else (1 if tamanho < 1.4 else 2)
+		var faixa: float = mi.visibility_range_end
+		if faixa <= 0.0:
+			# Mesmos padrões da otimizacao por tamanho de peça.
+			faixa = [48.0, 80.0, 130.0][classe_tam]
+		var grupos_mi: String = ""
+		for g: String in ["visual_detalhe", "visual_vento",
+				"decor_distante", "vegetacao_densa"]:
+			if mi.is_in_group(g):
+				grupos_mi += g + ";"
+		registrar.call(destino["pai"], destino["local"],
+			mi.global_position, assinatura, _banda_faixa(faixa),
+			mi.cast_shadow, grupos_mi, classe_tam, com_tangente, rotulo,
+			{"arrays": arrays, "transform": mi.global_transform,
+				"assinatura": assinatura, "remover": mi},
+			posicoes.size())
+
+	# MultiMesh pequeno (lote de janela/sacada/caco, Fundido_* do
+	# _fundir_estaticos) também entra: instância vira geometria na
+	# mesma chave e some um draw por lote. Lote grande (grama/mato/
+	# pedras) continua instanciado + chunking da otimizacao — expandir
+	# 1.500 tufos trocaria draw call por memória de vértice.
+	for no_mm: Node in find_children("*", "MultiMeshInstance3D", true, false):
+		var mmi := no_mm as MultiMeshInstance3D
+		if mmi.multimesh == null or mmi.multimesh.mesh == null \
+				or mmi.material_override == null \
+				or mmi.multimesh.mesh.get_surface_count() != 1 \
+				or not mmi.visible or mmi.visibility_range_begin > 0.0 \
+				or mmi.get_child_count() > 0:
+			continue
+		var mm: MultiMesh = mmi.multimesh
+		if mm.instance_count == 0 or mm.instance_count > 320:
+			continue
+		var arrays_mm: Array = mm.mesh.surface_get_arrays(0)
+		var posicoes_mm: PackedVector3Array = arrays_mm[Mesh.ARRAY_VERTEX]
+		if posicoes_mm == null or posicoes_mm.is_empty() \
+				or posicoes_mm.size() * mm.instance_count > 70000:
+			continue
+		# Driver dummy (headless) não retém transform de instância:
+		# tudo na origem = não absorve (no aparelho/opengl absorve).
+		var origens_variadas: bool = false
+		for i: int in mm.instance_count:
+			if mm.get_instance_transform(i).origin.length_squared() > 0.01:
+				origens_variadas = true
+				break
+		if not origens_variadas and mm.instance_count > 1:
+			continue
+		var destino_mm: Dictionary = pai_de.call(mmi)
+		if destino_mm.is_empty():
+			continue
+		var assinatura_mm: Dictionary = C.assinatura_fusao(
+			mmi.material_override)
+		if assinatura_mm.is_empty():
+			continue
+		var tangentes_mm: Variant = arrays_mm[Mesh.ARRAY_TANGENT]
+		var com_tangente_mm: bool = tangentes_mm != null \
+			and (tangentes_mm as PackedFloat32Array).size() >= 4
+		var caixa_mm: Vector3 = mm.mesh.get_aabb().size
+		var tamanho_mm: float = maxf(caixa_mm.x,
+			maxf(caixa_mm.y, caixa_mm.z))
+		var classe_mm: int = 0 if tamanho_mm < 0.85 \
+			else (1 if tamanho_mm < 1.4 else 2)
+		var faixa_mm: float = mmi.visibility_range_end
+		if faixa_mm <= 0.0:
+			faixa_mm = [48.0, 80.0, 130.0][classe_mm]
+		var grupos_mm: String = ""
+		for g_mm: String in ["visual_detalhe", "visual_vento",
+				"decor_distante", "vegetacao_densa"]:
+			if mmi.is_in_group(g_mm):
+				grupos_mm += g_mm + ";"
+		# Aceitação em duas fases: o lote só é absorvido se TODOS os
+		# grupos das instâncias dele forem fundir (>=2 itens e teto
+		# de vértices, contando o que já está registrado) — remover
+		# lote com instância em grupo não fundido apagaria geometria.
+		var cor_base: Color = assinatura_mm["cor"]
+		var itens_mm: Array = []
+		var contagem_chave: Dictionary = {}
+		for i2: int in mm.instance_count:
+			var t_inst: Transform3D = mmi.global_transform \
+				* mm.get_instance_transform(i2)
+			var assinatura_inst: Dictionary = assinatura_mm.duplicate()
+			if mm.use_colors:
+				var cor_inst: Color = mm.get_instance_color(i2)
+				assinatura_inst["cor"] = Color(
+					cor_base.r * cor_inst.r, cor_base.g * cor_inst.g,
+					cor_base.b * cor_inst.b, cor_base.a * cor_inst.a)
+			var chave_inst: String = chave_de.call(destino_mm["pai"],
+				destino_mm["local"], t_inst.origin, assinatura_inst,
+				_banda_faixa(faixa_mm), mmi.cast_shadow, grupos_mm,
+				classe_mm, com_tangente_mm)
+			contagem_chave[chave_inst] = \
+				int(contagem_chave.get(chave_inst, 0)) + 1
+			itens_mm.append([t_inst, assinatura_inst])
+		var absorver_mm: bool = true
+		for chave_mm: String in contagem_chave.keys():
+			var itens_existentes: int = 0
+			var verts_existentes: int = 0
+			if grupos.has(chave_mm):
+				itens_existentes = (grupos[chave_mm]["itens"]
+					as Array).size()
+				verts_existentes = int(grupos[chave_mm]["verts"])
+			if itens_existentes + int(contagem_chave[chave_mm]) < 2 \
+					or verts_existentes + int(contagem_chave[chave_mm]) \
+					* posicoes_mm.size() > 180000:
+				absorver_mm = false
+				break
+		if not absorver_mm:
+			continue
+		for item_mm: Array in itens_mm:
+			registrar.call(destino_mm["pai"], destino_mm["local"],
+				(item_mm[0] as Transform3D).origin, item_mm[1],
+				_banda_faixa(faixa_mm), mmi.cast_shadow, grupos_mm,
+				classe_mm, com_tangente_mm, _rotulo(mmi),
+				{"arrays": arrays_mm, "transform": item_mm[0],
+					"assinatura": item_mm[1], "remover": mmi},
+				posicoes_mm.size())
+
+	for chave: String in grupos.keys():
+		var grupo: Dictionary = grupos[chave]
+		var itens_g: Array = grupo["itens"]
+		if itens_g.size() < 2 or int(grupo["verts"]) > 180000:
+			continue
+		var pai: Node = grupo["pai"]
+		# Origem do nó fundido: centroide das peças (faixa de
+		# visibilidade mede daqui; folga = distância à peça mais
+		# longe, teto 7m) ou o próprio pai local (casa/farol de era).
+		var origem_local := Vector3.ZERO
+		var faixa_extra: float = 0.0
+		if not bool(grupo["local"]):
+			var centroide := Vector2.ZERO
+			for item_c: Dictionary in itens_g:
+				var origem_c: Vector3 = (item_c["transform"]
+					as Transform3D).origin
+				centroide += Vector2(origem_c.x, origem_c.z)
+			centroide /= float(itens_g.size())
+			origem_local = Vector3(centroide.x, 0.0, centroide.y)
+			var dist_max: float = 0.0
+			for item_c2: Dictionary in itens_g:
+				var origem_c2: Vector3 = (item_c2["transform"]
+					as Transform3D).origin
+				dist_max = maxf(dist_max, centroide.distance_to(
+					Vector2(origem_c2.x, origem_c2.z)))
+			faixa_extra = clampf(dist_max, 2.0, 7.0)
+		var pai_global: Transform3D = (pai as Node3D).global_transform \
+			if pai is Node3D else Transform3D.IDENTITY
+		var inv_origem: Transform3D = (pai_global * Transform3D(
+			Basis.IDENTITY, origem_local)).affine_inverse()
+		var malha_fundida := C.Malha.new()
+		for item: Dictionary in itens_g:
+			# Cor/UV assados são da peça (mesma chave, albedo próprio).
+			malha_fundida.absorver(item["arrays"],
+				inv_origem * (item["transform"] as Transform3D),
+				item["assinatura"]["cor"], bool(grupo["com_tangente"]),
+				item["assinatura"]["uv_mult"],
+				item["assinatura"]["uv_add"])
+		if malha_fundida.tris() == 0:
+			continue
+		var mi_fundido: MeshInstance3D = malha_fundida.fechar(
+			"FundidoGeo_" + String(grupo["rotulo"]),
+			grupo["assinatura"]["material"])
+		mi_fundido.set_meta("otim_fundido_geo", true)
+		mi_fundido.set_meta("otim_tamanho",
+			[0.8, 1.2, 2.0][int(grupo["classe_tam"])])
+		mi_fundido.position = origem_local
+		var faixa_base: float = float(grupo["faixa"])
+		if faixa_base >= 100.0:
+			faixa_extra = 0.0  # marco longe: folga não muda nada
+		var faixa_fundida: float = faixa_base + faixa_extra
+		mi_fundido.visibility_range_end = faixa_fundida
+		mi_fundido.visibility_range_end_margin = \
+			maxf(6.0, faixa_fundida * 0.1)
+		mi_fundido.set_meta("otim_faixa_base", faixa_base)
+		mi_fundido.set_meta("otim_faixa_extra", faixa_extra)
+		mi_fundido.cast_shadow = int(grupo["sombra"]) \
+			as GeometryInstance3D.ShadowCastingSetting
+		var margem_aabb: float = 0.35 if "visual_vento" in \
+			String(grupo["grupos"]) else 0.05
+		mi_fundido.custom_aabb = AABB(
+			malha_fundida.caixa_min - Vector3.ONE * margem_aabb,
+			(malha_fundida.caixa_max - malha_fundida.caixa_min)
+			+ Vector3.ONE * margem_aabb * 2.0)
+		for g2: String in String(grupo["grupos"]).split(";", false):
+			mi_fundido.add_to_group(g2)
+		pai.add_child(mi_fundido)
+		var remover_entrada: Dictionary = {}
+		for item_r: Dictionary in itens_g:
+			if item_r.has("remover"):
+				remover_entrada[item_r["remover"]] = true
+		# Sem tipo: o mesmo lote pode estar em 2 grupos fundidos e
+		# já ter sido liberado pelo primeiro.
+		for no_remover: Variant in remover_entrada.keys():
+			if is_instance_valid(no_remover) \
+					and (no_remover as Node).get_parent() != null:
+				(no_remover as Node).get_parent().remove_child(no_remover)
+				(no_remover as Node).free()
+		_fundidos_geo_total += itens_g.size()
+		_fundidos_geo_grupos += 1
+
+
+## Zona grossa p/ faixa/sombra de CC0 (Frente BW): casa e mercado
+## por dentro sao interior (sombra do sol nao le, faixa curta);
+## quintal e a area de servico/fachada; praca fica como estava.
+func _zona_bw(pos: Vector3) -> String:
+	if pos.x > 48.0 and pos.z > 18.0:
+		return "praca"
+	if pos.x >= -5.4 and pos.x <= 5.4:
+		if pos.z >= -16.0 and pos.z <= -7.0:
+			return "casa"
+		if pos.z > -7.0 and pos.z <= -1.2:
+			return "quintal"
+	if pos.x >= 32.0 and pos.x <= 46.0 and pos.z >= -16.3 \
+			and pos.z <= -5.6:
+		return "mercado_dentro"
+	return "rua"
+
+
+## Comodo/celula da fusao BW: AABB do fundido fica no comodo (o
+## frustum nao arrasta tris do quarto pra cozinha) e a faixa mede
+## do centroide do comodo, nao do bairro.
+func _comodo_bw(pos: Vector3) -> String:
+	if pos.x >= -5.4 and pos.x <= 5.4:
+		if pos.z < -11.3 and pos.z >= -16.0:
+			if pos.x < -1.3:
+				return "quarto"
+			return "cozinha" if pos.x >= 0.8 else "corredor_casa"
+		if pos.z >= -11.3 and pos.z <= -7.0:
+			return "sala"
+		if pos.z > -7.0 and pos.z <= -1.2:
+			return "quintal"
+		if pos.z > -1.2 and pos.z <= 3.5:
+			return "fachada_casa"
+	if pos.x >= 32.0 and pos.x <= 46.0:
+		if pos.z >= -16.3 and pos.z <= -5.6:
+			return "mercado_dentro"
+		if pos.z > -5.6 and pos.z <= 3.5:
+			return "mercado_frente"
+	return "rua_%d_%d" % [floori(pos.x / 16.0), floori(pos.z / 16.0)]
+
+
+## Raiz CC0 ancestral (meta cc0 do modelo_cc0) ou null.
+func _raiz_cc0(no: Node) -> Node3D:
+	var atual: Node = no
+	while atual != null and atual != self:
+		if atual.has_meta("cc0"):
+			return atual as Node3D
+		atual = atual.get_parent()
+	return null
+
+
+var _tam_cc0_cache: Dictionary = {}
+
+
+## Maior eixo da AABB mundial da raiz CC0 (cache por instancia):
+## faixa/sombra valem pelo objeto inteiro, nao pela portinha dele.
+func _tam_raiz_cc0(raiz: Node3D) -> float:
+	var id_raiz: int = raiz.get_instance_id()
+	if _tam_cc0_cache.has(id_raiz):
+		return float(_tam_cc0_cache[id_raiz])
+	var caixa := AABB()
+	var primeiro: bool = true
+	for sub: Node in raiz.find_children("*", "MeshInstance3D", true, false):
+		var mi := sub as MeshInstance3D
+		if mi.mesh == null:
+			continue
+		var a: AABB = mi.global_transform * mi.mesh.get_aabb()
+		caixa = a if primeiro else caixa.merge(a)
+		primeiro = false
+	var tam: float = 1.0
+	if not primeiro:
+		tam = maxf(caixa.size.x, maxf(caixa.size.y, caixa.size.z))
+	_tam_cc0_cache[id_raiz] = tam
+	return tam
+
+
+## Banda de faixa da fusao BW (mais fina que a da W no curto:
+## interior vive entre 26 e 55m e banda grossa devolvia o ganho).
+func _banda_faixa_bw(faixa: float) -> float:
+	if faixa <= 25.0:
+		return 24.0
+	if faixa <= 29.0:
+		return 28.0
+	if faixa <= 33.0:
+		return 32.0
+	if faixa <= 39.0:
+		return 38.0
+	if faixa <= 46.0:
+		return 44.0
+	if faixa <= 55.0:
+		return 52.0
+	if faixa <= 70.0:
+		return 66.0
+	if faixa <= 90.0:
+		return 85.0
+	if faixa <= 115.0:
+		return 108.0
+	if faixa <= 140.0:
+		return 132.0
+	return 150.0
+
+
+## Fusao do dressing estatico que a Frente W nao alcanca (Frente
+## BW): CC0 nasce com material por superficie (surface override,
+## 1-5 superficies por modelo) e a W exige material_override +
+## superficie unica, entao nenhum CC0 fundia; dressing da era
+## antes nasce visible=false e a W pula invisivel. Aqui funde por
+## comodo x era x material (assinatura_fusao: textura por
+## identidade, tint assado na cor de vertice) x banda de faixa x
+## sombra x tangente, geometria identica assada no lugar — draw
+## cai, volume/tris perto nao mudam, tris longe caem pela faixa
+## curta do _aplicar_lod. Seguro igual a W:
+## - colisao nao e tocada (shape e irmao; raiz CC0/era continua
+##   existindo com nome/meta/colisao, so o desenho funde);
+## - era: peca de era funde sob a raiz de era da W (aplicar_era
+##   liga/desliga junto), peca das duas eras funde sob o mundo;
+## - fora: animado/referenciado (ventilador, varal, pombos,
+##   passaros, bandeira, porta, radio, itens, loot, vizinhos,
+##   cachorro, aves, vento, casas/janelas de era, escombros de
+##   spawn/Marta), personagem, feixe, agua/TV/vela, emissivo e
+##   transparente (assinatura vazia), skin/blendshape, espelho
+##   (determinante negativo inverte winding) e a praca do farol
+##   (intocada de proposito);
+## - peca so sai se TODAS as superficies dela fundirem (senao
+##   duplicava geometria); grupo de 1 superficie nao funde;
+## - faixa/sombra/grupos preservados no fundido com os metas da
+##   W (otim_fundido_geo/otim_tamanho/otim_faixa_base/extra), pra
+##   otimizacao auditar igual. Estrutura grande (>2,6m fora de
+##   CC0) nao entra: parede fundida arrastaria tris pelo frustum.
+var _fundidos_bw_total: int = 0
+var _fundidos_bw_grupos: int = 0
+
+
+func _fundir_interior_bw() -> void:
+	var excluidos: Dictionary = {}
+	for lista: Array in [_roupas_varal, _pombos, _vento_itens]:
+		for n: Variant in lista:
+			if n is Node:
+				excluidos[n] = true
+	for dados_ave: Array in _passaros:
+		if dados_ave[0] is Node:
+			excluidos[dados_ave[0]] = true
+	for n2: Node in [_bandeira, _ventilador, porta, radio,
+			escombros_spawn, escombros_marta]:
+		if n2 != null:
+			excluidos[n2] = true
+	for id: String in itens.keys():
+		if itens[id] is Node:
+			excluidos[itens[id]] = true
+	for id_loot: String in loot_sobrevivencia.keys():
+		if loot_sobrevivencia[id_loot] is Node:
+			excluidos[loot_sobrevivencia[id_loot]] = true
+	for vizinho: Dictionary in _vizinhos:
+		if vizinho.get("no") is Node:
+			excluidos[vizinho["no"]] = true
+	if _cachorro.get("no") is Node:
+		excluidos[_cachorro["no"]] = true
+	for ave_parada: Dictionary in _aves_paradas:
+		if ave_parada.get("no") is Node:
+			excluidos[ave_parada["no"]] = true
+	for entrada: Dictionary in _casas_era:
+		excluidos[entrada["no"]] = true
+	for entrada_j: Dictionary in _janelas_era:
+		excluidos[entrada_j["no"]] = true
+
+	var grupos: Dictionary = {}
+	var superficies_por_mi: Dictionary = {}  # mi -> [chave do grupo]
+	for no: Node in find_children("*", "MeshInstance3D", true, false):
+		var mi := no as MeshInstance3D
+		if mi.mesh == null or mi.skin != null \
+				or mi.visibility_range_begin > 0.0 \
+				or mi.get_child_count() > 0 \
+				or mi.is_in_group("visual_feixe") \
+				or (mi.mesh is ArrayMesh and (mi.mesh as ArrayMesh) \
+					.get_blend_shape_count() > 0):
+			continue
+		if mi.material_override == _agua_mat \
+				or mi.material_override == _janela_tv_mat \
+				or mi.material_override == _janela_vela_mat:
+			continue
+		var pos: Vector3 = mi.global_position
+		if _zona_bw(pos) == "praca":
+			continue
+		var escala: Vector3 = mi.global_transform.basis.get_scale()
+		var caixa_tam: Vector3 = mi.mesh.get_aabb().size
+		var tamanho: float = maxf(caixa_tam.x * absf(escala.x),
+			maxf(caixa_tam.y * absf(escala.y),
+				caixa_tam.z * absf(escala.z)))
+		var comodo: String = _comodo_bw(pos)
+		var eh_cc0: bool = _raiz_cc0(mi) != null
+		if not eh_cc0 and (tamanho >= 2.6 or comodo.begins_with("rua_") \
+				or comodo in ["fachada_casa", "mercado_frente"]):
+			continue  # fora de CC0, so dressing de interior/quintal
+		if mi.global_transform.basis.determinant() <= 0.0:
+			continue
+		var rotulo: String = _rotulo(mi.get_parent())
+		if rotulo == "":
+			rotulo = _rotulo(mi)
+		if rotulo in ["TVLigada", "TelaTV", "VigaPuzzle", "CordaCanal4",
+				"AlambradoRota", "TabuaCapo"] \
+				or rotulo.begins_with("Agua"):
+			continue
+		# Era/excluido pelo ancestral (mesma leitura da W).
+		var era: int = -1  # -1 nenhuma, 0 depois, 1 antes
+		var fora: bool = false
+		var ancestral: Node = mi
+		while ancestral != null and ancestral != self:
+			if excluidos.has(ancestral) \
+					or ancestral.is_in_group("personagem"):
+				fora = true
+				break
+			var script: Script = ancestral.get_script() as Script
+			if script != null and (script.resource_path.ends_with(
+					"personagem.gd") or script.resource_path.ends_with(
+					"corpo_humano.gd")):
+				fora = true
+				break
+			if ancestral.is_in_group("era_antes"):
+				era = 1
+			elif ancestral.is_in_group("era_depois") \
+					or _rotulo(ancestral) in NOMES_DESTRUICAO:
+				era = 0
+			ancestral = ancestral.get_parent()
+		if fora:
+			continue
+		# Invisivel so entra se for a era antes (monta escondida);
+		# invisivel sem era e peca desligada por outro dono.
+		if not mi.visible and era != 1:
+			continue
+		var faixa: float = mi.visibility_range_end
+		if faixa <= 0.0:
+			faixa = 48.0 if tamanho < 1.1 else \
+				(80.0 if tamanho < 2.6 else 130.0)
+		var grupos_mi: String = ""
+		for g: String in ["visual_detalhe", "visual_vento",
+				"decor_distante", "vegetacao_densa"]:
+			if mi.is_in_group(g):
+				grupos_mi += g + ";"
+		# Todas as superficies precisam fundir, senao a peca fica.
+		var itens_mi: Array = []
+		var verts_mi: int = 0
+		for s: int in mi.mesh.get_surface_count():
+			var mat: Material = mi.material_override
+			if mat == null:
+				mat = mi.get_surface_override_material(s)
+			if mat == null:
+				mat = mi.mesh.surface_get_material(s)
+			var assinatura: Dictionary = C.assinatura_fusao(mat)
+			if assinatura.is_empty():
+				itens_mi.clear()
+				break
+			var arrays: Array = mi.mesh.surface_get_arrays(s)
+			var posicoes: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
+			if posicoes == null or posicoes.is_empty():
+				itens_mi.clear()
+				break
+			# Cor de vertice que o material original ignorava nao
+			# pode tingir o fundido (absorver multiplica a cor).
+			if mat is StandardMaterial3D and not (mat as StandardMaterial3D) \
+					.vertex_color_use_as_albedo \
+					and arrays[Mesh.ARRAY_COLOR] != null:
+				arrays = arrays.duplicate()
+				arrays[Mesh.ARRAY_COLOR] = null
+			var tang_orig: Variant = arrays[Mesh.ARRAY_TANGENT]
+			var com_tangente: bool = tang_orig != null \
+				and (tang_orig as PackedFloat32Array).size() >= 4
+			verts_mi += posicoes.size()
+			itens_mi.append({"arrays": arrays, "assinatura": assinatura,
+				"com_tangente": com_tangente, "verts": posicoes.size()})
+		if itens_mi.is_empty() or verts_mi > 30000:
+			continue
+		var pai_fusao: Node = self if era < 0 \
+			else _raiz_fusao_era(era == 1)
+		var chaves_mi: Array = []
+		for item: Dictionary in itens_mi:
+			var chave: String = "%d|%s|%s|%.0f|%d|%s|%d" % [
+				pai_fusao.get_instance_id(), comodo,
+				item["assinatura"]["chave"], _banda_faixa_bw(faixa),
+				int(mi.cast_shadow), grupos_mi,
+				1 if bool(item["com_tangente"]) else 0]
+			if not grupos.has(chave):
+				grupos[chave] = {"pai": pai_fusao, "comodo": comodo,
+					"itens": [], "assinatura": item["assinatura"],
+					"faixa": _banda_faixa_bw(faixa),
+					"sombra": mi.cast_shadow, "grupos": grupos_mi,
+					"rotulo": rotulo, "verts": 0, "tam_max": 0.0,
+					"com_tangente": item["com_tangente"]}
+			(grupos[chave]["itens"] as Array).append(
+				{"arrays": item["arrays"],
+				"transform": mi.global_transform,
+				"assinatura": item["assinatura"],
+				"verts": item["verts"], "mi": mi})
+			grupos[chave]["verts"] = int(grupos[chave]["verts"]) \
+				+ int(item["verts"])
+			grupos[chave]["tam_max"] = maxf(
+				float(grupos[chave]["tam_max"]), tamanho)
+			chaves_mi.append(chave)
+		superficies_por_mi[mi] = chaves_mi
+
+	# Grupo funde com >=2 superficies e teto de vertices; peca com
+	# superficie em grupo que nao funde sai inteira (sem duplicar
+	# geometria) e isso pode derrubar o grupo vizinho: itera.
+	var fundem: Dictionary = {}
+	var mudou: bool = true
+	while mudou:
+		mudou = false
+		for chave_g: String in grupos.keys():
+			var grupo_g: Dictionary = grupos[chave_g]
+			var deve: bool = (grupo_g["itens"] as Array).size() >= 2 \
+				and int(grupo_g["verts"]) <= 150000
+			if deve != bool(fundem.get(chave_g, false)):
+				fundem[chave_g] = deve
+				mudou = true
+		for mi_chave: Variant in superficies_por_mi.keys():
+			var completa: bool = true
+			for chave_s: String in superficies_por_mi[mi_chave]:
+				if not bool(fundem.get(chave_s, false)):
+					completa = false
+					break
+			if completa:
+				continue
+			# Tira as superficies desta peca de todos os grupos.
+			for chave_s2: String in superficies_por_mi[mi_chave]:
+				var itens_g: Array = grupos[chave_s2]["itens"]
+				for i: int in range(itens_g.size() - 1, -1, -1):
+					if itens_g[i]["mi"] == mi_chave:
+						grupos[chave_s2]["verts"] = \
+							int(grupos[chave_s2]["verts"]) \
+							- int(itens_g[i]["verts"])
+						itens_g.remove_at(i)
+						mudou = true
+			superficies_por_mi.erase(mi_chave)
+
+	var remover: Dictionary = {}
+	for chave: String in grupos.keys():
+		if not bool(fundem.get(chave, false)):
+			continue
+		var grupo: Dictionary = grupos[chave]
+		var itens_g2: Array = grupo["itens"]
+		var pai: Node = grupo["pai"]
+		var centroide := Vector3.ZERO
+		for item_c: Dictionary in itens_g2:
+			centroide += (item_c["transform"] as Transform3D).origin
+		centroide /= float(itens_g2.size())
+		var dist_max: float = 0.0
+		for item_c2: Dictionary in itens_g2:
+			dist_max = maxf(dist_max, centroide.distance_to(
+				(item_c2["transform"] as Transform3D).origin))
+		var faixa_extra: float = clampf(dist_max, 1.5, 3.0) \
+			if not String(grupo["comodo"]).begins_with("rua_") \
+			else clampf(dist_max, 2.0, 5.0)
+		var pai_global: Transform3D = (pai as Node3D).global_transform \
+			if pai is Node3D else Transform3D.IDENTITY
+		var inv_origem: Transform3D = (pai_global * Transform3D(
+			Basis.IDENTITY, centroide)).affine_inverse()
+		var malha_fundida := C.Malha.new()
+		for item: Dictionary in itens_g2:
+			malha_fundida.absorver(item["arrays"],
+				inv_origem * (item["transform"] as Transform3D),
+				item["assinatura"]["cor"],
+				bool(grupo["com_tangente"]),
+				item["assinatura"]["uv_mult"],
+				item["assinatura"]["uv_add"])
+			remover[item["mi"]] = true
+		if malha_fundida.tris() == 0:
+			continue
+		var mi_fundido: MeshInstance3D = malha_fundida.fechar(
+			"FundidoBW_" + String(grupo["comodo"]) + "_" \
+				+ String(grupo["rotulo"]),
+			grupo["assinatura"]["material"])
+		mi_fundido.set_meta("otim_fundido_geo", true)
+		var tam_max: float = float(grupo["tam_max"])
+		mi_fundido.set_meta("otim_tamanho",
+			0.8 if tam_max < 0.85 else (1.2 if tam_max < 1.4 else 2.0))
+		mi_fundido.position = centroide
+		var faixa_base: float = float(grupo["faixa"])
+		if faixa_base >= 100.0:
+			faixa_extra = 0.0
+		var faixa_fundida: float = faixa_base + faixa_extra
+		mi_fundido.visibility_range_end = faixa_fundida
+		mi_fundido.visibility_range_end_margin = \
+			clampf(faixa_fundida * 0.1, 2.0, 4.0)
+		mi_fundido.set_meta("otim_faixa_base", faixa_base)
+		mi_fundido.set_meta("otim_faixa_extra", faixa_extra)
+		mi_fundido.cast_shadow = int(grupo["sombra"]) \
+			as GeometryInstance3D.ShadowCastingSetting
+		var margem_aabb: float = 0.35 if "visual_vento" in \
+			String(grupo["grupos"]) else 0.05
+		mi_fundido.custom_aabb = AABB(
+			malha_fundida.caixa_min - Vector3.ONE * margem_aabb,
+			(malha_fundida.caixa_max - malha_fundida.caixa_min)
+			+ Vector3.ONE * margem_aabb * 2.0)
+		for g2: String in String(grupo["grupos"]).split(";", false):
+			mi_fundido.add_to_group(g2)
+		pai.add_child(mi_fundido)
+		_fundidos_bw_total += itens_g2.size()
+		_fundidos_bw_grupos += 1
+	for no_remover: Variant in remover.keys():
+		if is_instance_valid(no_remover) \
+				and (no_remover as Node).get_parent() != null:
+			(no_remover as Node).get_parent().remove_child(no_remover)
+			(no_remover as Node).free()
+
+
+
 # ================================================================ CIDADE VIVA
 ## Farolandia habitada (antes) e tensa (depois): vizinhos com rotina
-## simples usando a API publica de personagem.gd (lod "longe", ~4,4 mil
-## tris cada; so uma era visivel por vez), cachorro caramelo, passaros
+## simples usando a API publica de personagem.gd (nascem "longe",
+## ~4,5 mil tris cada, e sao REGISTRADOS no LOD de personagem da
+## otimizacao — antes eram ~31k tris da era visivel fora do sistema/
+## orcamento; perto sobem p/ distante/medio, longe o orcamento
+## rebaixa; so uma era visivel por vez), cachorro caramelo, passaros
 ## no fio, papeis/folhas no vento, janelas acesas com TV piscando,
 ## fumaca distante e placas do bairro. Orcamento: NPC extra some na
 ## qualidade Baixa e todo mundo desliga processo/visivel alem de 60m.
@@ -3046,19 +5794,21 @@ var _aves_paradas: Array = []
 var _janela_tv_mat: StandardMaterial3D
 var _janela_vela_mat: StandardMaterial3D
 var _nivel_vida: int = 1
+var _lod_vizinhos_para: Node  # otimizacao ja registrada (dedup)
+var _lod_checagem_t: float = 0.0
 
 
 func _vida_cidade() -> void:
 	# --- era antes: bairro habitado na noite do prologo ---
-	_vizinho(true, {"altura": 1.72, "pele": Color(0.62, 0.45, 0.34),
+	_vizinho(true, {"identidade": "vizinho_conversa", "altura": 1.72, "pele": Color(0.62, 0.45, 0.34),
 		"camisa": Color(0.72, 0.6, 0.34), "calca": Color(0.3, 0.32, 0.4),
 		"cabelo": Color(0.1, 0.08, 0.06), "estilo_cabelo": "curto", "idade": 0.4},
 		Vector3(10.1, 0, -3.5), 78.0, "conversa", [], 0.0, false)
-	_vizinho(true, {"altura": 1.62, "feminino": true, "pele": Color(0.7, 0.52, 0.4),
+	_vizinho(true, {"identidade": "vizinha_conversa", "altura": 1.62, "feminino": true, "pele": Color(0.7, 0.52, 0.4),
 		"camisa": Color(0.62, 0.3, 0.36), "calca": Color(0.36, 0.3, 0.42),
 		"cabelo": Color(0.16, 0.1, 0.07), "estilo_cabelo": "comprido", "idade": 0.3},
 		Vector3(10.95, 0, -3.35), -102.0, "conversa", [], 0.0, false)
-	var varredor: Node3D = _vizinho(true, {"altura": 1.68, "pele": Color(0.5, 0.37, 0.28),
+	var varredor: Node3D = _vizinho(true, {"identidade": "vizinho_varredor", "altura": 1.68, "pele": Color(0.5, 0.37, 0.28),
 		"camisa": Color(0.4, 0.52, 0.44), "calca": Color(0.42, 0.36, 0.3),
 		"cabelo": Color(0.5, 0.48, 0.45), "estilo_cabelo": "grisalho", "idade": 0.75},
 		Vector3(-10.5, 0, -4.7), 12.0, "varrer", [], 0.0, false)
@@ -3077,13 +5827,13 @@ func _vida_cidade() -> void:
 	C.caixa(radio_vizinho, "CorpoRadioVizinho", Vector3.ZERO, Vector3(0.4, 0.23, 0.13), Color(0.62, 0.3, 0.22), false, Vector3.ZERO, 0.55)
 	C.cilindro(radio_vizinho, "AltoFalanteVizinho", Vector3(-0.1, 0, 0.075), 0.07, 0.07, 0.025, Color(0.2, 0.18, 0.16), false, Vector3(90, 0, 0), 14, 0.8)
 	C.cilindro(radio_vizinho, "AntenaRadioVizinho", Vector3(0.26, 0.32, 0), 0.005, 0.008, 0.58, Color(0.7, 0.72, 0.75), false, Vector3(0, 0, -30), 6, 0.35)
-	var regadora: Node3D = _vizinho(true, {"altura": 1.6, "feminino": true, "pele": Color(0.58, 0.42, 0.32),
+	var regadora: Node3D = _vizinho(true, {"identidade": "vizinha_regadora", "altura": 1.6, "feminino": true, "pele": Color(0.58, 0.42, 0.32),
 		"camisa": Color(0.34, 0.55, 0.5), "calca": Color(0.5, 0.42, 0.34),
 		"cabelo": Color(0.3, 0.2, 0.13), "estilo_cabelo": "coque", "idade": 0.55},
 		Vector3(20.6, 0, -4.1), -24.0, "regando", [], 0.0, true)
 	C.cilindro(regadora, "Regador", Vector3(0.38, 0.42, 0.22), 0.09, 0.11, 0.24, Color(0.3, 0.5, 0.62), false, Vector3.ZERO, 12, 0.5)
 	C.cilindro(regadora, "BicoRegador", Vector3(0.38, 0.36, 0.42), 0.018, 0.03, 0.3, Color(0.3, 0.5, 0.62), false, Vector3(58, 0, 0), 8, 0.5)
-	var comprador: Node3D = _vizinho(true, {"altura": 1.78, "pele": Color(0.66, 0.5, 0.38),
+	var comprador: Node3D = _vizinho(true, {"identidade": "vizinho_comprador", "altura": 1.78, "pele": Color(0.66, 0.5, 0.38),
 		"camisa": Color(0.78, 0.72, 0.6), "calca": Color(0.28, 0.3, 0.38),
 		"cabelo": Color(0.09, 0.07, 0.05), "estilo_cabelo": "social", "idade": 0.25},
 		Vector3(-15.0, 0.12, 11.5), 90.0, "carregando",
@@ -3091,32 +5841,32 @@ func _vida_cidade() -> void:
 	for lado_sacola: float in [-1.0, 1.0]:
 		C.caixa(comprador, "SacolaMercado", Vector3(lado_sacola * 0.34, 0.42, 0.05),
 			Vector3(0.24, 0.42, 0.16), Color(0.88, 0.84, 0.72), false, Vector3(0, lado_sacola * 6.0, lado_sacola * 3.0), 0.9)
-	_vizinho(true, {"altura": 1.66, "feminino": true, "pele": Color(0.74, 0.57, 0.44),
+	_vizinho(true, {"identidade": "vizinha_passeando", "altura": 1.66, "feminino": true, "pele": Color(0.74, 0.57, 0.44),
 		"camisa": Color(0.85, 0.55, 0.3), "calca": Color(0.32, 0.36, 0.48),
 		"cabelo": Color(0.12, 0.09, 0.07), "estilo_cabelo": "cacheado", "idade": 0.2},
 		Vector3(18.0, 0.12, 0.7), -90.0, "passeando",
 		[Vector3(-14.0, 0.12, 0.7), Vector3(18.0, 0.12, 0.7)], 1.05, true)
-	_vizinho(true, {"altura": 1.74, "pele": Color(0.55, 0.4, 0.3),
+	_vizinho(true, {"identidade": "vizinho_vitrine", "altura": 1.74, "pele": Color(0.55, 0.4, 0.3),
 		"camisa": Color(0.3, 0.42, 0.62), "calca": Color(0.24, 0.26, 0.32),
 		"cabelo": Color(0.1, 0.08, 0.06), "estilo_cabelo": "curto", "idade": 0.35},
 		Vector3(36.4, 0, -4.35), 180.0, "vitrine",
 		[Vector3(40.6, 0, -4.35), Vector3(36.4, 0, -4.35)], 0.85, true)
 	# --- era depois: poucos sobreviventes, tensos e longe do caminho ---
-	_vizinho(false, {"altura": 1.7, "pele": Color(0.6, 0.45, 0.34),
+	_vizinho(false, {"identidade": "sobrevivente_sentado", "altura": 1.7, "pele": Color(0.6, 0.45, 0.34),
 		"camisa": Color(0.42, 0.4, 0.36), "calca": Color(0.3, 0.3, 0.3),
 		"cabelo": Color(0.14, 0.11, 0.09), "estilo_cabelo": "curto", "idade": 0.45},
 		Vector3(-1.9, 0.02, 12.62), 182.0, "sentado", [], 0.0, false)
-	_vizinho(false, {"altura": 1.64, "feminino": true, "pele": Color(0.64, 0.47, 0.36),
+	_vizinho(false, {"identidade": "sobrevivente_procurando", "altura": 1.64, "feminino": true, "pele": Color(0.64, 0.47, 0.36),
 		"camisa": Color(0.5, 0.36, 0.32), "calca": Color(0.34, 0.32, 0.3),
 		"cabelo": Color(0.2, 0.14, 0.1), "estilo_cabelo": "coque", "idade": 0.4},
 		Vector3(19.8, 0, 8.75), -38.0, "procurando", [], 0.0, false)
-	var mancando: Node3D = _vizinho(false, {"altura": 1.8, "pele": Color(0.52, 0.39, 0.3),
+	var mancando: Node3D = _vizinho(false, {"identidade": "sobrevivente_mancando", "altura": 1.8, "pele": Color(0.52, 0.39, 0.3),
 		"camisa": Color(0.36, 0.4, 0.34), "calca": Color(0.28, 0.28, 0.26),
 		"cabelo": Color(0.1, 0.08, 0.06), "estilo_cabelo": "social", "idade": 0.3},
 		Vector3(51.0, 0.12, 0.8), -90.0, "mancando",
 		[Vector3(43.5, 0.12, 0.8), Vector3(51.0, 0.12, 0.8)], 0.62, true)
 	mancando.call("anexar_mochila")
-	_vizinho(false, {"altura": 1.58, "feminino": true, "pele": Color(0.68, 0.52, 0.4),
+	_vizinho(false, {"identidade": "sobrevivente_parada", "altura": 1.58, "feminino": true, "pele": Color(0.68, 0.52, 0.4),
 		"camisa": Color(0.44, 0.38, 0.44), "calca": Color(0.3, 0.28, 0.3),
 		"cabelo": Color(0.42, 0.4, 0.38), "estilo_cabelo": "grisalho", "idade": 0.8},
 		Vector3(27.6, 0, -17.4), 168.0, "parado", [], 0.0, true)
@@ -3237,7 +5987,9 @@ func _fundir_rosto_npc(no: Node3D) -> void:
 func _vizinho(era_antes_viz: bool, opcoes: Dictionary, pos: Vector3, rot_y: float,
 		rotina: String, pontos: Array, velocidade: float, extra: bool) -> Node3D:
 	var no: Node3D = Personagem.new()
-	no.name = "Vizinho_" + rotina
+	# Identidade explicita (cache de malha estavel, nunca casa com
+	# heuristica do elenco) tambem vira o nome do no.
+	no.name = str(opcoes.get("identidade", "Vizinho_" + rotina))
 	no.set_meta("otim_isento", true)
 	no.position = pos
 	no.rotation_degrees = Vector3(0, rot_y, 0)
@@ -3245,6 +5997,10 @@ func _vizinho(era_antes_viz: bool, opcoes: Dictionary, pos: Vector3, rot_y: floa
 	var op: Dictionary = opcoes.duplicate()
 	op["lod"] = "longe"
 	op["sujeira"] = 0.1 if era_antes_viz else 0.78
+	# Perfil p/ LOD de animacao automatico + materiais do pool
+	# (NPC temporario de fundo: obter/devolver no personagem).
+	op["perfil"] = "vizinho" if era_antes_viz else "sobrevivente"
+	op["temporario"] = true
 	no.call("montar", op)
 	_fundir_rosto_npc(no)
 	for malha_npc: Node in no.find_children("*", "MeshInstance3D", true, false):
@@ -3260,6 +6016,45 @@ func _vizinho(era_antes_viz: bool, opcoes: Dictionary, pos: Vector3, rot_y: floa
 		"pontos": pontos, "idx": 0, "espera": 0.0, "velocidade": velocidade,
 		"extra": extra, "fase": float(_vizinhos.size()) * 1.73, "rot_base": rot_y})
 	return no
+
+
+## Registra vizinhos/sobreviventes no LOD de personagem da
+## otimizacao (prioridade baixa: elenco/Marta ganham o orcamento
+## primeiro; sobrevivente pos-bomba um tico acima do vizinho de
+## antes). Oculto por era nao conta nem troca (otimizacao pula).
+## Chamado sozinho quando o no "Otimizacao" aparece como irmao do
+## mundo (gameplay monta nessa ordem); integracao pode chamar na
+## mao — dedup por instancia da otimizacao. Retorna quantos.
+func registrar_vizinhos_lod(otim: Node) -> int:
+	if otim == null or not otim.has_method("registrar_personagem"):
+		return 0
+	if _lod_vizinhos_para == otim:
+		return _vizinhos.size()
+	_lod_vizinhos_para = otim
+	for viz: Dictionary in _vizinhos:
+		var no: Node3D = viz["no"]
+		otim.call("registrar_personagem", no,
+			20 if bool(viz["antes"]) else 30,
+			Callable(self, "_trocar_lod_vizinho").bind(no))
+	return _vizinhos.size()
+
+
+## Troca de LOD pedida pela otimizacao: reconstrói a malha e
+## reaplica o que a reconstrucao perde (faixa de visibilidade e,
+## em longe/distante, o rosto fundido de 1 draw call; em medio/
+## perto o rosto fica inteiro p/ expressao/sobrancelha). Sombra
+## quem reaplica e a otimizacao logo apos o callback.
+func _trocar_lod_vizinho(lod: String, no: Node3D) -> void:
+	if not is_instance_valid(no) or not no.has_method("definir_lod"):
+		return
+	if str(no.get("lod_atual")) == lod:
+		return
+	no.call("definir_lod", lod)
+	if lod == "longe" or lod == "distante":
+		_fundir_rosto_npc(no)
+	for malha_npc: Node in no.find_children("*", "MeshInstance3D", true, false):
+		(malha_npc as MeshInstance3D).visibility_range_end = 62.0
+		(malha_npc as MeshInstance3D).visibility_range_end_margin = 6.0
 
 
 func _montar_cachorro() -> void:
@@ -3608,3 +6403,384 @@ func _atualizar_cachorro(delta: float, pos_cam: Vector3) -> void:
 	for i: int in pernas.size():
 		var diagonal: float = 0.0 if i in [0, 3] else PI
 		(pernas[i] as Node3D).rotation.x = sin(fase_p + diagonal) * 0.62
+
+
+## Props CC0 de rua/mercado/quintal (frente J): cadeira de plastico,
+## engradado, tambor, lixeira, hidrante e o carro sob lona empoeirado
+## da era depois. Posicoes fora dos caminhos jogaveis (calcada, frente
+## do mercado, beco lateral) com colisao fiel ao volume — nada de
+## parede invisivel nem prop atravessavel no meio da rota.
+func _modelos_cc0_rua() -> void:
+	var poeira := Color(0.68, 0.64, 0.6)
+	var meio := Color(0.85, 0.83, 0.8)
+	# Quintal da casa depois: uma cadeira em pe suja, outra tombada
+	# (as limpas da era antes ficam em _moveis_antes).
+	C.modelo_cc0(self, "cadeira_plastico", "CadeiraPlasticoSuja",
+		Vector3(-3.15, 0.02, -4.05), Vector3(0, 172, 3), Vector3.ONE,
+		{"cor": poeira, "colisao": Vector3(0.58, 0.85, 0.58),
+		"fallback_tam": Vector3(0.64, 0.88, 0.63),
+		"fallback_cor": Color(0.75, 0.74, 0.7)})
+	C.modelo_cc0(self, "cadeira_plastico", "CadeiraPlasticoCaida",
+		Vector3(-1.85, 0.3, -3.8), Vector3(0, 35, 92), Vector3.ONE,
+		{"cor": poeira,
+		"fallback_tam": Vector3(0.64, 0.88, 0.63),
+		"fallback_cor": Color(0.72, 0.71, 0.67)})
+	# Carro sob lona depois: o mesmo do antes, coberto de cinza.
+	C.modelo_cc0(self, "carro_coberto", "CarroCobertoDepois",
+		Vector3(-13.5, 0.02, 3.55), Vector3(0, 91, 1), Vector3.ONE,
+		{"cor": Color(0.62, 0.6, 0.58),
+		"colisao": Vector3(1.75, 1.35, 4.3),
+		"fallback_tam": Vector3(1.79, 1.41, 4.38),
+		"fallback_cor": Color(0.32, 0.33, 0.35)})
+	# Frente do mercado: engradados empilhados + cadeiras de plastico
+	# (vale pras duas eras; tint meio-termo).
+	for dados_eng: Array in [
+			[Vector3(34.55, 0.02, -5.15), 8.0],
+			[Vector3(34.6, 0.32, -5.12), -7.0],
+			[Vector3(35.05, 0.02, -5.3), 22.0],
+			[Vector3(43.35, 0.02, -5.2), -14.0]]:
+		C.modelo_cc0(self, "engradado", "EngradadoMercado",
+			dados_eng[0], Vector3(0, float(dados_eng[1]), 0),
+			Vector3.ONE * 1.15,
+			{"cor": meio, "colisao": Vector3(0.3, 0.26, 0.41),
+			"fallback_tam": Vector3(0.3, 0.26, 0.41),
+			"fallback_cor": Color(0.62, 0.2, 0.16)})
+	C.modelo_cc0(self, "cadeira_plastico", "CadeiraPlasticoMercado1",
+		Vector3(35.35, 0.02, -4.35), Vector3(0, 168, 0), Vector3.ONE,
+		{"cor": meio, "colisao": Vector3(0.58, 0.85, 0.58),
+		"fallback_tam": Vector3(0.64, 0.88, 0.63),
+		"fallback_cor": Color(0.9, 0.9, 0.88)})
+	C.modelo_cc0(self, "cadeira_plastico", "CadeiraPlasticoMercado2",
+		Vector3(42.75, 0.02, -4.5), Vector3(0, 196, 0), Vector3.ONE,
+		{"cor": Color(0.8, 0.86, 0.95),
+		"colisao": Vector3(0.58, 0.85, 0.58),
+		"fallback_tam": Vector3(0.64, 0.88, 0.63),
+		"fallback_cor": Color(0.82, 0.88, 0.94)})
+	# Varanda da Dona Marta: cadeira de plastico da conversa.
+	C.modelo_cc0(self, "cadeira_plastico", "CadeiraPlasticoMarta",
+		Vector3(20.55, 0.02, -4.55), Vector3(0, 142, 0), Vector3.ONE,
+		{"cor": meio, "colisao": Vector3(0.58, 0.85, 0.58),
+		"fallback_tam": Vector3(0.64, 0.88, 0.63),
+		"fallback_cor": Color(0.9, 0.9, 0.88)})
+	# Tambores: beco lateral da casa, fundo do mercado.
+	C.modelo_cc0(self, "tambor", "TamborBeco", Vector3(5.65, 0.02, -8.6),
+		Vector3(0, 30, 0), Vector3.ONE,
+		{"cor": meio, "colisao": Vector3(0.6, 0.9, 0.6),
+		"fallback_tam": Vector3(0.63, 0.93, 0.64),
+		"fallback_cor": Color(0.25, 0.38, 0.55)})
+	C.modelo_cc0(self, "tambor", "TamborDeitado", Vector3(5.55, 0.33, -10.3),
+		Vector3(90, 0, 18), Vector3.ONE,
+		{"cor": poeira, "colisao": Vector3(0.6, 0.9, 0.6),
+		"fallback_tam": Vector3(0.63, 0.93, 0.64),
+		"fallback_cor": Color(0.28, 0.36, 0.48)})
+	C.modelo_cc0(self, "tambor", "TamborMercado", Vector3(44.55, 0.02, -7.4),
+		Vector3(0, -20, 0), Vector3.ONE,
+		{"cor": meio, "colisao": Vector3(0.6, 0.9, 0.6),
+		"fallback_tam": Vector3(0.63, 0.93, 0.64),
+		"fallback_cor": Color(0.25, 0.38, 0.55)})
+	# Lixeiras de metal enferrujadas (calcada, mercado, praca do farol).
+	for pos_lix: Vector3 in [Vector3(7.6, 0.02, 0.75),
+			Vector3(33.15, 0.02, -3.15), Vector3(56.5, 0.2, 25.5)]:
+		C.modelo_cc0(self, "lixeira_metal", "LixeiraMetal", pos_lix,
+			Vector3(0, pos_lix.x * 7.0, 0), Vector3.ONE,
+			{"cor": meio, "colisao": Vector3(0.55, 0.9, 0.55),
+			"fallback_tam": Vector3(0.77, 0.91, 0.55),
+			"fallback_cor": Color(0.45, 0.42, 0.4)})
+	# Hidrantes de esquina (vala e avenida do farol).
+	for pos_hid: Vector3 in [Vector3(11.75, 0.02, 0.55),
+			Vector3(57.1, 0.02, 13.8)]:
+		C.modelo_cc0(self, "hidrante", "Hidrante", pos_hid,
+			Vector3(0, pos_hid.x * 11.0, 0), Vector3.ONE,
+			{"cor": meio, "colisao": Vector3(0.3, 0.78, 0.34),
+			"fallback_tam": Vector3(0.27, 0.8, 0.32),
+			"fallback_cor": Color(0.62, 0.24, 0.18)})
+
+
+## CC0 de uma era só (par antes limpo × depois empoeirado/tombado
+## no mesmo lugar, padrão do fogão): a raiz entra no grupo da era,
+## aplicar_era liga/desliga visível e colisão. Nunca os dois
+## visíveis ao mesmo tempo.
+func _cc0_era(antes: bool, chave: String, nome: String, pos: Vector3,
+		rot_graus: Vector3, escala: Vector3,
+		opcoes: Dictionary = {}) -> Node3D:
+	var no: Node3D = C.modelo_cc0(self, chave, nome, pos, rot_graus,
+		escala, opcoes)
+	return _antes(no) if antes else _depois(no)
+
+
+## Modelos CC0 novos do catálogo BG colocados na cena (Frente BV).
+## Casa brasileira vivida no antes, mesma casa empoeirada/tombada
+## no depois; rua/mercado com dressing fora do caminho. Escala/
+## origem/tint da tabela da Frente BG; colisão fiel só onde o
+## objeto bloqueia de verdade (parede/tampo/miúdo sem colisão,
+## pra não criar parede invisível nem travar rota). LOD curto no
+## interior/quintal: de longe quem lê é a fachada, não o eletro.
+## Geladeira do antes, ventilador de teto e porta de enrolar do
+## mercado substituem os procedurais nos lugares deles (acima).
+func _cc0_novos_bv() -> void:
+	var limpo := Color(1.0, 0.99, 0.97)
+	var poeira := Color(0.72, 0.69, 0.65)
+	var poeira_rua := Color(0.68, 0.64, 0.6)
+	var meio := Color(0.85, 0.83, 0.8)
+	# --- Cozinha: micro-ondas sobre a geladeira (clássico BR);
+	# depois ele caiu no chão ao norte dela, fora da faixa de
+	# passagem oeste da mesa.
+	_cc0_era(true, "microondas", "MicroondasAntes",
+		Vector3(3.97, 1.87, -12.55), Vector3(0, -90, 0),
+		Vector3.ONE * 0.92,
+		{"cor": limpo, "sombra": false, "lod": 34.0,
+		"fallback_tam": Vector3(0.51, 0.3, 0.49),
+		"fallback_cor": Color(0.88, 0.88, 0.86)})
+	_cc0_era(false, "microondas", "MicroondasDepois",
+		Vector3(2.25, 0.02, -11.9), Vector3(0, -64, 3),
+		Vector3.ONE * 0.92,
+		{"cor": poeira, "sombra": false, "lod": 34.0,
+		"fallback_tam": Vector3(0.51, 0.3, 0.49),
+		"fallback_cor": Color(0.7, 0.69, 0.67)})
+	# --- Quarto: ventilador de coluna encarando a cama; depois
+	# tombado ao longo da divisória (sem colisão: é baixo).
+	_cc0_era(true, "ventilador_coluna", "VentiladorColunaAntes",
+		Vector3(-1.65, 0.02, -12.55), Vector3(0, -90, 0), Vector3.ONE,
+		{"cor": limpo, "lod": 34.0,
+		"colisao": Vector3(0.42, 1.22, 0.41),
+		"fallback_tam": Vector3(0.42, 1.22, 0.41),
+		"fallback_cor": Color(0.88, 0.88, 0.86)})
+	_cc0_era(false, "ventilador_coluna", "VentiladorColunaDepois",
+		Vector3(-1.7, 0.22, -12.35), Vector3(0, -78, 90), Vector3.ONE,
+		{"cor": poeira, "lod": 34.0,
+		"fallback_tam": Vector3(0.42, 1.22, 0.41),
+		"fallback_cor": Color(0.7, 0.69, 0.67)})
+	# --- Quarto: split alto na parede do fundo (base y=0 do
+	# modelo, x deslocado) + condensadora no quintal do fundo,
+	# do outro lado da mesma parede. Depois: poeira e leve tombo,
+	# presos no lugar como ficam.
+	_cc0_era(true, "ar_split", "ArSplitAntes",
+		Vector3(-2.15, 2.32, -14.7), Vector3.ZERO, Vector3.ONE,
+		{"cor": limpo, "sombra": false, "lod": 34.0,
+		"fallback_tam": Vector3(0.9, 0.29, 0.25),
+		"fallback_cor": Color(0.9, 0.9, 0.88)})
+	_cc0_era(false, "ar_split", "ArSplitDepois",
+		Vector3(-2.15, 2.32, -14.7), Vector3(0, 0, 2.5), Vector3.ONE,
+		{"cor": poeira, "sombra": false, "lod": 34.0,
+		"fallback_tam": Vector3(0.9, 0.29, 0.25),
+		"fallback_cor": Color(0.72, 0.71, 0.69)})
+	_cc0_era(true, "ar_condensadora", "ArCondensadoraAntes",
+		Vector3(-2.15, 0.02, -15.55), Vector3(0, 180, 0), Vector3.ONE,
+		{"cor": meio, "lod": 45.0,
+		"colisao": Vector3(0.81, 0.61, 0.44),
+		"fallback_tam": Vector3(0.81, 0.61, 0.44),
+		"fallback_cor": Color(0.82, 0.83, 0.82)})
+	_cc0_era(false, "ar_condensadora", "ArCondensadoraDepois",
+		Vector3(-2.15, 0.02, -15.55), Vector3(0, 176, 1.5), Vector3.ONE,
+		{"cor": poeira_rua, "lod": 45.0,
+		"colisao": Vector3(0.81, 0.61, 0.44),
+		"fallback_tam": Vector3(0.81, 0.61, 0.44),
+		"fallback_cor": Color(0.68, 0.68, 0.66)})
+	# --- Quarto: relógio de parede na divisória (o da sala segue
+	# o procedural das 19h07) e boombox no criado-mudo. Depois:
+	# relógio torto no prego, boombox empoeirado no mesmo tampo.
+	_cc0_era(true, "relogio_parede", "RelogioQuartoAntes",
+		Vector3(-1.325, 2.3, -12.75), Vector3(0, -90, 0),
+		Vector3.ONE * 1.1,
+		{"cor": limpo, "sombra": false, "lod": 30.0,
+		"fallback_tam": Vector3(0.32, 0.32, 0.05),
+		"fallback_cor": Color(0.85, 0.83, 0.78)})
+	_cc0_era(false, "relogio_parede", "RelogioQuartoDepois",
+		Vector3(-1.325, 2.3, -12.75), Vector3(0, -90, 7),
+		Vector3.ONE * 1.1,
+		{"cor": poeira, "sombra": false, "lod": 30.0,
+		"fallback_tam": Vector3(0.32, 0.32, 0.05),
+		"fallback_cor": Color(0.7, 0.68, 0.64)})
+	_cc0_era(true, "boombox", "BoomboxAntes",
+		Vector3(-1.7, 0.62, -14.56), Vector3(0, -6, 0),
+		Vector3.ONE * 0.65,
+		{"cor": limpo, "sombra": false, "lod": 30.0,
+		"fallback_tam": Vector3(0.72, 0.47, 0.19),
+		"fallback_cor": Color(0.25, 0.25, 0.28)})
+	_cc0_era(false, "boombox", "BoomboxDepois",
+		Vector3(-1.7, 0.62, -14.56), Vector3(0, 9, 2),
+		Vector3.ONE * 0.65,
+		{"cor": poeira, "sombra": false, "lod": 30.0,
+		"fallback_tam": Vector3(0.72, 0.47, 0.19),
+		"fallback_cor": Color(0.4, 0.39, 0.38)})
+	# --- Quintal da frente (área de serviço): máquina de lavar
+	# encostada na parede oeste, mangueira no suporte ao lado,
+	# galão e banquinho perto do varal, botijão encostado na
+	# parede leste. Depois: tudo empoeirado, miúdo tombado,
+	# máquina e botijão fora da rota porta->portão (x~0).
+	_cc0_era(true, "maquina_lavar", "MaquinaLavarAntes",
+		Vector3(-3.9, 0.02, -6.45), Vector3(0, 4, 0),
+		Vector3(1.35, 1.05, 0.95),
+		{"cor": limpo, "lod": 40.0,
+		"fallback_tam": Vector3(0.44, 0.87, 0.71),
+		"fallback_cor": Color(0.88, 0.88, 0.86)})
+	_cc0_era(false, "maquina_lavar", "MaquinaLavarDepois",
+		Vector3(-3.9, 0.02, -6.45), Vector3(0, 11, 1.5),
+		Vector3(1.35, 1.05, 0.95),
+		{"cor": poeira, "lod": 40.0,
+		"colisao": Vector3(0.44, 0.87, 0.71),
+		"fallback_tam": Vector3(0.44, 0.87, 0.71),
+		"fallback_cor": Color(0.7, 0.69, 0.67)})
+	_cc0_era(true, "mangueira_parede", "MangueiraAntes",
+		Vector3(-2.6, 0.95, -6.84), Vector3.ZERO, Vector3.ONE,
+		{"cor": Color(0.9, 0.95, 0.9), "sombra": false, "lod": 36.0,
+		"fallback_tam": Vector3(0.47, 0.55, 0.25),
+		"fallback_cor": Color(0.3, 0.5, 0.32)})
+	_cc0_era(false, "mangueira_parede", "MangueiraDepois",
+		Vector3(-2.6, 0.95, -6.84), Vector3(0, 0, -6), Vector3.ONE,
+		{"cor": poeira, "sombra": false, "lod": 36.0,
+		"fallback_tam": Vector3(0.47, 0.55, 0.25),
+		"fallback_cor": Color(0.42, 0.5, 0.4)})
+	_cc0_era(true, "galao_plastico", "GalaoPlasticoAntes",
+		Vector3(-3.35, 0.02, -5.95), Vector3(0, 20, 0), Vector3.ONE,
+		{"cor": Color(0.75, 0.85, 1.05), "lod": 32.0,
+		"fallback_tam": Vector3(0.17, 0.27, 0.13),
+		"fallback_cor": Color(0.55, 0.7, 0.9)})
+	_cc0_era(false, "galao_plastico", "GalaoPlasticoDepois",
+		Vector3(-3.3, 0.09, -5.9), Vector3(0, -30, 90), Vector3.ONE,
+		{"cor": poeira, "lod": 32.0,
+		"fallback_tam": Vector3(0.17, 0.27, 0.13),
+		"fallback_cor": Color(0.6, 0.65, 0.7)})
+	_cc0_era(true, "banquinho", "BanquinhoAntes",
+		Vector3(-0.95, 0.02, -4.55), Vector3(0, 30, 0), Vector3.ONE,
+		{"cor": Color(0.25, 0.6, 1.4), "lod": 36.0,
+		"fallback_tam": Vector3(0.34, 0.44, 0.34),
+		"fallback_cor": Color(0.3, 0.45, 0.8)})
+	_cc0_era(false, "banquinho", "BanquinhoDepois",
+		Vector3(-0.85, 0.18, -4.45), Vector3(0, 40, 92), Vector3.ONE,
+		{"cor": Color(0.42, 0.48, 0.62), "lod": 36.0,
+		"fallback_tam": Vector3(0.34, 0.44, 0.34),
+		"fallback_cor": Color(0.45, 0.52, 0.68)})
+	_cc0_era(true, "botijao_gas", "BotijaoAntes",
+		Vector3(2.45, 0.02, -6.55), Vector3(0, 15, 0), Vector3.ONE,
+		{"cor": Color(1.18, 0.78, 0.48), "lod": 40.0,
+		"colisao": Vector3(0.4, 0.64, 0.4),
+		"fallback_tam": Vector3(0.41, 0.64, 0.41),
+		"fallback_cor": Color(0.85, 0.45, 0.18)})
+	_cc0_era(false, "botijao_gas", "BotijaoDepois",
+		Vector3(2.85, 0.23, -6.62), Vector3(0, 25, 90), Vector3.ONE,
+		{"cor": Color(0.85, 0.62, 0.45), "lod": 40.0,
+		"fallback_tam": Vector3(0.41, 0.64, 0.41),
+		"fallback_cor": Color(0.72, 0.45, 0.28)})
+	# --- Fachada/muro da casa: parabólica no suporte da parede
+	# leste (prato pra rua, costas nunca expostas; depois pendurada
+	# torta) e padrão de medidores encostado no muro da frente.
+	_cc0_era(true, "parabolica", "ParabolicaAntes",
+		Vector3(3.85, 1.85, -6.82), Vector3.ZERO, Vector3.ONE * 0.85,
+		{"cor": Color(0.98, 0.98, 0.96), "lod": 55.0,
+		"fallback_tam": Vector3(0.7, 1.23, 0.95),
+		"fallback_cor": Color(0.85, 0.85, 0.84)})
+	_cc0_era(false, "parabolica", "ParabolicaDepois",
+		Vector3(3.85, 1.85, -6.82), Vector3(0, -8, 12),
+		Vector3.ONE * 0.85,
+		{"cor": poeira_rua, "lod": 55.0,
+		"fallback_tam": Vector3(0.7, 1.23, 0.95),
+		"fallback_cor": Color(0.7, 0.69, 0.67)})
+	_cc0_era(true, "caixa_medidor", "CaixaMedidorAntes",
+		Vector3(-2.3, 0.02, -2.75), Vector3.ZERO, Vector3.ONE * 0.75,
+		{"cor": meio, "lod": 50.0,
+		"colisao": Vector3(1.4, 1.8, 0.37),
+		"fallback_tam": Vector3(1.4, 1.8, 0.37),
+		"fallback_cor": Color(0.6, 0.62, 0.62)})
+	_cc0_era(false, "caixa_medidor", "CaixaMedidorDepois",
+		Vector3(-2.3, 0.02, -2.75), Vector3(0, 0, 1.5),
+		Vector3.ONE * 0.75,
+		{"cor": poeira_rua, "lod": 50.0,
+		"colisao": Vector3(1.4, 1.8, 0.37),
+		"fallback_tam": Vector3(1.4, 1.8, 0.37),
+		"fallback_cor": Color(0.58, 0.58, 0.56)})
+	# --- Rua: poste com transformador no beco sul (a avenida já
+	# tem os do kit com fiação; este alimenta as casas do fundo,
+	# fora da rota do Canal 5) e quadro elétrico na calçada norte.
+	# Nas duas eras, tint meio-termo: poste/quadro sobrevivem.
+	C.modelo_cc0(self, "poste_transformador", "PosteTransformadorBeco",
+		Vector3(34.2, 0, -19.2), Vector3.ZERO, Vector3.ONE,
+		{"cor": Color(0.6, 0.57, 0.52), "lod": 130.0,
+		"colisao": Vector3(0.36, 7.0, 0.36),
+		"fallback_tam": Vector3(1.5, 7.04, 0.72),
+		"fallback_cor": Color(0.55, 0.52, 0.48)})
+	C.modelo_cc0(self, "caixa_utilidade", "CaixaUtilidadeRua",
+		Vector3(27.3, 0.02, 11.35), Vector3(0, 180, 0), Vector3.ONE,
+		{"cor": meio, "lod": 70.0,
+		"colisao": Vector3(0.52, 1.12, 0.43),
+		"fallback_tam": Vector3(0.52, 1.12, 0.43),
+		"fallback_cor": Color(0.3, 0.42, 0.62)})
+	# --- Dressing do depois, fora do caminho (miúdo baixo sem
+	# colisão: pisa por cima, nunca trava): barreira reforçando o
+	# limite leste sem selar a faixa sul, pneus, sacos e caixas.
+	_cc0_era(false, "barreira_concreto", "BarreiraConcreto",
+		Vector3(45.8, 0.02, 1.2), Vector3(0, 12, 0), Vector3.ONE,
+		{"cor": poeira_rua, "lod": 75.0,
+		"colisao": Vector3(1.55, 0.83, 0.64),
+		"fallback_tam": Vector3(1.55, 0.83, 0.64),
+		"fallback_cor": Color(0.62, 0.6, 0.56)})
+	_cc0_era(false, "pneu_velho", "PneuVelhoRua",
+		Vector3(-5.2, 0.31, 2.25), Vector3(-10, 25, 0), Vector3.ONE,
+		{"cor": Color(0.38, 0.37, 0.36), "lod": 55.0,
+		"fallback_tam": Vector3(0.6, 0.6, 0.17),
+		"fallback_cor": Color(0.12, 0.12, 0.13)})
+	_cc0_era(false, "pneu_velho", "PneuVelhoBeco",
+		Vector3(5.95, 0.1, -12.9), Vector3(90, 0, 20), Vector3.ONE,
+		{"cor": Color(0.38, 0.37, 0.36), "lod": 45.0,
+		"fallback_tam": Vector3(0.6, 0.6, 0.17),
+		"fallback_cor": Color(0.12, 0.12, 0.13)})
+	_cc0_era(false, "saco_lixo", "SacoLixoMercado",
+		Vector3(33.6, 0.02, -4.9), Vector3(0, 35, 0), Vector3.ONE,
+		{"cor": poeira_rua, "lod": 50.0,
+		"fallback_tam": Vector3(0.53, 0.58, 0.46),
+		"fallback_cor": Color(0.14, 0.14, 0.16)})
+	_cc0_era(false, "saco_lixo", "SacoLixoRua",
+		Vector3(-6.3, 0.02, 0.85), Vector3(0, -20, 0), Vector3.ONE,
+		{"cor": poeira_rua, "lod": 50.0,
+		"fallback_tam": Vector3(0.53, 0.58, 0.46),
+		"fallback_cor": Color(0.14, 0.14, 0.16)})
+	# Sacos de cimento empilhados no canto leste do mercado,
+	# lateral com texto virada pra parede (sem texto estrangeiro
+	# legível pra rua).
+	_cc0_era(false, "saco_cimento", "SacoCimento1",
+		Vector3(44.7, 0.02, -5.6), Vector3(0, 150, 0), Vector3.ONE,
+		{"cor": Color(0.72, 0.68, 0.62), "lod": 50.0,
+		"fallback_tam": Vector3(0.46, 0.18, 0.7),
+		"fallback_cor": Color(0.62, 0.58, 0.52)})
+	_cc0_era(false, "saco_cimento", "SacoCimento2",
+		Vector3(44.62, 0.2, -5.55), Vector3(0, 132, 0), Vector3.ONE,
+		{"cor": Color(0.7, 0.66, 0.6), "lod": 50.0,
+		"fallback_tam": Vector3(0.46, 0.18, 0.7),
+		"fallback_cor": Color(0.6, 0.56, 0.5)})
+	_cc0_era(false, "caixa_papelao", "CaixaPapelaoMercado1",
+		Vector3(34.2, 0.02, -4.15), Vector3(0, 20, 0), Vector3.ONE,
+		{"cor": poeira_rua, "lod": 50.0,
+		"fallback_tam": Vector3(0.39, 0.34, 0.52),
+		"fallback_cor": Color(0.62, 0.5, 0.36)})
+	_cc0_era(false, "caixa_papelao", "CaixaPapelaoMercado2",
+		Vector3(43.9, 0.02, -3.7), Vector3(0, -35, 0), Vector3.ONE,
+		{"cor": poeira_rua, "lod": 50.0,
+		"fallback_tam": Vector3(0.39, 0.34, 0.52),
+		"fallback_cor": Color(0.6, 0.48, 0.35)})
+	# --- Mercado: gerador trazido depois da bomba no canto do
+	# fundo (com galão de combustível ao lado) e fileira de latas
+	# no topo da gôndola central nas duas eras — rótulo virado pro
+	# painel, sem texto estrangeiro pra o corredor.
+	_cc0_era(false, "gerador", "GeradorMercado",
+		Vector3(35.0, 0.1, -14.85), Vector3(0, 18, 0), Vector3.ONE,
+		{"cor": Color(0.78, 0.72, 0.6), "lod": 55.0,
+		"colisao": Vector3(0.82, 0.58, 0.56),
+		"fallback_tam": Vector3(0.82, 0.58, 0.56),
+		"fallback_cor": Color(0.8, 0.62, 0.2)})
+	_cc0_era(false, "galao_combustivel", "GalaoCombustivelGerador",
+		Vector3(35.78, 0.1, -14.95), Vector3(0, -25, 0), Vector3.ONE,
+		{"cor": Color(0.7, 0.72, 0.62), "lod": 45.0,
+		"fallback_tam": Vector3(0.36, 0.5, 0.17),
+		"fallback_cor": Color(0.35, 0.45, 0.3)})
+	_cc0_era(true, "comida_enlatada", "ComidaEnlatadaAntes",
+		Vector3(39.45, 1.61, -10.5), Vector3(0, 180, 0),
+		Vector3.ONE * 0.9,
+		{"cor": Color(0.95, 0.94, 0.92), "sombra": false, "lod": 45.0,
+		"fallback_tam": Vector3(0.52, 0.24, 0.11),
+		"fallback_cor": Color(0.7, 0.55, 0.35)})
+	_cc0_era(false, "comida_enlatada", "ComidaEnlatadaDepois",
+		Vector3(39.45, 1.61, -10.5), Vector3(0, 174, 2),
+		Vector3.ONE * 0.9,
+		{"cor": poeira, "sombra": false, "lod": 45.0,
+		"fallback_tam": Vector3(0.52, 0.24, 0.11),
+		"fallback_cor": Color(0.62, 0.52, 0.38)})

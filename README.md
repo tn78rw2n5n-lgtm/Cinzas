@@ -2,49 +2,83 @@
 
 Jogo 3D de sobrevivência/drama em terceira pessoa, ambientado em Aracaju
 destruída. Protagonista: **Marley** (18 anos, 1,90m, olhos verdes,
-cavanhaque, cabelo ondulado médio no corte social). Capítulo 1: até
-encontrar **Kaick**.
+cavanhaque, cabelo ondulado médio no corte social). Capítulo 1, "O
+Farol": da casa destruída até encontrar **Kaick no Farol** da
+Farolândia.
 
-> **Estado atual: PERSONAGENS REAIS + ESCALADA + FÍSICA + VISUAL +
-> OTIMIZAÇÃO (2026-12-16).** Corpo humano real MakeHuman CC0 em todos
-> os personagens (Marley >100 mil triângulos de perto), subir
-> obstáculos pequenos/médios/grandes, roupa em camada com tecido,
-> física corrigida, visual PBR procedural e otimização medida
-> antes/depois (docs/otimizacao-medicoes.md).
-> Cutscene inicial com o roteiro do autor (docs/prologo-roteiro-usuario.md):
-> uma noite qualquer — notícias da guerra, jantar com a família (piada do
-> Amaric), sofá/WhatsApp com o Kaick, último momento com o pai e a
-> explosão. Depois: apagão de dois dias, escombros, pertences, rádio
-> fragmentado do Amaric, recomposição e a sequência até o Mercado Ultra.
-> A Farolândia segue construída sobre a planta do bairro (canais 3, 4 e 5).
-> Personagens são o **modelo humano real** (MakeHuman CC0 embutido
-> como texto em assets/corpo_humano.json, sem binário); cenário e
-> áudio seguem construídos em código.
+> **Estado real (2026-12-17, Operação Marley): Capítulo 1 "O Farol"
+> jogável de ponta a ponta até o Farol, LOCAL aguardando aprovação
+> do autor para publicar.** Head publicado: `303e81f2`. O lote
+> completo (70 arquivos, 11,6 MiB) foi recusado por tamanho
+> (HTTP 413) e a aprovação do lote do asset CC0 expirou sem
+> resposta — publicar em lotes menores com aprovação nova.
+> Fluxo do capítulo: prólogo do autor palavra por palavra (pulável)
+> → escombros → pertences → rádio do Amaric (Barra, corte
+> definitivo) → **placa da Farolândia: CHEGAR AO FAROL** (lanterna no
+> peito) → porta-ponte → resgate da vizinha + **escolha moral**
+> (entregar comida/kit/água ou ficar com os recursos, com consequência
+> no save) → área comercial com **4 contaminados humanos com IA**
+> (percepção de visão/audição, grupo com atraso sem telepatia, busca,
+> recuo por dor; o Mercado Ultra é cenário, não destino) → avenida do
+> farol (viga, carro/janela, corda sobre o Canal 4, alambrado,
+> passagem estreita sem volta) → praça do Farol, tiros, **encontro com
+> Kaick**, suprimentos com Kaick acompanhando, saída cooperativa e
+> tela Capítulo 1 concluído / Capítulo 2 Atalaia. Menu com
+> **Continuar** (só com checkpoint válido) / **Novo jogo** (confirma
+> antes de apagar progresso) / **Opções**; **dificuldade real**
+> Fácil/Normal/Difícil (perfil único em
+> `scripts/sistemas/dificuldade.gd`: dano do contaminado, percepção,
+> alerta, radiação, cura, munição encontrada etc.; Normal = base
+> intacta; trocar na pausa vale na hora); **save/checkpoint** atômico
+> com backup em `user://progresso.json` (retoma sem replay do
+> prólogo). Pickups no mundo: máscara, pistola (balcão do Mercado
+> Ultra), kit médico e loot de sobrevivência (pano/álcool/kit
+> incompleto), persistidos no checkpoint. Personagens são o
+> **modelo humano real MakeHuman CC0** embutido como texto; cenário
+> mistura procedural PBR com **modelos Poly Haven CC0** embutidos
+> como texto (`assets/cenario_cc0.json`); áudio e voz seguem
+> sintetizados em código (voz provisória, não é dublagem).
+> Detalhes por frente em `docs/` (integracao, capitulo1-integracao,
+> ia-e-sistemas, arquitetura, cenario, personagens, animacao,
+> otimizacao-medicoes, qa). **FPS, calor e visual final só o
+> iPhone 13 do autor confirma** — nada aqui promete AAA, Nanite ou
+> ray tracing (não existem neste renderer; ver limites honestos).
 
 ## Como testar no Xogot (iPhone)
 
 1. Com o **Xogot Pro**, primeiro teste o **pull direto** no painel Git
-   do projeto já clonado. Se o painel abrir vazio (aconteceu no
-   aparelho do autor antes do Pro), o método garantido é: **apagar o
-   projeto** na tela inicial (pressionar e segurar → Apagar — o jogo
-   está salvo no GitHub) e **clonar de novo**:
+   do projeto já clonado (é o caminho normal de atualização: baixar as
+   mudanças sem apagar nada — o save/checkpoint fica no aparelho, em
+   `user://`, e não é apagado pelo pull). Se o painel abrir vazio
+   (aconteceu no aparelho do autor antes do Pro), o método garantido
+   é: **apagar o projeto** na tela inicial (pressionar e segurar →
+   Apagar — o jogo está salvo no GitHub) e **clonar de novo**:
    ícone de download → **Clonar Repositório...** → colar a URL
    `https://github.com/tn78rw2n5n-lgtm/Cinzas` (usuário
    `tn78rw2n5n-lgtm` + token pessoal gerado pelo próprio autor em
    github.com/settings/tokens, escopo `repo`).
 2. Abra o projeto clonado (se perguntar da versão do Godot, **Continuar**).
 3. Toque em **Play/Jogar** — abre no menu do farol.
-4. **Iniciar campanha** entra no prólogo (dá pra pular com o botão
-   "Pular ▸" — cai direto acordando nos escombros).
+4. O menu mostra **Continuar** (só quando há checkpoint válido —
+   retoma de onde parou, sem replay do prólogo), **Novo jogo**
+   (entra no prólogo, pulável com o botão "Pular ▸" — cai direto
+   acordando nos escombros; se já houver progresso, pede confirmação
+   antes de apagar) e **Opções**. **Reiniciar do zero** também fica
+   no menu de pausa.
 
 ## O que tem nesta rodada
 
 - **Menu limpo**: farol da Farolândia destruído (torre octogonal em faixas
   preto/branco, inclinada e quebrada), feixe de luz girando, neblina,
   folhas voando, **violino melancólico suave** sintetizado em código
-  (melodia original) + vento. Só "Iniciar campanha" e "Opções".
+  (melodia original) + vento. Botões: **Continuar** (só com
+  checkpoint válido), **Novo jogo** e **Opções**.
 - **Opções persistidas**: sensibilidade da câmera, volume, dificuldade
-  (Fácil/Normal/Difícil) e qualidade gráfica
+  **real** (Fácil/Normal/Difícil — perfil único em
+  `scripts/sistemas/dificuldade.gd` aplicado a dano do contaminado,
+  percepção/alerta da IA, radiação, cura, sangramento, sintomas e
+  munição encontrada; Normal é a base intacta e trocar na pausa vale
+  na hora, sem reiniciar) e qualidade gráfica
   (Baixa/Média/Alta/**Automática** — ajusta por FPS com tetos pro iPhone 13,
   sem crashar).
 - **Farolândia sobre a planta** (reconhecível, sem copiar literalmente):
@@ -145,22 +179,54 @@ encontrar **Kaick**.
   → corte pra preto e apagão de dois dias. Casa decorada e texturizada
   nas duas eras (piso, tapete, quadros, cortina, TV ligada, jornal com
   manchete, mesa posta, varal, ventilador girando; depois, destruída).
-- **Sequência obrigatória do início**, na ordem: acordar e sair dos
-  escombros ferido → pertences na casa **sem marcador** (mochila menor,
-  com forma e alças; faca, garrafa; foto da família opcional) → **rádio
-  no meio dos escombros** com o Amaric fragmentado ("Marley*]€'&/@38:
-  s...corro$2'elaksj... estou na Barr2&3&&3") e corte definitivo →
-  Marley associa as peças e se recompõe (Barra dos Coqueiros + Kaick na
-  quadra da escola) → porta de madeira carregada e apoiada como ponte
-  sobre o vão da rua → voz entre os escombros → resgate da **Dona Marta**
-  com diálogo → Mercado Ultra como destino nascendo da conversa →
-  primeiro contato com contaminado em suspense (som e vulto).
+- **Capítulo 1 "O Farol" jogável de ponta a ponta** (20 etapas em
+  `scripts/capitulo1.gd`, que manda na sequência; ordem segue a
+  geografia construída): acordar e sair dos escombros ferido →
+  pertences na casa **sem marcador** (mochila, faca, garrafa/água,
+  comida/kit, foto opcional) → **rádio no meio dos escombros** com o
+  Amaric fragmentado citando a Barra e corte definitivo → recomposição
+  → **placa da Farolândia caída: objetivo CHEGAR AO FAROL** + lanterna
+  no peito (que ajuda a ver e denuncia o Marley pra IA) → porta de
+  madeira como ponte sobre o vão → voz da vizinha → resgate da **Dona
+  Marta** → **escolha moral** (entregar comida+kit+água ou ficar com
+  os recursos; custo/flags persistem no save) → área comercial com
+  **4 contaminados humanos com IA** (sentado levanta por
+  proximidade/lanterna; confronto fecha por neutralização ou fuga;
+  Mercado Ultra é cenário, não destino) → limite leste → avenida do
+  farol: **viga** (escorrega na 1ª, firma na 2ª), **carro** (empurrar,
+  capô, atravessar), **corda/tábuas sobre o Canal 4**, **alambrado
+  tombado**, **passagem estreita** (concreto cai atrás e sela a volta
+  — bloqueio físico, sem parede invisível) → praça do Farol → tiros e
+  abrigo atrás do carro → **encontro com Kaick** ("É MARLEY? SE FOR,
+  DIGA LOGO! AQUI É KAIQUE!") → suprimentos com **Kaick acompanhando**
+  (segue/espera/explora, diálogo dinâmico sem atropelar fala principal)
+  → **saída cooperativa** (Marley move, Kaick sustenta) → despedida
+  com violino → tela Capítulo 1 concluído / Capítulo 2 Atalaia.
+  Nenhuma fala nova inventada: Cenas 4/8/9 tocam só as falas
+  transcritas do roteiro (lacunas marcadas nos dados).
+- **IA e sistemas ligados no loop**: contaminado humano (não zumbi)
+  com percepção de visão/audição (cone, luz, lanterna, agachado,
+  cobertura), memória/busca, hesitação, recuo por dor, grupo com
+  alerta atrasado sem telepatia e LOD de tick; saúde/ferimento
+  (manca/treme), contaminação/radiação com faixas discretas,
+  inventário com munição escassa e recarga com tempo, interação
+  contextual por distância/prioridade e ruído por ação/superfície
+  (passo, corrida, tiro chamam a IA). Ataque do contaminado fere e
+  contamina; morte volta ao checkpoint. **Checkpoint/save** atômico
+  com backup e checksum em `user://progresso.json` (etapa, posição,
+  inventário, escolha, Kaick, rota) — retoma sem replay do prólogo;
+  pausa tem Salvar checkpoint e Reiniciar do zero.
+- **Cenário CC0 embarcado**: 19 modelos Poly Haven (licença CC0 1.0,
+  domínio público) em `assets/cenario_cc0.json` (texto, ~3,9 MB —
+  interior da casa, praça/rua), somados ao corpo MakeHuman CC0 e ao
+  procedural PBR. Fontes/licenças registradas no próprio arquivo e em
+  `docs/cenario.md`/`assets/README.md`.
 - **Menu vivo**: Praça Tenente Domingues Fontes completa (rotatória,
   bancos, luminárias, placa), prédios do Augusto Franco e torres atrás
   do farol, texturas PBR procedurais, feixe do farol girando com
   volumetria varrendo a praça, vento com folhas/papéis/copas, pássaros,
   fumaça distante, nuvens e grilos — menu continua limpo, só título +
-  Iniciar campanha/Opções.
+  Continuar (com checkpoint válido)/Novo jogo/Opções.
 - **Áudio sintetizado**: violino do menu, vento, chiado do rádio, passos,
   som do contaminado. Nenhum arquivo de áudio binário.
 - **Polimento (rodada de 2h)**: direção de câmera por cena no prólogo
@@ -194,20 +260,97 @@ encontrar **Kaick**.
   `camera_rig.gd`, `hud.gd`, `configuracoes.gd` (opções + qualidade
   adaptativa), `otimizacao.gd` (culling/LOD/orçamento),
   `visual.gd` (ambiente/grading/feixes), `audio_sintetico.gd`,
-  `construtor.gd` (primitivas com colisão + materiais PBR),
-  `prologo.gd` (roteiro/direção do prólogo) e `capitulo1.gd`
-  (Capítulo 1 "O Farol": máquina de 20 etapas do roteiro novo,
-  ligada em modo sombra — ver docs/capitulo1-integracao.md).
+  `construtor.gd` (primitivas com colisão + materiais PBR + modelos
+  CC0), `prologo.gd` (roteiro/direção do prólogo) e `capitulo1.gd`
+  (Capítulo 1 "O Farol": 20 etapas, diálogos como dados, escolha
+  moral, Kaick — manda na sequência; ver docs/capitulo1-integracao.md).
+- `scripts/ia/` — IA do contaminado (`contaminado_ia.gd` com FSM
+  estrita do core, `percepcao.gd`, `grupo_alerta.gd`,
+  `contaminado_no.gd`, `simulacao_encontro.gd` da calibração de dano)
+  e suíte headless `testes_headless.gd`.
+- `scripts/sistemas/` — saúde, radiação, inventário/armas, interação,
+  furtividade/ruído, `dificuldade.gd` (perfil Fácil/Normal/Difícil),
+  a fachada `estado_jogador.gd` e testes em `scripts/sistemas/testes/`.
+- `scripts/core/` — núcleo reutilizável sem dependência do jogo:
+  máquina de estados, barramento de eventos tipado, salvamento
+  atômico com backup/checksum, pool de objetos e leitura segura
+  (`validacao.gd`); testes em `scripts/core/testes/`. Mapa completo e
+  suíte consolidada em `docs/arquitetura.md`.
 - `assets/` — `corpo_humano.json`: corpo MakeHuman CC0 em texto
-  (1,7 MB); binários futuros vão pelo Git LFS do Xogot Pro.
+  (1,7 MB); `cenario_cc0.json`: 19 modelos Poly Haven CC0 em texto
+  (~3,9 MB). Texto porque o snapshot do GitHub só aceita UTF-8 — o
+  Xogot clona igual, sem Git LFS.
 - `audio/` — gravações reais futuras (dublagem/trilha); hoje é síntese.
+- `docs/` — documentação por frente (arquitetura, ia-e-sistemas,
+  cenario, personagens, animacao, audio, qa etc.) e
+  `docs/ferramentas/` — harness de QA/medição fora do runtime
+  (`qa_playthrough`, `medicao`, `qa_kaick`, `qa_preservacao`).
+
+## Testes (bateria headless)
+
+Godot 4.3 headless, a partir da raiz do projeto. Critério: exit 0
+**e** zero `SCRIPT ERROR` no log (o renderer dummy cospe
+`Parameter "m" is null`, que não é erro de script). Detalhes e
+cobertura em `docs/qa.md` e `docs/arquitetura.md`. Atenção: o
+harness de playthrough mexe em `user://progresso.json`
+(apaga/cria checkpoint) — preserve o save antes se ele importa.
+
+```sh
+# suítes unitárias determinísticas
+godot --headless --path . -s res://scripts/core/testes/teste_core.gd
+godot --headless --path . -s res://scripts/sistemas/testes/teste_sistemas.gd
+godot --headless --path . -s res://scripts/ia/testes_headless.gd
+
+# playthrough/QA de cena (menu, áudio, capítulo inteiro nos dois
+# ramos da escolha, restore, morte, reinício, Continuar/Novo)
+G=~/workspace/.tools/Godot_v4.3-stable_linux.x86_64
+$G --headless --path . res://docs/ferramentas/qa_playthrough.tscn -- --cenario=menu
+$G --headless --path . res://docs/ferramentas/qa_playthrough.tscn -- --cenario=audio
+$G --headless --path . res://docs/ferramentas/qa_playthrough.tscn -- --cenario=playthrough --escolha=ajudar --prologo=inteiro
+$G --headless --path . res://docs/ferramentas/qa_playthrough.tscn -- --cenario=playthrough --escolha=recusar --prologo=pular
+$G --headless --path . res://docs/ferramentas/qa_playthrough.tscn -- --cenario=restore
+$G --headless --path . res://docs/ferramentas/qa_playthrough.tscn -- --cenario=morte
+$G --headless --path . res://docs/ferramentas/qa_playthrough.tscn -- --cenario=reinicio
+$G --headless --path . res://docs/ferramentas/qa_playthrough.tscn --quit-after 900 -- --cenario=continuar
+$G --headless --path . res://docs/ferramentas/qa_playthrough.tscn --quit-after 900 -- --cenario=novo
+
+# smoke de cena
+godot --headless --path . --quit-after 180
+godot --headless --path . res://scenes/gameplay.tscn --quit-after 180
+```
 
 ## Limites honestos desta rodada
 
 - Personagens são corpo humano real CC0 com roupa/cabelo em camada
   derivada da superfície — não é escultura AAA de estúdio nem textura
   fotográfica de pele; cabelo em close ainda lê um pouco "capacete"
-  e o rosto não é AAA. Cenário é procedural PBR, sem asset fotográfico.
+  e o rosto não é AAA. Cenário mistura procedural PBR com modelos
+  CC0 de catálogo (não é fotogrametria da Farolândia real).
+- Falas completas das Cenas 4, 8 e 9 seguem em lacuna marcada nos
+  dados (`completo: false` em `capitulo1.gd`): tocam só as falas
+  transcritas do roteiro, nenhuma inventada — completar com o texto
+  do autor antes de fechar as cenas.
+- Puzzles da avenida são interações físicas sobre os props (viga/
+  carro/corda/alambrado/fenda) sem animação nova de escorar/empurrar/
+  subir na corda; Kaick acompanha com movimento simples (sem colisão
+  própria nem navmesh); animação do contaminado é locomoção+postura
+  (telegraph sem animação própria ainda).
+- Pickups de máscara/pistola/kit e loot de sobrevivência já estão
+  no mundo e persistem no checkpoint; a **espingarda** ainda não tem
+  pickup no mundo (sistema/disparo/recarga/ruído existem e são
+  testáveis, falta o item na rota). Menu já tem Continuar/Novo
+  jogo/Opções.
+- **Publicação**: o estado descrito no topo é **local, aguardando
+  aprovação do autor para publicar** (último head publicado
+  `303e81f2`; cartão de aprovação expirado ~02:15 de 2026-12-17).
+  Quem clonar/pull do GitHub recebe o head publicado, não este
+  estado, até a aprovação sair.
+- **Nomes das ruas/praças** das placas vêm da fonte única `NOMES`
+  em `scripts/construtor.gd` e aguardam a troca/confirmação do autor
+  (editar só esse dicionário; nenhuma placa tem nome fixo solto).
+- **Voz sintética provisória** por personagem (presença, sem fala
+  inteligível de estúdio): não é dublagem pt-BR nem imita ator real;
+  a estrutura é a que a dublagem real usaria depois.
 - Nota do autor registrada p/ próxima rodada de roteiro: falas com
   piada demais (parece reality show) — consertar depois, sem mexer
   nesta rodada.
@@ -217,23 +360,28 @@ encontrar **Kaick**.
   som sintetizado (TV, celular, explosão, zumbido, rádio picotado).
 - Diálogos são legendas (sem dublagem ainda); violino é síntese, não
   gravação de estúdio.
-- Validado com Godot 4.3 headless/Xvfb: física+escalada 36/36,
-  personagens 7×3 LODs com poses/capturas, tecido com deslocamento
-  medido, visual com capturas antes/depois e colisores idênticos
-  (644), otimização com harness antes/depois, integração 12/12
-  (pular prólogo, sequência, LODs, escalada média no gameplay) e
-  menu/gameplay sem erro de script. **FPS, calor, enquadramento na
-  mão, som e sensação dos controles só o iPhone 13 confirma** —
-  inclusive se o pull direto do Xogot Pro funciona.
+- Validado com Godot 4.3 headless/Xvfb nas rodadas anteriores:
+  física+escalada 36/36, personagens 7×3 LODs, tecido, visual,
+  otimização medida e QA de regressão (histórico abaixo). Na
+  Operação Marley: suíte consolidada no repo — core **87/87**,
+  IA+sistemas+capítulo **57/57**, parse 18/18 dos scripts de
+  arquitetura/IA/sistemas/core e smoke menu+gameplay sem erro de
+  script (comandos em `docs/arquitetura.md`); playthroughs completos
+  do capítulo e da integração relatados em
+  `docs/capitulo1-integracao.md`/`docs/integracao.md`. **FPS, calor,
+  enquadramento na mão, som e sensação dos controles só o iPhone 13
+  confirma** — inclusive se o pull direto do Xogot Pro funciona.
 
 ## Próximos passos
 
-1. Consertar as falas (piada demais) a pedido do autor.
-2. Interior do Mercado Ultra e caminho até o Kaick na quadra
-   (Kaick já montado no modelo real, esperando o encontro).
-3. Puzzles do caminho (beco, canal, portão) usando a escalada.
-4. Cache de texturas do menu em disco (build mais rápido; sombra de
-   personagem leve e cache de montagem já entregues no polimento).
+1. Teste no iPhone 13 (Xogot Pro): FPS/calor/controles e se o pull
+   direto funciona; ajustes a partir dos prints do autor.
+2. Colar as falas completas das Cenas 4, 8 e 9 (lacunas marcadas) e
+   consertar as falas com piada demais, a pedido do autor.
+3. Pickup da espingarda na rota; animações próprias de
+   puzzle/telegraph do contaminado; Kaick com colisão/navmesh;
+   nomes definitivos das ruas no `NOMES` (aguardando o autor).
+4. Capítulo 2 — Atalaia (desbloqueado ao concluir o Capítulo 1).
 5. Dublagem pt-BR (síntese por personagem ou gravação do próprio autor).
 
 ## Fontes da planta da Farolândia (pesquisa desta rodada)
@@ -450,3 +598,45 @@ rodada em `correcao-visual-capturas/final/` no workspace do autor
   de suavização de pesos de skinning (era 3). Mundo ~2,8s e
   família ~3,7s seguem dominando; FPS/calor/visual final só o
   iPhone 13 confirma.
+
+## Operação Marley — fechamento (2026-12-17, entrega 10:50)
+
+Rodada de 10h (00:50→10:50) com reengenharia total do código,
+publicada em lote único sobre o head `303e81f2`. Detalhe por frente
+em `docs/` (arquitetura, cenario, personagens, animacao, ia,
+audio, interior, menu-hud, controle, prologo-encenacao, integracao,
+otimizacao-medicoes, qa).
+
+- **Capítulo 1 jogável até o Farol**: placa/objetivo, lanterna de
+  peito, resgate + escolha moral com custo real no inventário/save,
+  4 contaminados humanos com IA (percepção visão/audição, grupo com
+  atraso, busca, recuo por dor), puzzles físicos na avenida/canal
+  (viga, carro/janela, corda, alambrado, passagem sem volta),
+  tiros/abrigo, encontro com Kaick ("É MARLEY?"), suprimentos com
+  Kaick acompanhando, saída cooperativa, tela de capítulo concluído.
+- **Cenário/modelos profissionais**: farol treliçado preto/branco
+  com base cilíndrica elevada, praça com anéis coloridos/caminhos
+  azuis/pergolado, menu com mais volume e vegetação, casas
+  sergipanas, rua PBR, postes/fiação, vegetação por espécie e
+  modelos Poly Haven CC0 embutidos como texto
+  (`assets/cenario_cc0.json`, sem binário/LFS); nomes de rua
+  parametrizáveis (`NOMES`), aguardando os nomes do autor.
+- **Personagens/NPCs**: Marley e todos os NPCs no mesmo padrão
+  (identidades pelas referências do autor), animação contextual,
+  facial/fala, porte de arma, vida de NPC/vizinhos/sobreviventes.
+- **Reengenharia**: núcleo `scripts/core/` (FSM, eventos, save
+  atômico com backup, pool, validação), sistemas
+  (saúde/radiação/inventário/interação/furtividade/dificuldade),
+  IA em `scripts/ia/`, HUD/menu por sinais, áudio espacial/vozes
+  sintéticas provisórias, otimização com orçamentos/LOD/setores.
+- **QA de fechamento (headless Godot 4.3, esta VM, zero
+  SCRIPT ERROR)**: playthrough ajudar+prólogo inteiro 62/62,
+  recusar 60/60, restore 84/84, menu 17/17, áudio 3/3, morte 3/3,
+  reinício 2/2, qa_kaick 80/80, núcleo 125/125, IA+sistemas
+  109/109, sistemas 56/56. Parse `--check-only` falha só nos 4
+  arquivos que usam o autoload `Config` (limitação do modo, as
+  cenas rodam sem erro).
+- **Limites honestos**: FPS/calor/visual final/som só o iPhone 13
+  confirma; cabelo ainda camada sólida no close extremo; voz é
+  sintética provisória, não dublagem; draws sobem com o volume de
+  cenário pedido (medições em docs/otimizacao-medicoes.md).

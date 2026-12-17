@@ -12,6 +12,8 @@ extends RefCounted
 ##   var cand: Dictionary = inter.melhor_candidato(marley_pos, frente)
 ##   if not cand.is_empty(): inter.interagir(String(cand["id"]))
 
+const Validacao := preload("res://scripts/core/validacao.gd")
+
 signal interagiu(id: String, dados: Dictionary)
 signal candidato_mudou(id: String)  # "" = nenhum (HUD esconde o botão)
 
@@ -22,12 +24,13 @@ var _candidato_atual: String = ""
 func registrar(id: String, pos: Vector3, opcoes: Dictionary = {}) -> void:
 	_registro[id] = {
 		"pos": pos,
-		"raio_m": float(opcoes.get("raio_m", 1.8)),
-		"prioridade": int(opcoes.get("prioridade", 0)),
-		"texto": String(opcoes.get("texto", "Interagir")),
-		"dados": (opcoes.get("dados", {}) as Dictionary).duplicate(),
-		"habilitado": bool(opcoes.get("habilitado", true)),
-		"uso_unico": bool(opcoes.get("uso_unico", false)),
+		"raio_m": Validacao.numero(opcoes, "raio_m", 1.8, 0.0, 1000.0),
+		"prioridade": Validacao.inteiro(opcoes, "prioridade", 0,
+			-1000000, 1000000),
+		"texto": Validacao.texto(opcoes, "texto", "Interagir"),
+		"dados": Validacao.dicionario(opcoes, "dados"),
+		"habilitado": Validacao.booleano(opcoes, "habilitado", true),
+		"uso_unico": Validacao.booleano(opcoes, "uso_unico", false),
 	}
 
 
@@ -59,8 +62,28 @@ func total() -> int:
 ## Melhor interagível ao alcance: pontua prioridade alta, perto e na
 ## frente do olhar. Retorna {} se nenhum. Emite candidato_mudou
 ## quando o escolhido troca (HUD não precisa fazer polling de texto).
+##
+## Candidato correto entre vizinhos (faca/garrafa a 0,63m no mesmo
+## balcão, Frente U):
+## - distância HORIZONTAL: item sobre balcão (y=0,8) não pode parecer
+##   mais longe que o do chão — o raio é alcance do braço no plano.
+## - atrás do Marley não é candidato (dot < -0,2, além de ~102°),
+##   salvo colado nele (<=0,4m, já encostou): botão não oferece o
+##   que ele não está vendo.
+## - histerese: quem já é o candidato ganha um bônus pequeno, então
+##   o botão não fica piscando faca/garrafa a cada passo miúdo;
+##   virar o olhar pro outro item vence o bônus e troca.
+## - prefixo opcional filtra o registro (ex.: "item:"): sem isso um
+##   interagível de outra etapa com prioridade maior (escombros)
+##   roubava o candidato e a etapa atual ficava sem botão nenhum.
+const BONUS_CANDIDATO_ATUAL: float = 0.35
+const DOT_MINIMO_FRENTE: float = -0.2
+const DISTANCIA_COLADO_M: float = 0.4
+
+
 func melhor_candidato(pos_jogador: Vector3,
-		frente_jogador: Vector3 = Vector3.ZERO) -> Dictionary:
+		frente_jogador: Vector3 = Vector3.ZERO,
+		prefixo: String = "") -> Dictionary:
 	var melhor: Dictionary = {}
 	var melhor_pontos: float = -1.0e9
 	var frente: Vector3 = frente_jogador
@@ -69,26 +92,35 @@ func melhor_candidato(pos_jogador: Vector3,
 	if tem_frente:
 		frente = frente.normalized()
 	for id: String in _registro:
+		if prefixo != "" and not id.begins_with(prefixo):
+			continue
 		var r: Dictionary = _registro[id]
 		if not bool(r["habilitado"]):
 			continue
 		var delta: Vector3 = (r["pos"] as Vector3) - pos_jogador
+		delta.y = 0.0
 		var dist: float = delta.length()
 		if dist > float(r["raio_m"]):
 			continue
+		var dot_frente: float = 0.0
+		if tem_frente and dist > 0.05:
+			dot_frente = frente.dot(delta / dist)
+			if dot_frente < DOT_MINIMO_FRENTE \
+					and dist > DISTANCIA_COLADO_M:
+				continue  # de costas: não interage com o que não vê
 		var pontos: float = float(r["prioridade"]) * 10.0 - dist * 2.0
 		if tem_frente and dist > 0.05:
-			var d_h: Vector3 = delta
-			d_h.y = 0.0
-			if d_h.length() > 0.01:
-				# Na frente do olhar ganha; atrás perde (não interage de costas).
-				pontos += frente.dot(d_h.normalized()) * 3.0
+			# Na frente do olhar ganha; de lado perde um pouco.
+			pontos += dot_frente * 3.0
+		if id == _candidato_atual:
+			pontos += BONUS_CANDIDATO_ATUAL
 		if pontos > melhor_pontos:
 			melhor_pontos = pontos
 			melhor = {"id": id, "texto": String(r["texto"]),
 				"distancia": dist, "prioridade": int(r["prioridade"]),
 				"dados": (r["dados"] as Dictionary).duplicate()}
-	var novo_id: String = String(melhor.get("id", ""))
+	var novo_id: String = String(melhor["id"]) \
+		if not melhor.is_empty() else ""
 	if novo_id != _candidato_atual:
 		_candidato_atual = novo_id
 		candidato_mudou.emit(novo_id)

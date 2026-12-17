@@ -26,8 +26,13 @@ extends RefCounted
 ## descartado silenciosamente na próxima emissão. Emitir de dentro de
 ## um ouvinte é seguro (a lista é fotografada antes de chamar).
 
+## Teto de emissão reentrante (ouvinte que emite o próprio evento):
+## sem ele, um ouvinte recursivo é stack overflow no aparelho.
+const PROFUNDIDADE_MAX: int = 16
+
 var _tipos: Dictionary = {}       # StringName -> Array[int]
 var _ouvintes: Dictionary = {}    # StringName -> Array[Callable]
+var _profundidade: int = 0
 
 
 ## Declara um evento e o esquema dos argumentos ([param tipos] é um
@@ -40,6 +45,12 @@ func definir_evento(nome: StringName, tipos: Array = []) -> bool:
 		return false
 	var esquema: Array[int] = []
 	for tipo: Variant in tipos:
+		# Esquema lixo (999, "int", -1) recusado na declaração: tipo
+		# impossível faria toda emissão futura falhar em silêncio.
+		if typeof(tipo) != TYPE_INT or int(tipo) < 0 \
+				or int(tipo) >= TYPE_MAX:
+			push_warning("Eventos: tipo inválido no esquema de %s" % nome)
+			return false
 		esquema.append(int(tipo))
 	_tipos[nome] = esquema
 	_ouvintes[nome] = []
@@ -88,14 +99,19 @@ func emitir(nome: StringName, argumentos: Array = []) -> int:
 		return -1
 	if not _argumentos_validos(nome, argumentos):
 		return -1
+	if _profundidade >= PROFUNDIDADE_MAX:
+		push_warning("Eventos: emissão reentrante demais em %s" % nome)
+		return -1
 	var foto: Array = (_ouvintes[nome] as Array).duplicate()
 	var chamados: int = 0
+	_profundidade += 1
 	for ouvinte: Callable in foto:
 		if ouvinte.is_valid():
 			ouvinte.callv(argumentos)
 			chamados += 1
 		else:
 			desassinar(nome, ouvinte)
+	_profundidade -= 1
 	return chamados
 
 

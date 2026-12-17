@@ -24,6 +24,8 @@ e ligar no gameplay sem acoplar.
 | `scripts/sistemas/interacao.gd` | Registro de interagíveis (distância/prioridade/frente do olhar) |
 | `scripts/sistemas/furtividade.gd` | Raios de ruído por ação/superfície, visibilidade, cobertura pura |
 | `scripts/sistemas/estado_jogador.gd` | Fachada: saúde+radiação+inventário+interação+emissão de ruído |
+| `scripts/sistemas/dificuldade.gd` | Perfil único Fácil/Normal/Difícil (multiplicadores; Normal = 1,0) |
+| `scripts/ia/simulacao_encontro.gd` | Simulação do encontro que calibrou o dano das armas (Frente BF) |
 
 ## IA do contaminado
 
@@ -33,7 +35,8 @@ e ligar no gameplay sem acoplar.
 pausas) → `SUSPEITA` (medidor ≥ 0,35: para e foca) → `INVESTIGAR`
 (vai ao ponto do ruído/alerta e olha em volta) → `PERSEGUIR` (alvo
 confirmado, com **hesitação** inicial e oscilação lateral — não corre
-reto) → `ATACAR` (telegraph 0,45s + golpe + cooldown; contato
+reto) → `ATACAR` (telegraph 0,45s + golpe de **12** de dano base
+(`DANO_ATAQUE`, × agressividade × dificuldade) + cooldown; contato
 contamina) → `BUSCAR` (perdeu de vista: última posição + arredores)
 → `PERDER_ALVO` (desistiu, volta pra casa) → rotina. `RECUAR_FERIDO`
 quando HP ≤ limiar de dor do indivíduo (recua de frente pra ameaça,
@@ -85,7 +88,7 @@ var saida: Dictionary = ia.atualizar(delta, {
 # saida = {velocidade_desejada, direcao_olhar, estado, estado_nome,
 #          alerta, ve_alvo, sentado}
 ia.ouvir_ruido(pos, "corrida", 11.0)
-ia.aplicar_dano(42.0, pos_do_tiro)
+ia.aplicar_dano(50.0, pos_do_tiro)  # dano da pistola (Frente BF)
 # sinais: estado_mudou, alvo_confirmado, perdeu_alvo, ataque_iniciado,
 #         ataque_acertou(dano), recuou_ferido, neutralizado
 ```
@@ -116,9 +119,14 @@ jog.atualizar(delta, {"taxa_ambiental": 0.6, "em_contato": false})
   corta 75% da ambiental e 30% do contato. Sinais `nivel_mudou`,
   `faixa_mudou` (HUD discreto, sem barra gigante).
 - **Inventário/armas**: comida/água/kit/munições/documentos com teto
-  de mochila; faca (34 dano, silenciosa, 1,6m), pistola 9mm (42,
-  pente 8, recarga 1,6s, ruído 45m), espingarda (95, pente 4,
-  recarga 2,6s, ruído 62m). `atirar()`/`recarregar()` retornam
+  de mochila; faca (**40** dano, silenciosa, alcance **1,9m** —
+  bate de fora do alcance do golpe do contaminado, 1,7m), pistola
+  9mm (**50**, pente 8, recarga 1,6s, ruído 45m), espingarda
+  (**110**, pente 4, recarga 2,6s, ruído 62m). Dano calibrado na
+  simulação do encontro (Frente BF, `ia/simulacao_encontro.gd`)
+  contra HP 100 do contaminado: pistola 2 tiros neutralizam, faca
+  2 golpes deixam 20 HP (recua/foge) e 3 neutralizam, espingarda
+  1 tiro a curta distância neutraliza. `atirar()`/`recarregar()` retornam
   dicionários; quem resolve acerto é a integração (raycast), o ruído
   sai por `jog.atirar(pos)`.
 - **Interação**: `registrar(id, pos, {raio_m, prioridade, texto,
@@ -152,18 +160,19 @@ jog.atualizar(delta, {"taxa_ambiental": 0.6, "em_contato": false})
 - `atualizar_ia(delta, ctx)` e `ruido_para_contaminados(pos, tipo,
   raio)` pro loop do gameplay.
 
-## Pronto pra ligar (integração central)
+## Ligação no gameplay (estado real)
 
-1. Gameplay instanciar `contaminado_no.gd` ×4 na área comercial com
-   corpo visual filho, ligar `ataque_acertou` →
-   `jog.receber_ataque_contaminado(dano)`, `definir_ambiente` com a
-   lanterna do peito, e `jog.ruido_emitido` → nós.
-2. HUD reagir aos sinais (candidato de interação, faixa de
-   contaminação discreta, ferimento) — nenhum sistema conhece o HUD.
-3. Armas no mundo (pegar pistola/espingarda/máscara via interação),
-   raycast de tiro → `no.aplicar_dano(dano, origem)`.
-4. Animação por estado (`estado_nome()` + `sentado` + telegraph de
-   ataque) — frente de personagens.
+Já ligado em `gameplay.gd`: os 4 contaminados instanciados na área
+comercial com corpo visual, `ataque_acertou` → dano+contaminação no
+jogador, `definir_ambiente` com luz/lanterna do peito,
+`jog.ruido_emitido` → nós da IA, HUD reagindo aos sinais, pickups de
+máscara/pistola/kit e loot no mundo pelo botão de interação
+(persistidos no checkpoint) e raycast de tiro/faca →
+`aplicar_dano`. Dificuldade Fácil/Normal/Difícil aplicada de verdade
+(`dificuldade.gd`; trocar na pausa vale na hora nos contaminados já
+instanciados). Ainda falta: pickup da **espingarda** na rota (o
+sistema existe, o item no mundo não) e animação própria de
+telegraph do ataque (hoje locomoção+postura).
 
 ## Testes
 
