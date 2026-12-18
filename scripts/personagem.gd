@@ -1802,7 +1802,8 @@ func _animar(delta_bruto: float) -> void:
 			_rng.randf_range(-0.03, 0.03)) * (0.4 if olhar_fixo else 1.0) \
 			* (1.0 - 0.45 * _p_falando)
 		_sacada_t = _rng.randf_range(0.35, 1.3) \
-			* (2.2 if _cont_peso > 0.5 and not olhar_fixo else 1.0)
+			* (2.2 if _cont_peso > 0.5 and not olhar_fixo else 1.0) \
+			* (1.18 if _p_falando > 0.6 else 1.0)
 	_sacada *= exp(-delta * 6.0)
 	# Troca grande de olhar costuma vir com piscar (humano faz isso
 	# pra esconder o borrão da sacada).
