@@ -53,7 +53,7 @@ func _montar_revestimento_cozinha() -> void:
 			var y := 1.10 + float(linha) * 0.285
 			var z := -14.30 + float(coluna) * 0.305
 			var variacao := 0.035 * sin(float(linha * 11 + coluna * 7))
-			var cor := ceramica.lightened(variacao)
+			var cor := ceramica.darkened(absf(variacao)) if variacao < 0.0 else ceramica.lightened(variacao)
 			azulejos.caixa(Vector3(4.296, y, z), Vector3(0.028, 0.265, 0.285), cor)
 	# Faixa de acabamento mais escura no limite inferior do revestimento.
 	base.caixa(Vector3(4.285, 0.94, -13.25), Vector3(0.055, 0.055, 2.55), Color(0.48, 0.43, 0.35))
