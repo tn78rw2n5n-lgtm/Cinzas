@@ -262,6 +262,11 @@ var _ind_ombro_assim: float = 0.0
 var _ind_peso_pref: float = 0.0
 var _ind_peso_amp: float = 1.0
 var _ind_piscar: float = 1.0
+# Assimetrias faciais estáveis: cada pessoa sorri, tensiona e enfatiza
+# um lado do rosto de forma ligeiramente diferente.
+var _face_sorriso_assim: float = 0.0
+var _face_sobr_assim: float = 0.0
+var _face_tensao: float = 0.0
 var _l_perna: float = 0.92  # quadril->tornozelo (case da passada)
 var _apoio: float = 0.0  # -1 peso na esquerda .. +1 na direita
 var _apoio_alvo: float = 0.0
@@ -970,6 +975,11 @@ func montar(opcoes: Dictionary) -> void:
 	_ind_peso_pref = rng_ind.randf_range(-0.38, 0.38)
 	_ind_peso_amp = rng_ind.randf_range(0.72, 1.18)
 	_ind_piscar = rng_ind.randf_range(0.85, 1.22)
+	# Traços faciais sutis e persistentes: não mudam a identidade a
+	# cada fala, mas impedem sorrisos e caretas perfeitamente espelhados.
+	_face_sorriso_assim = rng_ind.randf_range(-0.18, 0.18)
+	_face_sobr_assim = rng_ind.randf_range(-0.0007, 0.0007)
+	_face_tensao = rng_ind.randf_range(0.88, 1.12)
 	# Relógios dessincronizados já no nascimento.
 	_resp_fase = rng_ind.randf_range(0.0, TAU)
 	_proximo_gesto = rng_ind.randf_range(2.5, 8.0)
@@ -1908,6 +1918,8 @@ func _animar(delta_bruto: float) -> void:
 			var tremor_sob: float = _cont_peso * 0.00055 \
 				* sin(_tempo * 17.3 + _fase_ind * 3.0
 					+ float(lado_sob) * 2.1) * sin(_tempo * 5.7)
+			var lado_fator: float = 1.0 + _face_sobr_assim \
+				* (1.0 if lado_sob == 0 else -1.0)
 			var enfase_sob: float = _p_falando * _fala_sobr \
 				* _fala_sobr_ganho * 0.0024 \
 				* (1.0 if lado_sob == 0 else 0.82)
@@ -1915,8 +1927,9 @@ func _animar(delta_bruto: float) -> void:
 				* 0.0035 * k_rosto
 			(sob_no as Node3D).position = (base_sob[0] as Vector3) \
 				+ Vector3(-sinal_sob * juntar_sob,
-					float(ex[0]) - float(ex[1]) * 0.0022
-						+ assimetria_sob + tremor_sob + enfase_sob, 0.0)
+					(float(ex[0]) - float(ex[1]) * 0.0022) \
+						* lado_fator + assimetria_sob + tremor_sob \
+						+ enfase_sob * lado_fator, 0.0)
 			var rot_sob: Vector3 = base_sob[1] as Vector3
 			rot_sob.z += sinal_sob * float(ex[1]) * 0.34
 			(sob_no as Node3D).rotation = rot_sob
@@ -1934,9 +1947,17 @@ func _animar(delta_bruto: float) -> void:
 			* lerpf(1.0, _fala_largura, _p_falando) \
 			* (1.0 + 0.22 * _p_rindo)
 		_facial_dy = float(ex[5])
+		# Sorriso humano raramente é perfeitamente simétrico: um canto
+		# sobe um pouco antes/mais que o outro. A tensão também aperta
+		# discretamente a boca quando a fala fica séria.
+		var sorriso_ativo: float = clampf(_expr_pesos.get("alegria", 0.0), 0.0, 1.0)
+		var tensao_fala: float = _p_falando * (1.0 - _fala_largura)
 		_facial_rot = _dor_pulso * 0.06 + _cont_peso * 0.02 \
 			* sin(_tempo * 0.9 + _fase_ind) \
-			+ _cont_peso * 0.012 * sin(_tempo * 13.7 + _fase_ind * 2.0)
+			+ _cont_peso * 0.012 * sin(_tempo * 13.7 + _fase_ind * 2.0) \
+			+ sorriso_ativo * _face_sorriso_assim * 0.075 \
+			- tensao_fala * _face_tensao * 0.018
+		_facial_largura *= 1.0 - tensao_fala * 0.035
 		_aplicar_boca(_facial_abertura, _facial_largura,
 			_facial_dy, _facial_rot)
 	# olhar_para (alvo no mundo) vence o olhar_desvio do diretor:
