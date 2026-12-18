@@ -3602,6 +3602,14 @@ static func _cor_pele(ctx: Dictionary, v: int, contaminado: bool) -> Color:
 				/ (0.00028 * k * k)
 			if da < 4.0:
 				c = c.darkened(0.025 * exp(-da))
+			# Sombra muito suave sob cada asa: dá leitura às narinas sem
+			# desenhar dois pontos pretos artificiais no rosto.
+			var centro_narina := Vector3(sinal2 * 0.0125 * k,
+				olho.y - 0.0505 * k, olho.z + 0.022 * k)
+			var dn2: float = p.distance_squared_to(centro_narina) \
+				/ (0.00011 * k * k)
+			if dn2 < 3.0:
+				c = c.darkened(0.045 * exp(-dn2))
 			var centro_s := Vector3(sinal2 * 0.030 * k,
 				olho.y - 0.058 * k, olho.z + 0.010 * k)
 			var ds: float = p.distance_squared_to(centro_s) \
