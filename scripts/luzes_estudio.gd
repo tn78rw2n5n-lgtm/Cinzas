@@ -6,18 +6,24 @@ extends Node3D
 @export_range(0.0, 1.5, 0.01) var intensidade_principal: float = 1.0
 @export_range(0.0, 1.5, 0.01) var intensidade_preenchimento: float = 1.0
 @export var habilitar_catchlight: bool = true
+@export_group("Temperatura de cor")
+@export var cor_principal: Color = Color(1.0, 0.88, 0.74)
+@export var cor_preenchimento: Color = Color(0.76, 0.84, 1.0)
+@export var cor_rebote: Color = Color(1.0, 0.70, 0.50)
+@export var cor_recorte: Color = Color(0.58, 0.72, 1.0)
+@export var cor_reflexo_olhos: Color = Color(1.0, 0.94, 0.82)
 
 func _ready() -> void:
 	_criar_luz_direcional()
 	_criar_luz("PreenchimentoFrio", Vector3(-0.42, 1.94, -8.95),
-		Color(0.76, 0.84, 1.0), 0.78 * intensidade_preenchimento, 3.8)
+		cor_preenchimento, 0.78 * intensidade_preenchimento, 3.8)
 	_criar_luz("ReboteQuente", Vector3(0.72, 1.72, -9.05),
-		Color(1.0, 0.70, 0.50), 0.34 * intensidade_preenchimento, 3.2)
+		cor_rebote, 0.34 * intensidade_preenchimento, 3.2)
 	_criar_luz("RecorteSuave", Vector3(0.35, 2.12, -11.85),
-		Color(0.58, 0.72, 1.0), 0.38 * intensidade_preenchimento, 3.4)
+		cor_recorte, 0.38 * intensidade_preenchimento, 3.4)
 	if habilitar_catchlight:
 		_criar_luz("CatchlightOlhos", Vector3(-0.12, 1.78, -9.55),
-			Color(1.0, 0.94, 0.82), 0.20 * intensidade_preenchimento, 2.0)
+			cor_reflexo_olhos, 0.20 * intensidade_preenchimento, 2.0)
 
 
 func _criar_luz(nome: String, posicao: Vector3, cor: Color,
@@ -38,7 +44,7 @@ func _criar_luz_direcional() -> void:
 	var luz := DirectionalLight3D.new()
 	luz.name = "LuzPrincipalSuave"
 	luz.rotation_degrees = Vector3(-32.0, -24.0, 0.0)
-	luz.light_color = Color(1.0, 0.88, 0.74)
+	luz.light_color = cor_principal
 	luz.light_energy = 0.62 * intensidade_principal
 	luz.shadow_enabled = false
 	luz.directional_shadow_mode = DirectionalLight3D.SHADOW_ORTHOGONAL
