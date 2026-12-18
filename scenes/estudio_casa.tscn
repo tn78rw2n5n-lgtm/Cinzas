@@ -4,6 +4,8 @@
 
 [node name="EstudioCasa" type="Node3D"]
 script = ExtResource("1")
+exibir_marley = true
+atalhos_teclado = true
 fov_rosto = 36.0
 fov_corpo = 43.0
 duracao_transicao_camera = 0.65
