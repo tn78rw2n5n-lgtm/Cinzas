@@ -53,6 +53,7 @@ Foi iniciado um perfil visual separado para o Marley no estúdio: camisa preta, 
 
 - A malha da camada de calça agora descarta triângulos abaixo da linha de barra configurada em 42,5% da altura do personagem quando a opção bermuda está ativa; a perna do corpo volta a ser exibida como pele nessa região.
 - A máscara que pinta o corpo sob a roupa também respeita a opção de bermuda, evitando que a perna continue marcada como tecido azul depois do recorte.
+- Para a opção de bermuda, a malha corporal usa novamente os triângulos completos em vez da versão otimizada que remove áreas normalmente cobertas por calça; isso permite renderizar a pele das pernas abaixo da barra, com custo adicional de geometria apenas nesse perfil.
 - O identificador do cache de pintura inclui o tipo de peça, para não reutilizar a máscara de bermuda em personagens com calça comprida.
 - Triângulos que atravessam a linha da barra são mantidos nesta etapa para reduzir o risco de buracos. Isso significa que o contorno ainda segue a tesselação original e pode ficar irregular; a barra contínua, o acabamento e a geometria independente continuam pendentes.
 
