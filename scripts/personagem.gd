@@ -3095,26 +3095,50 @@ func _amostrar_animacao(delta: float) -> Dictionary:
 	var quadros: Array = def["quadros"] as Array
 	var fase: float = _anim_t / maxf(_anim_dur, 0.01)
 	fase = fmod(fase, 1.0) if _anim_loop else clampf(fase, 0.0, 1.0)
+	var indice_a: int = 0
 	var a: Array = quadros[0]
 	var b: Array = quadros[quadros.size() - 1]
 	for i: int in quadros.size() - 1:
 		if fase >= float(quadros[i][0]) and fase <= float(quadros[i + 1][0]):
 			a = quadros[i]
 			b = quadros[i + 1]
+			indice_a = i
 			break
 	var span: float = maxf(float(b[0]) - float(a[0]), 0.0001)
 	var k: float = clampf((fase - float(a[0])) / span, 0.0, 1.0)
-	k = k * k * (3.0 - 2.0 * k)
+	# Catmull-Rom limitado: mantém velocidade contínua entre quadros,
+	# em vez de parar e arrancar em cada chave como o smoothstep local.
+	# Em loops, ignora a chave duplicada do fim ao buscar vizinhos.
+	var indice_prev: int = indice_a - 1
+	var indice_next: int = indice_a + 2
+	if _anim_loop:
+		if indice_prev < 0:
+			indice_prev = quadros.size() - 2
+		if indice_next >= quadros.size():
+			indice_next = 1
+	else:
+		indice_prev = maxi(indice_prev, 0)
+		indice_next = mini(indice_next, quadros.size() - 1)
+	var quadro_prev: Array = quadros[indice_prev]
+	var quadro_next: Array = quadros[indice_next]
+	var prev_pose: Dictionary = quadro_prev[1] as Dictionary
 	var pa: Dictionary = a[1] as Dictionary
 	var pb: Dictionary = b[1] as Dictionary
-	var pose: Dictionary = {}
+	var next_pose: Dictionary = quadro_next[1] as Dictionary
+	var nomes_pose: Dictionary = {}
 	for nome: String in pa.keys():
-		pose[nome] = (pa[nome] as Vector3).lerp(
-			pb.get(nome, pa[nome]) as Vector3, k)
-	for nome2: String in pb.keys():
-		if not pose.has(nome2):
-			pose[nome2] = (pb[nome2] as Vector3) * k
-	var raiz: Vector3 = (a[2] as Vector3).lerp(b[2] as Vector3, k)
+		nomes_pose[nome] = true
+	for nome: String in pb.keys():
+		nomes_pose[nome] = true
+	var pose: Dictionary = {}
+	for nome: String in nomes_pose.keys():
+		var p1: Vector3 = pa.get(nome, Vector3.ZERO)
+		var p2: Vector3 = pb.get(nome, p1)
+		var p0: Vector3 = prev_pose.get(nome, p1)
+		var p3: Vector3 = next_pose.get(nome, p2)
+		pose[nome] = _catmull_rom_limitado(p0, p1, p2, p3, k, 0.075)
+	var raiz: Vector3 = _catmull_rom_limitado(
+		quadro_prev[2], a[2], b[2], quadro_next[2], k, 0.025)
 	if _cross_t < 1.0 and not _cross_pose.is_empty():
 		_cross_t = minf(_cross_t + delta / 0.28, 1.0)
 		var kc: float = _cross_t * _cross_t * (3.0 - 2.0 * _cross_t)
@@ -3129,6 +3153,28 @@ func _amostrar_animacao(delta: float) -> Dictionary:
 	_ultima_raiz_anim = raiz
 	var peso: float = _anim_peso * _anim_peso * (3.0 - 2.0 * _anim_peso)
 	return {"pose": pose, "raiz": raiz, "peso": peso}
+
+
+## Curva cúbica com limite de segurança: continuidade de velocidade
+## sem overshoot exagerado em cotovelos, joelhos ou deslocamento da raiz.
+func _catmull_rom_limitado(p0: Vector3, p1: Vector3, p2: Vector3,
+		p3: Vector3, k: float, margem: float) -> Vector3:
+	var k2: float = k * k
+	var k3: float = k2 * k
+	var valor: Vector3 = 0.5 * (
+		2.0 * p1
+		+ (-p0 + p2) * k
+		+ (2.0 * p0 - 5.0 * p1 + 4.0 * p2 - p3) * k2
+		+ (-p0 + 3.0 * p1 - 3.0 * p2 + p3) * k3)
+	var limite: Vector3 = Vector3.ONE * margem
+	var minimo := Vector3(
+		minf(p1.x, p2.x), minf(p1.y, p2.y), minf(p1.z, p2.z)) - limite
+	var maximo := Vector3(
+		maxf(p1.x, p2.x), maxf(p1.y, p2.y), maxf(p1.z, p2.z)) + limite
+	return Vector3(
+		clampf(valor.x, minimo.x, maximo.x),
+		clampf(valor.y, minimo.y, maximo.y),
+		clampf(valor.z, minimo.z, maximo.z))
 
 
 ## Quadros-chave [fase, pose, raiz]. Convenções de eixo iguais às da
