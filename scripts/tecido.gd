@@ -236,22 +236,27 @@ void fragment() {
 	// trama virava moiré cintilante a distância média.
 	float fade = clamp(1.0 - fwidth(uv_t.x) * 1.25, 0.0, 1.0)
 		* clamp(1.0 - fwidth(uv_t.y) * 1.25, 0.0, 1.0);
-	float sx = sin(uv_t.x * 6.28318);
-	float sy = sin(uv_t.y * 6.28318);
+	float sx = sin(uv_t.x * 6.28318 + sin(uv_t.y * 0.37) * 0.12);
+	float sy = sin(uv_t.y * 6.28318 + sin(uv_t.x * 0.31) * 0.10);
 	float tecido = sx * sy;
-	float brilho_trama = 1.0 + tecido * 0.011 * fade;
-	// Rib do fio dominante alternando por célula (xadrez do tecido).
+	// Fio alternado: um eixo ligeiramente mais claro no cruzamento,
+	// com irregularidade pequena para evitar o padrão quadriculado perfeito.
 	vec2 celula = floor(uv_t);
 	float alterna = mod(celula.x + celula.y, 2.0);
-	brilho_trama += (mix(sx, sy, alterna) * 0.007) * fade;
+	float fio_luz = mix(sx, sy, alterna);
+	float fiapo = ruido(UV * 93.0 + v_zona * 5.3);
+	float brilho_trama = 1.0 + tecido * 0.014 * fade
+		+ fio_luz * 0.006 * fade + (fiapo - 0.5) * 0.006 * fade;
 	base *= brilho_trama;
 
 	if (nivel > 0) {
-		// Relevo da trama via normal em espaço tangente.
-		vec3 nmap = vec3(0.5 + cos(uv_t.x * 6.28318) * 0.045 * fade,
-			0.5 + cos(uv_t.y * 6.28318) * 0.045 * fade, 1.0);
+		// Relevo cruzado com leve variação de espessura entre fios.
+		float espessura_x = 0.040 + fiapo * 0.012;
+		float espessura_y = 0.040 + (1.0 - fiapo) * 0.012;
+		vec3 nmap = vec3(0.5 + cos(uv_t.x * 6.28318) * espessura_x * fade,
+			0.5 + cos(uv_t.y * 6.28318) * espessura_y * fade, 1.0);
 		NORMAL_MAP = normalize(nmap);
-		NORMAL_MAP_DEPTH = 0.13;
+		NORMAL_MAP_DEPTH = 0.16;
 	}
 
 	// Costura: isolinha de peso perto da borda vira linha de pontos
@@ -330,11 +335,14 @@ void fragment() {
 		}
 		// Dobras: ruído alongado na vertical escurece o vinco e o
 		// relevo acompanha — tecido amassado, não tubo liso.
-		float dobra = ruido(vec2(UV.x * 26.0, UV.y * 7.0) + zona * 4.7);
-		float vinco = smoothstep(0.58, 0.92, dobra);
-		base *= 1.0 - vinco * 0.05;
+		float dobra_larga = ruido(vec2(UV.x * 8.0, UV.y * 3.2) + zona * 4.7);
+		float dobra_fina = ruido(vec2(UV.x * 26.0, UV.y * 7.0) + zona * 6.1);
+		float vinco = smoothstep(0.62, 0.91, dobra_fina)
+			* (0.55 + 0.45 * smoothstep(0.42, 0.78, dobra_larga));
+		float vale = smoothstep(0.58, 0.9, dobra_larga) * (1.0 - vinco);
+		base *= 1.0 - vinco * 0.065 + vale * 0.018;
 		if (nivel > 1) {
-			NORMAL_MAP_DEPTH += vinco * 0.18;
+			NORMAL_MAP_DEPTH += vinco * 0.2 + vale * 0.045;
 		}
 	}
 
