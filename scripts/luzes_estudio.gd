@@ -1,14 +1,16 @@
 extends Node3D
-## Luzes de inspeção de rosto no interior. Sem sombras dinâmicas:
-## mantém o custo baixo no iPhone e evita competir com a luz do cenário.
+## Luzes de inspeção facial no interior.
+## Luzes sem sombras dinâmicas: custo reduzido no iPhone e catchlights visíveis.
 
 func _ready() -> void:
-	_criar_luz("PreenchimentoRosto", Vector3(0.0, 2.0, -8.7),
-		Color(0.78, 0.86, 1.0), 0.72, 4.2)
-	_criar_luz("ReboteQuente", Vector3(-2.7, 1.8, -9.0),
-		Color(1.0, 0.72, 0.52), 0.28, 3.6)
-	_criar_luz("RecorteSuave", Vector3(2.8, 2.15, -12.0),
-		Color(0.62, 0.74, 1.0), 0.34, 3.8)
+	_criar_luz("PreenchimentoFrio", Vector3(-0.42, 1.94, -8.95),
+		Color(0.76, 0.84, 1.0), 0.78, 3.8)
+	_criar_luz("ReboteQuente", Vector3(0.72, 1.72, -9.05),
+		Color(1.0, 0.70, 0.50), 0.34, 3.2)
+	_criar_luz("RecorteSuave", Vector3(0.35, 2.12, -11.85),
+		Color(0.58, 0.72, 1.0), 0.38, 3.4)
+	_criar_luz("CatchlightOlhos", Vector3(-0.12, 1.78, -9.05),
+		Color(1.0, 0.94, 0.82), 0.20, 1.45)
 
 
 func _criar_luz(nome: String, posicao: Vector3, cor: Color,
