@@ -110,8 +110,16 @@ zero pelo botão real da pausa.
 
 ## Observações sem correção (decisão/escopo de outra frente)
 
-- **Dificuldade** (Opções) persiste mas não tem efeito em gameplay
-  nenhum ainda — só `configuracoes.gd`/`main_menu.gd` conhecem.
+- **Dificuldade — nota histórica superada (2026-12-18):** o registro acima
+  descrevia o estado anterior à integração. No código atual, `gameplay.gd`
+  aplica `Dificuldade.normalizar(Config.dificuldade)` ao jogador e aos
+  contaminados; `Config.dificuldade_mudou` reaplica o perfil durante a
+  partida. `scripts/sistemas/dificuldade.gd` centraliza os multiplicadores
+  de dano, percepção, alerta, radiação, recuperação, cura, recursos,
+  sangramento, sintomas e necessidades. O README já descreve esse
+  comportamento. Não considerar a dificuldade como pendência aberta.
+  **Validação pendente:** percorrer Fácil/Normal/Difícil no aparelho e
+  confirmar percepção, dano recebido, exposição, cura e quantidade de loot.
 - **Salvar checkpoint na pausa durante o prólogo** é recusado em
   silêncio (sem feedback no botão).
 - Faca e garrafa ficam a <1 m: o candidato de interação pode ser a
