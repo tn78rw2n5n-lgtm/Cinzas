@@ -2597,6 +2597,14 @@ func _aplicar_gesto_diretor(tipo: String, t: float, dur: float,
 	var env: float = smoothstep(0.0, 0.36, kd) \
 		* smoothstep(1.0, 0.64, kd) * peso
 	match tipo:
+		"apoia_maos":
+			# Cotovelos relaxam junto ao tronco; punhos descem sem travar
+			# os ombros, sugerindo mãos pousadas perto da borda da mesa.
+			e["omb_e"] = (e["omb_e"] as Vector3).lerp(Vector3(-0.12, 0, -0.24), env)
+			e["omb_d"] = (e["omb_d"] as Vector3).lerp(Vector3(-0.12, 0, 0.24), env)
+			e["cot_e"] = (e["cot_e"] as Vector3).lerp(Vector3(-0.72, 0.12, 0), env)
+			e["cot_d"] = (e["cot_d"] as Vector3).lerp(Vector3(-0.72, -0.12, 0), env)
+			e["tronco"] = (e["tronco"] as Vector3) + Vector3(0.008 * env, 0, 0)
 		"escuta":
 			e["cabeca_pitch"] = float(e["cabeca_pitch"]) - 0.035 * env
 			e["cabeca_yaw"] = float(e["cabeca_yaw"]) + 0.045 * env
