@@ -3265,7 +3265,7 @@ static func montar(opcoes: Dictionary) -> Dictionary:
 	_peca(boca, "LabioSuperior", labio_sup[0] as Mesh,
 		_material_cor(cor_labio.darkened(0.10), 0.5),
 		Vector3(0.0, 0.0032 * s, -0.0006 * s),
-		Vector3(1.55, 0.21, 0.26) if eh_marley else Vector3(1.45, 0.16, 0.22))
+		Vector3(1.55, 0.21, 0.26) if eh_marley else Vector3(1.48, 0.19, 0.24))
 	_peca(boca, "LabioInferior", labio_inf[0] as Mesh,
 		_material_cor(cor_labio, 0.46),
 		Vector3(0.0, -0.0038 * s, 0.0002 * s),
