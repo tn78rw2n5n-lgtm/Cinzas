@@ -1928,7 +1928,9 @@ func _animar(delta_bruto: float) -> void:
 			(sob_no as Node3D).position = (base_sob[0] as Vector3) \
 				+ Vector3(-sinal_sob * juntar_sob,
 					(float(ex[0]) - float(ex[1]) * 0.0022) \
-						* lado_fator + assimetria_sob + tremor_sob \
+						* lado_fator + _face_sobr_assim \
+						* (1.0 if lado_sob == 0 else -1.0) \
+						+ assimetria_sob + tremor_sob \
 						+ enfase_sob * lado_fator, 0.0)
 			var rot_sob: Vector3 = base_sob[1] as Vector3
 			rot_sob.z += sinal_sob * float(ex[1]) * 0.34
