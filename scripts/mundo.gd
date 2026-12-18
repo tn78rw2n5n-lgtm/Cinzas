@@ -3183,6 +3183,13 @@ func _era_antes_props() -> void:
 	# Luz azulada da TV na sala escura (respira no _process).
 	_luz_tv = _luz_omni(Vector3(-2.7, 1.15, -8.6), Color(0.55, 0.68, 1.0),
 		0.25, 5.0, 1.0, 1)
+	# Rebote quente muito suave para os planos da família: a TV continua
+	# sendo a fonte azul principal; estas luzes só evitam rostos sem volume
+	# nos planos médios. Sem sombra, exclusivas da era antes.
+	_luz_omni(Vector3(-0.7, 2.55, -9.65), Color(1.0, 0.82, 0.66),
+		0.16, 5.8, 1.4, 1, "ReboteSalaAntes")
+	_luz_omni(Vector3(2.75, 2.45, -13.0), Color(1.0, 0.86, 0.72),
+		0.12, 4.4, 1.5, 1, "ReboteJantarAntes")
 	# Jornal impresso na mesa da cozinha (manchete da guerra).
 	var jornal: Node3D = _antes(Node3D.new())
 	jornal.name = "JornalMesa"
