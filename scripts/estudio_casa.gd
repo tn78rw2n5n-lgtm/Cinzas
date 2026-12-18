@@ -31,10 +31,10 @@ func _montar_luzes() -> void:
 func _montar_camera() -> void:
 	var camera := Camera3D.new()
 	camera.name = "CameraEstudio"
-	camera.position = Vector3(0.0, 2.35, -7.55)
-	camera.fov = 44.0
+	camera.position = Vector3(0.02, 1.72, -9.25)
+	camera.fov = 36.0
 	camera.near = 0.06
 	camera.far = 80.0
 	add_child(camera)
-	camera.look_at(Vector3(0.0, 1.18, -10.65), Vector3.UP)
+	camera.look_at(Vector3(0.0, 1.62, -10.65), Vector3.UP)
 	camera.current = true
