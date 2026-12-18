@@ -2362,10 +2362,6 @@ func _processar_prologo(delta: float) -> void:
 			(sin(tt * 27.0 + 1.4) * 0.65 + sin(tt * 39.0) * 0.35),
 			(sin(tt * 23.0 + 2.1) * 0.55 + sin(tt * 43.0 + 0.4) * 0.45)
 		) * (0.05 * amp)
-		_cam_cut.rotation += Vector3(
-			sin(tt * 29.0 + 0.3) * 0.009 * amp,
-			sin(tt * 21.0 + 1.1) * 0.006 * amp,
-			sin(tt * 25.0 + 2.0) * 0.012 * amp)
 		_tremor = maxf(0.0, _tremor - delta * 0.35)
 	else:
 		_tempo_tremor = 0.0
