@@ -24,3 +24,8 @@ A cena `scenes/estudio_casa.tscn` é uma cena de trabalho isolada. Ela monta a c
 Esta é uma bancada de revisão, não uma alteração do prólogo nem uma substituição do personagem usado pela campanha. A montagem completa do mundo continua como padrão. O modo isolado é ativado apenas por `modo_foco_casa`.
 
 A cena e os scripts estão no GitHub, mas precisam ser executados no Godot para validar compilação, enquadramento real e desempenho no iPhone 13. A malha de LOD `perto` é deliberadamente pesada e deve ser usada somente para inspeção de um personagem próximo.
+
+
+## Roupa aprovada do Marley — reconstrução
+
+A roupa-piloto é polo preta fosca e bermuda jeans azul. A bancada usa `roupa_override=true`, `bermuda=true` e `botoes=true` para impedir que a identidade do elenco sobrescreva as cores escolhidas. A camada de bermuda atual é somente uma prévia de cor: o corte real da malha, a gola polo em volume, a carcela, os bolsos e as costuras precisam ser modelados como geometria/UV antes da aprovação final. Não confundir a prévia com asset final.
