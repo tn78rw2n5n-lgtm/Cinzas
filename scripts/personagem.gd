@@ -1685,7 +1685,7 @@ func _animar(delta_bruto: float) -> void:
 		+ _p_curvado * 0.34 + peso_ag * 0.38 + _p_sentado * 0.07 \
 		+ _p_carregando * 0.07 + _p_mancando * 0.1 * movimento \
 		+ _p_falando * 0.012 * _fala_lenta \
-		+ 0.011 * respirar * (1.0 - 0.5 * movimento) \
+		+ 0.020 * respirar * (1.0 - 0.5 * movimento) \
 		+ _p_rindo * (-0.05 + 0.055 * sin(_tempo * 7.5))
 	var tronco_yaw: float = balanco * 0.1 * movimento * dir_frente \
 		+ _p_gesticulando * 0.05 * sin(_tempo * 1.7 + _fase_ind) \
