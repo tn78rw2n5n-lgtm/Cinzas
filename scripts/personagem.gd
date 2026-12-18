@@ -1890,9 +1890,9 @@ func _animar(delta_bruto: float) -> void:
 	var fechamento: float = clampf(1.0 - piscar_y, 0.0, 1.0)
 	# Os dois olhos não precisam fechar no mesmo milissegundo: a
 	# diferença é quase imperceptível, mas quebra o efeito mecânico.
-	var globo_y: float = clampf(0.52 + 0.48 * minf(olho_y, 1.0),
-		0.45, 1.02)
-	var palpebra_dy: float = -fechamento * 0.0078 * k_rosto \
+	var globo_y: float = clampf(0.42 + 0.58 * minf(olho_y, 1.0),
+		0.36, 1.02)
+	var palpebra_dy: float = -fechamento * 0.0092 * k_rosto \
 		+ (clampf(float(ex[2]), 0.55, 1.28) - 1.0) * 0.0045 * k_rosto \
 		- 0.0015 * _p_rindo - 0.008 * _caido
 	for idx_olho: int in _olhos.size():
