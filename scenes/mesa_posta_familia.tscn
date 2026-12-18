@@ -1,4 +1,4 @@
-[gd_scene load_steps=11 format=3]
+[gd_scene load_steps=12 format=3]
 
 [sub_resource type="StandardMaterial3D" id="Material_toalha"]
 albedo_color = Color(0.82, 0.76, 0.64, 1)
@@ -30,6 +30,9 @@ roughness = 0.32
 albedo_color = Color(0.74, 0.43, 0.22, 1)
 roughness = 0.78
 
+[sub_resource type="BoxMesh" id="Mesh_toalha"]
+size = Vector3(0.82, 0.012, 0.55)
+
 [sub_resource type="CylinderMesh" id="Mesh_prato"]
 top_radius = 0.14
 bottom_radius = 0.14
@@ -52,14 +55,13 @@ radial_segments = 20
 
 [node name="CentroMesa" type="MeshInstance3D" parent="."]
 position = Vector3(3.24, 0.762, -13.4)
-scale = Vector3(0.82, 1, 0.55)
-mesh = SubResource("Mesh_prato")
+mesh = SubResource("Mesh_toalha")
 material_override = SubResource("Material_toalha")
 
 [node name="BarraCentroMesa" type="MeshInstance3D" parent="."]
 position = Vector3(3.24, 0.779, -13.4)
-scale = Vector3(2.9, 0.16, 0.22)
-mesh = SubResource("Mesh_prato")
+scale = Vector3(1, 1, 1)
+mesh = SubResource("Mesh_toalha")
 material_override = SubResource("Material_borda")
 
 [node name="Travessa" type="MeshInstance3D" parent="."]
