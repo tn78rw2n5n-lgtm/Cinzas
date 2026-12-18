@@ -4052,7 +4052,7 @@ func _moveis_antes() -> void:
 	# Mesa de cabeceira completa: gaveta, ferragens, pés, prateleira e abajur.
 	var mesa_cabeceira: Node3D = MesaCabeceiraAntesScene.instantiate() as Node3D
 	mesa_cabeceira.name = "MesaCabeceiraAntes"
-	mesa_cabeceira.position = Vector3(-3.9, 0.0, -12.3)
+	mesa_cabeceira.position = Vector3(-3.2, 0.0, -12.3)
 	raiz.add_child(mesa_cabeceira)
 	# Luz vazando embaixo da porta do banheiro.
 	C.caixa(raiz, "LuzBanheiro", Vector3(-0.45, 0.1, -14.74), Vector3(0.78, 0.035, 0.05), Color(1.0, 0.82, 0.52), false, Vector3.ZERO, 0.6, 0.0, 1.2)
