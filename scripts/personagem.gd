@@ -650,6 +650,17 @@ func limpar_olhar() -> void:
 	_olhar_no = null
 
 
+## Atualiza o alvo móvel do olhar. Separado do solver facial para
+## permitir regressão sem montar o esqueleto/renderizador.
+func _atualizar_alvo_olhar_vivo() -> void:
+	if is_instance_valid(_olhar_no):
+		_olhar_mundo = _olhar_no.global_position \
+			+ Vector3.UP * _olhar_altura
+	elif _olhar_no != null:
+		# O ator saiu da cena: não segue um transform inválido.
+		_olhar_no = null
+
+
 ## Gesto do diretor (prólogo): além dos gestos corporais
 ## (risada/enfase/suspiro/olhar/servir/beijo/beber/celular), aceita
 ## encenação facial pelo mesmo canal que o diretor já entrega via
@@ -1761,13 +1772,7 @@ func _animar(delta_bruto: float) -> void:
 		["suspeita", "perseguir", "atacar"]
 	_olhar_t -= delta
 	if _olhar_ativo and is_inside_tree():
-		if is_instance_valid(_olhar_no):
-			_olhar_mundo = _olhar_no.global_position \
-				+ Vector3.UP * _olhar_altura
-		elif _olhar_no != null:
-			# O ator saiu da cena: não deixa referência morta nem tenta
-			# seguir um transform inválido durante o restante do diálogo.
-			_olhar_no = null
+		_atualizar_alvo_olhar_vivo()
 		var local_olho: Vector3 = global_transform.affine_inverse() \
 			* _olhar_mundo
 		var dist_xz: float = Vector2(local_olho.x, local_olho.z).length()
