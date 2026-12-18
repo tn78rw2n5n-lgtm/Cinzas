@@ -10,8 +10,8 @@ func _ready() -> void:
 		Color(1.0, 0.70, 0.50), 0.34, 3.2)
 	_criar_luz("RecorteSuave", Vector3(0.35, 2.12, -11.85),
 		Color(0.58, 0.72, 1.0), 0.38, 3.4)
-	_criar_luz("CatchlightOlhos", Vector3(-0.12, 1.78, -9.05),
-		Color(1.0, 0.94, 0.82), 0.20, 1.45)
+	_criar_luz("CatchlightOlhos", Vector3(-0.12, 1.78, -9.55),
+		Color(1.0, 0.94, 0.82), 0.20, 2.0)
 
 
 func _criar_luz(nome: String, posicao: Vector3, cor: Color,
