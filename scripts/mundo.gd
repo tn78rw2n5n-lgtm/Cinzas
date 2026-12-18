@@ -4052,6 +4052,7 @@ func _moveis_antes() -> void:
 	cama_antes.name = "CamaAntes"
 	cama_antes.position = Vector3(-3.55, 0.0, -13.9)
 	raiz.add_child(cama_antes)
+	_texturizar_movel(cama_antes, "madeira")
 	# Mochila de lona com bolsos, alças e fivelas, apoiada junto à cama.
 	var mochila_antes: Node3D = MochilaQuartoAntesScene.instantiate() as Node3D
 	mochila_antes.name = "MochilaAntes"
