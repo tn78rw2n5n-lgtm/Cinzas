@@ -2611,6 +2611,12 @@ func _animar(delta_bruto: float) -> void:
 	fechar_e = maxf(fechar_e, fechar)
 	_fechar_dedos(maxf(fechar_d, _fechar_porte_d),
 		maxf(fechar_e, _fechar_porte_e))
+	# Ao usar o celular, a mão direita não fica congelada em punho:
+	# indicador e polegar fazem toques curtos, com pausa irregular.
+	var usando_celular: bool = _anim_nome in ["mexer_celular", "digitar"] \
+		or (_gesto_dir_tipo == "celular" and _gesto_dir_t < _gesto_dir_dur)
+	if usando_celular and _fechar_porte_d < 0.1:
+		_animar_toques_dedos(1, 0.72)
 	# Mochila em mola própria (secundário): atrasa na aceleração/
 	# parada/curva/impacto e quica com a passada, assentando com
 	# amortecimento. Presa ao tronco, mas não soldada nele.
@@ -2750,6 +2756,31 @@ func _aplicar_gesto_diretor(tipo: String, t: float, dur: float,
 			e["cot_d"] = (e["cot_d"] as Vector3).lerp(Vector3(-1.15, -0.3, 0), segurar)
 			e["cabeca_pitch"] = float(e["cabeca_pitch"]) + 0.22 * segurar
 	return e
+
+
+## Toques finos no ecrã: dois dedos alternam pressão, sem
+## animar a mão inteira nem competir com a pose do pulso.
+func _animar_toques_dedos(lado: int, intensidade: float) -> void:
+	var sufixo: String = "_d" if lado == 1 else "_e"
+	var sinal: float = -1.0 if lado == 1 else 1.0
+	var ciclo: float = fposmod(_tempo * 2.7 + _fase_ind, TAU)
+	var toque_polegar: float = pow(maxf(0.0, sin(ciclo)), 5.0) * intensidade
+	var toque_indice: float = pow(maxf(0.0, sin(ciclo + 2.1)), 7.0) * intensidade
+	var polegar: String = "polegar" + sufixo
+	var indicador: String = "indicador" + sufixo
+	if _ossos.has(polegar):
+		_esqueleto.set_bone_pose_rotation(int(_ossos[polegar]),
+			Quaternion.from_euler(Vector3(0, 0.10 * toque_polegar,
+				sinal * (0.28 + 0.34 * toque_polegar))))
+	if _ossos.has(indicador):
+		_esqueleto.set_bone_pose_rotation(int(_ossos[indicador]),
+			Quaternion.from_euler(Vector3(0, -0.025 * toque_indice,
+				sinal * (0.30 + 0.22 * toque_indice))))
+	var meio_indice: String = indicador + "_meio"
+	if _ossos.has(meio_indice):
+		_esqueleto.set_bone_pose_rotation(int(_ossos[meio_indice]),
+			Quaternion.from_euler(Vector3(0, 0,
+				sinal * (0.18 + 0.16 * toque_indice))))
 
 
 func _fechar_dedos(k: float, k_e: float = -1.0) -> void:
