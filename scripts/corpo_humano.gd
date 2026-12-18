@@ -3790,9 +3790,12 @@ static func _malha_corpo(ctx: Dictionary, contaminado: bool,
 	var nv: int = int(d["nv"])
 	var pos: PackedVector3Array = ctx["pos"] as PackedVector3Array
 	var nor: PackedVector3Array = ctx["nor"] as PackedVector3Array
-	# Índice já sem os triângulos invisíveis sob a roupa/calçado
-	# (pré-calculado em _carregar); vértice morto nem ganha cor.
-	var idx: PackedInt32Array = d["idx_visivel"] as PackedInt32Array
+	# Em bermuda, a perna antes escondida pela calça precisa voltar
+	# à malha visível. Nos demais figurinos, mantém a erosão de tris
+	# sob roupa/calçado para poupar overdraw.
+	var bermuda_corpo: bool = bool(ctx.get("bermuda", false))
+	var idx: PackedInt32Array = (d["idx"] if bermuda_corpo \
+		else d["idx_visivel"]) as PackedInt32Array
 	var vivo: PackedByteArray = d["vertice_vivo"] as PackedByteArray
 	var cor := PackedColorArray()
 	cor.resize(nv)
@@ -3850,7 +3853,7 @@ static func _malha_corpo(ctx: Dictionary, contaminado: bool,
 	var olho_ctx: Vector3 = ctx.get("olho",
 		Vector3(0, altura_ctx * 0.93, 0.1))
 	for v: int in nv:
-		if vivo[v] == 0:
+		if vivo[v] == 0 and not bermuda_corpo:
 			continue  # nenhum tri visível usa: cor irrelevante
 		var codigo_v: int = topo[v]
 		# Orelha nunca pintada de cabelo: era o retalho escuro
