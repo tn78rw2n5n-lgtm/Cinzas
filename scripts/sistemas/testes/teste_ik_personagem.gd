@@ -16,9 +16,12 @@ func _executar() -> void:
 	await process_frame
 	var corpo := Personagem.new()
 	root.add_child(corpo)
+	var raiz_corpo := Node3D.new()
+	raiz_corpo.name = "CorpoHumano"
+	corpo.add_child(raiz_corpo)
 	var esqueleto := Skeleton3D.new()
 	esqueleto.name = "EsqueletoTeste"
-	corpo.add_child(esqueleto)
+	raiz_corpo.add_child(esqueleto)
 	for nome: String in ["bacia", "tronco", "cabeca",
 			"ombro_e", "cotovelo_e", "pulso_e",
 			"ombro_d", "cotovelo_d", "pulso_d",
