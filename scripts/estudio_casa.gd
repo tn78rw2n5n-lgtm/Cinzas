@@ -69,8 +69,14 @@ func _montar_ambiente() -> void:
 	ambiente.adjustment_brightness = 1.0
 	ambiente.adjustment_contrast = 1.08
 	ambiente.adjustment_saturation = 0.92
-	var mundo_visual := WorldEnvironment.new()
-	mundo_visual.name = "AmbienteInspecao"
+	# O mundo da casa cria primeiro um WorldEnvironment próprio. Como
+	# Godot só deve ter um ambiente ativo por World3D, substituir o recurso
+	# no nó existente evita dois WorldEnvironment concorrentes (e garante
+	# que o lookdev neutro realmente seja o usado pela câmera de inspeção).
+	var mundo_visual := get_node_or_null("MundoCasa/Ambiente") as WorldEnvironment
+	if mundo_visual == null:
+		mundo_visual = WorldEnvironment.new()
+		mundo_visual.name = "AmbienteInspecao"
+		add_child(mundo_visual)
 	mundo_visual.environment = ambiente
-	add_child(mundo_visual)
 
