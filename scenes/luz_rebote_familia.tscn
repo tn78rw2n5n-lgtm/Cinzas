@@ -1,0 +1,19 @@
+[gd_scene load_steps=2 format=3]
+
+[node name="LuzReboteFamilia" type="Node3D"]
+
+[node name="ReboteRostoMesa" type="OmniLight3D" parent="."]
+position = Vector3(1.55, 1.65, -11.95)
+light_color = Color(1, 0.95, 0.9, 1)
+light_energy = 0.58
+omni_range = 4.2
+omni_attenuation = 1.5
+shadow_enabled = false
+
+[node name="ReboteSala" type="OmniLight3D" parent="."]
+position = Vector3(-1.1, 1.6, -8.5)
+light_color = Color(1, 0.95, 0.9, 1)
+light_energy = 0.58
+omni_range = 4.2
+omni_attenuation = 1.5
+shadow_enabled = false
