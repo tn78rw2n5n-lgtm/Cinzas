@@ -37,3 +37,13 @@ A reconstrução começa novamente pela qualidade visual, sem apagar o históric
 ## Estado desta primeira rodada
 
 Foi iniciado um perfil visual separado para o Marley no estúdio: camisa preta, cor azul de jeans, carcela de botões e opção de bermuda. A implementação atual ainda usa a camada de roupa procedural existente; a cor de pele abaixo da barra é uma aproximação temporária, não uma bermuda modelada. A gola polo, os volumes reais da bermuda, o rig definitivo e a cutscene nova continuam pendentes e serão construídos como geometria/animação real. A cena ainda precisa ser executada no Godot para validar sintaxe, aparência e deformação.
+
+
+## Estado da segunda rodada — lookdev do figurino
+
+- A opção `polo` foi separada de `botoes`: a polo usa carcela curta com dois pontos de botão e uma leitura inicial das pontas da gola, enquanto camisas comuns preservam a lógica antiga.
+- A bermuda recebeu linha de barra, pesponto e variação tonal inspirada em denim.
+- A bancada abre agora em corpo inteiro para que o figurino seja o primeiro elemento avaliado; o close facial continua disponível no inspetor.
+- O perfil de Marley ativa explicitamente `polo=true`.
+
+**Limite ainda aberto:** a camada procedural continua sendo uma superfície derivada da malha corporal. A bermuda ainda não foi recortada e construída como peça independente; a gola ainda não tem volume de malha separado. Não houve execução no Godot nesta rodada, portanto a sintaxe e o resultado visual precisam de validação no editor. A próxima etapa técnica é converter a roupa em geometria própria e revisar as deformações nos ossos do quadril, tronco e ombros.
