@@ -2090,7 +2090,7 @@ func _animar(delta_bruto: float) -> void:
 			"raiz_y": raiz_pos.y, "tronco": pose["tronco"]}
 	if _gesto_dir_cross < 1.0 and _gesto_dir_ant_t < _gesto_dir_ant_dur:
 		var kc: float = _gesto_dir_cross
-		kc = kc * kc * (3.0 - 2.0 * kc)
+		kc = kc * kc * kc * (kc * (kc * 6.0 - 15.0) + 10.0)
 		estado_gesto = _aplicar_gesto_diretor(_gesto_dir_ant_tipo,
 			_gesto_dir_ant_t, _gesto_dir_ant_dur, 1.0 - kc, estado_gesto)
 		estado_gesto = _aplicar_gesto_diretor(_gesto_dir_tipo,
@@ -2880,7 +2880,8 @@ func _amostrar_animacao(delta: float) -> Dictionary:
 			break
 	var span: float = maxf(float(b[0]) - float(a[0]), 0.0001)
 	var k: float = clampf((fase - float(a[0])) / span, 0.0, 1.0)
-	k = k * k * (3.0 - 2.0 * k)
+	# Curva quintica: pose chega aos keyframes sem tranco de velocidade.
+	k = k * k * k * (k * (k * 6.0 - 15.0) + 10.0)
 	var pa: Dictionary = a[1] as Dictionary
 	var pb: Dictionary = b[1] as Dictionary
 	var pose: Dictionary = {}
@@ -2893,7 +2894,8 @@ func _amostrar_animacao(delta: float) -> Dictionary:
 	var raiz: Vector3 = (a[2] as Vector3).lerp(b[2] as Vector3, k)
 	if _cross_t < 1.0 and not _cross_pose.is_empty():
 		_cross_t = minf(_cross_t + delta / 0.28, 1.0)
-		var kc: float = _cross_t * _cross_t * (3.0 - 2.0 * _cross_t)
+		var kc: float = _cross_t * _cross_t * _cross_t \
+			* (_cross_t * (_cross_t * 6.0 - 15.0) + 10.0)
 		for nome_x: String in _cross_pose.keys():
 			if pose.has(nome_x):
 				pose[nome_x] = (_cross_pose[nome_x] as Vector3).lerp(
@@ -2903,7 +2905,8 @@ func _amostrar_animacao(delta: float) -> Dictionary:
 		raiz = _cross_raiz.lerp(raiz, kc)
 	_ultima_pose_anim = pose.duplicate()
 	_ultima_raiz_anim = raiz
-	var peso: float = _anim_peso * _anim_peso * (3.0 - 2.0 * _anim_peso)
+	var peso: float = _anim_peso * _anim_peso * _anim_peso \
+		* (_anim_peso * (_anim_peso * 6.0 - 15.0) + 10.0)
 	return {"pose": pose, "raiz": raiz, "peso": peso}
 
 
