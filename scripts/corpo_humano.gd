@@ -1588,18 +1588,29 @@ static func _camada(ctx: Dictionary, nome: String, _zona: float,
 					cor.append(cor[ia_b].lerp(cor[ib_b], t_b))
 					uv.append(uv[ia_b].lerp(uv[ib_b], t_b))
 					uv2.append(uv2[ia_b].lerp(uv2[ib_b], t_b))
-					var pesos_temp: Array[float] = []
+					# Combina influências por índice de osso, não por posição
+					# do slot: os quatro slots dos extremos podem ter ossos
+					# diferentes e não devem ser misturados entre si.
+					var influencia_b: Dictionary = {}
 					for slot_b: int in 4:
-						ossos.append(ossos[ia_b * 4 + slot_b])
-						var peso_interpolado: float = lerpf(pesos[ia_b * 4 + slot_b], pesos[ib_b * 4 + slot_b], t_b)
-						pesos_temp.append(peso_interpolado)
-						pesos.append(peso_interpolado)
+						var osso_a_b: int = ossos[ia_b * 4 + slot_b]
+						var osso_b_b: int = ossos[ib_b * 4 + slot_b]
+						influencia_b[osso_a_b] = float(influencia_b.get(osso_a_b, 0.0)) + pesos[ia_b * 4 + slot_b] * (1.0 - t_b)
+						influencia_b[osso_b_b] = float(influencia_b.get(osso_b_b, 0.0)) + pesos[ib_b * 4 + slot_b] * t_b
+					var ossos_intersecao: Array = influencia_b.keys()
+					ossos_intersecao.sort_custom(func(a: Variant, b: Variant) -> bool:
+						return float(influencia_b[a]) > float(influencia_b[b]))
 					var soma_peso_b: float = 0.0
-					for slot_norm_b: int in 4:
-						soma_peso_b += pesos[novo_b * 4 + slot_norm_b]
-					if soma_peso_b > 0.0001:
-						for slot_norm_b2: int in 4:
-							pesos[novo_b * 4 + slot_norm_b2] /= soma_peso_b
+					for osso_intersecao: Variant in ossos_intersecao:
+						soma_peso_b += float(influencia_b[osso_intersecao])
+					for slot_final_b: int in 4:
+						if slot_final_b < ossos_intersecao.size() and soma_peso_b > 0.0001:
+							var osso_final_b: int = int(ossos_intersecao[slot_final_b])
+							ossos.append(osso_final_b)
+							pesos.append(float(influencia_b[osso_final_b]) / soma_peso_b)
+						else:
+							ossos.append(0)
+							pesos.append(0.0)
 					recortado.append({"id": novo_b, "p": pos[novo_b]})
 				if dentro_b:
 					recortado.append(atual_b)
