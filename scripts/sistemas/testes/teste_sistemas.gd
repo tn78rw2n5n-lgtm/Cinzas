@@ -9,6 +9,7 @@ const Radiacao := preload("res://scripts/sistemas/radiacao.gd")
 const Inventario := preload("res://scripts/sistemas/inventario.gd")
 const EstadoJogador := preload("res://scripts/sistemas/estado_jogador.gd")
 const Dificuldade := preload("res://scripts/sistemas/dificuldade.gd")
+const Interacao := preload("res://scripts/sistemas/interacao.gd")
 
 var _passou: int = 0
 var _falhou: int = 0
@@ -24,6 +25,7 @@ func _init() -> void:
 	_teste_dificuldade_monotonica()
 	_teste_save_compatibilidade()
 	_teste_extremos()
+	_teste_interacao_contextual()
 	print("TESTE_SISTEMAS: %d passaram, %d falharam" % [_passou, _falhou])
 	quit(0 if _falhou == 0 else 1)
 
@@ -376,3 +378,56 @@ func _teste_extremos() -> void:
 	_ok(inv.recarregando(), "delta NaN não conclui recarga")
 	inv.atualizar(2.0)
 	_ok(inv.municao_no_pente() == 8, "recarga conclui com delta válido")
+
+
+
+func _teste_interacao_contextual() -> void:
+	print("[interação contextual]")
+	var inter: Interacao = Interacao.new()
+	inter.registrar("item:mochila", Vector3(0.0, 0.85, 0.7),
+		{"raio_m": 1.7, "prioridade": 2, "texto": "Pegar mochila"})
+	inter.registrar("item:faca", Vector3(-0.5, 0.0, 1.0),
+		{"raio_m": 1.7, "prioridade": 2, "texto": "Pegar faca"})
+	inter.registrar("item:garrafa", Vector3(0.5, 0.0, 1.0),
+		{"raio_m": 1.7, "prioridade": 2, "texto": "Pegar garrafa"})
+	inter.registrar("escombros", Vector3(0.0, 0.0, 0.6),
+		{"raio_m": 2.2, "prioridade": 99, "texto": "Empurrar escombros"})
+	var frente_esquerda := Vector3(-0.5, 0.0, 1.0).normalized()
+	var cand: Dictionary = inter.melhor_candidato(
+		Vector3.ZERO, frente_esquerda, "item:")
+	_ok(String(cand.get("id", "")) == "item:faca",
+		"prefixo impede outra etapa de roubar a interação")
+	_ok(_aprox(float(cand.get("distancia", -1.0)), sqrt(1.25)),
+		"alcance horizontal ignora altura do objeto no balcão")
+	var frente_direita := Vector3(0.5, 0.0, 1.0).normalized()
+	cand = inter.melhor_candidato(Vector3.ZERO, frente_direita, "item:")
+	_ok(String(cand.get("id", "")) == "item:garrafa",
+		"virar o olhar troca o item mesmo com histerese")
+	cand = inter.melhor_candidato(Vector3.ZERO, Vector3(0, 0, -1), "item:")
+	_ok(cand.is_empty(), "objeto atrás e fora do alcance de contato não aparece")
+	cand = inter.melhor_candidato(Vector3.ZERO, Vector3(0, 0, -1), "item:")
+	_ok(cand.is_empty(), "candidato permanece vazio sem alvo válido")
+
+	var contato: Interacao = Interacao.new()
+	contato.registrar("item:atras", Vector3(0.0, 0.0, -0.3),
+		{"raio_m": 1.0, "prioridade": 1, "texto": "Pegar"})
+	cand = contato.melhor_candidato(Vector3.ZERO, Vector3(0, 0, 1), "item:")
+	_ok(String(cand.get("id", "")) == "item:atras",
+		"contato imediato permite pegar objeto praticamente encostado")
+
+	var bloqueado: Interacao = Interacao.new()
+	bloqueado.registrar("item:bloqueado", Vector3(0, 0, 0.5),
+		{"raio_m": 1.0, "habilitado": false})
+	_ok(bloqueado.melhor_candidato(Vector3.ZERO,
+		Vector3(0, 0, 1), "item:").is_empty(),
+		"interação desabilitada não vira candidata")
+
+	var unico: Interacao = Interacao.new()
+	unico.registrar("item:unico", Vector3(0, 0, 0.5),
+		{"raio_m": 1.0, "uso_unico": true, "texto": "Pegar"})
+	var resultado: Dictionary = unico.interagir("item:unico")
+	_ok(bool(resultado.get("aceito", false))
+		and not unico.registrado("item:unico"),
+		"uso único remove o objeto depois da interação")
+	_ok(not bool(unico.interagir("item:unico").get("aceito", false)),
+		"objeto removido não pode ser coletado duas vezes")
