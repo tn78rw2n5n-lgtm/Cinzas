@@ -3216,6 +3216,22 @@ static func montar(opcoes: Dictionary) -> Dictionary:
 					olho_d.y - 0.014 * s, olho_d.z - 0.080 * s) - pescoco,
 				Vector3(0.28, 0.78, 0.24),
 				Vector3(0.0, 0.0, sinal_orelha * 0.12))
+			var tragus: Array = _primitiva(
+				"esfera_%0.4f_%d" % [0.0042 * sq, seg],
+				func() -> Mesh:
+					var m := SphereMesh.new()
+					m.radius = 0.0042 * sq
+					m.height = 0.0084 * sq
+					m.radial_segments = maxi(8, seg - 4)
+					m.rings = 5
+					return m)
+			tris_rosto += int(tragus[1]) * 2
+			_peca(anexo, "TragusOrelhaE" if lado_orelha == 0 else "TragusOrelhaD",
+				tragus[0] as Mesh,
+				_material_cor(pele.darkened(0.035), 0.68),
+				Vector3(sinal_orelha * 0.075 * s,
+					olho_d.y - 0.026 * s, olho_d.z - 0.066 * s) - pescoco,
+				Vector3(0.22, 0.42, 0.28))
 	var boca := Node3D.new()
 	boca.name = "Boca"
 	boca.position = Vector3(0.0, olho_d.y - 0.064 * s, olho_d.z + 0.008 * s) \
