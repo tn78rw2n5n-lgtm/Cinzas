@@ -1,0 +1,120 @@
+[gd_scene load_steps=6 format=3]
+
+[sub_resource type="StandardMaterial3D" id="TecidoClaro"]
+albedo_color = Color(0.78, 0.7, 0.58, 1)
+roughness = 0.96
+
+[sub_resource type="StandardMaterial3D" id="TecidoSombra"]
+albedo_color = Color(0.67, 0.6, 0.5, 1)
+roughness = 0.98
+
+[sub_resource type="BoxMesh" id="PregaMesh"]
+size = Vector3(0.17, 1.56, 0.035)
+
+[sub_resource type="CylinderMesh" id="VaralMesh"]
+top_radius = 0.02
+bottom_radius = 0.02
+height = 2.1
+radial_segments = 10
+
+[sub_resource type="TorusMesh" id="ArgolaMesh"]
+inner_radius = 0.018
+outer_radius = 0.027
+rings = 6
+ring_segments = 10
+
+[node name="CortinaSala" type="Node3D"]
+
+[node name="Pregas" type="Node3D" parent="."]
+
+[node name="Prega0" type="MeshInstance3D" parent="Pregas"]
+position = Vector3(-3.98, 1.82, -7.24)
+rotation_degrees = Vector3(0, 0, 1.5)
+mesh = SubResource("PregaMesh")
+surface_material_override/0 = SubResource("TecidoClaro")
+
+[node name="Prega1" type="MeshInstance3D" parent="Pregas"]
+position = Vector3(-3.76, 1.82, -7.195)
+rotation_degrees = Vector3(0, 0, -1.5)
+mesh = SubResource("PregaMesh")
+surface_material_override/0 = SubResource("TecidoSombra")
+
+[node name="Prega2" type="MeshInstance3D" parent="Pregas"]
+position = Vector3(-3.54, 1.82, -7.24)
+rotation_degrees = Vector3(0, 0, 1.5)
+mesh = SubResource("PregaMesh")
+surface_material_override/0 = SubResource("TecidoClaro")
+
+[node name="Prega3" type="MeshInstance3D" parent="Pregas"]
+position = Vector3(-3.32, 1.82, -7.195)
+rotation_degrees = Vector3(0, 0, -1.5)
+mesh = SubResource("PregaMesh")
+surface_material_override/0 = SubResource("TecidoSombra")
+
+[node name="Prega4" type="MeshInstance3D" parent="Pregas"]
+position = Vector3(-3.1, 1.82, -7.24)
+rotation_degrees = Vector3(0, 0, 1.5)
+mesh = SubResource("PregaMesh")
+surface_material_override/0 = SubResource("TecidoClaro")
+
+[node name="Prega5" type="MeshInstance3D" parent="Pregas"]
+position = Vector3(-2.54, 1.82, -7.195)
+rotation_degrees = Vector3(0, 0, -1.5)
+mesh = SubResource("PregaMesh")
+surface_material_override/0 = SubResource("TecidoSombra")
+
+[node name="Prega6" type="MeshInstance3D" parent="Pregas"]
+position = Vector3(-2.32, 1.82, -7.24)
+rotation_degrees = Vector3(0, 0, 1.5)
+mesh = SubResource("PregaMesh")
+surface_material_override/0 = SubResource("TecidoClaro")
+
+[node name="Prega7" type="MeshInstance3D" parent="Pregas"]
+position = Vector3(-2.1, 1.82, -7.195)
+rotation_degrees = Vector3(0, 0, -1.5)
+mesh = SubResource("PregaMesh")
+surface_material_override/0 = SubResource("TecidoSombra")
+
+[node name="Prega8" type="MeshInstance3D" parent="Pregas"]
+position = Vector3(-1.88, 1.82, -7.24)
+rotation_degrees = Vector3(0, 0, 1.5)
+mesh = SubResource("PregaMesh")
+surface_material_override/0 = SubResource("TecidoClaro")
+
+[node name="Varal" type="MeshInstance3D" parent="."]
+position = Vector3(-3.1, 2.68, -7.24)
+rotation_degrees = Vector3(0, 0, 90)
+mesh = SubResource("VaralMesh")
+surface_material_override/0 = SubResource("TecidoSombra")
+
+[node name="Argolas" type="Node3D" parent="."]
+
+[node name="Argola0" type="MeshInstance3D" parent="Argolas"]
+position = Vector3(-3.98, 2.66, -7.24)
+rotation_degrees = Vector3(90, 0, 0)
+mesh = SubResource("ArgolaMesh")
+surface_material_override/0 = SubResource("TecidoSombra")
+
+[node name="Argola1" type="MeshInstance3D" parent="Argolas"]
+position = Vector3(-3.54, 2.66, -7.24)
+rotation_degrees = Vector3(90, 0, 0)
+mesh = SubResource("ArgolaMesh")
+surface_material_override/0 = SubResource("TecidoSombra")
+
+[node name="Argola2" type="MeshInstance3D" parent="Argolas"]
+position = Vector3(-3.1, 2.66, -7.24)
+rotation_degrees = Vector3(90, 0, 0)
+mesh = SubResource("ArgolaMesh")
+surface_material_override/0 = SubResource("TecidoSombra")
+
+[node name="Argola3" type="MeshInstance3D" parent="Argolas"]
+position = Vector3(-2.54, 2.66, -7.24)
+rotation_degrees = Vector3(90, 0, 0)
+mesh = SubResource("ArgolaMesh")
+surface_material_override/0 = SubResource("TecidoSombra")
+
+[node name="Argola4" type="MeshInstance3D" parent="Argolas"]
+position = Vector3(-2.1, 2.66, -7.24)
+rotation_degrees = Vector3(90, 0, 0)
+mesh = SubResource("ArgolaMesh")
+surface_material_override/0 = SubResource("TecidoSombra")
