@@ -3802,7 +3802,9 @@ static func _malha_corpo(ctx: Dictionary, contaminado: bool,
 	# A camada do topo por vértice só depende da combinação
 	# estilo/barba/cinto — cacheada entre identidades. Interior é o
 	# erodido de 1 anel (borda não pinta: espinho escuro sobre a pele).
-	var chave_topo: String = "%s|%s|%s|%s" % [estilo, barba, cavanhaque, cinto]
+	var altura_ctx: float = float(ctx["altura"])
+	var bermuda_ctx: bool = bool(ctx.get("bermuda", false))
+	var chave_topo: String = "%s|%s|%s|%s|%s" % [estilo, barba, cavanhaque, cinto, bermuda_ctx]
 	var topo: PackedByteArray
 	if _cache_camada_topo.has(chave_topo):
 		topo = _cache_camada_topo[chave_topo] as PackedByteArray
@@ -3844,7 +3846,6 @@ static func _malha_corpo(ctx: Dictionary, contaminado: bool,
 		_cache_camada_topo[chave_topo] = topo
 	var nomes_topo: Array[String] = ["", "shoe", "pants", "shirt",
 		"belt", "hair", "long", "beard", "goatee"]
-	var altura_ctx: float = float(ctx["altura"])
 	var k_ctx: float = altura_ctx / 1.8
 	var olho_ctx: Vector3 = ctx.get("olho",
 		Vector3(0, altura_ctx * 0.93, 0.1))
