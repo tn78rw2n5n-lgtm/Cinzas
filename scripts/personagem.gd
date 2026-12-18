@@ -1843,7 +1843,9 @@ func _animar(delta_bruto: float) -> void:
 		else:
 			var ka: float = (_piscar_k - 0.38) / 0.62
 			piscar_y = 0.10 + 0.90 * ka * ka * (3.0 - 2.0 * ka)
-	var olho_y: float = piscar_y * float(ex[2]) * (1.0 - 0.35 * _p_rindo) \
+	var olho_y: float = piscar_y * float(ex[2]) \
+		* (1.0 - 0.24 * _p_rindo) \
+		* (1.0 - 0.10 * float(_expr_pesos.get("alegria", 0.0))) \
 		* (1.0 - 0.94 * _caido)
 	# Tremor facial contido do contaminado (Frente BM): pálpebra
 	# vibra um tico, sem virar careta.
