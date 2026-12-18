@@ -88,9 +88,9 @@ func _montar_detritos_piso() -> void:
 		cacos.tri(p[0], p[1], p[2], tons[i % tons.size()])
 	# Manchas de pó muito discretas, quebradas em polígonos para evitar
 	# círculos perfeitos ou decals de borda artificial.
-	poeira.tri(Vector3(-4.27, 0.012, -8.42), Vector3(-3.96, 0.012, -8.51), Vector3(-4.08, 0.012, -8.91), Color(0.29, 0.27, 0.24, 0.48))
+	poeira.tri(Vector3(-4.27, 0.012, -8.42), Vector3(-3.96, 0.012, -8.51), Vector3(-4.08, 0.012, -8.91), Color(0.31, 0.29, 0.26))
 	poeira.tri(Vector3(-4.27, 0.012, -8.42), Vector3(-4.08, 0.012, -8.91), Vector3(-4.34, 0.012, -8.79), Color(0.29, 0.27, 0.24, 0.48))
-	poeira.tri(Vector3(-4.28, 0.012, -13.10), Vector3(-3.99, 0.012, -13.17), Vector3(-4.13, 0.012, -13.56), Color(0.31, 0.28, 0.24, 0.42))
+	poeira.tri(Vector3(-4.28, 0.012, -13.10), Vector3(-3.99, 0.012, -13.17), Vector3(-4.13, 0.012, -13.56), Color(0.33, 0.30, 0.26))
 	poeira.tri(Vector3(-4.28, 0.012, -13.10), Vector3(-4.13, 0.012, -13.56), Vector3(-4.35, 0.012, -13.43), Color(0.31, 0.28, 0.24, 0.42))
 	var cacos_mi: MeshInstance3D = cacos.fechar("FragmentosRebocoPiso", C.material_vertice("concreto", 0.98))
 	var poeira_mi: MeshInstance3D = poeira.fechar("PoeiraAcumuladaRodape", C.material_vertice("concreto", 1.0))
