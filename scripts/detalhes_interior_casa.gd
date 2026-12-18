@@ -4,14 +4,24 @@ extends Node3D
 
 const C := preload("res://scripts/construtor.gd")
 
+@export_group("Camadas do interior")
+@export var danos_estruturais: bool = true
+@export var revestimento_cozinha: bool = true
+@export var detalhes_eletricos: bool = true
+@export var luminaria_danificada: bool = true
+
 
 func _ready() -> void:
-	_montar_fissuras_parede()
-	_montar_umidade_parede_leste()
-	_montar_detritos_piso()
-	_montar_revestimento_cozinha()
-	_montar_eletrica()
-	_montar_luminaria_danificada()
+	if danos_estruturais:
+		_montar_fissuras_parede()
+		_montar_umidade_parede_leste()
+		_montar_detritos_piso()
+	if revestimento_cozinha:
+		_montar_revestimento_cozinha()
+	if detalhes_eletricos:
+		_montar_eletrica()
+	if luminaria_danificada:
+		_montar_luminaria_danificada()
 
 
 func _montar_fissuras_parede() -> void:
