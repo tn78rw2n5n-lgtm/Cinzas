@@ -3351,46 +3351,83 @@ func _definir_anims() -> Dictionary:
 			Vector3(0.02, -0.01, 0.14)],
 		[1.0, pe, Vector3(0.02, 0, 0.20)]]}
 	# --- interação com gente
-	d["abracar"] = {"dur": 2.6, "segura": true, "quadros": [
+	d["abracar"] = {"dur": 3.1, "segura": true, "quadros": [
+		# Antecipacao: o peito abre antes dos bracos; a cabeca procura
+		# o outro personagem, sem saltar direto para a pose de contato.
 		[0.0, pe, z],
-		[0.28, {"tronco": Vector3(0.06, 0, 0), "cabeca": Vector3(-0.04, 0.10, 0.06),
-			"ombro_e": Vector3(-0.85, -0.30, -0.55), "ombro_d": Vector3(-0.85, 0.30, 0.55),
-			"cotovelo_e": Vector3(-0.35, 0.35, 0), "cotovelo_d": Vector3(-0.35, -0.35, 0)},
-			Vector3(0, 0.008, 0.04)],
-		[0.55, {"tronco": Vector3(0.16, 0.05, 0.04), "cabeca": Vector3(0.10, 0.32, 0.14),
-			"ombro_e": Vector3(-0.72, -0.55, -0.30), "ombro_d": Vector3(-0.62, 0.55, 0.42),
-			"cotovelo_e": Vector3(-1.05, 0.85, 0), "cotovelo_d": Vector3(-0.85, -0.95, 0)},
-			Vector3(0, -0.006, 0.10)],
-		[0.75, {"tronco": Vector3(0.18, 0.05, 0.05), "cabeca": Vector3(0.12, 0.35, 0.16),
-			"ombro_e": Vector3(-0.70, -0.58, -0.28), "ombro_d": Vector3(-0.60, 0.58, 0.44),
-			"cotovelo_e": Vector3(-1.12, 0.90, 0), "cotovelo_d": Vector3(-0.80, -1.02, 0)},
-			Vector3(0, -0.010, 0.11)],
-		[1.0, {"tronco": Vector3(0.16, 0.05, 0.04), "cabeca": Vector3(0.10, 0.32, 0.14),
-			"ombro_e": Vector3(-0.72, -0.55, -0.30), "ombro_d": Vector3(-0.62, 0.55, 0.42),
-			"cotovelo_e": Vector3(-1.05, 0.85, 0), "cotovelo_d": Vector3(-0.85, -0.95, 0)},
-			Vector3(0, -0.006, 0.10)]]}
-	d["tapinha_ombro"] = {"dur": 1.8, "quadros": [
+		[0.14, {"tronco": Vector3(0.045, 0, -0.015), "cabeca": Vector3(-0.015, 0.08, 0.025),
+			"ombro_e": Vector3(-0.48, -0.12, -0.30), "ombro_d": Vector3(-0.50, 0.12, 0.30),
+			"cotovelo_e": Vector3(-0.62, 0.18, 0), "cotovelo_d": Vector3(-0.60, -0.18, 0)},
+			Vector3(0, 0.004, 0.015)],
+		# Abertura dos bracos: cotovelos ficam flexionados para envolver,
+		# em vez de formar uma cruz rigida.
+		[0.34, {"tronco": Vector3(0.09, 0.015, 0.015), "cabeca": Vector3(0.035, 0.16, 0.06),
+			"ombro_e": Vector3(-0.78, -0.30, -0.48), "ombro_d": Vector3(-0.76, 0.30, 0.48),
+			"cotovelo_e": Vector3(-0.78, 0.52, 0), "cotovelo_d": Vector3(-0.74, -0.54, 0),
+			"pulso_e": Vector3(-0.16, 0, 0), "pulso_d": Vector3(-0.14, 0, 0)},
+			Vector3(0, 0.008, 0.045)],
+		# Contato: o tronco avanca um pouco depois dos bracos, absorvendo
+		# o encontro. Os lados nao sao perfeitamente espelhados.
+		[0.54, {"tronco": Vector3(0.17, 0.035, 0.035), "cabeca": Vector3(0.12, 0.28, 0.12),
+			"ombro_e": Vector3(-0.88, -0.48, -0.38), "ombro_d": Vector3(-0.70, 0.52, 0.42),
+			"cotovelo_e": Vector3(-1.02, 0.78, 0), "cotovelo_d": Vector3(-0.88, -0.88, 0),
+			"pulso_e": Vector3(-0.22, 0, 0), "pulso_d": Vector3(-0.18, 0, 0)},
+			Vector3(0, -0.012, 0.095)],
+		# Acomodacao do abraco: pequena mudanca de peso e cabeca
+		# descansa; nao fica congelado na mesma silhueta.
+		[0.70, {"tronco": Vector3(0.155, 0.025, 0.045), "cabeca": Vector3(0.085, 0.31, 0.13),
+			"ombro_e": Vector3(-0.82, -0.52, -0.34), "ombro_d": Vector3(-0.68, 0.56, 0.40),
+			"cotovelo_e": Vector3(-1.08, 0.82, 0), "cotovelo_d": Vector3(-0.82, -0.94, 0),
+			"pulso_e": Vector3(-0.18, 0, 0), "pulso_d": Vector3(-0.20, 0, 0)},
+			Vector3(0, -0.006, 0.105)],
+		# Pequeno aperto e relaxamento dos ombros durante a pausa.
+		[0.84, {"tronco": Vector3(0.17, 0.03, 0.04), "cabeca": Vector3(0.10, 0.29, 0.12),
+			"ombro_e": Vector3(-0.86, -0.50, -0.36), "ombro_d": Vector3(-0.72, 0.54, 0.42),
+			"cotovelo_e": Vector3(-1.04, 0.80, 0), "cotovelo_d": Vector3(-0.86, -0.91, 0),
+			"pulso_e": Vector3(-0.20, 0, 0), "pulso_d": Vector3(-0.18, 0, 0)},
+			Vector3(0, -0.009, 0.10)],
+		# Saida: os bracos aliviam antes do tronco recuar.
+		[0.94, {"tronco": Vector3(0.08, 0.01, 0.015), "cabeca": Vector3(0.035, 0.12, 0.045),
+			"ombro_e": Vector3(-0.52, -0.16, -0.28), "ombro_d": Vector3(-0.54, 0.18, 0.28),
+			"cotovelo_e": Vector3(-0.52, 0.20, 0), "cotovelo_d": Vector3(-0.50, -0.20, 0)},
+			Vector3(0, 0.004, 0.025)],
+		[1.0, pe, z]]}
+	d["tapinha_ombro"] = {"dur": 2.15, "quadros": [
+		# Olhar e inclinacao do tronco antecipam o gesto.
 		[0.0, pe, z],
-		[0.25, {"tronco": Vector3(0.05, 0.16, 0), "cabeca": Vector3(0.02, 0.28, 0),
-			"ombro_d": Vector3(-0.95, 0.35, 0.35), "cotovelo_d": Vector3(-0.55, -0.3, 0),
-			"pulso_d": Vector3(-0.2, 0, 0),
+		[0.16, {"tronco": Vector3(0.035, 0.12, 0), "cabeca": Vector3(0.015, 0.22, 0),
+			"ombro_d": Vector3(-0.62, 0.22, 0.28), "cotovelo_d": Vector3(-0.48, -0.22, 0),
+			"pulso_d": Vector3(-0.12, 0, 0),
+			"ombro_e": Vector3(0.01, 0, -0.10), "cotovelo_e": Vector3(-0.26, 0, 0)},
+			Vector3(0, 0.004, 0.015)],
+		# Elevacao e extensao gradual do braco, sem teleporte.
+		[0.34, {"tronco": Vector3(0.055, 0.16, 0), "cabeca": Vector3(0.025, 0.27, 0),
+			"ombro_d": Vector3(-0.90, 0.32, 0.34), "cotovelo_d": Vector3(-0.58, -0.28, 0),
+			"pulso_d": Vector3(-0.18, 0, 0),
 			"ombro_e": Vector3(0.02, 0, -0.12), "cotovelo_e": Vector3(-0.28, 0, 0)},
-			Vector3(0, 0.006, 0.02)],
-		[0.42, {"tronco": Vector3(0.07, 0.18, 0), "cabeca": Vector3(0.04, 0.30, 0),
-			"ombro_d": Vector3(-1.02, 0.38, 0.38), "cotovelo_d": Vector3(-0.38, -0.3, 0),
-			"pulso_d": Vector3(-0.45, 0, 0),
+			Vector3(0, 0.006, 0.025)],
+		# Contato breve: punho amortece e ombro cede alguns graus.
+		[0.48, {"tronco": Vector3(0.065, 0.17, 0), "cabeca": Vector3(0.035, 0.29, 0),
+			"ombro_d": Vector3(-1.02, 0.37, 0.38), "cotovelo_d": Vector3(-0.42, -0.30, 0),
+			"pulso_d": Vector3(-0.48, 0, 0),
 			"ombro_e": Vector3(0.02, 0, -0.12), "cotovelo_e": Vector3(-0.28, 0, 0)},
-			Vector3(0, -0.002, 0.03)],
-		[0.58, {"tronco": Vector3(0.05, 0.16, 0), "cabeca": Vector3(0.02, 0.28, 0),
-			"ombro_d": Vector3(-0.92, 0.35, 0.34), "cotovelo_d": Vector3(-0.62, -0.3, 0),
-			"pulso_d": Vector3(-0.15, 0, 0),
+			Vector3(0, -0.008, 0.035)],
+		# A mao permanece um instante no ombro: contato com pausa,
+		# nao uma oscilacao continua de braco.
+		[0.60, {"tronco": Vector3(0.055, 0.15, 0), "cabeca": Vector3(0.025, 0.27, 0),
+			"ombro_d": Vector3(-0.98, 0.36, 0.37), "cotovelo_d": Vector3(-0.46, -0.29, 0),
+			"pulso_d": Vector3(-0.44, 0, 0),
 			"ombro_e": Vector3(0.02, 0, -0.12), "cotovelo_e": Vector3(-0.28, 0, 0)},
-			Vector3(0, 0.004, 0.02)],
-		[0.74, {"tronco": Vector3(0.07, 0.18, 0), "cabeca": Vector3(0.05, 0.30, 0.03),
-			"ombro_d": Vector3(-1.00, 0.38, 0.37), "cotovelo_d": Vector3(-0.40, -0.3, 0),
-			"pulso_d": Vector3(-0.42, 0, 0),
-			"ombro_e": Vector3(0.02, 0, -0.12), "cotovelo_e": Vector3(-0.28, 0, 0)},
-			Vector3(0, -0.002, 0.03)],
+			Vector3(0, -0.003, 0.03)],
+		# Recuo do pulso antes do cotovelo e do ombro.
+		[0.76, {"tronco": Vector3(0.04, 0.10, 0), "cabeca": Vector3(0.015, 0.19, 0),
+			"ombro_d": Vector3(-0.72, 0.25, 0.30), "cotovelo_d": Vector3(-0.54, -0.25, 0),
+			"pulso_d": Vector3(-0.10, 0, 0),
+			"ombro_e": Vector3(0.01, 0, -0.10), "cotovelo_e": Vector3(-0.26, 0, 0)},
+			Vector3(0, 0.004, 0.018)],
+		[0.90, {"tronco": Vector3(0.015, 0.035, 0), "cabeca": Vector3(0.005, 0.06, 0),
+			"ombro_d": Vector3(-0.18, 0.06, 0.12), "cotovelo_d": Vector3(-0.30, -0.08, 0),
+			"pulso_d": Vector3(-0.02, 0, 0)}, Vector3(0, 0.002, 0.005)],
 		[1.0, pe, z]]}
 	d["chamar"] = {"dur": 2.4, "loop": true, "boca": "chamar", "quadros": [
 		[0.0, {"tronco": Vector3(-0.04, -0.25, 0), "cabeca": Vector3(-0.10, -0.42, 0),
