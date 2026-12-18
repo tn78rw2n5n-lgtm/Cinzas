@@ -1023,6 +1023,9 @@ func montar(opcoes: Dictionary) -> void:
 	_proximo_gesto = rng_ind.randf_range(2.5, 8.0)
 	_piscar_t = rng_ind.randf_range(0.8, 4.0)
 	_olhar_t = rng_ind.randf_range(0.5, 3.0)
+	# A assinatura do elenco é aplicada depois do sorteio individual:
+	# mantém pequenas diferenças pessoais sem perder a identidade.
+	_aplicar_perfil_atuacao(identidade_op)
 	_apoio = _ind_peso_pref
 	_apoio_alvo = _ind_peso_pref
 	_apoio_t = rng_ind.randf_range(2.0, 6.0)
