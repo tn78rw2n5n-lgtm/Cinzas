@@ -2611,6 +2611,13 @@ func _aplicar_gesto_diretor(tipo: String, t: float, dur: float,
 			e["omb_e"] = (e["omb_e"] as Vector3).lerp(Vector3(-0.06, -0.015, -0.035), env)
 			e["omb_d"] = (e["omb_d"] as Vector3).lerp(Vector3(-0.025, 0.012, 0.018), env)
 			e["tronco"] = (e["tronco"] as Vector3) + Vector3(0.012 * env, 0, 0)
+		"ajusta_postura":
+			# Pequena acomodação do peso na cadeira: quadril e tronco
+			# compensam em sentidos opostos, sem deslocar a raiz do ator.
+			e["tronco"] = (e["tronco"] as Vector3) + Vector3(0.018 * env, 0, 0.012 * env)
+			e["bacia"] = (e["bacia"] as Vector3) + Vector3(-0.025 * env, 0, 0)
+			e["omb_e"] = (e["omb_e"] as Vector3).lerp(Vector3(-0.025, 0, -0.025), env)
+			e["omb_d"] = (e["omb_d"] as Vector3).lerp(Vector3(-0.01, 0, 0.025), env)
 		"hesita":
 			e["cabeca_pitch"] = float(e["cabeca_pitch"]) + 0.045 * env
 			e["cabeca_yaw"] = float(e["cabeca_yaw"]) - 0.055 * env
