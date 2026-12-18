@@ -335,7 +335,10 @@ controle nem o visual do piso enterrado no iPhone 13.
 ## Frente — integração de otimização no menu (2026-12-18)
 
 - `main_menu.gd` passa a usar o otimizador central para setores,
-  faixas de visibilidade, partículas e orçamento de luzes posicionais.
+  orçamento de partículas e orçamento de luzes posicionais.
+- As faixas explícitas do menu são preservadas; o otimizador não inventa
+  cortes genéricos que poderiam apagar o skyline. Lua, nuvens, estrelas e
+  pássaros ficam fora dos setores de gameplay.
 - O catálogo de sombras do menu continua sendo a autoridade para
   `cast_shadow`; o modo de sombras externas evita disputa entre sistemas.
 - A catalogação de sombras acontece depois do chunking, incluindo os
