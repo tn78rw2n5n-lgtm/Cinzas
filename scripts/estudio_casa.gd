@@ -14,7 +14,6 @@ const LuzesEstudioScene := preload("res://scenes/luzes_estudio.tscn")
 
 
 func _ready() -> void:
-	_montar_ambiente()
 	var mundo := MundoScript.new()
 	mundo.name = "MundoCasa"
 	mundo.modo_foco_casa = true
@@ -25,6 +24,9 @@ func _ready() -> void:
 		_montar_marley()
 	if exibir_luzes_de_estudio:
 		_montar_luzes()
+	# O ambiente de inspeção precisa ser aplicado DEPOIS da montagem da
+	# casa, que cria o WorldEnvironment base. Assim alteramos o nó certo.
+	_montar_ambiente()
 	_montar_camera()
 
 
