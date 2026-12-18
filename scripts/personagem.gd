@@ -2011,6 +2011,8 @@ func _animar(delta_bruto: float) -> void:
 		- inclinacao * 0.55 + _olhar_atual.y * (1.0 - movimento * 0.6) \
 		+ desvio.y + float(ex[6]) \
 		+ 0.13 * _p_cansaco + _dor_pulso * 0.14 + _suspiro * 0.08 \
+		+ float(_expr_pesos.get("tristeza", 0.0)) * 0.035 \
+		- float(_expr_pesos.get("surpresa", 0.0)) * 0.018 \
 		+ _impacto_pos.x * 0.8 \
 		+ _p_falando * (_fala_cabeca.x + 0.014 * _fala_lenta
 			* _fala_cab_ganho) \
