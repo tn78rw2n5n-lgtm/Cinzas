@@ -4,7 +4,7 @@ extends Node3D
 
 enum Enquadramento { ROSTO, CORPO }
 
-@export var enquadramento: Enquadramento = Enquadramento.ROSTO
+@export var enquadramento: Enquadramento = Enquadramento.CORPO
 @export var exibir_luzes_de_estudio: bool = true
 @export var exibir_marley: bool = true
 
@@ -49,7 +49,7 @@ func _montar_camera() -> void:
 		camera.look_at(Vector3(0.0, 1.62, -10.65), Vector3.UP)
 	else:
 		camera.position = Vector3(0.0, 2.45, -6.95)
-		camera.fov = 48.0
-		camera.look_at(Vector3(0.0, 0.98, -10.65), Vector3.UP)
+		camera.fov = 43.0
+		camera.look_at(Vector3(0.0, 0.96, -10.65), Vector3.UP)
 	add_child(camera)
 	camera.current = true
