@@ -2165,7 +2165,7 @@ func _montar_ui() -> void:
 	_detectar_progresso()
 	_camada_ui = CanvasLayer.new()
 	add_child(_camada_ui)
-	_titulo_menu = _rotulo("CINZAS DE ARACAJU", 58)
+	_titulo_menu = _rotulo("CINZAS", 58)
 	_titulo_menu.name = "TituloMenu"
 	_titulo_menu.set_anchors_preset(Control.PRESET_CENTER_TOP)
 	_titulo_menu.position = Vector2(-330, 56)
