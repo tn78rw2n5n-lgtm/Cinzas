@@ -42,6 +42,7 @@ func _caso(usar_externo: bool) -> bool:
 	raiz.add_child(otim)
 	if usar_externo:
 		otim.definir_sombras_externas(true)
+		otim.definir_faixas_externas(true)
 	otim.definir_alvo(camera)
 	await process_frame
 	otim.iniciar(raiz)
@@ -49,7 +50,10 @@ func _caso(usar_externo: bool) -> bool:
 	var esperado: GeometryInstance3D.ShadowCastingSetting = (
 		GeometryInstance3D.SHADOW_CASTING_SETTING_ON if usar_externo
 		else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF)
-	var resultado: bool = malha.cast_shadow == esperado
+	var sombra_ok: bool = malha.cast_shadow == esperado
+	var faixa_ok: bool = (malha.visibility_range_end == 0.0) if usar_externo \
+		else (malha.visibility_range_end > 0.0)
+	var resultado: bool = sombra_ok and faixa_ok
 	raiz.queue_free()
 	await process_frame
 	return resultado
