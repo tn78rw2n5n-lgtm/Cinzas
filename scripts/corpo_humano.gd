@@ -3593,6 +3593,13 @@ static func _cor_pele(ctx: Dictionary, v: int, contaminado: bool) -> Color:
 		var dn: float = p.distance_squared_to(centro_n) / (0.0005 * k * k)
 		if dn < 4.0:
 			c = c.lerp(quente, 0.08 * exp(-dn))
+		# Transição tonal estreita no dorso: preserva o nariz esculpido
+		# na malha, mas evita que a iluminação frontal apague sua ponte.
+		var dorso_n := exp(-pow((p.x / (0.010 * k)), 2.0)) \
+			* exp(-pow((p.y - (olho.y - 0.025 * k)) / (0.026 * k), 2.0)) \
+			* clampf((p.z - olho.z + 0.010 * k) / (0.035 * k), 0.0, 1.0)
+		if dorso_n > 0.01:
+			c = c.lerp(quente, dorso_n * 0.035)
 		# Asa do nariz e sulco nasolabial sombreados (relevo que a
 		# malha tem mas a luz chapada apaga).
 		for sinal2: float in [-1.0, 1.0]:
