@@ -906,8 +906,11 @@ e pressão de memória com os caches cheios.
 
 A medição BP acima descreve o menu **antes** da integração. O menu agora
 instancia `Otimizacao` depois de montar e fechar seus lotes, usando a câmera
-móvel como alvo. O módulo passa a gerenciar setores decorativos, faixas de
-visibilidade, orçamento de partículas e orçamento de luzes posicionais.
+móvel como alvo. O módulo passa a gerenciar setores decorativos, orçamento de partículas e
+orçamento de luzes posicionais. As faixas explícitas já definidas pelo menu
+são preservadas: `definir_faixas_externas(true)` impede que o otimizador
+invente cortes genéricos que poderiam apagar o skyline no horizonte. Lua,
+nuvens, estrelas e pássaros também ficam isentos dos setores de gameplay.
 
 As sombras continuam sob responsabilidade do catálogo específico do menu:
 `definir_sombras_externas(true)` faz o otimizador preservar `cast_shadow`
