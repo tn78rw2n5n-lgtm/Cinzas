@@ -1590,24 +1590,18 @@ static func _camada(ctx: Dictionary, nome: String, _zona: float,
 					uv2.append(uv2[ia_b].lerp(uv2[ib_b], t_b))
 					var pesos_temp: Array[float] = []
 					for slot_b: int in 4:
-						pesos_temp.append(lerpf(pesos[ia_b * 4 + slot_b], pesos[ib_b * 4 + slot_b], t_b))
 						ossos.append(ossos[ia_b * 4 + slot_b])
-						pesos.append(pesos_temp[slot_b])
-				var soma_peso_b: float = 0.0
-				for slot_norm_b: int in 4:
-					soma_peso_b += pesos[novo_b * 4 + slot_norm_b]
-				if soma_peso_b > 0.0001:
-					for slot_norm_b2: int in 4:
-						pesos[novo_b * 4 + slot_norm_b2] /= soma_peso_b
-				# A interseção nasce exatamente na linha da barra.
-				recortado.append({"id": novo_b, "p": pos[novo_b]})
+						var peso_interpolado: float = lerpf(pesos[ia_b * 4 + slot_b], pesos[ib_b * 4 + slot_b], t_b)
+						pesos_temp.append(peso_interpolado)
+						pesos.append(peso_interpolado)
+					var soma_peso_b: float = 0.0
+					for slot_norm_b: int in 4:
+						soma_peso_b += pesos[novo_b * 4 + slot_norm_b]
+					if soma_peso_b > 0.0001:
+						for slot_norm_b2: int in 4:
+							pesos[novo_b * 4 + slot_norm_b2] /= soma_peso_b
+					recortado.append({"id": novo_b, "p": pos[novo_b]})
 				if dentro_b:
-					recortado.append(atual_b)
-				elif dentro_a:
-					pass
-				else:
-					pass
-				elif dentro_b:
 					recortado.append(atual_b)
 			for fan_b: int in range(1, recortado.size() - 1):
 				idx_b.append(int(recortado[0]["id"]))
