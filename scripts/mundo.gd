@@ -13,6 +13,7 @@ const ArmarioCozinhaScene := preload("res://scenes/armario_cozinha.tscn")
 const PrateleiraCozinhaScene := preload("res://scenes/prateleira_cozinha.tscn")
 const UtensiliosFogaoScene := preload("res://scenes/utensilios_fogao.tscn")
 const PiaCozinhaScene := preload("res://scenes/pia_cozinha.tscn")
+const CortinaSalaScene := preload("res://scenes/cortina_sala.tscn")
 const Visual := preload("res://scripts/visual.gd")
 const Audio := preload("res://scripts/audio_sintetico.gd")
 
@@ -3346,19 +3347,10 @@ func _decoracao_casa() -> void:
 	# Cortina da janela da frente: só-antes (depois resta a queimada
 	# de _era_depois_props; as duas juntas viravam painel duplicado).
 	# Pregas estreitas e alternadas pra ler tecido, não tábua.
-	var cortina_antes := Node3D.new()
+	var cortina_antes: Node3D = CortinaSalaScene.instantiate() as Node3D
 	cortina_antes.name = "CortinaAntes"
-	add_child(cortina_antes)
 	_antes(cortina_antes)
-	for i: int in 9:
-		var cx_cortina: float = -3.98 + float(i) * 0.22
-		if i >= 5:
-			cx_cortina += 0.34  # abertura no meio, sobre a TV
-		C.caixa(cortina_antes, "PregaCortina", Vector3(cx_cortina, 1.82,
-			-7.24 + float(i % 2) * 0.045), Vector3(0.17, 1.56, 0.035),
-			Color(0.78, 0.7, 0.58).darkened(float(i % 2) * 0.14), false,
-			Vector3(0, 0, 1.5 if i % 2 == 0 else -1.5), 0.99, 0.0, 0.0, 0.7)
-	C.cilindro(self, "VaralCortina", Vector3(-3.1, 2.68, -7.24), 0.02, 0.02, 2.1, Color(0.45, 0.4, 0.35), false, Vector3(0, 0, 90), 8, 0.5)
+	add_child(cortina_antes)
 	# Cozinha: armario com portas, fogao branco de 4 bocas, pia com
 	# cuba, xicaras e panela sobre a boca (a chama do antes fica nela).
 	# Armário encurtado na Frente BV (termina em z=-12,86) pra abrir
