@@ -2020,8 +2020,8 @@ func _animar(delta_bruto: float) -> void:
 		+ _impacto_pos.x * 0.8 \
 		+ _p_falando * (_fala_cabeca.x + 0.014 * _fala_lenta
 			* _fala_cab_ganho) \
-		+ 0.010 * respirar_atrasado \
-		+ idle_k * 0.008 * sin(_tempo * 0.53 + _fase_ind) \
+		+ 0.017 * respirar_atrasado \
+		+ idle_k * 0.012 * sin(_tempo * 0.53 + _fase_ind) \
 		+ _p_rindo * (-0.16 + 0.04 * sin(_tempo * 7.5))
 	var cabeca_yaw: float = _olhar_atual.x * (1.0 - movimento * 0.65) \
 		- tronco_yaw * 0.55 + desvio.x \
