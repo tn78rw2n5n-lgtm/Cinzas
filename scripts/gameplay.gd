@@ -2876,6 +2876,7 @@ func _interagir() -> void:
 		"atacar":
 			_golpear()
 		"escombros":
+			_animar_esforco("empurrar", 1.6)
 			_som_espacial(Audio.interagir_empurrar(),
 				_marley.global_position, -10.0)
 			if _jog != null:
@@ -2915,6 +2916,16 @@ func _interagir() -> void:
 					_interacao_atual.trim_prefix("suprimento:"))
 			elif _interacao_atual.begins_with("pickup:"):
 				_pegar_pickup(_interacao_atual.trim_prefix("pickup:"))
+
+
+## Esforço corporal para ações de força que já têm resultado roteirizado.
+## Mantém o gesto no corpo do Marley, sem inventar deslocamento físico do
+## cenário quando a interação é apenas narrativa/animada.
+func _animar_esforco(nome: String, duracao: float) -> void:
+	if not is_instance_valid(_corpo_marley):
+		return
+	if _corpo_marley.has_method("tocar_animacao"):
+		_corpo_marley.call("tocar_animacao", nome, duracao)
 
 
 ## Resposta corporal comum às coletas. A animação dá a intenção; o IK
@@ -3765,6 +3776,7 @@ func _confirmar_tela_fim() -> void:
 func _interagir_rota(id: String) -> void:
 	match id:
 		"rota_viga":
+			_animar_esforco("empurrar", 1.6)
 			if _capitulo1.proximo_evento() == "viga_pegada":
 				_cap_evento("viga_pegada")
 				_cap_evento("viga_escorregou")  # escorrega na 1ª vez
@@ -3775,6 +3787,7 @@ func _interagir_rota(id: String) -> void:
 				_cap_evento("viga_posicionada")
 				_definir_objetivo("Passa por baixo da viga.")
 		"rota_carro":
+			_animar_esforco("empurrar", 1.6)
 			_cap_evento("carro_arrastado")
 			_tocar_dialogo_cap("cena3_carro")
 			_som_espacial(Audio.interagir_empurrar(),
