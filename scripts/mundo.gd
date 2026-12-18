@@ -20,6 +20,7 @@ const CamaQuartoAntesScene := preload("res://scenes/cama_quarto_antes.tscn")
 const AcessoriosSofaAntesScene := preload("res://scenes/acessorios_sofa_antes.tscn")
 const MesaCabeceiraAntesScene := preload("res://scenes/mesa_cabeceira_antes.tscn")
 const GuardaRoupaAntesScene := preload("res://scenes/guarda_roupa_antes.tscn")
+const MochilaQuartoAntesScene := preload("res://scenes/mochila_quarto_antes.tscn")
 const Visual := preload("res://scripts/visual.gd")
 const Audio := preload("res://scripts/audio_sintetico.gd")
 
@@ -4021,22 +4022,12 @@ func _moveis_antes() -> void:
 	cama_antes.name = "CamaAntes"
 	cama_antes.position = Vector3(-3.55, 0.0, -13.9)
 	raiz.add_child(cama_antes)
-	# Mochila encostada na cama com bolso/alças (antes: bloco verde).
-	var mochila_antes := Node3D.new()
+	# Mochila de lona com bolsos, alças e fivelas, apoiada junto à cama.
+	var mochila_antes: Node3D = MochilaQuartoAntesScene.instantiate() as Node3D
 	mochila_antes.name = "MochilaAntes"
 	mochila_antes.position = Vector3(-2.05, 0.3, -13.35)
 	mochila_antes.rotation_degrees = Vector3(-10, -24, 0)
 	raiz.add_child(mochila_antes)
-	C.caixa(mochila_antes, "CorpoMochilaAntes", Vector3.ZERO,
-		Vector3(0.42, 0.55, 0.26), Color(0.22, 0.34, 0.25), false)
-	C.caixa(mochila_antes, "BolsoMochilaAntes", Vector3(0, -0.08, 0.16),
-		Vector3(0.3, 0.28, 0.08), Color(0.17, 0.27, 0.2), false)
-	C.caixa(mochila_antes, "FechoMochilaAntes", Vector3(0, 0.2, 0.14),
-		Vector3(0.34, 0.07, 0.03), Color(0.14, 0.2, 0.16), false)
-	for lado_alca_m: float in [-1.0, 1.0]:
-		C.caixa(mochila_antes, "AlcaMochilaAntes",
-			Vector3(lado_alca_m * 0.11, 0.05, -0.16), Vector3(0.07, 0.42, 0.03),
-			Color(0.15, 0.22, 0.17), false, Vector3(6, 0, lado_alca_m * 4.0))
 	# Porta do quarto aberta encostada na divisória (depois: arrancada;
 	# semiaberta ela tapava o plano QUARTO_GERAL do prólogo).
 	var porta_quarto := Node3D.new()
