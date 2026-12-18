@@ -1877,7 +1877,9 @@ func _animar(delta_bruto: float) -> void:
 		clampf(residuo.y * 0.55, -0.26, 0.26))
 	var resposta_olho: float = 26.0 \
 		+ float(_expr_pesos.get("surpresa", 0.0)) * 5.0 \
-		- float(_expr_pesos.get("tristeza", 0.0)) * 4.0
+		+ float(_expr_pesos.get("medo", 0.0)) * 2.5 \
+		- float(_expr_pesos.get("tristeza", 0.0)) * 4.0 \
+		- float(_expr_pesos.get("sofrimento", 0.0)) * 2.0
 	resposta_olho = clampf(resposta_olho, 18.0, 32.0)
 	_olho_rot = _olho_rot.lerp(olho_alvo,
 		1.0 - exp(-delta * resposta_olho))
