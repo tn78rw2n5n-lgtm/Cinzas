@@ -2220,7 +2220,12 @@ func _gestos_aplicar(delta: float) -> void:
 		gesto[2] = float(gesto[2]) + delta
 		var t: float = float(gesto[2])
 		var k: float = clampf(t / float(gesto[3]), 0.0, 1.0)
-		var env: float = sin(k * PI)
+		# Envelope com entrada/saída de velocidade zero: evita o tranco
+		# no primeiro e último frame dos gestos de raiz da cutscene.
+		# O corpo esquelético continua fazendo a atuação fina por baixo.
+		var env_entrada: float = smoothstep(0.0, 0.16, k)
+		var env_saida: float = 1.0 - smoothstep(0.78, 1.0, k)
+		var env: float = env_entrada * env_saida
 		var frente := Vector3(sin(ator.rotation.y), 0.0, cos(ator.rotation.y))
 		var pos := Vector3.ZERO
 		var rot := Vector3.ZERO
@@ -2236,7 +2241,8 @@ func _gestos_aplicar(delta: float) -> void:
 				rot.x = 0.13 * env
 				pos.y = -0.025 * env
 			"olhar":
-				rot.y = 0.4 * sin(k * TAU)
+				# Varredura curta de cabeça, amortecida nas duas pontas.
+				rot.y = 0.34 * sin(k * TAU) * env
 			"servir":
 				pos += frente * 0.2 * env
 				rot.x = 0.16 * env
