@@ -610,6 +610,19 @@ func definir_expressao(nome: String, intensidade: float = 1.0,
 		duracao: float = 0.0) -> bool:
 	if nome not in EXPRESSOES:
 		return false
+	# Mudanças emocionais importantes costumam vir acompanhadas
+	# de um piscar curto: ajuda a marcar a reação sem congelar o rosto.
+	# Alegria pisca menos; medo/surpresa/tristeza tendem a piscar
+	# quando a atenção muda de estado.
+	if nome != _expr_alvo and _piscar_k <= 0.0:
+		var chance_piscar: float = 0.0
+		match nome:
+			"medo", "surpresa", "tristeza", "sofrimento":
+				chance_piscar = 0.48
+			"alegria":
+				chance_piscar = 0.22
+		if chance_piscar > 0.0 and _rng.randf() < chance_piscar:
+			_piscar_t = minf(_piscar_t, _rng.randf_range(0.035, 0.11))
 	_expr_alvo = nome
 	expressao_atual = nome
 	_expr_intensidade = clampf(intensidade, 0.0, 1.0)
