@@ -32,7 +32,7 @@ func _montar_fissuras_parede() -> void:
 	var fissura := Color(0.28, 0.25, 0.22)
 	# Fissuras finas na face interna da parede oeste. Elas se ramificam
 	# de forma irregular, sem repetir um padrão decorativo artificial.
-	var x := -4.326
+	var x := -4.344
 	var linhas: Array = [
 		[Vector3(x, 2.56, -8.55), Vector3(x, 2.31, -8.62)],
 		[Vector3(x, 2.31, -8.62), Vector3(x, 2.13, -8.48)],
@@ -66,7 +66,7 @@ func _montar_fissuras_parede() -> void:
 		for peca: int in 2:
 			var z := -13.42 + float(peca) * 0.13 + (0.065 if fiada % 2 == 1 else 0.0)
 			var y := 1.91 + float(fiada) * 0.052
-			tijolos.caixa(Vector3(-4.309, y, z), Vector3(0.012, 0.043, 0.119),
+			tijolos.caixa(Vector3(-4.342, y, z), Vector3(0.012, 0.043, 0.119),
 				cores_tijolo[(fiada * 2 + peca) % cores_tijolo.size()])
 	var fissuras_mi: MeshInstance3D = trincas.fechar("FissurasRebocoOeste", C.material_vertice("generico", 0.98))
 	var perda_mi: MeshInstance3D = reboco.fechar("PerdaRebocoOeste", C.material_vertice("concreto", 0.98))
@@ -84,7 +84,7 @@ func _montar_umidade_parede_leste() -> void:
 	# A parede junto à área da cozinha recebe humidade antiga, fuligem
 	# e tinta levantada. Volumes rasos ficam ligeiramente à frente do
 	# reboco para evitar z-fighting sem parecerem placas flutuantes.
-	var x := 4.326
+	var x := 4.342
 	var base := Color(0.29, 0.30, 0.27)
 	var meio := Color(0.38, 0.37, 0.32)
 	var claro := Color(0.57, 0.53, 0.45)
@@ -94,14 +94,14 @@ func _montar_umidade_parede_leste() -> void:
 	manchas.caixa(Vector3(x, 0.31, -9.28), Vector3(0.010, 0.12, 0.30), meio.darkened(0.08))
 	# Escorridos verticais interrompidos, mais estreitos na descida.
 	for trilha: Array in [
-		[Vector3(x - 0.008, 1.16, -8.08), Vector3(x - 0.008, 0.53, -8.12), 0.012],
-		[Vector3(x - 0.009, 1.02, -8.34), Vector3(x - 0.009, 0.48, -8.39), 0.008],
+		[Vector3(x - 0.002, 1.16, -8.08), Vector3(x - 0.008, 0.53, -8.12), 0.012],
+		[Vector3(x - 0.002, 1.02, -8.34), Vector3(x - 0.009, 0.48, -8.39), 0.008],
 		[Vector3(x - 0.008, 0.91, -9.51), Vector3(x - 0.008, 0.44, -9.48), 0.010],
 	]:
 		escorridos.viga(trilha[0], trilha[1], float(trilha[2]), meio, 5, float(trilha[2]) * 0.55)
 	# Perda de tinta irregular nas bordas das manchas; tons de massa
 	# corrida e reboco cru em fragmentos pequenos, nunca um retângulo só.
-	descascado.caixa(Vector3(x - 0.012, 0.52, -8.02), Vector3(0.012, 0.055, 0.17), claro)
+	descascado.caixa(Vector3(x - 0.003, 0.52, -8.02), Vector3(0.012, 0.055, 0.17), claro)
 	descascado.caixa(Vector3(x - 0.012, 0.47, -8.15), Vector3(0.012, 0.035, 0.09), claro.darkened(0.08))
 	descascado.caixa(Vector3(x - 0.012, 0.29, -8.72), Vector3(0.012, 0.08, 0.12), claro)
 	descascado.caixa(Vector3(x - 0.012, 0.62, -9.68), Vector3(0.012, 0.045, 0.14), claro.darkened(0.12))
@@ -187,8 +187,8 @@ func _montar_eletrica() -> void:
 	var sombra := Color(0.16, 0.17, 0.17)
 
 	# Interruptor perto da passagem para o quarto.
-	placas.caixa(Vector3(-4.315, 1.42, -10.0), Vector3(0.035, 0.19, 0.13), branco)
-	detalhes.caixa(Vector3(-4.292, 1.42, -10.0), Vector3(0.012, 0.075, 0.035), sombra)
+	placas.caixa(Vector3(-4.342, 1.42, -10.0), Vector3(0.035, 0.19, 0.13), branco)
+	detalhes.caixa(Vector3(-4.315, 1.42, -10.0), Vector3(0.012, 0.075, 0.035), sombra)
 	detalhes.caixa(Vector3(-4.292, 1.42, -10.0), Vector3(0.014, 0.012, 0.075), Color(0.88, 0.86, 0.78))
 
 	# Tomada baixa na parede da cozinha: placa, dois alojamentos e pinos.
