@@ -31,6 +31,7 @@ const C := preload("res://scripts/construtor.gd")
 const Visual := preload("res://scripts/visual.gd")
 const Audio := preload("res://scripts/audio_sintetico.gd")
 const Salvamento := preload("res://scripts/core/salvamento.gd")
+const Otimizacao := preload("res://scripts/otimizacao.gd")
 
 ## Checkpoint da campanha — MESMO caminho/versão do gameplay.gd
 ## (CAMINHO_SAVE/VERSAO_SAVE): se um mudar, o outro muda junto, senão o
@@ -63,6 +64,7 @@ var _frio: DirectionalLight3D
 var _feixe: Node3D
 var _spot_farol: SpotLight3D
 var _brilho_farol: OmniLight3D
+var _otimizacao_menu: Node
 var _cones_feixe: Array = []  # [{mat: ShaderMaterial, base: float}]
 var _lampada_farol_mat: StandardMaterial3D
 var _glow_farol_mat: StandardMaterial3D
@@ -236,6 +238,17 @@ func _ready() -> void:
 	_montar_vida()
 	_fechar_instancias()
 	_desligar_sombras_distantes()
+	# O otimizador segue a câmera móvel. O menu preserva faixas explícitas
+	# e o skyline distante; sombras seguem o catálogo local. Catalogar após
+	# o chunking inclui os lotes novos.
+	_otimizacao_menu = Otimizacao.new()
+	_otimizacao_menu.name = "OtimizacaoMenu"
+	add_child(_otimizacao_menu)
+	_otimizacao_menu.call("definir_sombras_externas", true)
+	_otimizacao_menu.call("definir_faixas_externas", true)
+	_otimizacao_menu.call("definir_backface_externo", true)
+	_otimizacao_menu.call("definir_alvo", _camera)
+	_otimizacao_menu.call("iniciar", self)
 	_catalogar_sombra_menu()
 	_montar_ui()
 	_montar_audio()
@@ -749,6 +762,8 @@ func _multimesh(nome: String, mesh: Mesh, material: Material, pontos: Array,
 	mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	if grupo != "":
 		mmi.add_to_group(grupo)
+	if nome == "Estrelas":
+		mmi.set_meta("otim_isento", true)  # campo estelar cobre todo o horizonte
 	add_child(mmi)
 
 
@@ -1456,6 +1471,7 @@ func _montar_feixe(altura_torre: float) -> void:
 	_spot_farol.spot_attenuation = 1.0
 	_spot_farol.shadow_enabled = true
 	_spot_farol.rotation_degrees = Vector3(-6.5, 0, 0)
+	_spot_farol.set_meta("otim_isento", true)  # sombra é controlada pelo menu
 	_feixe.add_child(_spot_farol)
 	_brilho_farol = OmniLight3D.new()
 	_brilho_farol.name = "BrilhoLanterna"
@@ -1463,6 +1479,7 @@ func _montar_feixe(altura_torre: float) -> void:
 	_brilho_farol.light_energy = 1.3
 	_brilho_farol.omni_range = 9.0
 	_brilho_farol.omni_attenuation = 1.1
+	_brilho_farol.set_meta("otim_isento", true)  # luz de identidade do menu
 	_feixe.add_child(_brilho_farol)
 	# Poeira dentro do feixe (coords locais: gira junto com o cone).
 	var poeira := GPUParticles3D.new()
@@ -1994,6 +2011,7 @@ func _montar_ceu_vivo() -> void:
 		nuvem.position = Vector3(_rng.randf_range(-85, 85), _rng.randf_range(37, 54),
 			_rng.randf_range(-128, -98))
 		nuvem.add_to_group("decor_distante")
+		nuvem.set_meta("otim_isento", true)  # skyline/atmosfera permanece no horizonte
 		add_child(nuvem)
 		for j: int in _rng.randi_range(3, 5):
 			var quad := QuadMesh.new()
@@ -2016,8 +2034,11 @@ func _montar_ceu_vivo() -> void:
 		Vector3(1, 1, 0.25), 24)
 	lua.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	lua.add_to_group("decor_distante")
-	_halo(self, Vector3(-33, 39, -117), 11.0, Color(0.75, 0.82, 0.95, 0.1)) \
-		.add_to_group("decor_distante")
+	lua.set_meta("otim_isento", true)
+	var halo_lua := _halo(self, Vector3(-33, 39, -117), 11.0,
+		Color(0.75, 0.82, 0.95, 0.1))
+	halo_lua.add_to_group("decor_distante")
+	halo_lua.set_meta("otim_isento", true)
 	var estrela_mat := StandardMaterial3D.new()
 	estrela_mat.albedo_color = Color(0.9, 0.93, 1.0, 0.42)
 	estrela_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
@@ -2041,6 +2062,7 @@ func _montar_passaros() -> void:
 		var ave := Node3D.new()
 		ave.name = "Passaro"
 		ave.add_to_group("decor_distante")
+		ave.set_meta("otim_isento", true)  # pássaros são silhuetas de composição
 		add_child(ave)
 		_caixa(ave, "CorpoAve", Vector3.ZERO, Vector3(0.16, 0.13, 0.55), ave_mat)
 		var asas: Array = []

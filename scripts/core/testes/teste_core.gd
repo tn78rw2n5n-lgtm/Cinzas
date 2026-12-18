@@ -76,6 +76,13 @@ func _testar_maquina_estados() -> void:
 	fsm.definir_estrito(false)
 	_checar(fsm.ir_para(0), "modo livre permite transição não declarada")
 	_checar(fsm.tempo_no_estado() >= 0.0, "tempo_no_estado")
+	# Solta explicitamente o objeto e os Callables capturados pelo teste.
+	var conexoes_fsm: Array = fsm.transicao_recusada.get_connections()
+	if not conexoes_fsm.is_empty():
+		fsm.transicao_recusada.disconnect(conexoes_fsm[0]["callable"])
+	fsm = null
+	ordem.clear()
+	recusas.clear()
 
 
 func _testar_eventos() -> void:
@@ -105,6 +112,11 @@ func _testar_eventos() -> void:
 	_checar(bus.emitir(&"dano", [1, "x"]) == 0, "sem ouvintes retorna 0")
 	bus.limpar()
 	_checar(bus.assinantes(&"escala") == 0, "limpar remove ouvintes")
+	# O barramento guarda Callables; limpa e solta tudo ao fim do teste.
+	ouvinte = Callable()
+	recebidos.clear()
+	escalas.clear()
+	bus = null
 
 
 func _testar_salvamento() -> void:
@@ -189,6 +201,8 @@ func _testar_pool() -> void:
 	_checar(pool.disponiveis() == 0, "esvaziar descarta livres")
 	pool.preaquecer(5)
 	_checar(pool.disponiveis() == 2, "preaquecer respeita capacidade")
+	pool.esvaziar()  # não deixar os objetos pré-aquecidos vivos ao sair do teste
+	pool = null  # a fábrica é Callable e pode manter o escopo do teste vivo
 
 
 func _testar_validacao() -> void:

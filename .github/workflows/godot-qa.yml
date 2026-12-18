@@ -1,0 +1,60 @@
+name: Godot headless QA
+
+on:
+  pull_request:
+    paths:
+      - "**/*.gd"
+      - "**/*.tscn"
+      - "project.godot"
+      - ".github/workflows/godot-qa.yml"
+  push:
+    branches:
+      - main
+    paths:
+      - "**/*.gd"
+      - "**/*.tscn"
+      - "project.godot"
+      - ".github/workflows/godot-qa.yml"
+  workflow_dispatch:
+
+jobs:
+  headless-tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install Godot 4.3
+        shell: bash
+        run: |
+          curl --fail --location --silent --show-error \
+            https://github.com/godotengine/godot/releases/download/4.3-stable/Godot_v4.3-stable_linux.x86_64.zip \
+            --output /tmp/godot.zip
+          unzip -q /tmp/godot.zip -d /tmp/godot
+          sudo install -m 0755 /tmp/godot/Godot_v4.3-stable_linux.x86_64 /usr/local/bin/godot
+          godot --version
+
+      - name: Import project resources
+        run: godot --headless --editor --path . --quit
+
+      - name: Boot main menu scene
+        run: godot --headless --path . --quit-after 3
+
+      - name: Test core systems
+        run: godot --headless --verbose --path . --script res://scripts/core/testes/teste_core.gd
+
+      - name: Test survival systems and contextual interaction
+        run: godot --headless --path . --script res://scripts/sistemas/testes/teste_sistemas.gd
+
+      - name: Test AI and integrated systems
+        run: godot --headless --path . --script res://scripts/ia/testes_headless.gd
+
+      - name: Test optimizer shadow ownership
+        run: godot --headless --path . --script res://scripts/sistemas/testes/teste_otimizacao.gd
+
+      - name: Test director animation requests
+        run: godot --headless --path . --script res://scripts/sistemas/testes/teste_animacoes_diretor.gd
+
+      - name: Test character IK setup
+        run: godot --headless --path . --script res://scripts/sistemas/testes/teste_ik_personagem.gd

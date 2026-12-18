@@ -1404,6 +1404,9 @@ func _conferir_personagem() -> void:
 		return
 	if personagem == _personagem_conhecido:
 		return
+	if is_instance_valid(_personagem_conhecido) \
+			and _personagem_conhecido.has_method("definir_ik_pes_ativo"):
+		_personagem_conhecido.call("definir_ik_pes_ativo", false, false)
 	_personagem_conhecido = personagem
 	_tem_definir_escalada = personagem != null \
 		and personagem.has_method("definir_escalada")
@@ -1419,6 +1422,8 @@ func _atualizar_personagem(velocidade_visual: float, delta: float) -> void:
 	_conferir_personagem()
 	if personagem == null or not is_instance_valid(personagem):
 		return
+	if personagem.has_method("definir_ik_pes_ativo"):
+		personagem.call("definir_ik_pes_ativo", true, is_on_floor())
 	# Degrau sobe/desce o corpo de uma vez; o visual alcança suave.
 	_suave_y *= exp(-delta * 11.0)
 	if absf(_suave_y) < 0.001:

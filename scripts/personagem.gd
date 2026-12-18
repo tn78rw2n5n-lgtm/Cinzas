@@ -32,7 +32,7 @@ extends Node3D
 ## não pode ter cara de pós-bomba. Contaminado passa sujeira alta.
 ##
 ## Animações do diretor: tocar_animacao(nome) / parar_animacao() /
-## animacoes_disponiveis() / signal animacao_terminou(nome). 30 ações
+## animacoes_disponiveis() / signal animacao_terminou(nome). 35 ações
 ## com antecipação/absorção e blend suave (sem corte seco): caminhar,
 ## correr, mancar, sentar_sofa, levantar_sofa, sentar_mesa,
 ## levantar_mesa, comer, beber, desligar_tv, deitar_cama,
@@ -232,6 +232,10 @@ var _boca_base: Vector3 = Vector3.ZERO
 var _olhar_mundo: Vector3 = Vector3.ZERO
 var _olhar_ativo: bool = false
 var _olhar_dur: float = 0.0
+# Alvo vivo de diálogo: acompanha o interlocutor em vez de mirar
+# numa posição congelada no instante em que a fala começou.
+var _olhar_no: Node3D
+var _olhar_altura: float = 1.35
 var _sacada: Vector2 = Vector2.ZERO
 var _sacada_t: float = 0.8
 var _cont_alerta: float = 0.0
@@ -263,6 +267,17 @@ var _ind_peso_pref: float = 0.0
 var _ind_peso_amp: float = 1.0
 var _ind_piscar: float = 1.0
 var _l_perna: float = 0.92  # quadril->tornozelo (case da passada)
+# IK procedural por SkeletonIK3D (FABRIK): só o player ativa sondas de chão.
+# Alvos vivem fora do Skeleton para que o modifier receba transforms mundiais.
+var _ik_alvos: Node3D
+var _ik_pes: Array[SkeletonIK3D] = []
+var _ik_maos: Dictionary = {}
+var _ik_pes_ativo: bool = false
+var _ik_pes_apoiado: bool = true
+var _ik_pes_t: float = 0.0
+var _ik_pes_intervalo: float = 0.055
+var _ik_pes_excluir: Array[RID] = []
+var _ik_iniciado: bool = false
 var _apoio: float = 0.0  # -1 peso na esquerda .. +1 na direita
 var _apoio_alvo: float = 0.0
 var _apoio_t: float = 4.0  # até a próxima transferência de peso
@@ -281,6 +296,10 @@ var _mochila_rot: Vector2 = Vector2.ZERO  # pitch/roll da mola
 var _mochila_rot_vel: Vector2 = Vector2.ZERO
 var _mochila_bounce: float = 0.0
 var _mochila_bounce_vel: float = 0.0
+# Reação secundária do tecido à aceleração dos braços/tronco (não só à raiz).
+var _tecido_pose_ant: Vector3 = Vector3.ZERO
+var _tecido_vel_ang_ant: Vector3 = Vector3.ZERO
+var _tecido_pose_iniciado: bool = false
 # --- Frente BM: fala/facial close ---
 var _rng_fala := RandomNumberGenerator.new()
 var _boca_pecas: Dictionary = {}  # nome -> [nó, pos_base, escala_base]
@@ -619,6 +638,7 @@ func definir_expressao(nome: String, intensidade: float = 1.0,
 
 ## Olhos lideram, cabeça segue com atraso. duracao 0 = até limpar.
 func olhar_para(pos_mundo: Vector3, duracao: float = 0.0) -> void:
+	_olhar_no = null
 	_olhar_mundo = pos_mundo
 	_olhar_ativo = true
 	_olhar_dur = duracao
@@ -627,6 +647,18 @@ func olhar_para(pos_mundo: Vector3, duracao: float = 0.0) -> void:
 func limpar_olhar() -> void:
 	_olhar_ativo = false
 	_olhar_dur = 0.0
+	_olhar_no = null
+
+
+## Atualiza o alvo móvel do olhar. Separado do solver facial para
+## permitir regressão sem montar o esqueleto/renderizador.
+func _atualizar_alvo_olhar_vivo() -> void:
+	if is_instance_valid(_olhar_no):
+		_olhar_mundo = _olhar_no.global_position \
+			+ Vector3.UP * _olhar_altura
+	elif _olhar_no != null:
+		# O ator saiu da cena: não segue um transform inválido.
+		_olhar_no = null
 
 
 ## Gesto do diretor (prólogo): além dos gestos corporais
@@ -682,10 +714,9 @@ func _gesto_diretor(valor: String) -> void:
 
 
 ## Olhar pra outro ator da cena pelo nome do roteiro: resolve o nó
-## na árvore (elenco do gameplay) e mira na altura dos olhos dele.
-## Alvo fora de cena/inexistente = mantém o olhar atual (nunca
-## quebra a encenação). A posição é a do início do passo; quem
-## dirige reemite o olhar a cada troca de plano/fala.
+## na árvore (elenco do gameplay), mira na altura dos olhos e acompanha
+## o transform mundial enquanto o interlocutor se move. Alvo fora de
+## cena/inexistente = mantém o olhar atual (nunca quebra a encenação).
 func _olhar_ator_cena(ator: String) -> void:
 	if not is_inside_tree():
 		return
@@ -699,11 +730,11 @@ func _olhar_ator_cena(ator: String) -> void:
 	if alvo == null or not (alvo is Node3D) or alvo == self \
 			or alvo == get_parent():
 		return
-	var pos_alvo: Vector3 = (alvo as Node3D).global_position
-	# Olhos do alvo (TV: centro da tela fica ~1,05m; ator sentado ou
-	# em pé, 1,35m lê como rosto sem mirar no topo da cabeça).
-	pos_alvo.y += 1.05 if ator == "tv" else 1.35
-	olhar_para(pos_alvo)
+	var no_alvo := alvo as Node3D
+	_olhar_altura = 1.05 if ator == "tv" else 1.35
+	olhar_para(no_alvo.global_position + Vector3.UP * _olhar_altura)
+	# Mantém a referência viva depois de limpar qualquer alvo anterior.
+	_olhar_no = no_alvo
 
 
 ## Empurrão/golpe/queda: direção no espaço do corpo (x lateral,
@@ -1157,6 +1188,7 @@ func _reconstruir() -> void:
 	triangulos = r["triangulos"]
 	triangulos_sombra = int(r.get("triangulos_sombra", 0))
 	add_child(_raiz)
+	_montar_modificadores_ik()
 	_recapturar_rosto()
 	# Comprimento da perna p/ casar passada×velocidade (Frente AA).
 	if _juntas.has("quadril_e") and _juntas.has("tornozelo_e"):
@@ -1323,6 +1355,7 @@ func _process(delta_bruto: float) -> void:
 	if not is_instance_valid(_esqueleto):
 		return
 	_anim_acumulado += delta_bruto
+	_iniciar_modificadores_ik()
 	_atualizar_lod_animacao_auto(delta_bruto)
 	var intervalo: float = _intervalo_animacao()
 	var taxa_cheia: bool = intervalo <= 0.0 \
@@ -1738,6 +1771,7 @@ func _animar(delta_bruto: float) -> void:
 		["suspeita", "perseguir", "atacar"]
 	_olhar_t -= delta
 	if _olhar_ativo and is_inside_tree():
+		_atualizar_alvo_olhar_vivo()
 		var local_olho: Vector3 = global_transform.affine_inverse() \
 			* _olhar_mundo
 		var dist_xz: float = Vector2(local_olho.x, local_olho.z).length()
@@ -2437,6 +2471,14 @@ func _animar(delta_bruto: float) -> void:
 			_aplicar_boca(lerpf(_facial_abertura, abertura_anim,
 				peso_anim), _facial_largura, _facial_dy, _facial_rot)
 
+	# A roupa acompanha também a aceleração angular da pose: braços que
+	# alcançam, lavam, servem ou abraçam transmitem impulso às mangas e
+	# ao tronco do tecido, sem adicionar ossos ou simulação por vértice.
+	_atualizar_reacao_tecido_animacao(pose, delta)
+
+	# Alvos de pé são atualizados depois da pose procedural, usando a
+	# posição real dos tornozelos no esqueleto e sondas espaçadas.
+	_atualizar_alvos_ik_pes(delta)
 	# Aplica nos ossos.
 	for nome: String in pose.keys():
 		if _ossos.has(nome):
@@ -2791,9 +2833,208 @@ func _pose_escalada(tipo: String, t: float) -> Dictionary:
 
 
 # ------------------------------------------------- animações do diretor
-## tocar_animacao(nome): 30 ações com antecipação/absorção e blend
+## tocar_animacao(nome): 35 ações com antecipação/absorção e blend
 ## suave. Cíclicas rodam até parar_animacao(); transições seguram a
 ## pose final. Retorna false se o nome não existe (diretor não quebra).
+## Ativa IK de pé apenas para o personagem controlado pelo jogador.
+## NPCs continuam no caminho leve FK, sem raycasts por instância.
+func definir_ik_pes_ativo(ativo: bool, apoiado: bool = true) -> void:
+	_ik_pes_ativo = ativo
+	_ik_pes_apoiado = apoiado
+	if not ativo:
+		for solver: SkeletonIK3D in _ik_pes:
+			solver.influence = 0.0
+
+
+## Alvo mundial opcional para mão durante interação/apoio em objeto.
+## Lado: "e" ou "d". Transform inclui posição e orientação da mão.
+func definir_alvo_ik_mao(lado: String, alvo_mundo: Transform3D,
+		peso: float = 1.0) -> void:
+	var chave := "e" if lado.to_lower() in ["e", "esquerda", "left"] else "d"
+	if not _ik_maos.has(chave):
+		return
+	var dados: Dictionary = _ik_maos[chave]
+	var alvo: Node3D = dados["alvo"]
+	var solver: SkeletonIK3D = dados["solver"]
+	if not is_instance_valid(alvo) or not is_instance_valid(solver):
+		return
+	alvo.global_transform = alvo_mundo
+	solver.influence = clampf(peso, 0.0, 1.0)
+
+
+## Desliga a influência sem chamar stop() (que limparia overrides de
+## todos os modifiers do esqueleto, inclusive os dois pés).
+func limpar_alvo_ik_mao(lado: String) -> void:
+	var chave := "e" if lado.to_lower() in ["e", "esquerda", "left"] else "d"
+	if _ik_maos.has(chave):
+		var solver: SkeletonIK3D = _ik_maos[chave]["solver"]
+		if is_instance_valid(solver):
+			solver.influence = 0.0
+
+
+func _montar_modificadores_ik() -> void:
+	if not is_instance_valid(_esqueleto) or is_instance_valid(_ik_alvos):
+		return
+	_ik_alvos = Node3D.new()
+	_ik_alvos.name = "IKAlvos"
+	add_child(_ik_alvos)
+	_ik_pes.clear()
+	_ik_maos.clear()
+	var lados: Array[String] = ["e", "d"]
+	for lado: String in lados:
+		var sinal_lado: float = -1.0 if lado == "e" else 1.0
+		var alvo_pe := Node3D.new()
+		alvo_pe.name = "Pe" + lado.to_upper()
+		_ik_alvos.add_child(alvo_pe)
+		var ik_pe := SkeletonIK3D.new()
+		ik_pe.name = "IKPe" + lado.to_upper()
+		ik_pe.root_bone = "quadril_" + lado
+		ik_pe.tip_bone = "tornozelo_" + lado
+		ik_pe.target_node = NodePath("../../../IKAlvos/" + alvo_pe.name)
+		ik_pe.override_tip_basis = true
+		ik_pe.use_magnet = true
+		ik_pe.magnet = Vector3(sinal_lado * 0.08, 0.62, -0.34)
+		ik_pe.max_iterations = 8
+		ik_pe.min_distance = 0.015
+		ik_pe.influence = 0.0
+		_esqueleto.add_child(ik_pe)
+		_ik_pes.append(ik_pe)
+
+		var alvo_mao := Node3D.new()
+		alvo_mao.name = "Mao" + lado.to_upper()
+		_ik_alvos.add_child(alvo_mao)
+		var ik_mao := SkeletonIK3D.new()
+		ik_mao.name = "IKMao" + lado.to_upper()
+		ik_mao.root_bone = "ombro_" + lado
+		ik_mao.tip_bone = "pulso_" + lado
+		ik_mao.target_node = NodePath("../../../IKAlvos/" + alvo_mao.name)
+		ik_mao.override_tip_basis = false
+		ik_mao.use_magnet = true
+		ik_mao.magnet = Vector3(sinal_lado * 0.38, 0.95, 0.38)
+		ik_mao.max_iterations = 8
+		ik_mao.min_distance = 0.02
+		ik_mao.influence = 0.0
+		_esqueleto.add_child(ik_mao)
+		_ik_maos[lado] = {"alvo": alvo_mao, "solver": ik_mao}
+
+
+func _iniciar_modificadores_ik() -> void:
+	if _ik_iniciado or not is_instance_valid(_esqueleto) \
+			or not is_inside_tree():
+		return
+	for solver: SkeletonIK3D in _ik_pes:
+		if is_instance_valid(solver):
+			solver.start()
+	for lado: String in _ik_maos.keys():
+		var solver: SkeletonIK3D = _ik_maos[lado]["solver"]
+		if is_instance_valid(solver):
+			solver.start()
+	_ik_iniciado = true
+
+
+func _atualizar_alvos_ik_pes(delta: float) -> void:
+	if not _ik_pes_ativo or not _ik_pes_apoiado \
+			or not is_instance_valid(_esqueleto) \
+			or not is_instance_valid(_ik_alvos):
+		for solver: SkeletonIK3D in _ik_pes:
+			if is_instance_valid(solver):
+				solver.influence = 0.0
+		return
+	_ik_pes_t += delta
+	if _ik_pes_t < _ik_pes_intervalo:
+		for solver: SkeletonIK3D in _ik_pes:
+			if is_instance_valid(solver):
+				solver.influence = move_toward(solver.influence, 0.82,
+					clampf(delta * 8.0, 0.0, 1.0))
+		return
+	_ik_pes_t = 0.0
+	var mundo := get_world_3d()
+	if mundo == null:
+		return
+	var espaco := mundo.direct_space_state
+	var pai := get_parent()
+	_ik_pes_excluir.clear()
+	if pai is CollisionObject3D:
+		_ik_pes_excluir.append((pai as CollisionObject3D).get_rid())
+	for i: int in 2:
+		var lado: String = "e" if i == 0 else "d"
+		var nome_osso := "tornozelo_" + lado
+		var indice: int = int(_ossos.get(nome_osso, -1))
+		if indice < 0:
+			continue
+		var pose_pe: Transform3D = _esqueleto.get_bone_global_pose(indice)
+		var pe_mundo: Vector3 = _esqueleto.global_transform * pose_pe.origin
+		var inicio := pe_mundo + Vector3.UP * 0.34
+		var fim := pe_mundo - Vector3.UP * 0.62
+		var consulta := PhysicsRayQueryParameters3D.create(inicio, fim)
+		consulta.exclude = _ik_pes_excluir
+		consulta.collide_with_areas = false
+		var impacto: Dictionary = espaco.intersect_ray(consulta)
+		var alvo: Node3D = _ik_alvos.get_node_or_null(
+			"Pe" + lado.to_upper()) as Node3D
+		var solver: SkeletonIK3D = _ik_pes[i]
+		if impacto.is_empty() or not is_instance_valid(alvo):
+			solver.influence = move_toward(solver.influence, 0.0,
+				clampf(delta * 10.0, 0.0, 1.0))
+			continue
+		var normal: Vector3 = (impacto["normal"] as Vector3).normalized()
+		var base := global_basis.orthonormalized()
+		var frente := (base.z - normal * base.z.dot(normal)).normalized()
+		if frente.length_squared() < 0.01:
+			frente = Vector3.FORWARD
+		var lateral := normal.cross(frente).normalized()
+		frente = lateral.cross(normal).normalized()
+		alvo.global_transform = Transform3D(Basis(lateral, normal, frente),
+			(impacto["position"] as Vector3) + normal * 0.035)
+		solver.influence = move_toward(solver.influence, 0.82,
+			clampf(delta * 8.0, 0.0, 1.0))
+
+
+## Reação secundária: aceleração angular do tronco e dos braços alimenta
+## a mola do tecido. O shader já calcula trama, costuras, rugas e balanço;
+## aqui a roupa recebe a força transmitida pela animação, mesmo parado.
+func _atualizar_reacao_tecido_animacao(pose: Dictionary, delta: float) -> void:
+	if delta <= 0.0001 or (_mat_roupa == null and _mat_cabelo == null):
+		return
+	var tronco: Vector3 = pose.get("tronco", Vector3.ZERO)
+	var ombros: Vector3 = (
+		pose.get("ombro_e", Vector3.ZERO)
+		+ pose.get("ombro_d", Vector3.ZERO)) * 0.22
+	var cotovelos: Vector3 = (
+		pose.get("cotovelo_e", Vector3.ZERO)
+		+ pose.get("cotovelo_d", Vector3.ZERO)) * 0.07
+	var pose_secundaria: Vector3 = tronco * 0.54 + ombros + cotovelos
+	if not _tecido_pose_iniciado:
+		_tecido_pose_ant = pose_secundaria
+		_tecido_vel_ang_ant = Vector3.ZERO
+		_tecido_pose_iniciado = true
+		return
+	var velocidade_angular: Vector3 = (
+		pose_secundaria - _tecido_pose_ant) / maxf(delta, 0.0001)
+	var variacao_velocidade: Vector3 = (
+		velocidade_angular - _tecido_vel_ang_ant)
+	_tecido_pose_ant = pose_secundaria
+	_tecido_vel_ang_ant = velocidade_angular
+	# Conversão angular -> impulso tangencial pequeno em m/s.
+	# Limite evita rajadas de tecido quando o jogo retoma após pausa.
+	var impulso_local := Vector3(
+		-variacao_velocidade.z,
+		-variacao_velocidade.x,
+		-variacao_velocidade.y) * 0.018
+	impulso_local = impulso_local.limit_length(0.075)
+	if impulso_local.length_squared() < 0.0000005:
+		return
+	var impulso_mundo: Vector3 = global_transform.basis * impulso_local
+	if _mat_roupa != null:
+		Tecido.impulso(_mat_roupa, impulso_mundo)
+	if _mat_cabelo != null:
+		Tecido.impulso(_mat_cabelo, impulso_mundo * 0.42)
+	if is_instance_valid(_mochila):
+		_mochila_rot_vel += Vector2(
+			variacao_velocidade.x, variacao_velocidade.y
+			).limit_length(2.5) * 0.003
+
+
 func animacoes_disponiveis() -> Array:
 	if _anims.is_empty():
 		_anims = _definir_anims()
@@ -2871,26 +3112,50 @@ func _amostrar_animacao(delta: float) -> Dictionary:
 	var quadros: Array = def["quadros"] as Array
 	var fase: float = _anim_t / maxf(_anim_dur, 0.01)
 	fase = fmod(fase, 1.0) if _anim_loop else clampf(fase, 0.0, 1.0)
+	var indice_a: int = 0
 	var a: Array = quadros[0]
 	var b: Array = quadros[quadros.size() - 1]
 	for i: int in quadros.size() - 1:
 		if fase >= float(quadros[i][0]) and fase <= float(quadros[i + 1][0]):
 			a = quadros[i]
 			b = quadros[i + 1]
+			indice_a = i
 			break
 	var span: float = maxf(float(b[0]) - float(a[0]), 0.0001)
 	var k: float = clampf((fase - float(a[0])) / span, 0.0, 1.0)
-	k = k * k * (3.0 - 2.0 * k)
+	# Catmull-Rom limitado: mantém velocidade contínua entre quadros,
+	# em vez de parar e arrancar em cada chave como o smoothstep local.
+	# Em loops, ignora a chave duplicada do fim ao buscar vizinhos.
+	var indice_prev: int = indice_a - 1
+	var indice_next: int = indice_a + 2
+	if _anim_loop:
+		if indice_prev < 0:
+			indice_prev = quadros.size() - 2
+		if indice_next >= quadros.size():
+			indice_next = 1
+	else:
+		indice_prev = maxi(indice_prev, 0)
+		indice_next = mini(indice_next, quadros.size() - 1)
+	var quadro_prev: Array = quadros[indice_prev]
+	var quadro_next: Array = quadros[indice_next]
+	var prev_pose: Dictionary = quadro_prev[1] as Dictionary
 	var pa: Dictionary = a[1] as Dictionary
 	var pb: Dictionary = b[1] as Dictionary
-	var pose: Dictionary = {}
+	var next_pose: Dictionary = quadro_next[1] as Dictionary
+	var nomes_pose: Dictionary = {}
 	for nome: String in pa.keys():
-		pose[nome] = (pa[nome] as Vector3).lerp(
-			pb.get(nome, pa[nome]) as Vector3, k)
-	for nome2: String in pb.keys():
-		if not pose.has(nome2):
-			pose[nome2] = (pb[nome2] as Vector3) * k
-	var raiz: Vector3 = (a[2] as Vector3).lerp(b[2] as Vector3, k)
+		nomes_pose[nome] = true
+	for nome: String in pb.keys():
+		nomes_pose[nome] = true
+	var pose: Dictionary = {}
+	for nome: String in nomes_pose.keys():
+		var p1: Vector3 = pa.get(nome, Vector3.ZERO)
+		var p2: Vector3 = pb.get(nome, p1)
+		var p0: Vector3 = prev_pose.get(nome, p1)
+		var p3: Vector3 = next_pose.get(nome, p2)
+		pose[nome] = _catmull_rom_limitado(p0, p1, p2, p3, k, 0.075)
+	var raiz: Vector3 = _catmull_rom_limitado(
+		quadro_prev[2], a[2], b[2], quadro_next[2], k, 0.025)
 	if _cross_t < 1.0 and not _cross_pose.is_empty():
 		_cross_t = minf(_cross_t + delta / 0.28, 1.0)
 		var kc: float = _cross_t * _cross_t * (3.0 - 2.0 * _cross_t)
@@ -2905,6 +3170,28 @@ func _amostrar_animacao(delta: float) -> Dictionary:
 	_ultima_raiz_anim = raiz
 	var peso: float = _anim_peso * _anim_peso * (3.0 - 2.0 * _anim_peso)
 	return {"pose": pose, "raiz": raiz, "peso": peso}
+
+
+## Curva cúbica com limite de segurança: continuidade de velocidade
+## sem overshoot exagerado em cotovelos, joelhos ou deslocamento da raiz.
+func _catmull_rom_limitado(p0: Vector3, p1: Vector3, p2: Vector3,
+		p3: Vector3, k: float, margem: float) -> Vector3:
+	var k2: float = k * k
+	var k3: float = k2 * k
+	var valor: Vector3 = 0.5 * (
+		2.0 * p1
+		+ (-p0 + p2) * k
+		+ (2.0 * p0 - 5.0 * p1 + 4.0 * p2 - p3) * k2
+		+ (-p0 + 3.0 * p1 - 3.0 * p2 + p3) * k3)
+	var limite: Vector3 = Vector3.ONE * margem
+	var minimo := Vector3(
+		minf(p1.x, p2.x), minf(p1.y, p2.y), minf(p1.z, p2.z)) - limite
+	var maximo := Vector3(
+		maxf(p1.x, p2.x), maxf(p1.y, p2.y), maxf(p1.z, p2.z)) + limite
+	return Vector3(
+		clampf(valor.x, minimo.x, maximo.x),
+		clampf(valor.y, minimo.y, maximo.y),
+		clampf(valor.z, minimo.z, maximo.z))
 
 
 ## Quadros-chave [fase, pose, raiz]. Convenções de eixo iguais às da
@@ -3778,5 +4065,89 @@ func _definir_anims() -> Dictionary:
 			"quadril_e": Vector3(-0.55, 0, -0.06), "quadril_d": Vector3(-0.35, 0, 0.06),
 			"joelho_e": Vector3(0.85, 0, 0), "joelho_d": Vector3(0.60, 0, 0)},
 			Vector3(0, -0.13, 0.03)],
+		[1.0, pe, z]]}
+
+	# --- ações domésticas do prólogo: movimentos próprios, não gestos genéricos
+	d["servir_mesa"] = {"dur": 1.65, "quadros": [
+		[0.0, pe, z],
+		[0.22, {"tronco": Vector3(0.08, 0.02, 0), "cabeca": Vector3(0.08, 0.02, 0),
+			"ombro_d": Vector3(-0.58, 0.10, 0.24), "cotovelo_d": Vector3(-0.82, -0.18, 0),
+			"pulso_d": Vector3(-0.18, 0, 0), "ombro_e": Vector3(-0.28, 0, -0.22),
+			"cotovelo_e": Vector3(-0.92, 0.28, 0)}, Vector3(0, 0.006, 0.015)],
+		[0.52, {"tronco": Vector3(0.12, 0.02, 0), "cabeca": Vector3(0.12, 0.02, 0),
+			"ombro_d": Vector3(-0.92, 0.12, 0.30), "cotovelo_d": Vector3(-0.42, -0.12, 0),
+			"pulso_d": Vector3(0.08, 0, 0), "ombro_e": Vector3(-0.42, 0, -0.28),
+			"cotovelo_e": Vector3(-0.72, 0.35, 0)}, Vector3(0, 0.002, 0.045)],
+		[0.78, {"tronco": Vector3(0.06, 0, 0), "cabeca": Vector3(0.04, 0, 0),
+			"ombro_d": Vector3(-0.48, 0.08, 0.22), "cotovelo_d": Vector3(-0.92, -0.18, 0),
+			"pulso_d": Vector3(-0.12, 0, 0), "ombro_e": Vector3(-0.30, 0, -0.24),
+			"cotovelo_e": Vector3(-1.02, 0.30, 0)}, Vector3(0, -0.004, 0.02)],
+		[1.0, pe, z]]}
+	d["pegar_prato"] = {"dur": 1.45, "quadros": [
+		[0.0, pe, z],
+		[0.24, {"tronco": Vector3(0.30, 0.02, 0.02), "cabeca": Vector3(0.26, 0.04, 0),
+			"ombro_d": Vector3(-0.72, 0.12, 0.22), "cotovelo_d": Vector3(-0.52, -0.12, 0),
+			"pulso_d": Vector3(-0.18, 0, 0), "ombro_e": Vector3(-0.48, 0, -0.30),
+			"cotovelo_e": Vector3(-0.82, 0.32, 0), "quadril_e": Vector3(-0.18, 0, -0.04),
+			"quadril_d": Vector3(-0.10, 0, 0.04)}, Vector3(0.01, -0.035, 0.015)],
+		[0.55, {"tronco": Vector3(0.38, 0.02, 0.02), "cabeca": Vector3(0.32, 0.04, 0),
+			"ombro_d": Vector3(-1.08, 0.10, 0.24), "cotovelo_d": Vector3(-0.24, -0.08, 0),
+			"pulso_d": Vector3(-0.30, 0, 0), "ombro_e": Vector3(-0.38, 0, -0.26),
+			"cotovelo_e": Vector3(-0.96, 0.32, 0), "quadril_e": Vector3(-0.24, 0, -0.04),
+			"quadril_d": Vector3(-0.12, 0, 0.04)}, Vector3(0.01, -0.055, 0.02)],
+		[0.82, {"tronco": Vector3(0.12, 0, 0), "cabeca": Vector3(0.08, 0, 0),
+			"ombro_d": Vector3(-0.48, 0.08, 0.20), "cotovelo_d": Vector3(-0.82, -0.12, 0),
+			"pulso_d": Vector3(-0.12, 0, 0), "ombro_e": Vector3(-0.24, 0, -0.20),
+			"cotovelo_e": Vector3(-0.82, 0.28, 0)}, Vector3(0, -0.012, 0.01)],
+		[1.0, pe, z]]}
+	d["lavar_louca"] = {"dur": 2.25, "loop": true, "quadros": [
+		[0.0, {"tronco": Vector3(0.12, 0, 0), "cabeca": Vector3(0.10, 0, 0),
+			"ombro_e": Vector3(-0.62, 0, -0.24), "ombro_d": Vector3(-0.58, 0, 0.24),
+			"cotovelo_e": Vector3(-1.10, 0.28, 0), "cotovelo_d": Vector3(-1.02, -0.28, 0),
+			"pulso_e": Vector3(-0.12, 0, 0), "pulso_d": Vector3(-0.18, 0, 0)}, z],
+		[0.25, {"tronco": Vector3(0.14, 0.01, 0), "cabeca": Vector3(0.12, -0.03, 0),
+			"ombro_e": Vector3(-0.66, -0.04, -0.28), "ombro_d": Vector3(-0.54, 0.04, 0.28),
+			"cotovelo_e": Vector3(-1.22, 0.24, 0), "cotovelo_d": Vector3(-0.92, -0.32, 0),
+			"pulso_e": Vector3(0.18, 0, 0), "pulso_d": Vector3(-0.10, 0, 0)}, Vector3(0, 0.002, 0)],
+		[0.50, {"tronco": Vector3(0.10, -0.01, 0), "cabeca": Vector3(0.08, 0.03, 0),
+			"ombro_e": Vector3(-0.56, 0.03, -0.22), "ombro_d": Vector3(-0.66, -0.03, 0.22),
+			"cotovelo_e": Vector3(-0.94, 0.32, 0), "cotovelo_d": Vector3(-1.18, -0.24, 0),
+			"pulso_e": Vector3(-0.08, 0, 0), "pulso_d": Vector3(0.16, 0, 0)}, Vector3(0, -0.002, 0)],
+		[0.75, {"tronco": Vector3(0.14, 0.01, 0), "cabeca": Vector3(0.12, -0.02, 0),
+			"ombro_e": Vector3(-0.64, -0.03, -0.26), "ombro_d": Vector3(-0.56, 0.03, 0.26),
+			"cotovelo_e": Vector3(-1.16, 0.26, 0), "cotovelo_d": Vector3(-0.96, -0.30, 0),
+			"pulso_e": Vector3(0.14, 0, 0), "pulso_d": Vector3(-0.12, 0, 0)}, Vector3(0, 0.002, 0)],
+		[1.0, {"tronco": Vector3(0.12, 0, 0), "cabeca": Vector3(0.10, 0, 0),
+			"ombro_e": Vector3(-0.62, 0, -0.24), "ombro_d": Vector3(-0.58, 0, 0.24),
+			"cotovelo_e": Vector3(-1.10, 0.28, 0), "cotovelo_d": Vector3(-1.02, -0.28, 0),
+			"pulso_e": Vector3(-0.12, 0, 0), "pulso_d": Vector3(-0.18, 0, 0)}, z]]}
+	d["beijar_cabeca"] = {"dur": 1.8, "quadros": [
+		[0.0, pe, z],
+		[0.28, {"tronco": Vector3(0.20, 0, 0.02), "cabeca": Vector3(0.22, 0.10, 0.06),
+			"ombro_d": Vector3(-0.62, 0.22, 0.42), "cotovelo_d": Vector3(-0.78, -0.30, 0),
+			"ombro_e": Vector3(-0.58, -0.18, -0.38), "cotovelo_e": Vector3(-0.72, 0.28, 0)},
+			Vector3(0, 0.006, 0.02)],
+		[0.58, {"tronco": Vector3(0.42, 0.02, 0.04), "cabeca": Vector3(0.62, 0.12, 0.08),
+			"ombro_d": Vector3(-0.72, 0.30, 0.50), "cotovelo_d": Vector3(-1.02, -0.36, 0),
+			"ombro_e": Vector3(-0.66, -0.24, -0.42), "cotovelo_e": Vector3(-0.92, 0.34, 0)},
+			Vector3(0, -0.004, 0.045)],
+		[0.78, {"tronco": Vector3(0.34, 0.02, 0.03), "cabeca": Vector3(0.52, 0.10, 0.06),
+			"ombro_d": Vector3(-0.62, 0.24, 0.44), "cotovelo_d": Vector3(-0.88, -0.32, 0),
+			"ombro_e": Vector3(-0.58, -0.20, -0.38), "cotovelo_e": Vector3(-0.82, 0.30, 0)},
+			Vector3(0, -0.002, 0.03)],
+		[1.0, pe, z]]}
+	d["pegar_controle"] = {"dur": 1.25, "quadros": [
+		[0.0, pe, z],
+		[0.24, {"tronco": Vector3(0.18, -0.12, 0.04), "cabeca": Vector3(0.16, 0.12, 0),
+			"ombro_d": Vector3(-0.82, 0.22, 0.34), "cotovelo_d": Vector3(-0.48, -0.12, 0),
+			"pulso_d": Vector3(-0.28, 0, 0), "quadril_d": Vector3(0.08, 0, 0.04)},
+			Vector3(0.01, -0.012, 0.02)],
+		[0.56, {"tronco": Vector3(0.20, -0.14, 0.06), "cabeca": Vector3(0.20, 0.16, 0),
+			"ombro_d": Vector3(-1.02, 0.26, 0.38), "cotovelo_d": Vector3(-0.24, -0.10, 0),
+			"pulso_d": Vector3(-0.42, 0, 0), "quadril_d": Vector3(0.10, 0, 0.04)},
+			Vector3(0.01, -0.018, 0.03)],
+		[0.82, {"tronco": Vector3(0.08, -0.04, 0.02), "cabeca": Vector3(0.04, 0.08, 0),
+			"ombro_d": Vector3(-0.48, 0.12, 0.22), "cotovelo_d": Vector3(-0.78, -0.16, 0),
+			"pulso_d": Vector3(-0.16, 0, 0)}, Vector3(0, -0.006, 0.01)],
 		[1.0, pe, z]]}
 	return d

@@ -110,13 +110,28 @@ zero pelo botão real da pausa.
 
 ## Observações sem correção (decisão/escopo de outra frente)
 
-- **Dificuldade** (Opções) persiste mas não tem efeito em gameplay
-  nenhum ainda — só `configuracoes.gd`/`main_menu.gd` conhecem.
-- **Salvar checkpoint na pausa durante o prólogo** é recusado em
-  silêncio (sem feedback no botão).
-- Faca e garrafa ficam a <1 m: o candidato de interação pode ser a
-  vizinha da frente; o texto do botão corresponde ao item pego, mas
-  vale afastar os itens ou pesar mais a distância no candidato.
+- **Dificuldade — nota histórica superada (2026-12-18):** o registro acima
+  descrevia o estado anterior à integração. No código atual, `gameplay.gd`
+  aplica `Dificuldade.normalizar(Config.dificuldade)` ao jogador e aos
+  contaminados; `Config.dificuldade_mudou` reaplica o perfil durante a
+  partida. `scripts/sistemas/dificuldade.gd` centraliza os multiplicadores
+  de dano, percepção, alerta, radiação, recuperação, cura, recursos,
+  sangramento, sintomas e necessidades. O README já descreve esse
+  comportamento. Não considerar a dificuldade como pendência aberta.
+  **Validação pendente:** percorrer Fácil/Normal/Difícil no aparelho e
+  confirmar percepção, dano recebido, exposição, cura e quantidade de loot.
+- **Salvar checkpoint durante o prólogo — nota histórica superada
+  (2026-12-18):** a recusa continua intencional (não existe posição
+  pós-prólogo para retomar), mas já não é silenciosa. `gameplay.gd`
+  chama `_avisar_resultado_salvar("prologo")`; `hud.gd` traduz isso
+  em mensagem explícita: o checkpoint libera assim que Marley acorda
+  nos escombros. A linha antiga não é uma pendência atual.
+- **Faca/garrafa próximas — cobertura automatizada adicionada em 2026-12-18:**
+  `teste_sistemas.gd` agora verifica seleção por direção, troca ao virar
+  o olhar, filtro por etapa, alcance horizontal em balcão, contato imediato,
+  bloqueio de interações desabilitadas e coleta de uso único. A sensação
+  tátil e a leitura do botão com os dois objetos próximos ainda precisam
+  de conferência no iPhone 13.
 - Prólogo inteiro no harness mede ~480 s simulados com passos de
   0,5 s (quantização: 135 passos arredondam pra cima); o roteiro
   (`Prologo.duracao_total()`, exibição + intervalos) é 397 s ≈
@@ -126,7 +141,11 @@ zero pelo botão real da pausa.
   falso positivo conhecido: nas cenas o autoload existe e o smoke
   roda com zero `SCRIPT ERROR`.
 
-## Resultados (2026-12-17, Godot 4.3 headless nesta VM)
+## Frente Y — regressão da interação contextual (2026-12-18)
+
+Expandida a suíte `scripts/sistemas/testes/teste_sistemas.gd` com testes determinísticos do seletor usado pelos pertences: prioridade de prefixo, escolha pelo olhar entre faca/garrafa, histerese ao trocar de alvo, distância horizontal para itens sobre balcão, exclusão de objetos atrás, tolerância de contato, interações desabilitadas e coleta de uso único. A suíte foi executada no Godot 4.3 pelo GitHub Actions em 2026-12-18: 65/65 checagens passaram, incluindo os novos casos. A validação visual/tátil do botão continua sendo feita no aparelho.
+
+## Resultados do playthrough (2026-12-17, Godot 4.3 headless nesta VM)
 
 | Suíte | Resultado |
 |---|---|
@@ -138,10 +157,24 @@ zero pelo botão real da pausa.
 | QA morte → reload → checkpoint | 3/3 (fase 2) |
 | QA reinício do zero (botão da pausa) | 2/2 (fase 2) |
 | QA menu Continuar / Novo+confirmar (troca real) | sem erro; save mantido/apagado |
-| Core (`teste_core.gd`) | 87/87 |
-| IA+sistemas (`testes_headless.gd`) | 57/57 |
 | Parse de 35 scripts | ok (4 falsos positivos de autoload) |
 | Smoke menu + gameplay (300 frames) | exit 0, 0 SCRIPT ERROR |
+
+## CI de regressão (2026-12-18, GitHub Actions / Godot 4.3)
+
+| Suíte | Resultado |
+|---|---|
+| Core (`teste_core.gd`) | 125/125 |
+| Sistemas (`teste_sistemas.gd`) | 65/65 |
+| IA+sistemas (`testes_headless.gd`) | 109/109 |
+| Otimizador (`teste_otimizacao.gd`) | 2/2 |
+| Animações do diretor (`teste_animacoes_diretor.gd`) | 25/25 |
+| IK do personagem (`teste_ik_personagem.gd`) | 22/22 |
+| Total | 348 checagens; execução concluída com sucesso |
+
+Observação do CI: `teste_core.gd` termina com exit 0, mas o Godot reporta `ObjectDB instances leaked at exit` e `3 resources still in use at exit`. As 125 checagens passam; o aviso de liberação de recursos fica registrado para investigação separada, sem mascará-lo como falha funcional.
+Observação do CI: `teste_core.gd` termina com exit 0, mas o Godot reporta `ObjectDB instances leaked at exit` e `3 resources still in use at exit`. As 125 checagens passam; o aviso de liberação de recursos fica registrado para investigação separada, sem mascará-lo como falha funcional.
+
 
 Limite honesto: teleporte + interação real prova fluxo, etapas,
 save e controle — não prova navegação/colisão da rota inteira a pé,
@@ -300,3 +333,25 @@ foi tocado.
 Limite honesto: piloto por waypoints pelos gaps entre pernas do
 farol prova caminho físico, sela e câmera; não prova sensação de
 controle nem o visual do piso enterrado no iPhone 13.
+
+
+## Frente — integração de otimização no menu (2026-12-18)
+
+- `main_menu.gd` passa a usar o otimizador central para setores,
+  orçamento de partículas e orçamento de luzes posicionais.
+- As faixas explícitas do menu são preservadas; o otimizador não inventa
+  cortes genéricos que poderiam apagar o skyline. Lua, nuvens, estrelas e
+  pássaros ficam fora dos setores de gameplay.
+- O catálogo de sombras do menu continua sendo a autoridade para
+  `cast_shadow`; o modo de sombras externas evita disputa entre sistemas.
+- Os materiais do menu mantêm seus `cull_mode` autorais; a auditoria de
+  superfícies/backface fica desativada nessa cena.
+- A catalogação de sombras acontece depois do chunking, incluindo os
+  MultiMeshes convertidos em lotes menores.
+- O workflow inclui boot headless da cena principal e teste dedicado da
+  política de sombras/faixas. Execução CI #20, Godot 4.3: boot concluído;
+  core 125/125, sistemas 65/65, IA+integração 109/109, otimizador 2/2,
+  animações do diretor 25/25, IK do personagem 22/22 —
+  348 checagens, 0 `SCRIPT ERROR`. O renderer dummy ainda imprime
+  `Parameter "m" is null` no boot e o core mantém aviso de três recursos
+  em uso ao sair. A medição no iPhone 13 continua pendente.

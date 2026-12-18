@@ -900,3 +900,32 @@ iPhone 13 confirma: FPS/calor por nível com FOV 46 real
 (principalmente spawn/prólogo na Alta e o menu na Média sem corte
 de sombra), se a Automática assenta, tempo real do primeiro build
 e pressão de memória com os caches cheios.
+
+
+## Atualização posterior — integração do menu (2026-12-18)
+
+A medição BP acima descreve o menu **antes** da integração. O menu agora
+instancia `Otimizacao` depois de montar e fechar seus lotes, usando a câmera
+móvel como alvo. O módulo passa a gerenciar setores decorativos, orçamento de partículas e
+orçamento de luzes posicionais. As faixas explícitas já definidas pelo menu
+são preservadas: `definir_faixas_externas(true)` impede que o otimizador
+invente cortes genéricos que poderiam apagar o skyline no horizonte. Lua,
+nuvens, estrelas e pássaros também ficam isentos dos setores de gameplay.
+
+As sombras continuam sob responsabilidade do catálogo específico do menu:
+`definir_sombras_externas(true)` faz o otimizador preservar `cast_shadow`
+e não executar seu corte por distância. O menu também mantém seus
+`cull_mode` autorais: `definir_backface_externo(true)` evita reescrever
+materiais e evita a consulta de superfícies no renderer dummy. O catálogo do menu é montado depois
+do chunking, para incluir os novos lotes. O spot e o brilho do farol ficam
+isentos do orçamento genérico de luzes, pois são elementos de identidade da
+cena.
+
+O smoke test do menu e a suíte específica passaram na CI (Godot 4.3):
+boot da cena principal concluído, teste de propriedade de sombras/faixas
+2/2. A execução completa passou 301 checagens (core 125, sistemas 65,
+IA+integração 109, otimizador 2), sem `SCRIPT ERROR`. O renderer dummy
+do modo headless ainda imprime mensagens `Parameter "m" is null` durante
+o boot, e o teste core mantém o aviso de três recursos em uso ao sair.
+**Ainda não há medição pós-integração** de draws/FPS nem validação no
+iPhone 13; não atribuir ganhos numéricos à mudança.
