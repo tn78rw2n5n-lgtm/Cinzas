@@ -7,6 +7,15 @@ enum Enquadramento { ROSTO, CORPO }
 @export var enquadramento: Enquadramento = Enquadramento.CORPO
 @export var exibir_luzes_de_estudio: bool = true
 @export var exibir_marley: bool = true
+@export_group("Câmera")
+@export_range(25.0, 70.0, 0.5) var fov_rosto: float = 36.0
+@export_range(25.0, 70.0, 0.5) var fov_corpo: float = 43.0
+@export var deslocamento_camera: Vector3 = Vector3.ZERO
+@export var deslocamento_alvo: Vector3 = Vector3.ZERO
+@export_group("Imagem")
+@export_range(0.1, 1.5, 0.01) var energia_ambiente: float = 0.42
+@export_range(0.8, 1.3, 0.01) var contraste: float = 1.08
+@export_range(0.5, 1.3, 0.01) var saturacao: float = 0.92
 
 const MundoScript := preload("res://scripts/mundo.gd")
 const MarleyEstudioScene := preload("res://scenes/marley_estudio.tscn")
@@ -57,15 +66,15 @@ func _montar_camera() -> void:
 	if enquadramento == Enquadramento.ROSTO:
 		var camera_rosto := pontos.get_node("CameraRosto") as Marker3D if pontos != null else null
 		var alvo_rosto := pontos.get_node("AlvoRosto") as Marker3D if pontos != null else null
-		camera.position = camera_rosto.position if camera_rosto != null else Vector3(0.02, 1.72, -9.25)
-		camera.fov = 36.0
-		camera.look_at(alvo_rosto.position if alvo_rosto != null else Vector3(0.0, 1.62, -10.65), Vector3.UP)
+		camera.position = (camera_rosto.position if camera_rosto != null else Vector3(0.02, 1.72, -9.25)) + deslocamento_camera
+		camera.fov = fov_rosto
+		camera.look_at((alvo_rosto.position if alvo_rosto != null else Vector3(0.0, 1.62, -10.65)) + deslocamento_alvo, Vector3.UP)
 	else:
 		var camera_corpo := pontos.get_node("CameraCorpo") as Marker3D if pontos != null else null
 		var alvo_corpo := pontos.get_node("AlvoCorpo") as Marker3D if pontos != null else null
-		camera.position = camera_corpo.position if camera_corpo != null else Vector3(0.0, 2.45, -6.95)
-		camera.fov = 43.0
-		camera.look_at(alvo_corpo.position if alvo_corpo != null else Vector3(0.0, 0.96, -10.65), Vector3.UP)
+		camera.position = (camera_corpo.position if camera_corpo != null else Vector3(0.0, 2.45, -6.95)) + deslocamento_camera
+		camera.fov = fov_corpo
+		camera.look_at((alvo_corpo.position if alvo_corpo != null else Vector3(0.0, 0.96, -10.65)) + deslocamento_alvo, Vector3.UP)
 	camera.current = true
 
 
@@ -77,12 +86,12 @@ func _montar_ambiente() -> void:
 	ambiente.background_color = Color(0.026, 0.032, 0.043)
 	ambiente.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
 	ambiente.ambient_light_color = Color(0.58, 0.64, 0.76)
-	ambiente.ambient_light_energy = 0.42
+	ambiente.ambient_light_energy = energia_ambiente
 	ambiente.tonemap_mode = Environment.TONE_MAPPER_FILMIC
 	ambiente.adjustment_enabled = true
 	ambiente.adjustment_brightness = 1.0
-	ambiente.adjustment_contrast = 1.08
-	ambiente.adjustment_saturation = 0.92
+	ambiente.adjustment_contrast = contraste
+	ambiente.adjustment_saturation = saturacao
 	# O mundo da casa cria primeiro um WorldEnvironment próprio. Como
 	# Godot só deve ter um ambiente ativo por World3D, substituir o recurso
 	# no nó existente evita dois WorldEnvironment concorrentes.
