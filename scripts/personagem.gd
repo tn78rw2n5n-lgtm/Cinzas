@@ -3463,7 +3463,8 @@ func _definir_anims() -> Dictionary:
 		[0.70, {"tronco": Vector3(0.155, 0.025, 0.045), "cabeca": Vector3(0.085, 0.31, 0.13),
 			"ombro_e": Vector3(-0.82, -0.52, -0.34), "ombro_d": Vector3(-0.68, 0.56, 0.40),
 			"cotovelo_e": Vector3(-1.08, 0.82, 0), "cotovelo_d": Vector3(-0.82, -0.94, 0),
-			"pulso_e": Vector3(-0.18, 0, 0), "pulso_d": Vector3(-0.20, 0, 0)},
+			"pulso_e": Vector3(-0.18, 0, 0), "pulso_d": Vector3(-0.20, 0, 0),
+			"quadril_e": Vector3(-0.20, 0.012, -0.025), "quadril_d": Vector3(0.08, -0.008, 0.018)},
 			Vector3(0, -0.006, 0.105)],
 		# Pequeno aperto e relaxamento dos ombros durante a pausa.
 		[0.84, {"tronco": Vector3(0.17, 0.03, 0.04), "cabeca": Vector3(0.10, 0.29, 0.12),
