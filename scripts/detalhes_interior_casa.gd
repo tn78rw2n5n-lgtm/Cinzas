@@ -71,7 +71,7 @@ func _montar_revestimento_cozinha() -> void:
 	var rejunte := Color(0.39, 0.39, 0.36)
 	var ceramica := Color(0.76, 0.73, 0.66)
 	# Painel de argamassa por trás dos azulejos, na parede leste.
-	base.caixa(Vector3(4.325, 1.55, -13.25), Vector3(0.035, 1.12, 2.5), rejunte)
+	base.caixa(Vector3(4.365, 1.55, -13.25), Vector3(0.035, 1.12, 2.5), rejunte)
 	for linha: int in 4:
 		for coluna: int in 8:
 			var y := 1.10 + float(linha) * 0.285
@@ -83,12 +83,12 @@ func _montar_revestimento_cozinha() -> void:
 			var variacao := 0.035 * sin(float(linha * 11 + coluna * 7))
 			var cor := ceramica.darkened(absf(variacao)) if variacao < 0.0 else ceramica.lightened(variacao)
 			if linha == 0 and coluna == 6:
-				fragmentos.caixa(Vector3(4.296, y - 0.095, z - 0.07), Vector3(0.028, 0.065, 0.13), cor.darkened(0.08))
-				fragmentos.caixa(Vector3(4.296, y + 0.035, z + 0.075), Vector3(0.028, 0.045, 0.11), cor.lightened(0.04))
+				fragmentos.caixa(Vector3(4.335, y - 0.095, z - 0.07), Vector3(0.028, 0.065, 0.13), cor.darkened(0.08))
+				fragmentos.caixa(Vector3(4.335, y + 0.035, z + 0.075), Vector3(0.028, 0.045, 0.11), cor.lightened(0.04))
 			else:
-				azulejos.caixa(Vector3(4.296, y, z), Vector3(0.028, 0.265, 0.285), cor)
+				azulejos.caixa(Vector3(4.335, y, z), Vector3(0.028, 0.265, 0.285), cor)
 	# Faixa de acabamento mais escura no limite inferior do revestimento.
-	base.caixa(Vector3(4.285, 0.94, -13.25), Vector3(0.055, 0.055, 2.55), Color(0.48, 0.43, 0.35))
+	base.caixa(Vector3(4.335, 0.94, -13.25), Vector3(0.055, 0.055, 2.55), Color(0.48, 0.43, 0.35))
 	var painel: MeshInstance3D = base.fechar("ArgamassaEAcabamento", C.material_vertice("ceramica", 0.92))
 	var pecas: MeshInstance3D = azulejos.fechar("AzulejosCozinha", C.material_vertice("ceramica", 0.72))
 	var cacos: MeshInstance3D = fragmentos.fechar("FragmentosAzulejo", C.material_vertice("ceramica", 0.88))
@@ -109,10 +109,10 @@ func _montar_eletrica() -> void:
 	detalhes.caixa(Vector3(-4.292, 1.42, -10.0), Vector3(0.014, 0.012, 0.075), Color(0.88, 0.86, 0.78))
 
 	# Tomada baixa na parede da cozinha: placa, dois alojamentos e pinos.
-	placas.caixa(Vector3(4.315, 0.42, -12.05), Vector3(0.035, 0.16, 0.19), branco)
+	placas.caixa(Vector3(4.365, 0.42, -12.05), Vector3(0.035, 0.16, 0.19), branco)
 	for z_off: float in [-0.045, 0.045]:
-		detalhes.caixa(Vector3(4.291, 0.42, -12.05 + z_off), Vector3(0.012, 0.07, 0.035), sombra)
-		detalhes.caixa(Vector3(4.283, 0.42, -12.05 + z_off), Vector3(0.009, 0.012, 0.012), Color(0.82, 0.8, 0.72))
+		detalhes.caixa(Vector3(4.337, 0.42, -12.05 + z_off), Vector3(0.012, 0.07, 0.035), sombra)
+		detalhes.caixa(Vector3(4.329, 0.42, -12.05 + z_off), Vector3(0.009, 0.012, 0.012), Color(0.82, 0.8, 0.72))
 
 	var placas_mi: MeshInstance3D = placas.fechar("PlacasEletricas", C.material_vertice("generico", 0.9))
 	var detalhes_mi: MeshInstance3D = detalhes.fechar("DetalhesEletricos", C.material_vertice("generico", 0.82))
