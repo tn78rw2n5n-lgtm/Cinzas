@@ -4,6 +4,13 @@
 
 [node name="EstudioCasa" type="Node3D"]
 script = ExtResource("1")
+fov_rosto = 36.0
+fov_corpo = 43.0
+deslocamento_camera = Vector3(0, 0, 0)
+deslocamento_alvo = Vector3(0, 0, 0)
+energia_ambiente = 0.42
+contraste = 1.08
+saturacao = 0.92
 
 [node name="CameraEstudio" type="Camera3D" parent="."]
 current = true
