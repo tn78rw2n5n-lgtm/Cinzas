@@ -921,7 +921,11 @@ do chunking, para incluir os novos lotes. O spot e o brilho do farol ficam
 isentos do orçamento genérico de luzes, pois são elementos de identidade da
 cena.
 
-Foi adicionado um smoke test de boot do menu e uma suíte headless específica
-para verificar os dois modos de propriedade das sombras. **Ainda não há
-medição pós-integração** de draws/FPS nem validação no iPhone 13; não atribuir
-ganhos numéricos à mudança antes dessa rodada.
+O smoke test do menu e a suíte específica passaram na CI (Godot 4.3):
+boot da cena principal concluído, teste de propriedade de sombras/faixas
+2/2. A execução completa passou 301 checagens (core 125, sistemas 65,
+IA+integração 109, otimizador 2), sem `SCRIPT ERROR`. O renderer dummy
+do modo headless ainda imprime mensagens `Parameter "m" is null` durante
+o boot, e o teste core mantém o aviso de três recursos em uso ao sair.
+**Ainda não há medição pós-integração** de draws/FPS nem validação no
+iPhone 13; não atribuir ganhos numéricos à mudança.
