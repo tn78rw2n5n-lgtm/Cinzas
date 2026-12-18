@@ -246,6 +246,7 @@ func _ready() -> void:
 	add_child(_otimizacao_menu)
 	_otimizacao_menu.call("definir_sombras_externas", true)
 	_otimizacao_menu.call("definir_faixas_externas", true)
+	_otimizacao_menu.call("definir_backface_externo", true)
 	_otimizacao_menu.call("definir_alvo", _camera)
 	_otimizacao_menu.call("iniciar", self)
 	_catalogar_sombra_menu()
