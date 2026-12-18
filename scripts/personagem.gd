@@ -2606,11 +2606,15 @@ func _aplicar_gesto_diretor(tipo: String, t: float, dur: float,
 			e["cot_d"] = (e["cot_d"] as Vector3).lerp(Vector3(-0.72, -0.12, 0), env)
 			e["tronco"] = (e["tronco"] as Vector3) + Vector3(0.008 * env, 0, 0)
 		"escuta":
-			e["cabeca_pitch"] = float(e["cabeca_pitch"]) - 0.035 * env
-			e["cabeca_yaw"] = float(e["cabeca_yaw"]) + 0.045 * env
+			# Escuta viva: inclina levemente a cabeça, faz um microaceno
+			# irregular e transfere o peso sem repetir um loop mecânico.
+			var micro_nod: float = sin(kd * TAU * 1.25) * env
+			var micro_turn: float = sin(kd * TAU * 0.72 + 0.8) * env
+			e["cabeca_pitch"] = float(e["cabeca_pitch"]) - 0.035 * env + 0.018 * micro_nod
+			e["cabeca_yaw"] = float(e["cabeca_yaw"]) + 0.045 * env + 0.012 * micro_turn
 			e["omb_e"] = (e["omb_e"] as Vector3).lerp(Vector3(-0.06, -0.015, -0.035), env)
 			e["omb_d"] = (e["omb_d"] as Vector3).lerp(Vector3(-0.025, 0.012, 0.018), env)
-			e["tronco"] = (e["tronco"] as Vector3) + Vector3(0.012 * env, 0, 0)
+			e["tronco"] = (e["tronco"] as Vector3) + Vector3(0.012 * env + 0.006 * micro_nod, 0, 0)
 		"ajusta_postura":
 			# Pequena acomodação do peso na cadeira: quadril e tronco
 			# compensam em sentidos opostos, sem deslocar a raiz do ator.
