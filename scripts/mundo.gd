@@ -16,6 +16,7 @@ const PiaCozinhaScene := preload("res://scenes/pia_cozinha.tscn")
 const CortinaSalaScene := preload("res://scenes/cortina_sala.tscn")
 const MolduraFotoScene := preload("res://scenes/moldura_foto.tscn")
 const TapeteSalaScene := preload("res://scenes/tapete_sala.tscn")
+const CamaQuartoAntesScene := preload("res://scenes/cama_quarto_antes.tscn")
 const Visual := preload("res://scripts/visual.gd")
 const Audio := preload("res://scripts/audio_sintetico.gd")
 
@@ -4013,26 +4014,12 @@ func _moveis_antes() -> void:
 	# Fogão com chama azul e panela no fogo.
 	var chama: Node3D = C.cilindro(raiz, "ChamaFogao", Vector3(3.82, 0.905, -12.05), 0.085, 0.1, 0.045, Color(0.3, 0.55, 1.0), false, Vector3.ZERO, 14, 0.4)
 	(chama.get_child(0) as MeshInstance3D).material_override = C.material(Color(0.3, 0.55, 1.0), 0.4, 0.0, 1.6)
-	# Cama arrumada: estrado e cabeceira de madeira, colchao, colcha
-	# com caimento na lateral, lencol dobrado e dois travesseiros.
-	# Estrado/cabeceira na mesma largura da cama de ferro do depois
-	# (1,34m medidos): antes era plataforma de 1,54m sobrando dos
-	# lados e as ripas liam flutuando na parede clara.
-	C.caixa(raiz, "EstradoCama", Vector3(-3.55, 0.2, -13.9), Vector3(1.4, 0.34, 2.06), Color(0.44, 0.31, 0.19), false, Vector3.ZERO, 0.85, 0.0, 0.0, 0.0, "madeira")
-	C.caixa(raiz, "CabeceiraCama", Vector3(-3.55, 0.72, -14.92), Vector3(1.4, 1.05, 0.09), Color(0.42, 0.29, 0.18), false, Vector3.ZERO, 0.85, 0.0, 0.0, 0.0, "madeira")
-	for i: int in 3:
-		C.caixa(raiz, "RipaCabeceira", Vector3(-3.55, 0.55 + float(i) * 0.3, -14.865), Vector3(1.24, 0.13, 0.03), Color(0.52, 0.37, 0.23), false, Vector3.ZERO, 0.85, 0.0, 0.0, 0.0, "madeira")
-	var colchao: Node3D = C.esfera(raiz, "CamaAntes", Vector3(-3.55, 0.44, -13.88), 0.5, Color(0.88, 0.86, 0.8), Vector3(1.48, 0.36, 2.06), false, 0.98, "tecido", 16)
-	colchao.rotation_degrees = Vector3.ZERO
-	C.caixa(raiz, "CobertorCama", Vector3(-3.55, 0.6, -13.52), Vector3(1.46, 0.07, 1.28), Color(0.42, 0.55, 0.68), false, Vector3(0, 1.5, 0), 0.99, 0.0, 0.0, 0.0, "tecido")
-	for i: int in 2:
-		C.caixa(raiz, "ListraColcha", Vector3(-3.55, 0.642, -13.85 + float(i) * 0.55), Vector3(1.42, 0.012, 0.09), Color(0.85, 0.82, 0.72), false, Vector3(0, 1.5, 0), 0.99, 0.0, 0.0, 0.0, "tecido")
-	C.caixa(raiz, "CaimentoColcha", Vector3(-2.8, 0.42, -13.52), Vector3(0.045, 0.38, 1.24), Color(0.4, 0.52, 0.65), false, Vector3(0, 1.5, 2), 0.99, 0.0, 0.0, 0.0, "tecido")
-	C.caixa(raiz, "DobraLencol", Vector3(-3.55, 0.64, -14.12), Vector3(1.42, 0.03, 0.22), Color(0.9, 0.89, 0.84), false, Vector3.ZERO, 0.99, 0.0, 0.0, 0.0, "tecido")
-	for i: int in 2:
-		var travesseiro: Node3D = C.esfera(raiz, "TravesseiroCama", Vector3(-3.88 + float(i) * 0.66, 0.66, -14.52), 0.28,
-			Color(0.93, 0.91, 0.85), Vector3(1.08, 0.46, 0.78), false, 0.99, "tecido", 14)
-		travesseiro.rotation_degrees = Vector3(-14, float(i) * 6.0 - 3.0, 0)
+	# Cama íntegra da era antes: cena reutilizável com estrado,
+	# cabeceira ripada, colchão, colcha, dobra de lençol e travesseiros.
+	var cama_antes: Node3D = CamaQuartoAntesScene.instantiate() as Node3D
+	cama_antes.name = "CamaAntes"
+	cama_antes.position = Vector3(-3.55, 0.0, -13.9)
+	raiz.add_child(cama_antes)
 	# Mochila encostada na cama com bolso/alças (antes: bloco verde).
 	var mochila_antes := Node3D.new()
 	mochila_antes.name = "MochilaAntes"
