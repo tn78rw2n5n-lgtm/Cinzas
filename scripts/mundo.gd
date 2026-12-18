@@ -7,6 +7,7 @@ extends Node3D
 ## Eixo: rua corre em X (z entre 2 e 10); casas ao sul (z negativo).
 
 const C := preload("res://scripts/construtor.gd")
+const MesaPostaFamilia := preload("res://scenes/mesa_posta_familia.tscn")
 const Visual := preload("res://scripts/visual.gd")
 const Audio := preload("res://scripts/audio_sintetico.gd")
 
@@ -3271,30 +3272,10 @@ func _era_antes_props() -> void:
 	var jantar: Node3D = _antes(Node3D.new())
 	jantar.name = "MesaPosta"
 	add_child(jantar)
-	# Centro de mesa de tecido + travessa oval com arroz e frango
-	# (antes era uma esfera bege gigante: lia como pao).
-	C.caixa(jantar, "CentroMesa", Vector3(3.24, 0.762, -13.4), Vector3(0.82, 0.012, 0.55), Color(0.82, 0.76, 0.64), false, Vector3.ZERO, 0.98, 0.0, 0.0, 0.0, "tecido")
-	C.caixa(jantar, "BarraCentroMesa", Vector3(3.24, 0.77, -13.4), Vector3(0.82, 0.006, 0.07), Color(0.68, 0.32, 0.28), false)
-	C.esfera(jantar, "Travessa", Vector3(3.24, 0.785, -13.4), 0.23, Color(0.42, 0.58, 0.6), Vector3(1.3, 0.2, 0.92), false, 0.3, "", 20)
-	C.esfera(jantar, "MolhoTravessa", Vector3(3.32, 0.815, -13.42), 0.16, Color(0.62, 0.36, 0.18), Vector3(1.2, 0.28, 0.95), false, 0.55, "", 14)
-	C.esfera(jantar, "ArrozTravessa", Vector3(3.1, 0.845, -13.42), 0.095, Color(0.95, 0.91, 0.82), Vector3(1.25, 0.55, 0.95), false, 0.95, "", 14)
-	for pos_frango: Vector3 in [Vector3(3.38, 0.875, -13.28), Vector3(3.44, 0.87, -13.46), Vector3(3.3, 0.88, -13.54), Vector3(3.2, 0.885, -13.3)]:
-		C.esfera(jantar, "FrangoTravessa", pos_frango, 0.075, Color(0.72, 0.42, 0.2), Vector3(1.25, 0.75, 0.9), false, 0.7, "", 10)
-	for i: int in 6:
-		C.cilindro(jantar, "CenouraTravessa", Vector3(3.04 + float(i % 3) * 0.09, 0.885, -13.5 + float(i / 3) * 0.16),
-			0.011, 0.011, 0.055, Color(0.88, 0.48, 0.18), false, Vector3(90, 0, float(i) * 35.0), 6, 0.8)
-		C.cilindro(jantar, "VagemTravessa", Vector3(3.2 + float(i % 3) * 0.08, 0.89, -13.32 + float(i / 3) * 0.12),
-			0.008, 0.008, 0.07, Color(0.3, 0.55, 0.28), false, Vector3(90, 0, 50.0 + float(i) * 28.0), 6, 0.8)
-	C.caixa(jantar, "ColherServir", Vector3(3.42, 0.79, -13.22), Vector3(0.035, 0.012, 0.2), Color(0.72, 0.74, 0.76), false, Vector3(0, -32, 0), 0.3, 0.7)
-	# Jarra de suco e copos.
-	C.cilindro(jantar, "JarraSuco", Vector3(3.66, 0.87, -13.66), 0.065, 0.08, 0.24, Color(0.92, 0.62, 0.22), false, Vector3.ZERO, 14, 0.25)
-	C.cilindro(jantar, "TampaJarra", Vector3(3.66, 1.0, -13.66), 0.07, 0.07, 0.025, Color(0.85, 0.84, 0.8), false, Vector3.ZERO, 14, 0.4)
-	for pos_prato: Vector3 in [Vector3(2.55, 0.77, -13.0), Vector3(3.6, 0.77, -13.05), Vector3(2.6, 0.77, -13.85), Vector3(3.65, 0.77, -13.8)]:
-		C.cilindro(jantar, "Prato", pos_prato, 0.14, 0.1, 0.03, Color(0.92, 0.91, 0.87), false, Vector3.ZERO, 18, 0.3)
-		C.cilindro(jantar, "FundoPrato", pos_prato + Vector3(0, 0.016, 0), 0.095, 0.095, 0.008, Color(0.86, 0.85, 0.8), false, Vector3.ZERO, 16, 0.35)
-		C.caixa(jantar, "TalherMesa", pos_prato + Vector3(0.19, 0.012, 0.02), Vector3(0.025, 0.01, 0.19), Color(0.72, 0.74, 0.76), false, Vector3(0, 6, 0), 0.3, 0.7)
-		C.cilindro(jantar, "CopoMesa", pos_prato + Vector3(-0.17, 0.055, -0.1), 0.04, 0.033, 0.11, Color(0.82, 0.9, 0.94, 0.42), false, Vector3.ZERO, 12, 0.15, "vidro")
-		C.cilindro(jantar, "SucoCopo", pos_prato + Vector3(-0.17, 0.04, -0.1), 0.034, 0.03, 0.07, Color(0.92, 0.6, 0.2), false, Vector3.ZERO, 10, 0.4)
+	# Conjunto de jantar agora e uma cena editavel independente.
+	var mesa_post_scene: Node3D = MesaPostaFamilia.instantiate() as Node3D
+	mesa_post_scene.name = "DetalhesMesaPosta"
+	jantar.add_child(mesa_post_scene)
 	# Lugares da mesa: oeste (Marquise/Marley, Josias) e cabeceiras
 	# norte/sul (Amaric, Marquise) — cadeiras de madeira CC0 nos
 	# mesmos lugares dos atores (norte encara -Z, sul encara +Z).
