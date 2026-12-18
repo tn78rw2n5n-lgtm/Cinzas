@@ -1610,11 +1610,36 @@ static func _camada(ctx: Dictionary, nome: String, _zona: float,
 			for peso_g: int in 4:
 				ossos.append(ossos[mais_proximo * 4 + peso_g])
 				pesos.append(pesos[mais_proximo * 4 + peso_g])
+		# Costas da gola e laterais finas fecham a borda dos dois
+		# painéis. A espessura é pequena para não criar volume exagerado.
+		for i_g: int in 8:
+			var frente_g: Vector3 = pos[base_gola + i_g]
+			var tras_g: Vector3 = frente_g + Vector3(0.0, 0.0,
+				-0.0035 * escala_gola)
+			pos.append(tras_g)
+			cor.append(camisa_gola.darkened(0.18))
+			uv.append(uv[base_gola + i_g])
+			uv2.append(Vector2(0.0, 0.0))
+			for peso_g2: int in 4:
+				ossos.append(ossos[(base_gola + i_g) * 4 + peso_g2])
+				pesos.append(pesos[(base_gola + i_g) * 4 + peso_g2])
 		idx.append_array(PackedInt32Array([
 			base_gola, base_gola + 1, base_gola + 2,
 			base_gola, base_gola + 2, base_gola + 3,
 			base_gola + 4, base_gola + 6, base_gola + 5,
-			base_gola + 4, base_gola + 7, base_gola + 6
+			base_gola + 4, base_gola + 7, base_gola + 6,
+			base_gola + 8, base_gola + 10, base_gola + 9,
+			base_gola + 8, base_gola + 11, base_gola + 10,
+			base_gola + 12, base_gola + 13, base_gola + 14,
+			base_gola + 12, base_gola + 14, base_gola + 15,
+			base_gola, base_gola + 8, base_gola + 9,
+			base_gola, base_gola + 9, base_gola + 1,
+			base_gola + 1, base_gola + 9, base_gola + 10,
+			base_gola + 1, base_gola + 10, base_gola + 2,
+			base_gola + 2, base_gola + 10, base_gola + 11,
+			base_gola + 2, base_gola + 11, base_gola + 3,
+			base_gola + 3, base_gola + 11, base_gola + 8,
+			base_gola + 3, base_gola + 8, base_gola
 		]))
 	# Fios soltos baratos (3 tris cada) na borda/topo do cabelo: quebram
 	# a silhueta de capacete e o vento do shader de tecido move as
