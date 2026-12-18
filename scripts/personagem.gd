@@ -32,7 +32,7 @@ extends Node3D
 ## não pode ter cara de pós-bomba. Contaminado passa sujeira alta.
 ##
 ## Animações do diretor: tocar_animacao(nome) / parar_animacao() /
-## animacoes_disponiveis() / signal animacao_terminou(nome). 30 ações
+## animacoes_disponiveis() / signal animacao_terminou(nome). 35 ações
 ## com antecipação/absorção e blend suave (sem corte seco): caminhar,
 ## correr, mancar, sentar_sofa, levantar_sofa, sentar_mesa,
 ## levantar_mesa, comer, beber, desligar_tv, deitar_cama,
@@ -2791,7 +2791,7 @@ func _pose_escalada(tipo: String, t: float) -> Dictionary:
 
 
 # ------------------------------------------------- animações do diretor
-## tocar_animacao(nome): 30 ações com antecipação/absorção e blend
+## tocar_animacao(nome): 35 ações com antecipação/absorção e blend
 ## suave. Cíclicas rodam até parar_animacao(); transições seguram a
 ## pose final. Retorna false se o nome não existe (diretor não quebra).
 func animacoes_disponiveis() -> Array:
