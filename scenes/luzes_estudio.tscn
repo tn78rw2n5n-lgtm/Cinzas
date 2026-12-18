@@ -6,6 +6,9 @@
 script = ExtResource("1")
 intensidade_principal = 1.0
 intensidade_preenchimento = 1.0
+intensidade_rebote = 1.0
+intensidade_recorte = 1.0
+intensidade_catchlight = 1.0
 habilitar_catchlight = true
 cor_principal = Color(1, 0.88, 0.74, 1)
 cor_preenchimento = Color(0.76, 0.84, 1, 1)
