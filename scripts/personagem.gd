@@ -267,6 +267,7 @@ var _ind_piscar: float = 1.0
 var _face_sorriso_assim: float = 0.0
 var _face_sobr_assim: float = 0.0
 var _face_tensao: float = 0.0
+var _piscar_assim: float = 0.0  # atraso minúsculo entre as pálpebras
 var _l_perna: float = 0.92  # quadril->tornozelo (case da passada)
 var _apoio: float = 0.0  # -1 peso na esquerda .. +1 na direita
 var _apoio_alvo: float = 0.0
