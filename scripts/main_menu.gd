@@ -243,9 +243,9 @@ func _ready() -> void:
 	_otimizacao_menu = Otimizacao.new()
 	_otimizacao_menu.name = "OtimizacaoMenu"
 	add_child(_otimizacao_menu)
-	_otimizacao_menu.definir_sombras_externas(true)
-	_otimizacao_menu.definir_alvo(_camera)
-	_otimizacao_menu.iniciar(self)
+	_otimizacao_menu.call("definir_sombras_externas", true)
+	_otimizacao_menu.call("definir_alvo", _camera)
+	_otimizacao_menu.call("iniciar", self)
 	_catalogar_sombra_menu()
 	_montar_ui()
 	_montar_audio()
