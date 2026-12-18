@@ -3193,6 +3193,29 @@ static func montar(opcoes: Dictionary) -> Dictionary:
 				olho_d.z + (0.0130 if eh_marley else 0.0085) * s) - pescoco,
 			Vector3(0.95, 0.65, 0.20) if eh_marley else Vector3(0.62, 0.55, 0.18),
 			Vector3(0.0, sinal * 0.34, PI / 2.0 - sinal * 0.07))
+	if detalhe_rosto:
+		# A cabeça base já contém as duas orelhas modeladas. Estas peças
+		# pequenas só reforçam a concha interna em close, sem substituir
+		# nem duplicar a silhueta externa da orelha.
+		var concha: Array = _primitiva(
+			"esfera_%0.4f_%d" % [0.0105 * sq, seg],
+			func() -> Mesh:
+				var m := SphereMesh.new()
+				m.radius = 0.0105 * sq
+				m.height = 0.021 * sq
+				m.radial_segments = seg
+				m.rings = maxi(6, seg / 2)
+				return m)
+		tris_rosto += int(concha[1]) * 2
+		for lado_orelha: int in 2:
+			var sinal_orelha: float = -1.0 if lado_orelha == 0 else 1.0
+			_peca(anexo, "ConchaOrelhaE" if lado_orelha == 0 else "ConchaOrelhaD",
+				concha[0] as Mesh,
+				_material_cor(pele.darkened(0.10), 0.72),
+				Vector3(sinal_orelha * 0.084 * s,
+					olho_d.y - 0.014 * s, olho_d.z - 0.080 * s) - pescoco,
+				Vector3(0.28, 0.78, 0.24),
+				Vector3(0.0, 0.0, sinal_orelha * 0.12))
 	var boca := Node3D.new()
 	boca.name = "Boca"
 	boca.position = Vector3(0.0, olho_d.y - 0.064 * s, olho_d.z + 0.008 * s) \
