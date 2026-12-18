@@ -1566,6 +1566,10 @@ static func _camada(ctx: Dictionary, nome: String, _zona: float,
 		var limite_barra: float = float(ctx["altura"]) * 0.425
 		var idx_b := PackedInt32Array()
 		var idx_original: PackedInt32Array = idx
+		# A mesma aresta compartilhada por dois triângulos precisa gerar
+		# um único vértice de corte. Sem cache, cada face criava uma cópia,
+		# abrindo microfendas e fazendo a bainha contar arestas internas como borda.
+		var intersecoes_barra: Dictionary = {}
 		for tri_b: int in range(0, idx_original.size(), 3):
 			var poligono: Array[Dictionary] = []
 			for canto_b: int in 3:
@@ -1583,34 +1587,38 @@ static func _camada(ctx: Dictionary, nome: String, _zona: float,
 					var t_b: float = clampf((limite_barra - pa_b.y) / (pb_b.y - pa_b.y), 0.0, 1.0)
 					var ia_b: int = int(anterior_b["id"])
 					var ib_b: int = int(atual_b["id"])
-					var novo_b: int = pos.size()
-					pos.append(pa_b.lerp(pb_b, t_b))
-					cor.append(cor[ia_b].lerp(cor[ib_b], t_b))
-					uv.append(uv[ia_b].lerp(uv[ib_b], t_b))
-					uv2.append(uv2[ia_b].lerp(uv2[ib_b], t_b))
-					# Combina influências por índice de osso, não por posição
-					# do slot: os quatro slots dos extremos podem ter ossos
-					# diferentes e não devem ser misturados entre si.
-					var influencia_b: Dictionary = {}
-					for slot_b: int in 4:
-						var osso_a_b: int = ossos[ia_b * 4 + slot_b]
-						var osso_b_b: int = ossos[ib_b * 4 + slot_b]
-						influencia_b[osso_a_b] = float(influencia_b.get(osso_a_b, 0.0)) + pesos[ia_b * 4 + slot_b] * (1.0 - t_b)
-						influencia_b[osso_b_b] = float(influencia_b.get(osso_b_b, 0.0)) + pesos[ib_b * 4 + slot_b] * t_b
-					var ossos_intersecao: Array = influencia_b.keys()
-					ossos_intersecao.sort_custom(func(a: Variant, b: Variant) -> bool:
-						return float(influencia_b[a]) > float(influencia_b[b]))
-					var soma_peso_b: float = 0.0
-					for osso_intersecao: Variant in ossos_intersecao:
-						soma_peso_b += float(influencia_b[osso_intersecao])
-					for slot_final_b: int in 4:
-						if slot_final_b < ossos_intersecao.size() and soma_peso_b > 0.0001:
-							var osso_final_b: int = int(ossos_intersecao[slot_final_b])
-							ossos.append(osso_final_b)
-							pesos.append(float(influencia_b[osso_final_b]) / soma_peso_b)
-						else:
-							ossos.append(0)
-							pesos.append(0.0)
+					var chave_intersecao: String = str(mini(ia_b, ib_b)) + ":" + str(maxi(ia_b, ib_b))
+					var novo_b: int
+					if intersecoes_barra.has(chave_intersecao):
+						novo_b = int(intersecoes_barra[chave_intersecao])
+					else:
+						novo_b = pos.size()
+						intersecoes_barra[chave_intersecao] = novo_b
+						pos.append(pa_b.lerp(pb_b, t_b))
+						cor.append(cor[ia_b].lerp(cor[ib_b], t_b))
+						uv.append(uv[ia_b].lerp(uv[ib_b], t_b))
+						uv2.append(uv2[ia_b].lerp(uv2[ib_b], t_b))
+						# Combina influências por identidade do osso, não por slot.
+						var influencia_b: Dictionary = {}
+						for slot_b: int in 4:
+							var osso_a_b: int = ossos[ia_b * 4 + slot_b]
+							var osso_b_b: int = ossos[ib_b * 4 + slot_b]
+							influencia_b[osso_a_b] = float(influencia_b.get(osso_a_b, 0.0)) + pesos[ia_b * 4 + slot_b] * (1.0 - t_b)
+							influencia_b[osso_b_b] = float(influencia_b.get(osso_b_b, 0.0)) + pesos[ib_b * 4 + slot_b] * t_b
+						var ossos_intersecao: Array = influencia_b.keys()
+						ossos_intersecao.sort_custom(func(a: Variant, b: Variant) -> bool:
+							return float(influencia_b[a]) > float(influencia_b[b]))
+						var soma_peso_b: float = 0.0
+						for osso_intersecao: Variant in ossos_intersecao:
+							soma_peso_b += float(influencia_b[osso_intersecao])
+						for slot_final_b: int in 4:
+							if slot_final_b < ossos_intersecao.size() and soma_peso_b > 0.0001:
+								var osso_final_b: int = int(ossos_intersecao[slot_final_b])
+								ossos.append(osso_final_b)
+								pesos.append(float(influencia_b[osso_final_b]) / soma_peso_b)
+							else:
+								ossos.append(0)
+								pesos.append(0.0)
 					recortado.append({"id": novo_b, "p": pos[novo_b]})
 				if dentro_b:
 					recortado.append(atual_b)
