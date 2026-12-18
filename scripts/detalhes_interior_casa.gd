@@ -7,6 +7,7 @@ const C := preload("res://scripts/construtor.gd")
 
 func _ready() -> void:
 	_montar_fissuras_parede()
+	_montar_detritos_piso()
 	_montar_revestimento_cozinha()
 	_montar_eletrica()
 	_montar_luminaria_danificada()
@@ -62,6 +63,39 @@ func _montar_fissuras_parede() -> void:
 	add_child(fissuras_mi)
 	add_child(perda_mi)
 	add_child(tijolos_mi)
+
+
+
+func _montar_detritos_piso() -> void:
+	var cacos := C.Malha.new()
+	var poeira := C.Malha.new()
+	var tons: Array[Color] = [
+		Color(0.34, 0.31, 0.27), Color(0.43, 0.39, 0.33),
+		Color(0.52, 0.47, 0.39), Color(0.27, 0.25, 0.22),
+	]
+	# Fragmentos baixos e irregulares junto às zonas de reboco perdido.
+	# São triângulos planos no piso, agrupados em duas malhas estáticas.
+	var fragmentos: Array = [
+		[Vector3(-4.18, 0.018, -8.58), Vector3(-4.07, 0.018, -8.62), Vector3(-4.13, 0.018, -8.49)],
+		[Vector3(-4.12, 0.019, -8.71), Vector3(-4.02, 0.019, -8.67), Vector3(-4.08, 0.019, -8.78)],
+		[Vector3(-4.21, 0.018, -8.83), Vector3(-4.13, 0.018, -8.88), Vector3(-4.17, 0.018, -8.76)],
+		[Vector3(-4.18, 0.018, -13.22), Vector3(-4.06, 0.018, -13.27), Vector3(-4.11, 0.018, -13.15)],
+		[Vector3(-4.12, 0.019, -13.39), Vector3(-4.01, 0.019, -13.36), Vector3(-4.07, 0.019, -13.47)],
+		[Vector3(-4.24, 0.018, -13.31), Vector3(-4.16, 0.018, -13.42), Vector3(-4.14, 0.018, -13.29)],
+	]
+	for i: int in fragmentos.size():
+		var p: Array = fragmentos[i]
+		cacos.tri(p[0], p[1], p[2], tons[i % tons.size()])
+	# Manchas de pó muito discretas, quebradas em polígonos para evitar
+	# círculos perfeitos ou decals de borda artificial.
+	poeira.tri(Vector3(-4.27, 0.012, -8.42), Vector3(-3.96, 0.012, -8.51), Vector3(-4.08, 0.012, -8.91), Color(0.29, 0.27, 0.24, 0.48))
+	poeira.tri(Vector3(-4.27, 0.012, -8.42), Vector3(-4.08, 0.012, -8.91), Vector3(-4.34, 0.012, -8.79), Color(0.29, 0.27, 0.24, 0.48))
+	poeira.tri(Vector3(-4.28, 0.012, -13.10), Vector3(-3.99, 0.012, -13.17), Vector3(-4.13, 0.012, -13.56), Color(0.31, 0.28, 0.24, 0.42))
+	poeira.tri(Vector3(-4.28, 0.012, -13.10), Vector3(-4.13, 0.012, -13.56), Vector3(-4.35, 0.012, -13.43), Color(0.31, 0.28, 0.24, 0.42))
+	var cacos_mi: MeshInstance3D = cacos.fechar("FragmentosRebocoPiso", C.material_vertice("concreto", 0.98))
+	var poeira_mi: MeshInstance3D = poeira.fechar("PoeiraAcumuladaRodape", C.material_vertice("concreto", 1.0))
+	add_child(cacos_mi)
+	add_child(poeira_mi)
 
 
 func _montar_revestimento_cozinha() -> void:
@@ -133,7 +167,6 @@ func _montar_luminaria_danificada() -> void:
 	metal.viga(Vector3(0.48, 2.76, -11.92), Vector3(0.51, 2.66, -11.92), 0.012, Color(0.12, 0.12, 0.11), 5)
 	metal.viga(Vector3(0.51, 2.66, -11.92), Vector3(0.47, 2.54, -11.94), 0.011, Color(0.12, 0.12, 0.11), 5)
 	metal.viga(Vector3(0.47, 2.54, -11.94), Vector3(0.50, 2.48, -11.93), 0.009, Color(0.12, 0.12, 0.11), 5)
-	metal.viga(Vector3(0.50, 2.48, -11.93), Vector3(0.48, 2.63, -11.92), 0.006, Color(0.12, 0.12, 0.11), 5)
 	metal.viga(Vector3(0.50, 2.48, -11.93), Vector3(0.49, 2.43, -11.91), 0.004, Color(0.72, 0.39, 0.16), 4)
 	metal.viga(Vector3(0.50, 2.48, -11.93), Vector3(0.54, 2.44, -11.94), 0.004, Color(0.68, 0.62, 0.42), 4)
 	metal.viga(Vector3(0.50, 2.48, -11.93), Vector3(0.46, 2.44, -11.90), 0.004, Color(0.48, 0.52, 0.58), 4)
