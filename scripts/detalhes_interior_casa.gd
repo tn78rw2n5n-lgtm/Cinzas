@@ -7,6 +7,7 @@ const C := preload("res://scripts/construtor.gd")
 
 func _ready() -> void:
 	_montar_fissuras_parede()
+	_montar_umidade_parede_leste()
 	_montar_detritos_piso()
 	_montar_revestimento_cozinha()
 	_montar_eletrica()
@@ -63,6 +64,44 @@ func _montar_fissuras_parede() -> void:
 	add_child(fissuras_mi)
 	add_child(perda_mi)
 	add_child(tijolos_mi)
+
+
+
+func _montar_umidade_parede_leste() -> void:
+	var manchas := C.Malha.new()
+	var descascado := C.Malha.new()
+	var escorridos := C.Malha.new()
+	# A parede junto à área da cozinha recebe humidade antiga, fuligem
+	# e tinta levantada. Volumes rasos ficam ligeiramente à frente do
+	# reboco para evitar z-fighting sem parecerem placas flutuantes.
+	var x := 4.326
+	var base := Color(0.29, 0.30, 0.27)
+	var meio := Color(0.38, 0.37, 0.32)
+	var claro := Color(0.57, 0.53, 0.45)
+	manchas.caixa(Vector3(x, 0.22, -8.25), Vector3(0.009, 0.34, 0.82), base)
+	manchas.caixa(Vector3(x, 0.39, -8.48), Vector3(0.010, 0.18, 0.46), meio)
+	manchas.caixa(Vector3(x, 0.18, -9.42), Vector3(0.009, 0.27, 0.54), base.darkened(0.12))
+	manchas.caixa(Vector3(x, 0.31, -9.28), Vector3(0.010, 0.12, 0.30), meio.darkened(0.08))
+	# Escorridos verticais interrompidos, mais estreitos na descida.
+	for trilha: Array in [
+		[Vector3(x - 0.008, 1.16, -8.08), Vector3(x - 0.008, 0.53, -8.12), 0.012],
+		[Vector3(x - 0.009, 1.02, -8.34), Vector3(x - 0.009, 0.48, -8.39), 0.008],
+		[Vector3(x - 0.008, 0.91, -9.51), Vector3(x - 0.008, 0.44, -9.48), 0.010],
+	]:
+		escorridos.viga(trilha[0], trilha[1], float(trilha[2]), meio, 5, float(trilha[2]) * 0.55)
+	# Perda de tinta irregular nas bordas das manchas; tons de massa
+	# corrida e reboco cru em fragmentos pequenos, nunca um retângulo só.
+	descascado.caixa(Vector3(x - 0.012, 0.52, -8.02), Vector3(0.012, 0.055, 0.17), claro)
+	descascado.caixa(Vector3(x - 0.012, 0.47, -8.15), Vector3(0.012, 0.035, 0.09), claro.darkened(0.08))
+	descascado.caixa(Vector3(x - 0.012, 0.29, -8.72), Vector3(0.012, 0.08, 0.12), claro)
+	descascado.caixa(Vector3(x - 0.012, 0.62, -9.68), Vector3(0.012, 0.045, 0.14), claro.darkened(0.12))
+	descascado.caixa(Vector3(x - 0.012, 0.20, -9.12), Vector3(0.012, 0.035, 0.08), claro)
+	var manchas_mi: MeshInstance3D = manchas.fechar("UmidadeParedeLeste", C.material_vertice("reboco", 0.99))
+	var descascado_mi: MeshInstance3D = descascado.fechar("TintaDescascadaLeste", C.material_vertice("concreto", 0.98))
+	var escorridos_mi: MeshInstance3D = escorridos.fechar("EscorridosUmidadeLeste", C.material_vertice("reboco", 1.0))
+	add_child(manchas_mi)
+	add_child(descascado_mi)
+	add_child(escorridos_mi)
 
 
 
