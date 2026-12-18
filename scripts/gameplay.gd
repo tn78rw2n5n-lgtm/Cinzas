@@ -2957,7 +2957,11 @@ func _ativar_ik_coleta(item: Node3D) -> void:
 		return
 	var ombro: Vector3 = (esc.global_transform * esc.get_bone_global_pose(indice_ombro)).origin
 	var pos_alvo: Vector3 = item.global_position + Vector3(0, 0.08, 0)
-	# A cadeia do braço não deve ser esticada além do alcance humano.
+	var alvo_local: Vector3 = esc.to_local(pos_alvo)
+	# A animação usa a mão direita: não cruzar o braço pelo tronco,
+	# alcançar atrás do ombro ou forçar extensão fora do envelope.
+	if alvo_local.z < -0.05 or alvo_local.x < -0.25:
+		return
 	if ombro.distance_to(pos_alvo) > 0.95:
 		return
 	var alvo := Transform3D(esc.global_basis, pos_alvo)
