@@ -1623,6 +1623,39 @@ static func _camada(ctx: Dictionary, nome: String, _zona: float,
 			for peso_g2: int in 4:
 				ossos.append(ossos[(base_gola + i_g) * 4 + peso_g2])
 				pesos.append(pesos[(base_gola + i_g) * 4 + peso_g2])
+		# Dois botões pequenos em discos triangulados, separados da
+		# pintura da carcela. A posição acompanha a escala do personagem.
+		for y_rel_botao: float in [0.835, 0.865]:
+			var centro_botao: Vector3 = Vector3(0.0,
+				y_rel_botao * h_gola, 0.123 * escala_gola)
+			var base_botao: int = pos.size()
+			var cor_botao: Color = Color(0.24, 0.23, 0.21).srgb_to_linear()
+			var amostras_botao: Array[Vector3] = [centro_botao]
+			for seg_botao: int in 8:
+				var ang_botao: float = TAU * float(seg_botao) / 8.0
+				amostras_botao.append(centro_botao + Vector3(
+					cos(ang_botao) * 0.0038 * escala_gola,
+					sin(ang_botao) * 0.0038 * escala_gola, 0.0))
+			for ponto_botao: Vector3 in amostras_botao:
+				var amostra_proxima: int = 0
+				var distancia_amostra: float = INF
+				for v_amostra: int in n:
+					var dist_amostra: float = pos[v_amostra].distance_squared_to(ponto_botao)
+					if dist_amostra < distancia_amostra:
+						distancia_amostra = dist_amostra
+						amostra_proxima = v_amostra
+				pos.append(ponto_botao)
+				cor.append(cor_botao)
+				uv.append(Vector2(ponto_botao.x / escala_gola + 0.5,
+					ponto_botao.y / h_gola))
+				uv2.append(Vector2(0.0, 0.0))
+				for peso_botao: int in 4:
+					ossos.append(ossos[amostra_proxima * 4 + peso_botao])
+					pesos.append(pesos[amostra_proxima * 4 + peso_botao])
+			for tri_botao: int in 8:
+				idx.append(base_botao)
+				idx.append(base_botao + 1 + tri_botao)
+				idx.append(base_botao + 1 + ((tri_botao + 1) % 8))
 		idx.append_array(PackedInt32Array([
 			base_gola, base_gola + 1, base_gola + 2,
 			base_gola, base_gola + 2, base_gola + 3,
