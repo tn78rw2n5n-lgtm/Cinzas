@@ -177,6 +177,8 @@ var _raiz: Node
 var _alvo: Node3D
 var _nivel: int = 1
 var _iniciado: bool = false
+# Outra camada pode ser dona das sombras (ex.: menu com catálogo próprio).
+var _sombras_externas: bool = false
 var _tempo_setor: float = 0.0
 var _tempo_lod: float = 0.0
 var _tempo_debug: float = 0.0
@@ -236,6 +238,12 @@ func definir_alvo(alvo: Node3D) -> void:
 	atualizar_agora()
 
 
+## Preserva cast_shadow quando a cena mantém catálogo/política próprios.
+## Setar antes de iniciar(); setores, faixas, partículas e luzes seguem ativos.
+func definir_sombras_externas(ativas: bool) -> void:
+	_sombras_externas = ativas
+
+
 ## Nível 0 Baixa, 1 Média, 2 Alta (o Config chama via sinal; manual ok).
 ## Na Automática, SUBIR de nível espera o pedido sustentado por
 ## TEMPO_NIVEL_AUTO_SUBIR (a escala cruzando o limiar do Config
@@ -257,7 +265,8 @@ func _aplicar_nivel(nivel: int) -> void:
 	_nivel = clampi(nivel, 0, 2)
 	if not _iniciado:
 		return
-	_aplicar_sombras()
+	if not _sombras_externas:
+		_aplicar_sombras()
 	_aplicar_faixas()
 	_aplicar_particulas()
 	_aplicar_feixes()
@@ -297,7 +306,8 @@ func atualizar_agora() -> void:
 	var pos: Vector3 = _posicao_referencia()
 	_avaliar_interior(pos)
 	_avaliar_setores(pos)
-	_avaliar_sombras_distancia(pos)
+	if not _sombras_externas:
+		_avaliar_sombras_distancia(pos)
 	_aplicar_luzes()
 	atualizar_audio_agora()
 
