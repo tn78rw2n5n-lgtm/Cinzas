@@ -34,11 +34,8 @@ func _caso(usar_externo: bool) -> bool:
 	root.add_child(raiz)
 	var camera := Camera3D.new()
 	raiz.add_child(camera)
-	var malha := MeshInstance3D.new()
-	var esfera := SphereMesh.new()
-	esfera.radius = 0.4
-	esfera.height = 0.8
-	malha.mesh = esfera
+	var malha := Label3D.new()
+	malha.text = "QA"
 	malha.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
 	raiz.add_child(malha)
 	var otim := Otimizacao.new()
