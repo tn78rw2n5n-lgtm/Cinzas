@@ -50,6 +50,7 @@ var radio: Node3D
 var _env: Environment
 var _ceu_mat: ProceduralSkyMaterial
 var _sol: DirectionalLight3D
+var modo_foco_casa: bool = false # true: montagem isolada para produção do interior
 var era_antes: bool = false
 var _luz_casa: OmniLight3D
 var _luz_tv: OmniLight3D
@@ -169,6 +170,9 @@ func _texturizar_movel(no: Node, tipo_raiz: String = "") -> void:
 
 func montar() -> void:
 	_rng.seed = 1612
+	if modo_foco_casa:
+		_montar_foco_casa()
+		return
 	_ambiente()
 	_chao_e_rua()
 	_canais()
@@ -211,6 +215,25 @@ func montar() -> void:
 	_superficies_acusticas()
 	# Qualidade (frente E) manda nos niveis; aqui so reagimos ao sinal
 	# p/ parallax/feixes sem tocar em configuracoes.gd.
+	_conectar_qualidade()
+	_ao_mudar_qualidade_visual(Visual.nivel())
+
+
+## Ambiente isolado de produção: casa do Marley e seus detalhes internos.
+## A campanha completa continua usando montar() no modo padrão.
+func _montar_foco_casa() -> void:
+	_ambiente()
+	_casa_marley()
+	_era_depois_props()
+	_radio_escombros()
+	_decals_e_contato()
+	_probes_reflexo()
+	_chao_planar()
+	_aplicar_lod()
+	_fundir_estaticos()
+	_fundir_geometria()
+	_fundir_interior_bw()
+	_superficies_acusticas()
 	_conectar_qualidade()
 	_ao_mudar_qualidade_visual(Visual.nivel())
 
@@ -4629,17 +4652,18 @@ func _probes_reflexo() -> void:
 	_probe_casa.ambient_mode = ReflectionProbe.AMBIENT_COLOR
 	_probe_casa.ambient_color = Color(0.42, 0.36, 0.3)
 	add_child(_probe_casa)
-	_probe_mercado = ReflectionProbe.new()
-	_probe_mercado.name = "ProbeMercado"
-	_probe_mercado.position = Vector3(39, 2.4, -11)
-	_probe_mercado.size = Vector3(10.2, 4.8, 10.2)
-	_probe_mercado.box_projection = true
-	_probe_mercado.intensity = 0.5
-	_probe_mercado.max_distance = 16.0
-	_probe_mercado.update_mode = ReflectionProbe.UPDATE_ONCE
-	_probe_mercado.ambient_mode = ReflectionProbe.AMBIENT_COLOR
-	_probe_mercado.ambient_color = Color(0.36, 0.38, 0.4)
-	add_child(_probe_mercado)
+	if not modo_foco_casa:
+		_probe_mercado = ReflectionProbe.new()
+		_probe_mercado.name = "ProbeMercado"
+		_probe_mercado.position = Vector3(39, 2.4, -11)
+		_probe_mercado.size = Vector3(10.2, 4.8, 10.2)
+		_probe_mercado.box_projection = true
+		_probe_mercado.intensity = 0.5
+		_probe_mercado.max_distance = 16.0
+		_probe_mercado.update_mode = ReflectionProbe.UPDATE_ONCE
+		_probe_mercado.ambient_mode = ReflectionProbe.AMBIENT_COLOR
+		_probe_mercado.ambient_color = Color(0.36, 0.38, 0.4)
+		add_child(_probe_mercado)
 
 
 # ================================================================ FUSÃO B
