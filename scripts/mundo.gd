@@ -3854,6 +3854,13 @@ func _era_depois_props() -> void:
 	raiz.name = "CasaDepoisProps"
 	add_child(raiz)
 	_depois(raiz)
+	# Luz de preenchimento interior (Mobile): rebote frio da abertura da sala
+	# e rebote quente fraco da cozinha. Sem sombras e com alcance curto,
+	# para recuperar leitura de rosto/roupa sem iluminar a rua nem pesar no iPhone.
+	_luz_omni(Vector3(-0.75, 2.35, -8.45), Color(0.62, 0.74, 0.92),
+		0.22, 5.4, 1.35, 2, "ReboteFrioSala")
+	_luz_omni(Vector3(2.65, 2.05, -13.05), Color(1.0, 0.76, 0.58),
+		0.14, 4.2, 1.45, 2, "ReboteQuenteCozinha")
 	# Fuligem no teto/parede da cozinha e rachaduras na sala.
 	for mancha: Array in [[Vector3(3.6, 2.78, -12.6), Vector3(1.7, 0.34, 1.6), 0.34],
 			[Vector3(3.1, 2.82, -13.9), Vector3(1.4, 0.26, 1.3), 0.26],
