@@ -31,6 +31,7 @@ const C := preload("res://scripts/construtor.gd")
 const Visual := preload("res://scripts/visual.gd")
 const Audio := preload("res://scripts/audio_sintetico.gd")
 const Salvamento := preload("res://scripts/core/salvamento.gd")
+const Otimizacao := preload("res://scripts/otimizacao.gd")
 
 ## Checkpoint da campanha — MESMO caminho/versão do gameplay.gd
 ## (CAMINHO_SAVE/VERSAO_SAVE): se um mudar, o outro muda junto, senão o
@@ -63,6 +64,7 @@ var _frio: DirectionalLight3D
 var _feixe: Node3D
 var _spot_farol: SpotLight3D
 var _brilho_farol: OmniLight3D
+var _otimizacao_menu: Node
 var _cones_feixe: Array = []  # [{mat: ShaderMaterial, base: float}]
 var _lampada_farol_mat: StandardMaterial3D
 var _glow_farol_mat: StandardMaterial3D
@@ -236,6 +238,14 @@ func _ready() -> void:
 	_montar_vida()
 	_fechar_instancias()
 	_desligar_sombras_distantes()
+	# O otimizador segue a câmera móvel. Catalogar sombras depois do
+	# chunking garante que os lotes novos também obedeçam à política do menu.
+	_otimizacao_menu = Otimizacao.new()
+	_otimizacao_menu.name = "OtimizacaoMenu"
+	add_child(_otimizacao_menu)
+	_otimizacao_menu.definir_sombras_externas(true)
+	_otimizacao_menu.definir_alvo(_camera)
+	_otimizacao_menu.iniciar(self)
 	_catalogar_sombra_menu()
 	_montar_ui()
 	_montar_audio()
@@ -1456,6 +1466,7 @@ func _montar_feixe(altura_torre: float) -> void:
 	_spot_farol.spot_attenuation = 1.0
 	_spot_farol.shadow_enabled = true
 	_spot_farol.rotation_degrees = Vector3(-6.5, 0, 0)
+	_spot_farol.set_meta("otim_isento", true)  # sombra é controlada pelo menu
 	_feixe.add_child(_spot_farol)
 	_brilho_farol = OmniLight3D.new()
 	_brilho_farol.name = "BrilhoLanterna"
@@ -1463,6 +1474,7 @@ func _montar_feixe(altura_torre: float) -> void:
 	_brilho_farol.light_energy = 1.3
 	_brilho_farol.omni_range = 9.0
 	_brilho_farol.omni_attenuation = 1.1
+	_brilho_farol.set_meta("otim_isento", true)  # luz de identidade do menu
 	_feixe.add_child(_brilho_farol)
 	# Poeira dentro do feixe (coords locais: gira junto com o cone).
 	var poeira := GPUParticles3D.new()
