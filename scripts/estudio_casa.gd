@@ -10,6 +10,7 @@ enum Enquadramento { ROSTO, CORPO }
 @export_group("Câmera")
 @export_range(25.0, 70.0, 0.5) var fov_rosto: float = 36.0
 @export_range(25.0, 70.0, 0.5) var fov_corpo: float = 43.0
+@export_range(0.1, 2.0, 0.05) var duracao_transicao_camera: float = 0.65
 @export var deslocamento_camera: Vector3 = Vector3.ZERO
 @export var deslocamento_alvo: Vector3 = Vector3.ZERO
 @export_group("Imagem")
@@ -20,6 +21,9 @@ enum Enquadramento { ROSTO, CORPO }
 const MundoScript := preload("res://scripts/mundo.gd")
 const MarleyEstudioScene := preload("res://scenes/marley_estudio.tscn")
 const LuzesEstudioScene := preload("res://scenes/luzes_estudio.tscn")
+
+var _camera_estudio: Camera3D
+var _transicao_camera: Tween
 
 
 func _ready() -> void:
@@ -62,6 +66,7 @@ func _montar_camera() -> void:
 
 	camera.near = 0.06
 	camera.far = 80.0
+	_camera_estudio = camera
 	var pontos := get_node_or_null("PontosDeEnquadramento")
 	if enquadramento == Enquadramento.ROSTO:
 		var camera_rosto := pontos.get_node("CameraRosto") as Marker3D if pontos != null else null
@@ -76,6 +81,48 @@ func _montar_camera() -> void:
 		camera.fov = fov_corpo
 		camera.look_at((alvo_corpo.position if alvo_corpo != null else Vector3(0.0, 0.96, -10.65)) + deslocamento_alvo, Vector3.UP)
 	camera.current = true
+
+
+## Troca entre close facial e corpo inteiro durante a inspeção,
+## interpolando posição, orientação e lente sem corte brusco.
+func definir_enquadramento(novo: Enquadramento, animar: bool = true) -> void:
+	enquadramento = novo
+	if not is_instance_valid(_camera_estudio):
+		return
+	var pontos := get_node_or_null("PontosDeEnquadramento")
+	var posicao: Vector3
+	var alvo: Vector3
+	var lente: float
+	if novo == Enquadramento.ROSTO:
+		var camera_rosto := pontos.get_node("CameraRosto") as Marker3D if pontos != null else null
+		var alvo_rosto := pontos.get_node("AlvoRosto") as Marker3D if pontos != null else null
+		posicao = (camera_rosto.position if camera_rosto != null else Vector3(0.02, 1.72, -9.25)) + deslocamento_camera
+		alvo = (alvo_rosto.position if alvo_rosto != null else Vector3(0.0, 1.62, -10.65)) + deslocamento_alvo
+		lente = fov_rosto
+	else:
+		var camera_corpo := pontos.get_node("CameraCorpo") as Marker3D if pontos != null else null
+		var alvo_corpo := pontos.get_node("AlvoCorpo") as Marker3D if pontos != null else null
+		posicao = (camera_corpo.position if camera_corpo != null else Vector3(0.0, 2.45, -6.95)) + deslocamento_camera
+		alvo = (alvo_corpo.position if alvo_corpo != null else Vector3(0.0, 0.96, -10.65)) + deslocamento_alvo
+		lente = fov_corpo
+	var orientacao := Basis.looking_at(alvo - posicao, Vector3.UP).get_euler()
+	if not animar or not is_inside_tree() or duracao_transicao_camera <= 0.0:
+		_camera_estudio.position = posicao
+		_camera_estudio.rotation = orientacao
+		_camera_estudio.fov = lente
+		return
+	if _transicao_camera != null and _transicao_camera.is_running():
+		_transicao_camera.kill()
+	_transicao_camera = create_tween().set_parallel(true)
+	_transicao_camera.set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_IN_OUT)
+	_transicao_camera.tween_property(_camera_estudio, "position", posicao, duracao_transicao_camera)
+	_transicao_camera.tween_property(_camera_estudio, "rotation", orientacao, duracao_transicao_camera)
+	_transicao_camera.tween_property(_camera_estudio, "fov", lente, duracao_transicao_camera)
+
+
+func alternar_enquadramento() -> void:
+	var proximo := Enquadramento.ROSTO if enquadramento == Enquadramento.CORPO else Enquadramento.CORPO
+	definir_enquadramento(proximo)
 
 
 func _montar_ambiente() -> void:
