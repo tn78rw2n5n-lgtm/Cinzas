@@ -6,6 +6,7 @@
 script = ExtResource("1")
 fov_rosto = 36.0
 fov_corpo = 43.0
+duracao_transicao_camera = 0.65
 deslocamento_camera = Vector3(0, 0, 0)
 deslocamento_alvo = Vector3(0, 0, 0)
 energia_ambiente = 0.42
