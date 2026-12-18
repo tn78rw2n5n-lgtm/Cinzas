@@ -1,13 +1,28 @@
 extends Node3D
 ## Ator de referência do Marley para inspeção de rosto, roupa e silhueta.
+## A sequência de atuação é apenas ferramenta de revisão; não afeta a campanha.
 
 const PersonagemScript := preload("res://scripts/personagem.gd")
 
+const SEQUENCIA_ROSTO: Array[Dictionary] = [
+	{"expressao": "neutro", "duracao": 2.2, "fala": false, "olhar": Vector3(0.0, 1.62, -8.4)},
+	{"expressao": "surpresa", "duracao": 1.7, "fala": true, "olhar": Vector3(-0.42, 1.72, -8.4)},
+	{"expressao": "medo", "duracao": 2.4, "fala": false, "olhar": Vector3(0.48, 1.58, -8.4)},
+	{"expressao": "tristeza", "duracao": 2.8, "fala": true, "olhar": Vector3(0.0, 1.22, -8.4)},
+	{"expressao": "raiva", "duracao": 2.0, "fala": false, "olhar": Vector3(0.0, 1.68, -8.4)},
+	{"expressao": "sofrimento", "duracao": 2.5, "fala": true, "olhar": Vector3(-0.25, 1.48, -8.4)},
+]
+
+var _corpo: Node3D
+var _etapa_rosto: int = -1
+var _tempo_etapa: float = 0.0
+
+
 func _ready() -> void:
-	var corpo: Node3D = PersonagemScript.new()
-	corpo.name = "Corpo"
-	add_child(corpo)
-	corpo.montar({
+	_corpo = PersonagemScript.new()
+	_corpo.name = "Corpo"
+	add_child(_corpo)
+	_corpo.montar({
 		"identidade": "marley",
 		"altura": 1.9,
 		"pele": Color(0.70, 0.54, 0.44),
@@ -24,5 +39,23 @@ func _ready() -> void:
 		"era": "depois",
 		"lod": "perto",
 	})
-	if corpo.has_method("definir_expressao"):
-		corpo.definir_expressao("neutro")
+	_corpo.gesticulando = true
+	_corpo.gestos_idle = false
+	_aplicar_etapa_rosto(0)
+
+
+func _process(delta: float) -> void:
+	if not is_instance_valid(_corpo):
+		return
+	_tempo_etapa -= delta
+	if _tempo_etapa <= 0.0:
+		_aplicar_etapa_rosto((_etapa_rosto + 1) % SEQUENCIA_ROSTO.size())
+
+
+func _aplicar_etapa_rosto(indice: int) -> void:
+	_etapa_rosto = indice
+	var etapa: Dictionary = SEQUENCIA_ROSTO[indice]
+	_tempo_etapa = float(etapa["duracao"])
+	_corpo.definir_expressao(str(etapa["expressao"]), 0.92)
+	_corpo.falando = bool(etapa["fala"])
+	_corpo.olhar_para(etapa["olhar"], float(etapa["duracao"]) * 0.9)
