@@ -66,7 +66,7 @@ de camadas com pesos sempre contínuos (nenhum peso salta num frame):
   (medido desvio 0,087 rad a força 1,6, resíduo 0,018 após assentar)
   + careta automática se força > 0,8.
 
-## Animações (39)
+## Animações (44)
 
 As 30 existentes, intactas: caminhar, correr, mancar, sentar_sofa,
 levantar_sofa, sentar_mesa, levantar_mesa, comer, beber, desligar_tv,
