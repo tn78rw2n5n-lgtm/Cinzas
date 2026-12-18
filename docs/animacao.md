@@ -178,3 +178,21 @@ renderer dummy, pré-existente).
 - Números de sensação (rampa de arrancada, teto de virada, amplitude
   de tremor/inclinação) só o teste no iPhone valida; estão isolados
   e comentados nos dois scripts.
+
+
+## Padrão de reconstrução da atuação cinematográfica
+
+A reconstrução não considera o inventário de animações existente como prova de qualidade. Cada ação será revista em velocidade real e em close, com quatro fases visíveis: antecipação, execução com contato/peso, acomodação e retorno/continuidade. Não usar ciclos perfeitamente simétricos nem oscilação senoidal constante como substituto de respiração ou emoção.
+
+### Testes obrigatórios do Marley
+
+- Idle em pé: respiração irregular discreta, apoio alternado, olhar com sacadas, piscada não sincronizada e mãos relaxadas.
+- Conversa: escuta antes de responder, olhar no interlocutor, pausas faciais, boca sincronizada com sílabas e gestos que não se repetem mecanicamente.
+- Celular: foco ocular na tela, inclinação cervical, polegar em contato e mudança de atenção ao receber mensagem.
+- Sentar/levantar: quadril encontra o assento, pés apoiam, tronco contrabalança e mãos ajudam quando necessário.
+- Reação à explosão: antecipação auditiva, proteção assimétrica do rosto, perda de equilíbrio e recuperação com atraso.
+- Escombros: respiração limitada, dor localizada, tremor fino e transição para rastejar sem deslizar mãos/joelhos.
+
+### Aprovação
+
+Uma animação só passa quando o movimento continua convincente em plano aberto, médio e close; não atravessa móveis; não desliza pés ou mãos nos contatos principais; e pode ser interrompida por outra ação sem salto de pose. Os tempos e a atuação do prólogo devem continuar coerentes com o roteiro, mas podem receber nova encenação e câmeras.
