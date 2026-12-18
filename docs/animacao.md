@@ -191,3 +191,14 @@ Foram adicionadas cinco animações nomeadas para substituir os gestos genérico
 - `pegar_controle`: alcance lateral/baixo a partir da postura sentada do Amaric.
 
 A suíte `teste_animacoes_diretor.gd` verifica que os nomes existem e percorre todos os comandos `anim:` declarados no roteiro do prólogo, impedindo que uma alteração de nome deixe uma ação cair silenciosamente no gesto de fallback. A suíte passou com 25/25 checagens no GitHub Actions (Godot 4.3). A validação é estrutural/headless; o contato exato entre mãos, prato, pia, controle e personagens ainda precisa de inspeção visual no aparelho.
+
+
+## IK de contato (2026-12-18)
+
+O rig procedural agora recebe modifiers `SkeletonIK3D` (FABRIK) nas duas pernas e nos dois braços:
+
+- **Pés:** o jogador ativa as duas cadeias quadril → joelho → tornozelo. Sondas físicas espaçadas (55 ms) partem da posição atual dos tornozelos, encontram a superfície sob cada pé e orientam o alvo pela normal do chão. A influência cai a zero quando o jogador está no ar. NPCs não fazem raycasts: continuam no caminho FK leve.
+- **Mãos:** as cadeias ombro → cotovelo → pulso existem, mas começam desligadas para não sobrescrever poses de armas e gestos. O diretor/interação pode fornecer um `Transform3D` mundial por `definir_alvo_ik_mao(lado, transform, peso)` e desligar com `limpar_alvo_ik_mao(lado)`.
+- Os modifiers usam 8 iterações e ficam encapsulados em `personagem.gd`. A classe `SkeletonIK3D` está disponível no Godot 4.3, embora marcada como deprecated pelo motor; a API está isolada para facilitar uma migração futura para um `SkeletonModifier3D` próprio.
+
+A suíte `teste_ik_personagem.gd` valida as quatro cadeias, os caminhos dos alvos, os pesos da mão e o desligamento dos pés no ar. Isso valida a montagem/API, não a qualidade visual do solve: ainda é necessário conferir no iPhone o pé assentando em escadas, rampas e degraus, e conectar alvos de mão aos pontos reais de apoio/objetos nas interações.
