@@ -137,6 +137,36 @@ func _particulas_esfera(pai: Node, nome: String, pos: Vector3, quantidade: int,
 	return particulas
 
 
+## Aplica materiais PBR procedurais às peças das cenas de quarto.
+## As texturas são cacheadas em Visual; cada malha recebe só o tipo
+## correspondente (madeira, tecido, cerâmica ou metal).
+func _texturizar_movel(no: Node, tipo_raiz: String = "") -> void:
+	for filho: Node in no.get_children():
+		if filho is MeshInstance3D:
+			var nome: String = String(filho.name).to_lower()
+			var tipo: String = tipo_raiz
+			var cor: Color = Color.WHITE
+			if "puxador" in nome or "fivela" in nome or "handle" in nome:
+				tipo = "metal_pintado"
+				cor = Color(0.72, 0.62, 0.43)
+			elif "abajur" in nome or "cupula" in nome or "lampada" in nome:
+				tipo = "ceramica"
+				cor = Color(0.9, 0.78, 0.58)
+			elif "mochila" in String(no.name).to_lower() or "bolso" in nome or "alca" in nome or "costura" in nome:
+				tipo = "tecido"
+				cor = Color(0.34, 0.43, 0.32)
+			elif "colchao" in nome or "colcha" in nome or "travesseiro" in nome or "dobra" in nome or "queda" in nome:
+				tipo = "tecido"
+				cor = Color(0.72, 0.75, 0.78)
+			elif tipo == "":
+				tipo = "madeira"
+				cor = Color(0.58, 0.39, 0.25)
+			if tipo != "":
+				(filho as MeshInstance3D).material_override = Visual.material_superficie(
+					tipo, cor, 1.6, false, false, 0.9)
+		_texturizar_movel(filho, tipo_raiz)
+
+
 func montar() -> void:
 	_rng.seed = 1612
 	_ambiente()
@@ -4028,6 +4058,7 @@ func _moveis_antes() -> void:
 	mochila_antes.position = Vector3(-2.05, 0.3, -13.35)
 	mochila_antes.rotation_degrees = Vector3(-10, -24, 0)
 	raiz.add_child(mochila_antes)
+	_texturizar_movel(mochila_antes, "tecido")
 	# Porta do quarto aberta encostada na divisória (depois: arrancada;
 	# semiaberta ela tapava o plano QUARTO_GERAL do prólogo).
 	var porta_quarto := Node3D.new()
@@ -4049,11 +4080,13 @@ func _moveis_antes() -> void:
 	guarda_roupa_antes.name = "GuardaRoupaAntes"
 	guarda_roupa_antes.position = Vector3(-4.02, 0.0, -11.6)
 	raiz.add_child(guarda_roupa_antes)
+	_texturizar_movel(guarda_roupa_antes, "madeira")
 	# Mesa de cabeceira completa: gaveta, ferragens, pés, prateleira e abajur.
 	var mesa_cabeceira: Node3D = MesaCabeceiraAntesScene.instantiate() as Node3D
 	mesa_cabeceira.name = "MesaCabeceiraAntes"
 	mesa_cabeceira.position = Vector3(-3.2, 0.0, -12.3)
 	raiz.add_child(mesa_cabeceira)
+	_texturizar_movel(mesa_cabeceira, "madeira")
 	# Luz vazando embaixo da porta do banheiro.
 	C.caixa(raiz, "LuzBanheiro", Vector3(-0.45, 0.1, -14.74), Vector3(0.78, 0.035, 0.05), Color(1.0, 0.82, 0.52), false, Vector3.ZERO, 0.6, 0.0, 1.2)
 	# Carros estacionados na rua (a rua não nasce vazia): hatch do kit
