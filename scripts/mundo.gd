@@ -15,6 +15,7 @@ const UtensiliosFogaoScene := preload("res://scenes/utensilios_fogao.tscn")
 const PiaCozinhaScene := preload("res://scenes/pia_cozinha.tscn")
 const CortinaSalaScene := preload("res://scenes/cortina_sala.tscn")
 const MolduraFotoScene := preload("res://scenes/moldura_foto.tscn")
+const TapeteSalaScene := preload("res://scenes/tapete_sala.tscn")
 const Visual := preload("res://scripts/visual.gd")
 const Audio := preload("res://scripts/audio_sintetico.gd")
 
@@ -3336,8 +3337,11 @@ func _decoracao_casa() -> void:
 	# bomba continua lá, sujo e torto pelo contexto).
 	# Piso de cerâmica com textura + tapete da sala.
 	C.caixa(self, "PisoCasa", Vector3(0, 0.03, -11), Vector3(8.9, 0.07, 7.9), Color(0.79, 0.73, 0.64), true, Vector3.ZERO, 0.55, 0.0, 0.0, 0.0, "ceramica")
-	C.caixa(self, "TapeteSala", Vector3(-2.7, 0.09, -8.8), Vector3(2.6, 0.03, 1.8), Color(0.5, 0.3, 0.32), false, Vector3(0, 3, 0), 0.99, 0.0, 0.0, 0.0, "tecido")
-	C.caixa(self, "BordaTapeteSala", Vector3(-2.7, 0.108, -8.8), Vector3(2.34, 0.008, 1.54), Color(0.62, 0.44, 0.36), false, Vector3(0, 3, 0), 0.99, 0.0, 0.0, 0.0, "tecido")
+	var tapete_sala: Node3D = TapeteSalaScene.instantiate() as Node3D
+	tapete_sala.name = "TapeteSala"
+	tapete_sala.position = Vector3(-2.7, 0, -8.8)
+	tapete_sala.rotation_degrees.y = 3.0
+	add_child(tapete_sala)
 	# Quadros na parede da sala (um é a foto da família emoldurada).
 	for i: int in 3:
 		var qx: float = -3.6 + float(i) * 1.15
