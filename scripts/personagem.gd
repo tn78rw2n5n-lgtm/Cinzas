@@ -1887,8 +1887,11 @@ func _animar(delta_bruto: float) -> void:
 			var o3 := olho as Node3D
 			var lado_olho: float = -1.0 if idx_olho == 0 else 1.0
 			var atraso_piscar: float = _piscar_assim * lado_olho
-			var fechamento_local: float = clampf(fechamento + atraso_piscar, 0.0, 1.0)
-			var globo_local: float = clampf(globo_y + atraso_piscar * 0.035, 0.42, 1.04)
+			# A assimetria só existe durante a passagem da pálpebra;
+			# olhos abertos permanecem exatamente na pose de repouso.
+			var pulso_assim: float = atraso_piscar * fechamento * (1.0 - fechamento) * 4.0
+			var fechamento_local: float = clampf(fechamento + pulso_assim, 0.0, 1.0)
+			var globo_local: float = clampf(globo_y - pulso_assim * 0.035, 0.42, 1.04)
 			o3.scale = Vector3(1.0, globo_local, 1.0)
 			o3.rotation = Vector3(_olho_rot.y, _olho_rot.x + lado_olho * 0.003, 0.0)
 			if idx_olho < _olho_pecas.size():
