@@ -2,7 +2,7 @@ extends Node3D
 ## Cena de inspeção visual do interior: não altera o fluxo da campanha.
 ## Use o inspetor para alternar entre close do rosto e corpo inteiro.
 
-enum Enquadramento { ROSTO, CORPO }
+enum Enquadramento { ROSTO, CORPO, PERFIL }
 
 @export var enquadramento: Enquadramento = Enquadramento.CORPO
 @export var exibir_luzes_de_estudio: bool = true
@@ -56,32 +56,17 @@ func _montar_luzes() -> void:
 
 
 func _montar_camera() -> void:
-	# A câmera fica declarada na própria cena para ser inspecionável no
-	# editor; o script só configura o enquadramento escolhido no Inspector.
+	# A câmera permanece declarada na cena para inspeção no editor.
 	var camera := get_node_or_null("CameraEstudio") as Camera3D
 	if camera == null:
 		camera = Camera3D.new()
 		camera.name = "CameraEstudio"
 		add_child(camera)
-
 	camera.near = 0.06
 	camera.far = 80.0
 	_camera_estudio = camera
-	var pontos := get_node_or_null("PontosDeEnquadramento")
-	if enquadramento == Enquadramento.ROSTO:
-		var camera_rosto := pontos.get_node("CameraRosto") as Marker3D if pontos != null else null
-		var alvo_rosto := pontos.get_node("AlvoRosto") as Marker3D if pontos != null else null
-		camera.position = (camera_rosto.position if camera_rosto != null else Vector3(0.02, 1.72, -9.25)) + deslocamento_camera
-		camera.fov = fov_rosto
-		camera.look_at((alvo_rosto.position if alvo_rosto != null else Vector3(0.0, 1.62, -10.65)) + deslocamento_alvo, Vector3.UP)
-	else:
-		var camera_corpo := pontos.get_node("CameraCorpo") as Marker3D if pontos != null else null
-		var alvo_corpo := pontos.get_node("AlvoCorpo") as Marker3D if pontos != null else null
-		camera.position = (camera_corpo.position if camera_corpo != null else Vector3(0.0, 2.45, -6.95)) + deslocamento_camera
-		camera.fov = fov_corpo
-		camera.look_at((alvo_corpo.position if alvo_corpo != null else Vector3(0.0, 0.96, -10.65)) + deslocamento_alvo, Vector3.UP)
 	camera.current = true
-
+	definir_enquadramento(enquadramento, false)
 
 ## Troca entre close facial e corpo inteiro durante a inspeção,
 ## interpolando posição, orientação e lente sem corte brusco.
@@ -93,18 +78,28 @@ func definir_enquadramento(novo: Enquadramento, animar: bool = true) -> void:
 	var posicao: Vector3
 	var alvo: Vector3
 	var lente: float
-	if novo == Enquadramento.ROSTO:
-		var camera_rosto := pontos.get_node("CameraRosto") as Marker3D if pontos != null else null
-		var alvo_rosto := pontos.get_node("AlvoRosto") as Marker3D if pontos != null else null
-		posicao = (camera_rosto.position if camera_rosto != null else Vector3(0.02, 1.72, -9.25)) + deslocamento_camera
-		alvo = (alvo_rosto.position if alvo_rosto != null else Vector3(0.0, 1.62, -10.65)) + deslocamento_alvo
-		lente = fov_rosto
-	else:
-		var camera_corpo := pontos.get_node("CameraCorpo") as Marker3D if pontos != null else null
-		var alvo_corpo := pontos.get_node("AlvoCorpo") as Marker3D if pontos != null else null
-		posicao = (camera_corpo.position if camera_corpo != null else Vector3(0.0, 2.45, -6.95)) + deslocamento_camera
-		alvo = (alvo_corpo.position if alvo_corpo != null else Vector3(0.0, 0.96, -10.65)) + deslocamento_alvo
-		lente = fov_corpo
+	var nome_camera := "CameraCorpo"
+	var nome_alvo := "AlvoCorpo"
+	var posicao_padrao := Vector3(0.0, 2.45, -6.95)
+	var alvo_padrao := Vector3(0.0, 0.96, -10.65)
+	lente = fov_corpo
+	match novo:
+		Enquadramento.ROSTO:
+			nome_camera = "CameraRosto"
+			nome_alvo = "AlvoRosto"
+			posicao_padrao = Vector3(0.02, 1.72, -9.25)
+			alvo_padrao = Vector3(0.0, 1.62, -10.65)
+			lente = fov_rosto
+		Enquadramento.PERFIL:
+			nome_camera = "CameraPerfil"
+			nome_alvo = "AlvoPerfil"
+			posicao_padrao = Vector3(1.62, 1.62, -9.32)
+			alvo_padrao = Vector3(0.0, 1.48, -10.65)
+			lente = fov_rosto
+	var camera_marcador := pontos.get_node_or_null(nome_camera) as Marker3D if pontos != null else null
+	var alvo_marcador := pontos.get_node_or_null(nome_alvo) as Marker3D if pontos != null else null
+	posicao = (camera_marcador.position if camera_marcador != null else posicao_padrao) + deslocamento_camera
+	alvo = (alvo_marcador.position if alvo_marcador != null else alvo_padrao) + deslocamento_alvo
 	var orientacao := Basis.looking_at(alvo - posicao, Vector3.UP).get_euler()
 	if not animar or not is_inside_tree() or duracao_transicao_camera <= 0.0:
 		_camera_estudio.position = posicao
@@ -121,8 +116,8 @@ func definir_enquadramento(novo: Enquadramento, animar: bool = true) -> void:
 
 
 func alternar_enquadramento() -> void:
-	var proximo := Enquadramento.ROSTO if enquadramento == Enquadramento.CORPO else Enquadramento.CORPO
-	definir_enquadramento(proximo)
+	var proximo := (int(enquadramento) + 1) % 3
+	definir_enquadramento(proximo as Enquadramento)
 
 
 func _montar_ambiente() -> void:
