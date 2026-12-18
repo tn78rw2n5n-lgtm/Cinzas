@@ -2571,7 +2571,11 @@ func _animar(delta_bruto: float) -> void:
 	# carregando/escalando/celular; cansado abre mais a mão.
 	var fechar: float = 0.085 + 0.04 * sin(_tempo * 0.9 + _fase_ind) \
 		- 0.03 * _p_cansaco
+	var fechar_e: float = fechar
+	var fechar_d: float = fechar
 	fechar = maxf(fechar, _p_carregando * 0.85)
+	fechar_e = maxf(fechar_e, _p_carregando * 0.85)
+	fechar_d = maxf(fechar_d, _p_carregando * 0.85)
 	# Interações com objetos têm preensão própria: a mão abre antes
 	# do contato e fecha durante o levantamento, em vez de manter
 	# a mesma garra durante toda a animação.
@@ -2579,14 +2583,18 @@ func _animar(delta_bruto: float) -> void:
 		var fase_pega: float = clampf(_anim_t / maxf(_anim_dur, 0.01), 0.0, 1.0)
 		var contato_pega: float = smoothstep(0.24, 0.48, fase_pega) \
 			* (1.0 - smoothstep(0.72, 0.94, fase_pega))
-		fechar = lerpf(fechar, 0.62, contato_pega * _anim_peso)
+		fechar_d = lerpf(fechar_d, 0.62, contato_pega * _anim_peso)
+		fechar_e = lerpf(fechar_e, 0.30, contato_pega * _anim_peso)
 	elif _anim_nome == "servir_mesa":
 		var fase_servir: float = clampf(_anim_t / maxf(_anim_dur, 0.01), 0.0, 1.0)
 		var apoio_prato: float = smoothstep(0.12, 0.38, fase_servir) \
 			* (1.0 - smoothstep(0.72, 0.96, fase_servir))
-		fechar = lerpf(fechar, 0.20, apoio_prato * _anim_peso)
+		fechar_e = lerpf(fechar_e, 0.20, apoio_prato * _anim_peso)
+		fechar_d = lerpf(fechar_d, 0.23, apoio_prato * _anim_peso)
 	if escalando:
 		fechar = maxf(fechar, 0.9)
+		fechar_e = maxf(fechar_e, 0.9)
+		fechar_d = maxf(fechar_d, 0.9)
 	if _gesto_dir_tipo == "celular" and _gesto_dir_t < _gesto_dir_dur:
 		fechar = maxf(fechar, 0.65)
 	if _anim_nome in ["mexer_celular", "digitar"]:
@@ -2599,8 +2607,10 @@ func _animar(delta_bruto: float) -> void:
 	# Porte (Frente BY): a mão da arma fecha na empunhadura; a
 	# esquerda só fecha na espingarda (guarda-mão) — faca/pistola
 	# deixam a esquerda relaxada de verdade.
-	_fechar_dedos(maxf(maxf(fechar, _fechar_porte_d), 0.0),
-		maxf(maxf(fechar, _fechar_porte_e), 0.0))
+	fechar_d = maxf(fechar_d, fechar)
+	fechar_e = maxf(fechar_e, fechar)
+	_fechar_dedos(maxf(fechar_d, _fechar_porte_d),
+		maxf(fechar_e, _fechar_porte_e))
 	# Mochila em mola própria (secundário): atrasa na aceleração/
 	# parada/curva/impacto e quica com a passada, assentando com
 	# amortecimento. Presa ao tronco, mas não soldada nele.
