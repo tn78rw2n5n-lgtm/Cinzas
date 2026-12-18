@@ -143,9 +143,9 @@ zero pelo botão real da pausa.
 
 ## Frente Y — regressão da interação contextual (2026-12-18)
 
-Expandida a suíte `scripts/sistemas/testes/teste_sistemas.gd` com testes determinísticos do seletor usado pelos pertences: prioridade de prefixo, escolha pelo olhar entre faca/garrafa, histerese ao trocar de alvo, distância horizontal para itens sobre balcão, exclusão de objetos atrás, tolerância de contato, interações desabilitadas e coleta de uso único. A execução desta nova cobertura ainda está pendente; não contabilizar como aprovada até rodar no Godot 4.3. A validação visual/tátil do botão continua sendo feita no aparelho.
+Expandida a suíte `scripts/sistemas/testes/teste_sistemas.gd` com testes determinísticos do seletor usado pelos pertences: prioridade de prefixo, escolha pelo olhar entre faca/garrafa, histerese ao trocar de alvo, distância horizontal para itens sobre balcão, exclusão de objetos atrás, tolerância de contato, interações desabilitadas e coleta de uso único. A suíte foi executada no Godot 4.3 pelo GitHub Actions em 2026-12-18: 65/65 checagens passaram, incluindo os novos casos. A validação visual/tátil do botão continua sendo feita no aparelho.
 
-## Resultados (2026-12-17, Godot 4.3 headless nesta VM)
+## Resultados (2026-12-18, Godot 4.3 headless no GitHub Actions)
 
 | Suíte | Resultado |
 |---|---|
@@ -157,10 +157,13 @@ Expandida a suíte `scripts/sistemas/testes/teste_sistemas.gd` com testes determ
 | QA morte → reload → checkpoint | 3/3 (fase 2) |
 | QA reinício do zero (botão da pausa) | 2/2 (fase 2) |
 | QA menu Continuar / Novo+confirmar (troca real) | sem erro; save mantido/apagado |
-| Core (`teste_core.gd`) | 87/87 |
-| IA+sistemas (`testes_headless.gd`) | 57/57 |
+| Core (`teste_core.gd`) | 125/125 |
+| Sistemas (`teste_sistemas.gd`) | 65/65 |\n| IA+sistemas (`testes_headless.gd`) | 109/109 |
 | Parse de 35 scripts | ok (4 falsos positivos de autoload) |
 | Smoke menu + gameplay (300 frames) | exit 0, 0 SCRIPT ERROR |
+| CI Godot 4.3 (import + 3 suítes) | sucesso; 299 checagens no total |
+Observação do CI: `teste_core.gd` termina com exit 0, mas o Godot reporta `ObjectDB instances leaked at exit` e `3 resources still in use at exit`. As 125 checagens passam; o aviso de liberação de recursos fica registrado para investigação separada, sem mascará-lo como falha funcional.
+
 
 Limite honesto: teleporte + interação real prova fluxo, etapas,
 save e controle — não prova navegação/colisão da rota inteira a pé,
