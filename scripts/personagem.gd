@@ -722,10 +722,9 @@ func _olhar_ator_cena(ator: String) -> void:
 		return
 	var no_alvo := alvo as Node3D
 	_olhar_altura = 1.05 if ator == "tv" else 1.35
-	_olhar_no = no_alvo
 	olhar_para(no_alvo.global_position + Vector3.UP * _olhar_altura)
-	# olhar_para limpa alvos anteriores; registra o nó vivo depois da
-	# posição inicial para continuar acompanhando o interlocutor.
+	# Mantém a referência viva depois de limpar qualquer alvo anterior.
+	_olhar_no = no_alvo;
 
 
 ## Empurrão/golpe/queda: direção no espaço do corpo (x lateral,
