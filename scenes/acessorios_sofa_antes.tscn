@@ -1,0 +1,53 @@
+[gd_scene load_steps=7 format=3]
+
+[sub_resource type="StandardMaterial3D" id="MatTerracota"]
+albedo_color = Color(0.68, 0.39, 0.23, 1)
+roughness = 0.98
+
+[sub_resource type="StandardMaterial3D" id="MatVerde"]
+albedo_color = Color(0.36, 0.49, 0.41, 1)
+roughness = 0.98
+
+[sub_resource type="StandardMaterial3D" id="MatManta"]
+albedo_color = Color(0.46, 0.29, 0.27, 1)
+roughness = 0.99
+
+[sub_resource type="SphereMesh" id="AlmofadaMesh"]
+radius = 0.24
+height = 0.48
+radial_segments = 16
+rings = 10
+
+[sub_resource type="BoxMesh" id="MantaDobraMesh"]
+size = Vector3(0.3, 0.04, 0.7)
+material = SubResource("MatManta")
+
+[sub_resource type="BoxMesh" id="MantaCaidaMesh"]
+size = Vector3(0.03, 0.34, 0.62)
+material = SubResource("MatManta")
+
+[node name="AcessoriosSofaAntes" type="Node3D"]
+
+[node name="AlmofadaTerracota" type="MeshInstance3D" parent="."]
+position = Vector3(-0.72, 0.6, -0.1)
+rotation_degrees = Vector3(-12, -7, -4)
+scale = Vector3(1, 0.95, 0.42)
+mesh = SubResource("AlmofadaMesh")
+surface_material_override/0 = SubResource("MatTerracota")
+
+[node name="AlmofadaVerde" type="MeshInstance3D" parent="."]
+position = Vector3(0.72, 0.6, -0.1)
+rotation_degrees = Vector3(-12, 7, 4)
+scale = Vector3(1, 0.95, 0.42)
+mesh = SubResource("AlmofadaMesh")
+surface_material_override/0 = SubResource("MatVerde")
+
+[node name="MantaSobreBraco" type="MeshInstance3D" parent="."]
+position = Vector3(0.98, 0.72, 0)
+rotation_degrees = Vector3(0, 4, 0)
+mesh = SubResource("MantaDobraMesh")
+
+[node name="MantaCaida" type="MeshInstance3D" parent="."]
+position = Vector3(1.14, 0.54, 0)
+rotation_degrees = Vector3(0, 4, -3)
+mesh = SubResource("MantaCaidaMesh")
