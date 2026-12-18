@@ -234,7 +234,7 @@ static func passos() -> Array:
 		_p(0.0, "MARLEY: Exatamente. Tô trabalhando pra melhorar o Brasil.", COZ_MARLEY, "gesto:marley:olhar_amaric;gesto:amaric:olhar_marley;gesto:josias:olhar_marley;gesto:marquise:olhar_marley;anim:josias:comer", [], {"corte": true}),
 		_p(0.0, "JOSIAS: Então começa lavando os pratos depois.", COZ_JOSIAS, "gesto:josias:expr_alegria;gesto:josias:olhar_marley;", [], {"corte": true}),
 		_p(2.0, "[Amaric ri]", COZ_AMARIC, "risada:amaric", [], {"corte": true}),
-		_p(0.0, "MARLEY: Aí já é querer demais.", COZ_MARLEY, "gesto:marley:olhar_josias", [], {"corte": true}),
+		_p(0.0, "MARLEY: Aí já é querer demais.", COZ_MARLEY, "gesto:marley:olhar_josias;gesto:marley:expr_alegria", [], {"corte": true}),
 		_p(0.0, "MARQUISE: Vai querer mais arroz?", COZ_MARQUISE, "gesto:marquise:expr_alegria;gesto:marquise:olhar_marley;gesto:marley:olhar_marquise", [], {"corte": true}),
 		_p(0.0, "MARLEY: Quero.", COZ_MARLEY, "anim:marquise:servir_mesa", [], {"corte": true}),
 		_p(0.0, "AMARIC: E aí, como foi o dia?", COZ_DOIS_AJ, "gesto:amaric:olhar_marley;gesto:marley:olhar_amaric;gesto:marquise:olhar_marley", [["marquise", Vector3(1.9, 0, -14.7), 1.57, [Vector3(1.82, 0, -13.95)], "olhar_caminho"]], {"corte": true}),
