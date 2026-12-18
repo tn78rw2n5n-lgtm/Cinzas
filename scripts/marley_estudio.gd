@@ -7,6 +7,10 @@ extends Node3D
 
 @export_enum("antes", "depois") var era_visual: String = "antes"
 @export_enum("perto", "medio") var lod_visual: String = "perto"
+@export_group("Direção de atuação")
+@export var reproduzir_sequencia: bool = true
+@export_range(0.5, 1.5, 0.05) var velocidade_sequencia: float = 1.0
+@export_range(0.15, 0.8, 0.05) var transicao_expressao: float = 0.38
 
 const PersonagemScript := preload("res://scripts/personagem.gd")
 
@@ -57,7 +61,9 @@ func _ready() -> void:
 func _process(delta: float) -> void:
 	if not is_instance_valid(_corpo):
 		return
-	_tempo_etapa -= delta
+	if not reproduzir_sequencia:
+		return
+	_tempo_etapa -= delta * velocidade_sequencia
 	if _tempo_etapa <= 0.0:
 		_aplicar_etapa_rosto((_etapa_rosto + 1) % SEQUENCIA_ROSTO.size())
 
@@ -66,7 +72,7 @@ func _aplicar_etapa_rosto(indice: int) -> void:
 	_etapa_rosto = indice
 	var etapa: Dictionary = SEQUENCIA_ROSTO[indice]
 	_tempo_etapa = float(etapa["duracao"])
-	_corpo.definir_expressao(str(etapa["expressao"]), 0.92)
+	_corpo.definir_expressao(str(etapa["expressao"]), 0.92, transicao_expressao)
 	_corpo.falando = bool(etapa["fala"])
 	_corpo.dor = float(etapa["dor"])
 	_corpo.cansaco = float(etapa["cansaco"])
