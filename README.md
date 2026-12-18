@@ -1,4 +1,4 @@
-# Cinzas de Aracaju — Godot/Xogot
+# Cinzas — Godot/Xogot
 
 Jogo 3D de sobrevivência/drama em terceira pessoa, ambientado em Aracaju
 destruída. Protagonista: **Marley** (18 anos, 1,90m, olhos verdes,
