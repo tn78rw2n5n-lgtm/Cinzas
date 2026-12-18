@@ -714,10 +714,9 @@ func _gesto_diretor(valor: String) -> void:
 
 
 ## Olhar pra outro ator da cena pelo nome do roteiro: resolve o nó
-## na árvore (elenco do gameplay) e mira na altura dos olhos dele.
-## Alvo fora de cena/inexistente = mantém o olhar atual (nunca
-## quebra a encenação). A posição é a do início do passo; quem
-## dirige reemite o olhar a cada troca de plano/fala.
+## na árvore (elenco do gameplay), mira na altura dos olhos e acompanha
+## o transform mundial enquanto o interlocutor se move. Alvo fora de
+## cena/inexistente = mantém o olhar atual (nunca quebra a encenação).
 func _olhar_ator_cena(ator: String) -> void:
 	if not is_inside_tree():
 		return
@@ -735,7 +734,7 @@ func _olhar_ator_cena(ator: String) -> void:
 	_olhar_altura = 1.05 if ator == "tv" else 1.35
 	olhar_para(no_alvo.global_position + Vector3.UP * _olhar_altura)
 	# Mantém a referência viva depois de limpar qualquer alvo anterior.
-	_olhar_no = no_alvo;
+	_olhar_no = no_alvo
 
 
 ## Empurrão/golpe/queda: direção no espaço do corpo (x lateral,
