@@ -981,6 +981,7 @@ func montar(opcoes: Dictionary) -> void:
 	_face_sorriso_assim = rng_ind.randf_range(-0.18, 0.18)
 	_face_sobr_assim = rng_ind.randf_range(-0.0007, 0.0007)
 	_face_tensao = rng_ind.randf_range(0.88, 1.12)
+	_piscar_assim = rng_ind.randf_range(-0.035, 0.035)
 	# Relógios dessincronizados já no nascimento.
 	_resp_fase = rng_ind.randf_range(0.0, TAU)
 	_proximo_gesto = rng_ind.randf_range(2.5, 8.0)
