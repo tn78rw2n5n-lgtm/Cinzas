@@ -341,6 +341,8 @@ controle nem o visual do piso enterrado no iPhone 13.
   pássaros ficam fora dos setores de gameplay.
 - O catálogo de sombras do menu continua sendo a autoridade para
   `cast_shadow`; o modo de sombras externas evita disputa entre sistemas.
+- Os materiais do menu mantêm seus `cull_mode` autorais; a auditoria de
+  superfícies/backface fica desativada nessa cena.
 - A catalogação de sombras acontece depois do chunking, incluindo os
   MultiMeshes convertidos em lotes menores.
 - O workflow agora inclui boot headless da cena principal e teste dedicado
