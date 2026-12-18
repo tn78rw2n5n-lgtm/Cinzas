@@ -20,3 +20,9 @@ position = Vector3(0, 1.62, -10.65)
 
 [node name="AlvoCorpo" type="Marker3D" parent="PontosDeEnquadramento"]
 position = Vector3(0, 0.96, -10.65)
+
+[node name="CameraRosto" type="Marker3D" parent="PontosDeEnquadramento"]
+position = Vector3(0.02, 1.72, -9.25)
+
+[node name="CameraCorpo" type="Marker3D" parent="PontosDeEnquadramento"]
+position = Vector3(0, 2.45, -6.95)
