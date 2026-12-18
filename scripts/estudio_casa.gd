@@ -55,14 +55,16 @@ func _montar_camera() -> void:
 	camera.far = 80.0
 	var pontos := get_node_or_null("PontosDeEnquadramento")
 	if enquadramento == Enquadramento.ROSTO:
-		camera.position = Vector3(0.02, 1.72, -9.25)
-		camera.fov = 36.0
+		var camera_rosto := pontos.get_node("CameraRosto") as Marker3D if pontos != null else null
 		var alvo_rosto := pontos.get_node("AlvoRosto") as Marker3D if pontos != null else null
+		camera.position = camera_rosto.position if camera_rosto != null else Vector3(0.02, 1.72, -9.25)
+		camera.fov = 36.0
 		camera.look_at(alvo_rosto.position if alvo_rosto != null else Vector3(0.0, 1.62, -10.65), Vector3.UP)
 	else:
-		camera.position = Vector3(0.0, 2.45, -6.95)
-		camera.fov = 43.0
+		var camera_corpo := pontos.get_node("CameraCorpo") as Marker3D if pontos != null else null
 		var alvo_corpo := pontos.get_node("AlvoCorpo") as Marker3D if pontos != null else null
+		camera.position = camera_corpo.position if camera_corpo != null else Vector3(0.0, 2.45, -6.95)
+		camera.fov = 43.0
 		camera.look_at(alvo_corpo.position if alvo_corpo != null else Vector3(0.0, 0.96, -10.65), Vector3.UP)
 	camera.current = true
 
