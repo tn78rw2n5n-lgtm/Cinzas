@@ -3058,11 +3058,11 @@ static func montar(opcoes: Dictionary) -> Dictionary:
 		_peca(olho_no, "Iris", iris[0] as Mesh,
 			_material_cor(iris_cor, 0.10),
 			Vector3(0.0, 0.0, raio_olho * 0.92), Vector3(1.0, 1.0, 0.35))
-		var pupila: Array = _primitiva("esfera_%0.4f_%d" % [0.0025 * sq, seg],
+		var pupila: Array = _primitiva("esfera_%0.4f_%d" % [0.0029 * sq, seg],
 			func() -> Mesh:
 				var m := SphereMesh.new()
-				m.radius = 0.0025 * sq
-				m.height = 0.0050 * sq
+				m.radius = 0.0029 * sq
+				m.height = 0.0058 * sq
 				m.radial_segments = maxi(8, seg - 4)
 				m.rings = 6
 				return m)
