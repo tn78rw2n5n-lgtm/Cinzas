@@ -1908,13 +1908,14 @@ func _animar(delta_bruto: float) -> void:
 						fator_o = 0.45
 					var deslocamento_local: float = palpebra_dy
 					if nome_peca_o == "Palpebra" or nome_peca_o == "Cilios":
-					deslocamento_local -= atraso_piscar * 0.0078 * k_rosto * fator_o
-				peca_o.position = (entrada_o[1] as Vector3) \
+						deslocamento_local -= (fechamento_local - fechamento) \
+							* 0.0078 * k_rosto
+					peca_o.position = (entrada_o[1] as Vector3) \
 						+ Vector3(0.0, deslocamento_local * fator_o, 0.0)
 					if nome_peca_o == "Palpebra":
 						var esc_o: Vector3 = entrada_o[2] as Vector3
 						peca_o.scale = Vector3(esc_o.x,
-							esc_o.y * (1.0 + fechamento * 0.9
+							esc_o.y * (1.0 + fechamento_local * 0.9
 								+ maxf(1.0 - float(ex[2]), 0.0) * 0.5),
 							esc_o.z)
 	# Sobrancelhas (Frente BM): giram menos em torno do centro e
