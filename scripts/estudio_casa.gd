@@ -7,6 +7,7 @@ enum Enquadramento { ROSTO, CORPO, PERFIL }
 @export var enquadramento: Enquadramento = Enquadramento.CORPO
 @export var exibir_luzes_de_estudio: bool = true
 @export var exibir_marley: bool = true
+@export var atalhos_teclado: bool = true
 @export_group("Câmera")
 @export_range(25.0, 70.0, 0.5) var fov_rosto: float = 36.0
 @export_range(25.0, 70.0, 0.5) var fov_corpo: float = 43.0
@@ -116,8 +117,30 @@ func definir_enquadramento(novo: Enquadramento, animar: bool = true) -> void:
 
 
 func alternar_enquadramento() -> void:
-	var proximo := (int(enquadramento) + 1) % 3
-	definir_enquadramento(proximo)
+	match enquadramento:
+		Enquadramento.ROSTO:
+			definir_enquadramento(Enquadramento.CORPO)
+		Enquadramento.CORPO:
+			definir_enquadramento(Enquadramento.PERFIL)
+		Enquadramento.PERFIL:
+			definir_enquadramento(Enquadramento.ROSTO)
+
+
+func _unhandled_key_input(event: InputEvent) -> void:
+	if not atalhos_teclado or not (event is InputEventKey):
+		return
+	var tecla := event as InputEventKey
+	if not tecla.pressed or tecla.echo:
+		return
+	match tecla.keycode:
+		KEY_1:
+			definir_enquadramento(Enquadramento.ROSTO)
+		KEY_2:
+			definir_enquadramento(Enquadramento.CORPO)
+		KEY_3:
+			definir_enquadramento(Enquadramento.PERFIL)
+		KEY_TAB:
+			alternar_enquadramento()
 
 
 func _montar_ambiente() -> void:
