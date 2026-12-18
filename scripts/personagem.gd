@@ -1998,7 +1998,7 @@ func _animar(delta_bruto: float) -> void:
 		_facial_rot = _dor_pulso * 0.06 + _cont_peso * 0.02 \
 			* sin(_tempo * 0.9 + _fase_ind) \
 			+ _cont_peso * 0.012 * sin(_tempo * 13.7 + _fase_ind * 2.0) \
-			+ sorriso_ativo * _face_sorriso_assim * 0.075 \
+			+ sorriso_ativo * _face_sorriso_assim * 0.11 \
 			- tensao_fala * _face_tensao * 0.018
 		var tensao_emocional: float = clampf( \
 			float(_expr_pesos.get("raiva", 0.0)) * 0.045 \
