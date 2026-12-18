@@ -3151,6 +3151,23 @@ static func montar(opcoes: Dictionary) -> Dictionary:
 				_material_cor(pele.darkened(0.13), 0.72),
 				Vector3(0.0, -0.0088 * s, raio_olho * 0.73),
 				Vector3(0.43, 0.72, 0.42), Vector3(0.0, 0.0, PI / 2.0))
+		if detalhe_rosto:
+			# Canto lacrimal: pequeno volume rosado junto ao canto interno,
+			# sem invadir a íris nem parecer maquiagem.
+			var caruncula: Array = _primitiva(
+				"esfera_%0.4f_%d" % [0.0020 * sq, seg],
+				func() -> Mesh:
+					var m := SphereMesh.new()
+					m.radius = 0.0020 * sq
+					m.height = 0.0038 * sq
+					m.radial_segments = maxi(8, seg - 4)
+					m.rings = 5
+					return m)
+			tris_rosto += int(caruncula[1])
+			_peca(olho_no, "CantoLacrimal", caruncula[0] as Mesh,
+				_material_cor(pele.lerp(Color(0.72, 0.36, 0.34), 0.18), 0.42),
+				Vector3(-sinal * 0.0080 * s, -0.0015 * s,
+					raio_olho * 0.78), Vector3(0.72, 0.75, 0.52))
 		# Sobrancelha UNICA e continua, rente a pele: os 2 trechos em V
 		# com rotacao Y invertida flutuavam como tracos pretos soltos.
 		# Capsula achatada (espessura vertical > profundidade), ponta
