@@ -179,6 +179,8 @@ var _nivel: int = 1
 var _iniciado: bool = false
 # Outra camada pode ser dona das sombras (ex.: menu com catálogo próprio).
 var _sombras_externas: bool = false
+# Cenas com skyline/escala próprios podem manter faixas explícitas.
+var _faixas_externas: bool = false
 var _tempo_setor: float = 0.0
 var _tempo_lod: float = 0.0
 var _tempo_debug: float = 0.0
@@ -244,6 +246,12 @@ func definir_sombras_externas(ativas: bool) -> void:
 	_sombras_externas = ativas
 
 
+## Não cria/reescala faixas automáticas de visibilidade da cena.
+## Faixas explícitas continuam intactas; setores e demais orçamentos seguem ativos.
+func definir_faixas_externas(ativas: bool) -> void:
+	_faixas_externas = ativas
+
+
 ## Nível 0 Baixa, 1 Média, 2 Alta (o Config chama via sinal; manual ok).
 ## Na Automática, SUBIR de nível espera o pedido sustentado por
 ## TEMPO_NIVEL_AUTO_SUBIR (a escala cruzando o limiar do Config
@@ -267,7 +275,8 @@ func _aplicar_nivel(nivel: int) -> void:
 		return
 	if not _sombras_externas:
 		_aplicar_sombras()
-	_aplicar_faixas()
+	if not _faixas_externas:
+		_aplicar_faixas()
 	_aplicar_particulas()
 	_aplicar_feixes()
 	_aplicar_luzes()
@@ -1154,7 +1163,8 @@ func _auditar_malhas(geometrias: Array[GeometryInstance3D]) -> void:
 				gi.custom_aabb = caixa.grow(margem)
 				_relatorio["aabbs_corrigidas"] = int(_relatorio["aabbs_corrigidas"]) + 1
 		# Faixa de visibilidade por importância, só onde a cena não pôs.
-		if gi.visibility_range_end <= 0.0 and not personagem:
+		if gi.visibility_range_end <= 0.0 and not personagem \
+				and not _faixas_externas:
 			var faixa: float = 130.0
 			if tamanho < 1.1:
 				faixa = 48.0
