@@ -6,39 +6,62 @@ const C := preload("res://scripts/construtor.gd")
 
 
 func _ready() -> void:
-	_montar_rodapes()
+	_montar_fissuras_parede()
 	_montar_revestimento_cozinha()
 	_montar_eletrica()
 	_montar_luminaria_danificada()
 
 
-func _montar_rodapes() -> void:
-	var madeira := C.Malha.new()
-	var lascas := C.Malha.new()
-	var cor_base := Color(0.31, 0.23, 0.17)
-	var cor_poeira := Color(0.42, 0.34, 0.27)
-
-	# Rodapé contínuo nas paredes que ainda permanecem em pé.
-	madeira.caixa(Vector3(-4.31, 0.105, -11.0), Vector3(0.075, 0.17, 7.45), cor_base)
-	madeira.caixa(Vector3(4.31, 0.105, -11.0), Vector3(0.075, 0.17, 7.45), cor_base)
-	madeira.caixa(Vector3(0.0, 0.105, -14.81), Vector3(8.45, 0.17, 0.075), cor_base)
-	# Friso superior estreito e sombra de junta.
-	madeira.caixa(Vector3(-4.305, 0.19, -11.0), Vector3(0.082, 0.018, 7.45), Color(0.49, 0.37, 0.26))
-	madeira.caixa(Vector3(4.305, 0.19, -11.0), Vector3(0.082, 0.018, 7.45), Color(0.49, 0.37, 0.26))
-	madeira.caixa(Vector3(0.0, 0.19, -14.805), Vector3(8.45, 0.018, 0.082), Color(0.49, 0.37, 0.26))
-
-	# Trechos lascados, pequenos e localizados: a madeira não parece uma
-	# faixa perfeita depois do impacto, mas também não vira ruído visual.
+func _montar_fissuras_parede() -> void:
+	var trincas := C.Malha.new()
+	var reboco := C.Malha.new()
+	var tijolos := C.Malha.new()
+	var sombra := Color(0.19, 0.17, 0.15)
+	var fissura := Color(0.28, 0.25, 0.22)
+	# Fissuras finas na face interna da parede oeste. Elas se ramificam
+	# de forma irregular, sem repetir um padrão decorativo artificial.
+	var x := -4.326
+	var linhas: Array = [
+		[Vector3(x, 2.56, -8.55), Vector3(x, 2.31, -8.62)],
+		[Vector3(x, 2.31, -8.62), Vector3(x, 2.13, -8.48)],
+		[Vector3(x, 2.13, -8.48), Vector3(x, 1.91, -8.53)],
+		[Vector3(x, 2.32, -8.62), Vector3(x, 2.27, -8.82)],
+		[Vector3(x, 2.27, -8.82), Vector3(x, 2.12, -8.91)],
+		[Vector3(x, 1.86, -8.54), Vector3(x, 1.69, -8.69)],
+		[Vector3(x, 1.69, -8.69), Vector3(x, 1.48, -8.66)],
+		[Vector3(x, 2.48, -13.25), Vector3(x, 2.29, -13.18)],
+		[Vector3(x, 2.29, -13.18), Vector3(x, 2.12, -13.32)],
+		[Vector3(x, 2.12, -13.32), Vector3(x, 1.92, -13.28)],
+		[Vector3(x, 2.29, -13.18), Vector3(x, 2.23, -12.99)],
+		[Vector3(x, 2.23, -12.99), Vector3(x, 2.08, -12.91)],
+	]
+	for linha: Array in linhas:
+		trincas.viga(linha[0], linha[1], 0.006, fissura, 4)
+	# Pequenos pontos de perda do reboco, com borda irregular em vez de
+	# placas retangulares grandes. A alvenaria fica parcialmente aparente.
 	for dado: Array in [
-		[Vector3(-4.305, 0.12, -13.7), Vector3(0.09, 0.09, 0.38)],
-		[Vector3(4.305, 0.13, -9.0), Vector3(0.09, 0.07, 0.27)],
-		[Vector3(2.65, 0.12, -14.805), Vector3(0.42, 0.09, 0.09)],
+		[Vector3(x, 1.48, -8.66), Vector3(0.018, 0.12, 0.18)],
+		[Vector3(x, 1.91, -13.28), Vector3(0.018, 0.10, 0.22)],
+		[Vector3(x, 2.05, -13.36), Vector3(0.018, 0.045, 0.11)],
 	]:
-		lascas.caixa(dado[0], dado[1], cor_poeira)
-	var rodapes: MeshInstance3D = madeira.fechar("RodapesMadeira", C.material_vertice("madeira", 0.88))
-	add_child(rodapes)
-	var desgaste: MeshInstance3D = lascas.fechar("RodapesLascados", C.material_vertice("madeira", 0.96))
-	add_child(desgaste)
+		reboco.caixa(dado[0], dado[1], sombra)
+	# Tijolos aparentes em fiadas curtas, com junta funda e variação de tom.
+	var cores_tijolo: Array[Color] = [
+		Color(0.42, 0.25, 0.19), Color(0.48, 0.29, 0.21),
+		Color(0.37, 0.23, 0.19), Color(0.52, 0.33, 0.24),
+	]
+	for fiada: int in 3:
+		for peca: int in 2:
+			var z := -13.42 + float(peca) * 0.13 + (0.065 if fiada % 2 == 1 else 0.0)
+			var y := 1.91 + float(fiada) * 0.052
+			tijolos.caixa(Vector3(-4.309, y, z), Vector3(0.012, 0.043, 0.119),
+				cores_tijolo[(fiada * 2 + peca) % cores_tijolo.size()])
+	var fissuras_mi: MeshInstance3D = trincas.fechar("FissurasRebocoOeste", C.material_vertice("generico", 0.98))
+	var perda_mi: MeshInstance3D = reboco.fechar("PerdaRebocoOeste", C.material_vertice("concreto", 0.98))
+	var tijolos_mi: MeshInstance3D = tijolos.fechar("AlvenariaExpostaOeste", C.material_vertice("ceramica", 0.94))
+	add_child(fissuras_mi)
+	add_child(perda_mi)
+	add_child(tijolos_mi)
 
 
 func _montar_revestimento_cozinha() -> void:
