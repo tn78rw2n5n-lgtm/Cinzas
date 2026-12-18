@@ -1977,7 +1977,9 @@ func _animar(delta_bruto: float) -> void:
 		_facial_largura = float(ex[3]) \
 			* lerpf(1.0, _fala_largura, _p_falando) \
 			* (1.0 + 0.22 * _p_rindo)
-		_facial_dy = float(ex[5])
+		_facial_dy = float(ex[5]) \
+			+ float(_expr_pesos.get("alegria", 0.0)) \
+			* (0.00065 + _face_sorriso_assim * 0.00025)
 		# Sorriso humano raramente é perfeitamente simétrico: um canto
 		# sobe um pouco antes/mais que o outro. A tensão também aperta
 		# discretamente a boca quando a fala fica séria.
