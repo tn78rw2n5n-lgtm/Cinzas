@@ -1,4 +1,4 @@
-[gd_scene load_steps=7 format=3]
+[gd_scene load_steps=8 format=3]
 
 [sub_resource type="StandardMaterial3D" id="MaterialCorpo"]
 albedo_color = Color(0.8, 0.76, 0.68, 1)
@@ -25,7 +25,16 @@ bottom_radius = 0.012
 height = 0.14
 radial_segments = 8
 
+[sub_resource type="BoxShape3D" id="CorpoCollision"]
+size = Vector3(0.55, 0.95, 1.84)
+
 [node name="ArmarioCozinha" type="Node3D"]
+
+[node name="ColisaoArmario" type="StaticBody3D" parent="."]
+position = Vector3(4.05, 2.05, -13.78)
+
+[node name="Forma" type="CollisionShape3D" parent="ColisaoArmario"]
+shape = SubResource("CorpoCollision")
 
 [node name="Corpo" type="MeshInstance3D" parent="."]
 position = Vector3(4.05, 2.05, -13.78)
