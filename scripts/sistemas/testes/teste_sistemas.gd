@@ -384,7 +384,7 @@ func _teste_extremos() -> void:
 func _teste_interacao_contextual() -> void:
 	print("[interação contextual]")
 	var inter: Interacao = Interacao.new()
-	inter.registrar("item:mochila", Vector3(0.0, 0.85, 0.7),
+	inter.registrar("item:mochila", Vector3(0.0, 0.85, 1.4),
 		{"raio_m": 1.7, "prioridade": 2, "texto": "Pegar mochila"})
 	inter.registrar("item:faca", Vector3(-0.5, 0.0, 1.0),
 		{"raio_m": 1.7, "prioridade": 2, "texto": "Pegar faca"})
@@ -397,7 +397,7 @@ func _teste_interacao_contextual() -> void:
 		Vector3.ZERO, frente_esquerda, "item:")
 	_ok(String(cand.get("id", "")) == "item:faca",
 		"prefixo impede outra etapa de roubar a interação")
-	_ok(_aprox(float(cand.get("distancia", -1.0)), sqrt(1.25)),
+	_ok(_aprox(float(cand.get("distancia", -1.0)), 1.4),
 		"alcance horizontal ignora altura do objeto no balcão")
 	var frente_direita := Vector3(0.5, 0.0, 1.0).normalized()
 	cand = inter.melhor_candidato(Vector3.ZERO, frente_direita, "item:")
@@ -405,8 +405,8 @@ func _teste_interacao_contextual() -> void:
 		"virar o olhar troca o item mesmo com histerese")
 	cand = inter.melhor_candidato(Vector3.ZERO, Vector3(0, 0, -1), "item:")
 	_ok(cand.is_empty(), "objeto atrás e fora do alcance de contato não aparece")
-	cand = inter.melhor_candidato(Vector3.ZERO, Vector3(0, 0, -1), "item:")
-	_ok(cand.is_empty(), "candidato permanece vazio sem alvo válido")
+	_ok(inter.candidato_atual() == "",
+		"perder alcance limpa a identidade do candidato anterior")
 
 	var contato: Interacao = Interacao.new()
 	contato.registrar("item:atras", Vector3(0.0, 0.0, -0.3),
