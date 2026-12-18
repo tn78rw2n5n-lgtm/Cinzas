@@ -1949,8 +1949,12 @@ func _animar(delta_bruto: float) -> void:
 					+ float(lado_sob) * 2.1) * sin(_tempo * 5.7)
 			var lado_fator: float = 1.0 + _face_sobr_assim \
 				* (1.0 if lado_sob == 0 else -1.0)
+			var bloqueio_enfase: float = clampf( \
+				float(_expr_pesos.get("sofrimento", 0.0)) * 0.55 \
+				+ float(_expr_pesos.get("tristeza", 0.0)) * 0.28, 0.0, 0.72)
 			var enfase_sob: float = _p_falando * _fala_sobr \
 				* _fala_sobr_ganho * 0.0024 \
+				* (1.0 - bloqueio_enfase) \
 				* (1.0 if lado_sob == 0 else 0.82)
 			var tensao_corrugador: float = clampf(maxf(float(ex[1]), 0.0) \
 				+ float(_expr_pesos.get("medo", 0.0)) * 0.12 \
