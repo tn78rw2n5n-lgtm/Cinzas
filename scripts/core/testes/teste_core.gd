@@ -202,6 +202,7 @@ func _testar_pool() -> void:
 	pool.preaquecer(5)
 	_checar(pool.disponiveis() == 2, "preaquecer respeita capacidade")
 	pool.esvaziar()  # não deixar os objetos pré-aquecidos vivos ao sair do teste
+	pool = null  # a fábrica é Callable e pode manter o escopo do teste vivo
 
 
 func _testar_validacao() -> void:
