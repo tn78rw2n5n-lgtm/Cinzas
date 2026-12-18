@@ -42,8 +42,14 @@ func _montar_luzes() -> void:
 
 
 func _montar_camera() -> void:
-	var camera := Camera3D.new()
-	camera.name = "CameraEstudio"
+	# A câmera fica declarada na própria cena para ser inspecionável no
+	# editor; o script só configura o enquadramento escolhido no Inspector.
+	var camera := get_node_or_null("CameraEstudio") as Camera3D
+	if camera == null:
+		camera = Camera3D.new()
+		camera.name = "CameraEstudio"
+		add_child(camera)
+
 	camera.near = 0.06
 	camera.far = 80.0
 	if enquadramento == Enquadramento.ROSTO:
@@ -54,8 +60,8 @@ func _montar_camera() -> void:
 		camera.position = Vector3(0.0, 2.45, -6.95)
 		camera.fov = 43.0
 		camera.look_at(Vector3(0.0, 0.96, -10.65), Vector3.UP)
-	add_child(camera)
 	camera.current = true
+
 
 func _montar_ambiente() -> void:
 	# Fundo neutro e iluminação ambiente controlada: evita que a inspeção
@@ -73,12 +79,10 @@ func _montar_ambiente() -> void:
 	ambiente.adjustment_saturation = 0.92
 	# O mundo da casa cria primeiro um WorldEnvironment próprio. Como
 	# Godot só deve ter um ambiente ativo por World3D, substituir o recurso
-	# no nó existente evita dois WorldEnvironment concorrentes (e garante
-	# que o lookdev neutro realmente seja o usado pela câmera de inspeção).
+	# no nó existente evita dois WorldEnvironment concorrentes.
 	var mundo_visual := get_node_or_null("MundoCasa/Ambiente") as WorldEnvironment
 	if mundo_visual == null:
 		mundo_visual = WorldEnvironment.new()
 		mundo_visual.name = "AmbienteInspecao"
 		add_child(mundo_visual)
 	mundo_visual.environment = ambiente
-
