@@ -914,7 +914,9 @@ nuvens, estrelas e pássaros também ficam isentos dos setores de gameplay.
 
 As sombras continuam sob responsabilidade do catálogo específico do menu:
 `definir_sombras_externas(true)` faz o otimizador preservar `cast_shadow`
-e não executar seu corte por distância. O catálogo do menu é montado depois
+e não executar seu corte por distância. O menu também mantém seus
+`cull_mode` autorais: `definir_backface_externo(true)` evita reescrever
+materiais e evita a consulta de superfícies no renderer dummy. O catálogo do menu é montado depois
 do chunking, para incluir os novos lotes. O spot e o brilho do farol ficam
 isentos do orçamento genérico de luzes, pois são elementos de identidade da
 cena.
