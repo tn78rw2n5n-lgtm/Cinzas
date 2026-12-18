@@ -27,12 +27,14 @@ surface_material_override/0 = SubResource("MadeiraEscura")
 position = Vector3(-0.3925, 0, 0)
 rotation_degrees = Vector3(0, 0, 90)
 mesh = SubResource("BarraMoldura")
+scale = Vector3(0.765, 1, 1)
 surface_material_override/0 = SubResource("MadeiraEscura")
 
 [node name="MolduraDireita" type="MeshInstance3D" parent="."]
 position = Vector3(0.3925, 0, 0)
 rotation_degrees = Vector3(0, 0, 90)
 mesh = SubResource("BarraMoldura")
+scale = Vector3(0.765, 1, 1)
 surface_material_override/0 = SubResource("MadeiraEscura")
 
 [node name="PassePartout" type="MeshInstance3D" parent="."]
