@@ -4,3 +4,7 @@
 
 [node name="DetalhesInteriorCasa" type="Node3D"]
 script = ExtResource("1")
+danos_estruturais = true
+revestimento_cozinha = true
+detalhes_eletricos = true
+luminaria_danificada = true
