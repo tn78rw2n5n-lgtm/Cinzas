@@ -110,6 +110,7 @@ var _fade_alvo: float = 0.0
 var _fade_atual: float = 0.0
 var _flash_atual: float = 0.0
 var _tremor: float = 0.0
+var _tempo_tremor: float = 0.0  # fase contínua do impacto; evita ruído aleatório por frame
 var _som_ambiente: AudioStreamPlayer
 var _som_extra: AudioStreamPlayer
 # Polimento prólogo/áudio: camada (tensão/avião sob o ambiente), deriva e
@@ -2128,6 +2129,7 @@ func _acao_prologo(acao: String) -> void:
 			Audio.explosao()  # pré-sintetiza no silêncio, sem engasgo no clarão
 			_agendar(1.35, "explosao")
 		"explosao":
+			_tempo_tremor = 0.0
 			_flash_atual = 1.0
 			_flash_espera = 0.45
 			_tremor = 0.55
@@ -2139,6 +2141,7 @@ func _acao_prologo(acao: String) -> void:
 			# medidos (RMS −18,1/pico 0,79). Mix dos demais intacto.
 			_tocar_extra(Audio.explosao(), -1.0, true)
 		"onda":
+			_tempo_tremor = 0.0
 			_tremor = 1.0
 			_fade_vel = 1.0
 			_fade_alvo = 0.8
@@ -2340,14 +2343,30 @@ func _processar_prologo(delta: float) -> void:
 	# Câmera dirigida: desliza entre planos (ou fica no corte), com deriva
 	# lenta dentro do plano, FOV interpolado e tremor na explosão.
 	var pos: Vector3 = _cam_de.lerp(_cam_para, suave) + _deriva_atual * k
-	if _tremor > 0.0:
-		pos += Vector3(randf_range(-1, 1), randf_range(-1, 1), randf_range(-1, 1)) * 0.05 * _tremor
-		_tremor = maxf(0.0, _tremor - delta * 0.35)
 	_cam_cut.global_position = pos
 	_cam_cut.fov = lerpf(_fov_de, _fov_para, suave)
 	var alvo: Vector3 = _alvo_de.lerp(_alvo_para, suave) + _alvo_deriva_atual * k
 	if pos.distance_squared_to(alvo) > 0.01:
 		_cam_cut.look_at(alvo, Vector3.UP)
+	# Tremor cinematográfico contínuo: frequências sobrepostas e
+	# decaimento suave. Aleatoriedade por frame parecia vibração digital
+	# e mudava de direção a cada FPS; a fase contínua mantém coerência.
+	if _tremor > 0.001:
+		_tempo_tremor += delta
+		var amp: float = _tremor
+		var tt: float = _tempo_tremor
+		_cam_cut.global_position += Vector3(
+			(sin(tt * 31.0) * 0.62 + sin(tt * 47.0 + 0.8) * 0.38),
+			(sin(tt * 27.0 + 1.4) * 0.65 + sin(tt * 39.0) * 0.35),
+			(sin(tt * 23.0 + 2.1) * 0.55 + sin(tt * 43.0 + 0.4) * 0.45)
+		) * (0.05 * amp)
+		_cam_cut.rotation += Vector3(
+			sin(tt * 29.0 + 0.3) * 0.009 * amp,
+			sin(tt * 21.0 + 1.1) * 0.006 * amp,
+			sin(tt * 25.0 + 2.0) * 0.012 * amp)
+		_tremor = maxf(0.0, _tremor - delta * 0.35)
+	else:
+		_tempo_tremor = 0.0
 	# Gestos saem antes dos movimentos e voltam por cima deles.
 	_gestos_remover()
 	for mov: Array in _movimentos:
