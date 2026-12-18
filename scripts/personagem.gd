@@ -611,7 +611,7 @@ func _aplicar_boca(abertura: float, largura: float, dy: float,
 				peca.position = pos_base + Vector3(0.0,
 					-a_pos * 0.0019 * k, a_pos * 0.0048 * k)
 				peca.scale = Vector3(esc_base.x * (1.0 - 0.10 * a_pos),
-					maxf(0.018, esc_base.y + a_pos * 0.40),
+					maxf(0.018, esc_base.y + a_pos * 0.58),
 					esc_base.z)
 
 
