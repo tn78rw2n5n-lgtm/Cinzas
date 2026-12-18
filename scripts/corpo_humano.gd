@@ -1820,10 +1820,24 @@ static func _cor_camada(ctx: Dictionary, nome: String, v: int,
 		"shirt":
 			var camisa: Color = ctx["camisa"] as Color
 			var altura_c: float = float(ctx["altura"])
-			if bool(ctx["botoes"]) and absf(p.x) < 0.0075 * s and \
+			if bool(ctx.get("polo", false)) and p.z > 0.09 * s:
+				# Polo: carcela curta, concentrada logo abaixo da gola.
+				var faixa_polo: float = clampf((p.y / altura - 0.805) / 0.105, 0.0, 1.0)
+				var dentro_carcela: bool = absf(p.x) < 0.0075 * s and faixa_polo > 0.0
+				if dentro_carcela:
+					var botao_polo: float = 0.0
+					for y_botao in [0.835, 0.865]:
+						botao_polo = maxf(botao_polo, exp(-pow((p.y / altura - y_botao) / 0.0045, 2.0)))
+					return camisa.darkened(0.12 + 0.34 * botao_polo)
+				# Duas pontas discretas da gola, desenhadas na face frontal.
+				var y_rel_polo: float = p.y / altura
+				var x_rel_polo: float = absf(p.x) / s
+				var ponta_gola: float = clampf(1.0 - absf(y_rel_polo - (0.902 - x_rel_polo * 0.72)) / 0.009, 0.0, 1.0)
+				if x_rel_polo > 0.012 and x_rel_polo < 0.058 and ponta_gola > 0.0:
+					return camisa.lightened(0.17).darkened(0.08 * ponta_gola)
+			elif bool(ctx["botoes"]) and absf(p.x) < 0.0075 * s and \
 					p.z > 0.09 * s and p.y > 0.52 * altura:
-				# Carcela fina + botão pontual (a faixa larga antiga
-				# lia como risca preta no meio do peito do Josias).
+				# Carcela fina + botão pontual para camisas tradicionais.
 				var botao: float = 1.0 if 0.5 + 0.5 \
 					* sin(p.y * 150.0 / k) > 0.86 else 0.0
 				return camisa.darkened(0.10 + 0.22 * botao)
@@ -1895,9 +1909,14 @@ static func _cor_camada(ctx: Dictionary, nome: String, v: int,
 				return _dobra(ctx["pele"] as Color, p)
 			var c2: Color = _dobra(calca, p)
 			if bool(ctx.get("bermuda", false)):
-				var barra_bermuda: float = exp(-pow((p.y / altura_calca - 0.425) / 0.008, 2.0))
+				var altura_rel_bermuda: float = p.y / altura_calca
+				var barra_bermuda: float = exp(-pow((altura_rel_bermuda - 0.425) / 0.006, 2.0))
+				var pesponto_bermuda: float = exp(-pow((altura_rel_bermuda - 0.414) / 0.0022, 2.0))
+				var desgaste_jeans: float = sin(p.x * 185.0 / k + sin(p.z * 130.0 / k) * 1.7) * sin(p.y * 240.0 / k)
+				c2 = c2.lerp(calca.lightened(0.30), clampf(desgaste_jeans, 0.0, 1.0) * 0.075)
 				c2 = c2.darkened(0.16 * barra_bermuda)
-				c2 = c2.lerp(calca.lightened(0.28), barra_bermuda * 0.24)
+				c2 = c2.lerp(calca.lightened(0.34), barra_bermuda * 0.22)
+				c2 = c2.lerp(Color(0.48, 0.57, 0.68), pesponto_bermuda * 0.52)
 			# Bolso frontal (arco), braguilha, costura lateral, cós.
 			if p.z > 0.05 * k and p.y > altura * 0.47 \
 					and p.y < altura * 0.565:
@@ -2441,6 +2460,7 @@ static func montar(opcoes: Dictionary) -> Dictionary:
 	var cavanhaque: bool = _bool(opcoes, "cavanhaque", false)
 	var roupa_override: bool = _bool(opcoes, "roupa_override", false)
 	var bermuda: bool = _bool(opcoes, "bermuda", false)
+	var polo: bool = _bool(opcoes, "polo", false)
 	var barba: bool = _bool(opcoes, "barba", false)
 	var oculos: bool = _bool(opcoes, "oculos", false)
 	var cinto: bool = _bool(opcoes, "cinto", true)
@@ -2593,7 +2613,7 @@ static func montar(opcoes: Dictionary) -> Dictionary:
 		barriga, botoes, _num(opcoes, "ombros", 1.0), sujeira_pele,
 		oculos, identidade, estampa, cor_olhos.to_html(),
 		_num(opcoes, "rasgo", 0.0), _num(opcoes, "rasgo_x", 0.0),
-		_num(opcoes, "rasgo_y", 0.0), bermuda])
+		_num(opcoes, "rasgo_y", 0.0), bermuda, polo])
 	var chave_cache: String = lod + "|" + chave_base
 	var meshes: Dictionary = {}
 	var olho_real := Vector3.ZERO  # derivado da malha, guardado no cache
@@ -2714,7 +2734,7 @@ static func montar(opcoes: Dictionary) -> Dictionary:
 			"camisa": camisa, "calca": calca, "cabelo": cabelo,
 			"calcado": calcado, "cor_calcado": cor_calcado,
 			"botoes": botoes, "idade": idade, "olho": olho0,
-			"bermuda": bermuda,
+			"bermuda": bermuda, "polo": polo,
 			"sujeira": sujeira_pele, "feminino": feminino, "estampa": estampa,
 			"rasgo": _num(opcoes, "rasgo", 0.0),
 			"rasgo_x": _num(opcoes, "rasgo_x", 0.0),
