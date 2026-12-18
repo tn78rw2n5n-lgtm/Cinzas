@@ -1739,6 +1739,10 @@ func _animacao(nome: String, anim: String) -> void:
 					dur = 4.0
 				"digitar":
 					dur = 3.0
+				"servir_mesa":
+					dur = 2.35
+				"pegar_prato":
+					dur = 1.9
 				"sentar_mesa", "levantar_mesa", "sentar_sofa", "levantar_sofa":
 					dur = 3.0
 				"abracar":
