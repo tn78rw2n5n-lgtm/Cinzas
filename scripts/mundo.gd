@@ -18,6 +18,7 @@ const MolduraFotoScene := preload("res://scenes/moldura_foto.tscn")
 const TapeteSalaScene := preload("res://scenes/tapete_sala.tscn")
 const CamaQuartoAntesScene := preload("res://scenes/cama_quarto_antes.tscn")
 const AcessoriosSofaAntesScene := preload("res://scenes/acessorios_sofa_antes.tscn")
+const MesaCabeceiraAntesScene := preload("res://scenes/mesa_cabeceira_antes.tscn")
 const Visual := preload("res://scripts/visual.gd")
 const Audio := preload("res://scripts/audio_sintetico.gd")
 
@@ -4060,9 +4061,11 @@ func _moveis_antes() -> void:
 		C.caixa(raiz, "MolduraPortaGuarda", Vector3(-3.64, 1.32, -12.0 + float(i) * 0.8), Vector3(0.018, 1.1, 0.56), Color(0.46, 0.32, 0.2), false)
 		C.caixa(raiz, "MolduraPortaGuardaBaixa", Vector3(-3.64, 0.42, -12.0 + float(i) * 0.8), Vector3(0.018, 0.55, 0.56), Color(0.46, 0.32, 0.2), false)
 		C.cilindro(raiz, "PuxadorGuarda", Vector3(-3.62, 1.05, -11.68 + float(i) * 0.16), 0.018, 0.018, 0.22, Color(0.62, 0.58, 0.45), false, Vector3.ZERO, 8, 0.4)
-	# Abajur aceso do quarto (emissivo; a luz do cômodo já existe).
-	var abajur: Node3D = C.cilindro(raiz, "AbajurAceso", Vector3(-3.9, 1.02, -12.3), 0.12, 0.16, 0.3, Color(1.0, 0.8, 0.5), false, Vector3.ZERO, 12, 0.8)
-	(abajur.get_child(0) as MeshInstance3D).material_override = C.material(Color(1.0, 0.8, 0.5), 0.8, 0.0, 1.1)
+	# Mesa de cabeceira completa: gaveta, ferragens, pés, prateleira e abajur.
+	var mesa_cabeceira: Node3D = MesaCabeceiraAntesScene.instantiate() as Node3D
+	mesa_cabeceira.name = "MesaCabeceiraAntes"
+	mesa_cabeceira.position = Vector3(-3.9, 0.0, -12.3)
+	raiz.add_child(mesa_cabeceira)
 	# Luz vazando embaixo da porta do banheiro.
 	C.caixa(raiz, "LuzBanheiro", Vector3(-0.45, 0.1, -14.74), Vector3(0.78, 0.035, 0.05), Color(1.0, 0.82, 0.52), false, Vector3.ZERO, 0.6, 0.0, 1.2)
 	# Carros estacionados na rua (a rua não nasce vazia): hatch do kit
