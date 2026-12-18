@@ -2944,7 +2944,6 @@ func _atualizar_alvos_ik_pes(delta: float) -> void:
 		consulta.exclude = _ik_pes_excluir
 		consulta.collide_with_areas = false
 		var impacto: Dictionary = espaco.intersect_ray(consulta)
-		var dados: Dictionary = _ik_maos.get(lado, {})
 		var alvo: Node3D = _ik_alvos.get_node_or_null(
 			"Pe" + lado.to_upper()) as Node3D
 		var solver: SkeletonIK3D = _ik_pes[i]
