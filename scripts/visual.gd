@@ -290,9 +290,11 @@ static func conjunto(tipo: String) -> Dictionary:
 	# Potencia de dois (128/96) em vez de 160/112: mipmap+repeat em
 	# NPOT custa banda/cache no TBDR do A15 e a textura e ruido com
 	# tiling — 128 vs 160 nao se percebe a 1 repeticao/1,4m. Baixa: 64.
-	var tamanho: int = 128 if tipo in ["asfalto", "reboco", "concreto", "ceramica", "ciclovia", "pedra_portuguesa", "asfalto_remendado"] else 96
+	var tamanho: int = 128 if tipo in ["asfalto", "reboco", "concreto", "ceramica", "ciclovia", "pedra_portuguesa", "asfalto_remendado", "madeira", "tecido", "tinta"] else 96
 	if nivel() == 0:
 		tamanho = 64
+	elif nivel() >= 2 and tipo in ["madeira", "tecido", "ceramica", "reboco"]:
+		tamanho = 256
 	var chave: String = tipo + "|" + str(tamanho)
 	if _cache_texturas.has(chave):
 		return _cache_texturas[chave]
@@ -392,15 +394,20 @@ static func conjunto(tipo: String) -> Dictionary:
 					tom = 0.985 + (b - 0.5) * 0.035 + (md - 0.5) * 0.02
 					rug = 0.92
 				"madeira":
-					# Fibra: aneis senoidais deformados por ruido + nos.
-					var fibra: float = 0.5 + 0.5 * sin((u * 17.0 + (md - 0.5) * 3.2) * TAU)
-					var no_madeira: float = smoothstep(0.78, 0.95, ce)
-					h = 0.55 + (fibra - 0.5) * 0.16 + (f - 0.5) * 0.07 - no_madeira * 0.16
-					tom = 0.9 + fibra * 0.13 + (b - 0.5) * 0.1 - no_madeira * 0.14
+					# Veios longos com pequenas ondulacoes, poros e nos
+					# discretos; evita o aspecto de listras sinusoidais perfeitas.
+					var veio_warp: float = (md - 0.5) * 1.8 + (f - 0.5) * 0.55
+					var fibra: float = 0.5 + 0.5 * sin((u * 21.0 + veio_warp) * TAU)
+					var fibra_fina: float = 0.5 + 0.5 * sin((u * 67.0 + (b - 0.5) * 2.4) * TAU)
+					var poro_madeira: float = smoothstep(0.68, 0.9, ce) * (0.55 + f * 0.45)
+					var no_madeira: float = smoothstep(0.82, 0.97, b + (md - 0.5) * 0.18)
+					var veio: float = fibra * 0.72 + fibra_fina * 0.28
+					h = 0.54 + (veio - 0.5) * 0.13 + (f - 0.5) * 0.055 - poro_madeira * 0.045 - no_madeira * 0.12
+					tom = 0.88 + veio * 0.12 + (b - 0.5) * 0.075 - poro_madeira * 0.055 - no_madeira * 0.09
 					if row_aux[y] > 0.0:  # junta entre tabuas
-						h -= 0.22
-						tom *= 0.74
-					rug = 0.88 - fibra * 0.1
+						h -= 0.18
+						tom *= 0.78
+					rug = 0.82 - veio * 0.07 + poro_madeira * 0.08
 				"metal_ferrugem":
 					# Chapa pintada/gasta + ferrugem alaranjada aspera.
 					var ferrugem: float = smoothstep(0.58, 0.78, b + (md - 0.5) * 0.35)
