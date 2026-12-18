@@ -2737,6 +2737,9 @@ func _fechar_dedos(k: float, k_e: float = -1.0) -> void:
 	var nomes: Array[String] = ["polegar", "indicador", "medio",
 		"anelar", "mindinho"]
 	var cascata: Array[float] = [0.5, 0.82, 0.95, 1.06, 1.16]
+	# Abertura lateral: dedos não ficam paralelos como um leque rígido.
+	# A separação diminui naturalmente conforme a mão fecha.
+	var abertura: Array[float] = [-0.11, -0.045, 0.0, 0.035, 0.075]
 	for lado: int in 2:
 		var k_lado: float = k if lado == 1 else (k if k_e < 0.0 else k_e)
 		var sufixo: String = "_e" if lado == 0 else "_d"
@@ -2746,12 +2749,14 @@ func _fechar_dedos(k: float, k_e: float = -1.0) -> void:
 			var micro: float = 0.028 * sin(_tempo * 1.13 + _fase_ind
 				+ float(fi) * 0.9 + float(lado) * 2.1) * (1.0 - k_lado)
 			var forca: float = maxf(k_lado * cascata[fi] + micro, 0.0)
+			var abrir_lado: float = abertura[fi] * (1.0 - clampf(k_lado, 0.0, 1.0))
 			if _ossos.has(base):
 				_esqueleto.set_bone_pose_rotation(int(_ossos[base]),
-					Quaternion.from_euler(Vector3(0, 0, sinal * forca * 0.72)))
+					Quaternion.from_euler(Vector3(0, abrir_lado, sinal * forca * 0.72)))
 			if _ossos.has(base + "_meio"):
 				_esqueleto.set_bone_pose_rotation(int(_ossos[base + "_meio"]),
-					Quaternion.from_euler(Vector3(0, 0, sinal * forca * 0.52)))
+					Quaternion.from_euler(Vector3(0, abrir_lado * 0.22,
+						sinal * forca * 0.52)))
 
 
 # ------------------------------------------------------------- escalada
