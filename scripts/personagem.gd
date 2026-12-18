@@ -1961,7 +1961,7 @@ func _animar(delta_bruto: float) -> void:
 				+ float(_expr_pesos.get("sofrimento", 0.0)) * 0.16, \
 				0.0, 0.62)
 			var juntar_sob: float = tensao_corrugador \
-				* 0.0035 * k_rosto
+				* 0.0050 * k_rosto
 			(sob_no as Node3D).position = (base_sob[0] as Vector3) \
 				+ Vector3(-sinal_sob * juntar_sob,
 					(float(ex[0]) - float(ex[1]) * 0.0022 \
