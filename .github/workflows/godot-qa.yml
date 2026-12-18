@@ -52,3 +52,6 @@ jobs:
 
       - name: Test optimizer shadow ownership
         run: godot --headless --path . --script res://scripts/sistemas/testes/teste_otimizacao.gd
+
+      - name: Test director animation requests
+        run: godot --headless --path . --script res://scripts/sistemas/testes/teste_animacoes_diretor.gd
