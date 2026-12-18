@@ -178,3 +178,16 @@ renderer dummy, pré-existente).
 - Números de sensação (rampa de arrancada, teto de virada, amplitude
   de tremor/inclinação) só o teste no iPhone valida; estão isolados
   e comentados nos dois scripts.
+
+
+## Ações domésticas dedicadas do prólogo (2026-12-18)
+
+Foram adicionadas cinco animações nomeadas para substituir os gestos genéricos usados em momentos da rotina familiar:
+
+- `servir_mesa`: alcance e entrega com as duas mãos em alturas diferentes.
+- `pegar_prato`: inclinação do tronco e alcance para retirar o prato da mesa.
+- `lavar_louca`: ciclo contínuo com alternância dos braços e pequenas mudanças de postura.
+- `beijar_cabeca`: aproximação do tronco e inclinação da cabeça para o beijo da Marquise em Marley.
+- `pegar_controle`: alcance lateral/baixo a partir da postura sentada do Amaric.
+
+A suíte `teste_animacoes_diretor.gd` verifica que os nomes existem e percorre todos os comandos `anim:` declarados no roteiro do prólogo, impedindo que uma alteração de nome deixe uma ação cair silenciosamente no gesto de fallback. A validação é estrutural/headless; o contato exato entre mãos, prato, pia, controle e personagens ainda precisa de inspeção visual no aparelho.
