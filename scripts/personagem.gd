@@ -1990,7 +1990,12 @@ func _animar(delta_bruto: float) -> void:
 			+ _cont_peso * 0.012 * sin(_tempo * 13.7 + _fase_ind * 2.0) \
 			+ sorriso_ativo * _face_sorriso_assim * 0.075 \
 			- tensao_fala * _face_tensao * 0.018
-		_facial_largura *= 1.0 - tensao_fala * 0.035
+		var tensao_emocional: float = clampf( \
+			float(_expr_pesos.get("raiva", 0.0)) * 0.045 \
+			+ float(_expr_pesos.get("sofrimento", 0.0)) * 0.025 \
+			+ _p_dor * 0.035, 0.0, 0.09)
+		_facial_largura *= 1.0 - tensao_fala * 0.035 \
+			- tensao_emocional
 		_aplicar_boca(_facial_abertura, _facial_largura,
 			_facial_dy, _facial_rot)
 	# olhar_para (alvo no mundo) vence o olhar_desvio do diretor:
