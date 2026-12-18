@@ -3440,8 +3440,9 @@ func _definir_anims() -> Dictionary:
 		# o outro personagem, sem saltar direto para a pose de contato.
 		[0.0, pe, z],
 		[0.14, {"tronco": Vector3(0.045, 0, -0.015), "cabeca": Vector3(-0.015, 0.08, 0.025),
-			"ombro_e": Vector3(-0.48, -0.12, -0.30), "ombro_d": Vector3(-0.50, 0.12, 0.30),
-			"cotovelo_e": Vector3(-0.62, 0.18, 0), "cotovelo_d": Vector3(-0.60, -0.18, 0)},
+			"ombro_e": Vector3(-0.42, -0.10, -0.26), "ombro_d": Vector3(-0.50, 0.12, 0.30),
+			"cotovelo_e": Vector3(-0.56, 0.16, 0), "cotovelo_d": Vector3(-0.60, -0.18, 0),
+			"quadril_e": Vector3(-0.035, 0, -0.012)},
 			Vector3(0, 0.004, 0.015)],
 		# Abertura dos bracos: cotovelos ficam flexionados para envolver,
 		# em vez de formar uma cruz rigida.
