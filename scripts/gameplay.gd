@@ -2937,7 +2937,7 @@ func _ativar_ik_coleta(item: Node3D) -> void:
 		return
 	if not _corpo_marley.has_method("definir_alvo_ik_mao"):
 		return
-	if _esqueleto_marley == null or not is_instance_valid(_esqueleto_marley) \\
+	if _esqueleto_marley == null or not is_instance_valid(_esqueleto_marley) \
 			or not _esqueleto_marley.is_inside_tree():
 		_esqueleto_marley = null
 		for no: Node in _corpo_marley.find_children("*", "Skeleton3D", true, false):
