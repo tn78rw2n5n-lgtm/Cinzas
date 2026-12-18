@@ -691,6 +691,10 @@ func _aplicar_perfil_atuacao(identidade: String) -> void:
 			ajuste = {"gesto": 0.76, "respiracao": 0.88, "peso": 0.78,
 				"apoio": 0.13, "tensao": 1.16, "piscar": 0.88,
 				"assimetria": -0.035}
+		"marquise":
+			ajuste = {"gesto": 1.12, "respiracao": 1.03, "peso": 0.9,
+				"apoio": -0.06, "tensao": 0.94, "piscar": 1.12,
+				"assimetria": 0.055}
 		_:
 			return
 	_ind_gesto_amp = clampf(_ind_gesto_amp * float(ajuste.get("gesto", 1.0)), 0.55, 1.35)
