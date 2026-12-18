@@ -11,6 +11,10 @@ extends Node3D
 @export var reproduzir_sequencia: bool = true
 @export_range(0.5, 1.5, 0.05) var velocidade_sequencia: float = 1.0
 @export_range(0.15, 0.8, 0.05) var transicao_expressao: float = 0.38
+@export_range(0, 5, 0.05) var pausa_entre_etapas: float = 0.25
+@export_range(0.5, 2.0, 0.05) var intensidade_atuacao: float = 1.0
+@export var repetir_sequencia: bool = true
+@export_range(0, 5, 1) var etapa_inicial: int = 0
 
 const PersonagemScript := preload("res://scripts/personagem.gd")
 
@@ -26,6 +30,7 @@ const SEQUENCIA_ROSTO: Array[Dictionary] = [
 var _corpo: Node3D
 var _etapa_rosto: int = -1
 var _tempo_etapa: float = 0.0
+var _sequencia_encerrada: bool = false
 
 
 func _ready() -> void:
@@ -55,24 +60,50 @@ func _ready() -> void:
 	})
 	_corpo.gesticulando = true
 	_corpo.gestos_idle = false
-	_aplicar_etapa_rosto(0)
+	_aplicar_etapa_rosto(posmod(etapa_inicial, SEQUENCIA_ROSTO.size()))
 
 
 func _process(delta: float) -> void:
 	if not is_instance_valid(_corpo):
 		return
-	if not reproduzir_sequencia:
+	if not reproduzir_sequencia or _sequencia_encerrada:
 		return
 	_tempo_etapa -= delta * velocidade_sequencia
 	if _tempo_etapa <= 0.0:
-		_aplicar_etapa_rosto((_etapa_rosto + 1) % SEQUENCIA_ROSTO.size())
+		var proxima := _etapa_rosto + 1
+		if proxima >= SEQUENCIA_ROSTO.size():
+			if not repetir_sequencia:
+				_sequencia_encerrada = true
+				reproduzir_sequencia = false
+				return
+			proxima = 0
+		_aplicar_etapa_rosto(proxima)
+
+
+## Permite que uma cutscene ou ferramenta de revisão selecione uma reação
+## sem reiniciar o ator nem reconstruir o esqueleto.
+func definir_etapa(indice: int) -> void:
+	if SEQUENCIA_ROSTO.is_empty():
+		return
+	_sequencia_encerrada = false
+	reproduzir_sequencia = false
+	_aplicar_etapa_rosto(posmod(indice, SEQUENCIA_ROSTO.size()))
+
+
+func retomar_sequencia() -> void:
+	_sequencia_encerrada = false
+	reproduzir_sequencia = true
+
+
+func pausar_sequencia() -> void:
+	reproduzir_sequencia = false
 
 
 func _aplicar_etapa_rosto(indice: int) -> void:
 	_etapa_rosto = indice
 	var etapa: Dictionary = SEQUENCIA_ROSTO[indice]
-	_tempo_etapa = float(etapa["duracao"])
-	_corpo.definir_expressao(str(etapa["expressao"]), 0.92, transicao_expressao)
+	_tempo_etapa = float(etapa["duracao"]) + pausa_entre_etapas
+	_corpo.definir_expressao(str(etapa["expressao"]), clampf(0.92 * intensidade_atuacao, 0.0, 1.0), transicao_expressao)
 	_corpo.falando = bool(etapa["fala"])
 	_corpo.dor = float(etapa["dor"])
 	_corpo.cansaco = float(etapa["cansaco"])
