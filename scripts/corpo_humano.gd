@@ -1574,6 +1574,48 @@ static func _camada(ctx: Dictionary, nome: String, _zona: float,
 				idx_b.append(b_b)
 				idx_b.append(c_b)
 		idx = idx_b
+	# Gola polo em painéis próprios sobre a superfície da camisa. Os
+	# vértices herdam os quatro pesos do vértice corporal mais próximo,
+	# então acompanham o tronco sem criar um segundo esqueleto.
+	if nome == "shirt" and bool(ctx.get("polo", false)):
+		var escala_gola: float = float(ctx["altura"]) / 1.8
+		var h_gola: float = float(ctx["altura"])
+		var camisa_gola: Color = (ctx["camisa"] as Color).lightened(0.12).srgb_to_linear()
+		var base_gola: int = pos.size()
+		var pontos_gola: Array[Vector3] = [
+			Vector3(-0.018, 0.902, 0.112),
+			Vector3(-0.052, 0.902, 0.103),
+			Vector3(-0.064, 0.878, 0.106),
+			Vector3(-0.020, 0.884, 0.119),
+			Vector3(0.018, 0.902, 0.112),
+			Vector3(0.052, 0.902, 0.103),
+			Vector3(0.064, 0.878, 0.106),
+			Vector3(0.020, 0.884, 0.119)
+		]
+		for ponto_g: Vector3 in pontos_gola:
+			var p_g: Vector3 = Vector3(ponto_g.x * escala_gola,
+				ponto_g.y * h_gola, ponto_g.z * escala_gola)
+			p_g.z += 0.0025 * escala_gola
+			var mais_proximo: int = 0
+			var menor_dist: float = INF
+			for v_g: int in n:
+				var dist_g: float = pos[v_g].distance_squared_to(p_g)
+				if dist_g < menor_dist:
+					menor_dist = dist_g
+					mais_proximo = v_g
+			pos.append(p_g)
+			cor.append(camisa_gola)
+			uv.append(Vector2(p_g.x / escala_gola + 0.5, p_g.y / h_gola))
+			uv2.append(Vector2(0.0, 0.0))
+			for peso_g: int in 4:
+				ossos.append(ossos[mais_proximo * 4 + peso_g])
+				pesos.append(pesos[mais_proximo * 4 + peso_g])
+		idx.append_array(PackedInt32Array([
+			base_gola, base_gola + 1, base_gola + 2,
+			base_gola, base_gola + 2, base_gola + 3,
+			base_gola + 4, base_gola + 6, base_gola + 5,
+			base_gola + 4, base_gola + 7, base_gola + 6
+		]))
 	# Fios soltos baratos (3 tris cada) na borda/topo do cabelo: quebram
 	# a silhueta de capacete e o vento do shader de tecido move as
 	# pontas (uv2.x alto). Determinístico pela posição.
