@@ -1739,8 +1739,12 @@ func _animacao(nome: String, anim: String) -> void:
 					dur = 4.0
 				"digitar":
 					dur = 3.0
-				"sentar_mesa", "levantar_mesa", "sentar_sofa", "levantar_sofa", "abracar":
+				"sentar_mesa", "levantar_mesa", "sentar_sofa", "levantar_sofa":
 					dur = 3.0
+				"abracar":
+					# A animacao segura o contato ate o fim da saida;
+					# nao interromper 0,1s antes do ultimo keyframe.
+					dur = 3.25
 			_anim_parar_em[nome] = dur
 			return
 	var gesto: String = String(ANIM_FALLBACK.get(anim, ""))
