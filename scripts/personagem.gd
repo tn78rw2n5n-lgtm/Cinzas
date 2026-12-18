@@ -1954,8 +1954,10 @@ func _animar(delta_bruto: float) -> void:
 				* 0.0035 * k_rosto
 			(sob_no as Node3D).position = (base_sob[0] as Vector3) \
 				+ Vector3(-sinal_sob * juntar_sob,
-					(float(ex[0]) - float(ex[1]) * 0.0022) \
-						* lado_fator + _face_sobr_assim \
+					(float(ex[0]) - float(ex[1]) * 0.0022 \
+						+ float(_expr_pesos.get("tristeza", 0.0)) \
+						* 0.0011 - float(_expr_pesos.get("raiva", 0.0)) \
+						* 0.0007) * lado_fator + _face_sobr_assim \
 						* (1.0 if lado_sob == 0 else -1.0) \
 						+ assimetria_sob + tremor_sob \
 						+ enfase_sob * lado_fator, 0.0)
