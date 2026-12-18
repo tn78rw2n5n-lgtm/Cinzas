@@ -2636,6 +2636,13 @@ func _aplicar_gesto_diretor(tipo: String, t: float, dur: float,
 			e["cabeca_pitch"] = float(e["cabeca_pitch"]) + 0.085 * nod
 			e["tronco"] = (e["tronco"] as Vector3) + Vector3(0.018 * nod, 0, 0)
 			e["omb_e"] = (e["omb_e"] as Vector3).lerp(Vector3(-0.018, 0, -0.012), env)
+		"reage_escuta":
+			# Micro reação ao ouvir algo pessoal: o queixo recolhe e
+			# o tronco acompanha poucos graus, sem competir com a fala.
+			var reage: float = sin(kd * PI) * env
+			e["cabeca_pitch"] = float(e["cabeca_pitch"]) - 0.055 * reage
+			e["cabeca_yaw"] = float(e["cabeca_yaw"]) + 0.025 * reage
+			e["tronco"] = (e["tronco"] as Vector3) + Vector3(0.016 * reage, 0, 0)
 		"desconforto":
 			e["cabeca_pitch"] = float(e["cabeca_pitch"]) + 0.035 * env
 			e["cabeca_yaw"] = float(e["cabeca_yaw"]) + 0.075 * env
