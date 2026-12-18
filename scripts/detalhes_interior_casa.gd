@@ -128,7 +128,15 @@ func _montar_luminaria_danificada() -> void:
 	base.caixa(Vector3(0.35, 2.84, -12.0), Vector3(0.23, 0.10, 0.23), Color(0.66, 0.61, 0.5))
 	metal.caixa(Vector3(0.35, 2.77, -12.0), Vector3(0.29, 0.025, 0.29), Color(0.26, 0.27, 0.26))
 	# Cabo rompido pendendo do lado da luminária.
-	metal.caixa(Vector3(0.48, 2.63, -11.92), Vector3(0.018, 0.27, 0.018), Color(0.13, 0.13, 0.12))
+	# O cabo não termina como um bloco: desce torto e revela três
+	# filamentos curtos na ponta rompida.
+	metal.viga(Vector3(0.48, 2.76, -11.92), Vector3(0.51, 2.66, -11.92), 0.012, Color(0.12, 0.12, 0.11), 5)
+	metal.viga(Vector3(0.51, 2.66, -11.92), Vector3(0.47, 2.54, -11.94), 0.011, Color(0.12, 0.12, 0.11), 5)
+	metal.viga(Vector3(0.47, 2.54, -11.94), Vector3(0.50, 2.48, -11.93), 0.009, Color(0.12, 0.12, 0.11), 5)
+	metal.viga(Vector3(0.50, 2.48, -11.93), Vector3(0.48, 2.63, -11.92), 0.006, Color(0.12, 0.12, 0.11), 5)
+	metal.viga(Vector3(0.50, 2.48, -11.93), Vector3(0.49, 2.43, -11.91), 0.004, Color(0.72, 0.39, 0.16), 4)
+	metal.viga(Vector3(0.50, 2.48, -11.93), Vector3(0.54, 2.44, -11.94), 0.004, Color(0.68, 0.62, 0.42), 4)
+	metal.viga(Vector3(0.50, 2.48, -11.93), Vector3(0.46, 2.44, -11.90), 0.004, Color(0.48, 0.52, 0.58), 4)
 	var luminaria: MeshInstance3D = base.fechar("LuminariaTeto", C.material_vertice("generico", 0.82))
 	var acabamento: MeshInstance3D = metal.fechar("MetalLuminariaECabo", C.material_vertice("metal_pintado", 0.94))
 	add_child(luminaria)
