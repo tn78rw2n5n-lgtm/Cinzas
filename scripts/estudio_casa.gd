@@ -117,7 +117,7 @@ func definir_enquadramento(novo: Enquadramento, animar: bool = true) -> void:
 
 func alternar_enquadramento() -> void:
 	var proximo := (int(enquadramento) + 1) % 3
-	definir_enquadramento(proximo as Enquadramento)
+	definir_enquadramento(proximo)
 
 
 func _montar_ambiente() -> void:
