@@ -1619,6 +1619,49 @@ static func _camada(ctx: Dictionary, nome: String, _zona: float,
 				idx_b.append(int(recortado[fan_b]["id"]))
 				idx_b.append(int(recortado[fan_b + 1]["id"]))
 		idx = idx_b
+		# Bainha dobrada: identifica apenas as arestas abertas do novo
+		# contorno de corte e cria uma faixa estreita de tecido virada
+		# para dentro. A faixa compartilha a deformação dos vértices.
+		var contagem_aresta: Dictionary = {}
+		var pares_aresta: Dictionary = {}
+		for tri_h: int in range(0, idx.size(), 3):
+			for lado_h: int in 3:
+				var va_h: int = idx[tri_h + lado_h]
+				var vb_h: int = idx[tri_h + ((lado_h + 1) % 3)]
+				if absf(pos[va_h].y - limite_barra) > 0.0001 or absf(pos[vb_h].y - limite_barra) > 0.0001:
+					continue
+				var menor_h: int = mini(va_h, vb_h)
+				var maior_h: int = maxi(va_h, vb_h)
+				var chave_h: String = str(menor_h) + ":" + str(maior_h)
+				contagem_aresta[chave_h] = int(contagem_aresta.get(chave_h, 0)) + 1
+				pares_aresta[chave_h] = [menor_h, maior_h]
+		var vertice_dobra: Dictionary = {}
+		for chave_dobra: Variant in contagem_aresta.keys():
+			if int(contagem_aresta[chave_dobra]) != 1:
+				continue
+			var par_dobra: Array = pares_aresta[chave_dobra]
+			for original_dobra: int in par_dobra:
+				if vertice_dobra.has(original_dobra):
+					continue
+				var novo_dobra: int = pos.size()
+				vertice_dobra[original_dobra] = novo_dobra
+				pos.append(pos[original_dobra] + Vector3(0.0, -0.012 * float(ctx["altura"]) / 1.8, -0.0015))
+				cor.append(cor[original_dobra].darkened(0.16))
+				uv.append(uv[original_dobra] + Vector2(0.0, -0.012))
+				uv2.append(uv2[original_dobra])
+				for slot_dobra: int in 4:
+					ossos.append(ossos[original_dobra * 4 + slot_dobra])
+					pesos.append(pesos[original_dobra * 4 + slot_dobra])
+		for chave_costura: Variant in contagem_aresta.keys():
+			if int(contagem_aresta[chave_costura]) != 1:
+				continue
+			var par_costura: Array = pares_aresta[chave_costura]
+			var a_costura: int = int(par_costura[0])
+			var b_costura: int = int(par_costura[1])
+			var a_dobra: int = int(vertice_dobra[a_costura])
+			var b_dobra: int = int(vertice_dobra[b_costura])
+			idx.append_array(PackedInt32Array([a_costura, b_costura, b_dobra,
+				a_costura, b_dobra, a_dobra]))
 	# Gola polo em painéis próprios sobre a superfície da camisa. Os
 	# vértices herdam os quatro pesos do vértice corporal mais próximo,
 	# então acompanham o tronco sem criar um segundo esqueleto.
