@@ -263,6 +263,17 @@ var _ind_peso_pref: float = 0.0
 var _ind_peso_amp: float = 1.0
 var _ind_piscar: float = 1.0
 var _l_perna: float = 0.92  # quadril->tornozelo (case da passada)
+# IK procedural por SkeletonIK3D (FABRIK): só o player ativa sondas de chão.
+# Alvos vivem fora do Skeleton para que o modifier receba transforms mundiais.
+var _ik_alvos: Node3D
+var _ik_pes: Array[SkeletonIK3D] = []
+var _ik_maos: Dictionary = {}
+var _ik_pes_ativo: bool = false
+var _ik_pes_apoiado: bool = true
+var _ik_pes_t: float = 0.0
+var _ik_pes_intervalo: float = 0.055
+var _ik_pes_excluir: Array[RID] = []
+var _ik_iniciado: bool = false
 var _apoio: float = 0.0  # -1 peso na esquerda .. +1 na direita
 var _apoio_alvo: float = 0.0
 var _apoio_t: float = 4.0  # até a próxima transferência de peso
@@ -1157,6 +1168,7 @@ func _reconstruir() -> void:
 	triangulos = r["triangulos"]
 	triangulos_sombra = int(r.get("triangulos_sombra", 0))
 	add_child(_raiz)
+	_montar_modificadores_ik()
 	_recapturar_rosto()
 	# Comprimento da perna p/ casar passada×velocidade (Frente AA).
 	if _juntas.has("quadril_e") and _juntas.has("tornozelo_e"):
@@ -1323,6 +1335,7 @@ func _process(delta_bruto: float) -> void:
 	if not is_instance_valid(_esqueleto):
 		return
 	_anim_acumulado += delta_bruto
+	_iniciar_modificadores_ik()
 	_atualizar_lod_animacao_auto(delta_bruto)
 	var intervalo: float = _intervalo_animacao()
 	var taxa_cheia: bool = intervalo <= 0.0 \
@@ -2437,6 +2450,9 @@ func _animar(delta_bruto: float) -> void:
 			_aplicar_boca(lerpf(_facial_abertura, abertura_anim,
 				peso_anim), _facial_largura, _facial_dy, _facial_rot)
 
+	# Alvos de pé são atualizados depois da pose procedural, usando a
+	# posição real dos tornozelos no esqueleto e sondas espaçadas.
+	_atualizar_alvos_ik_pes(delta)
 	# Aplica nos ossos.
 	for nome: String in pose.keys():
 		if _ossos.has(nome):
@@ -2794,6 +2810,161 @@ func _pose_escalada(tipo: String, t: float) -> Dictionary:
 ## tocar_animacao(nome): 35 ações com antecipação/absorção e blend
 ## suave. Cíclicas rodam até parar_animacao(); transições seguram a
 ## pose final. Retorna false se o nome não existe (diretor não quebra).
+## Ativa IK de pé apenas para o personagem controlado pelo jogador.
+## NPCs continuam no caminho leve FK, sem raycasts por instância.
+func definir_ik_pes_ativo(ativo: bool, apoiado: bool = true) -> void:
+	_ik_pes_ativo = ativo
+	_ik_pes_apoiado = apoiado
+	if not ativo:
+		for solver: SkeletonIK3D in _ik_pes:
+			solver.influence = 0.0
+
+
+## Alvo mundial opcional para mão durante interação/apoio em objeto.
+## Lado: "e" ou "d". Transform inclui posição e orientação da mão.
+func definir_alvo_ik_mao(lado: String, alvo_mundo: Transform3D,
+		peso: float = 1.0) -> void:
+	var chave := "e" if lado.to_lower() in ["e", "esquerda", "left"] else "d"
+	if not _ik_maos.has(chave):
+		return
+	var dados: Dictionary = _ik_maos[chave]
+	var alvo: Node3D = dados["alvo"]
+	var solver: SkeletonIK3D = dados["solver"]
+	if not is_instance_valid(alvo) or not is_instance_valid(solver):
+		return
+	alvo.global_transform = alvo_mundo
+	solver.influence = clampf(peso, 0.0, 1.0)
+
+
+## Desliga a influência sem chamar stop() (que limparia overrides de
+## todos os modifiers do esqueleto, inclusive os dois pés).
+func limpar_alvo_ik_mao(lado: String) -> void:
+	var chave := "e" if lado.to_lower() in ["e", "esquerda", "left"] else "d"
+	if _ik_maos.has(chave):
+		var solver: SkeletonIK3D = _ik_maos[chave]["solver"]
+		if is_instance_valid(solver):
+			solver.influence = 0.0
+
+
+func _montar_modificadores_ik() -> void:
+	if not is_instance_valid(_esqueleto) or is_instance_valid(_ik_alvos):
+		return
+	_ik_alvos = Node3D.new()
+	_ik_alvos.name = "IKAlvos"
+	add_child(_ik_alvos)
+	_ik_pes.clear()
+	_ik_maos.clear()
+	var lados: Array[String] = ["e", "d"]
+	for lado: String in lados:
+		var sinal_lado: float = -1.0 if lado == "e" else 1.0
+		var alvo_pe := Node3D.new()
+		alvo_pe.name = "Pe" + lado.to_upper()
+		_ik_alvos.add_child(alvo_pe)
+		var ik_pe := SkeletonIK3D.new()
+		ik_pe.name = "IKPe" + lado.to_upper()
+		ik_pe.root_bone = "quadril_" + lado
+		ik_pe.tip_bone = "tornozelo_" + lado
+		ik_pe.target_node = NodePath("../../../IKAlvos/" + alvo_pe.name)
+		ik_pe.override_tip_basis = true
+		ik_pe.use_magnet = true
+		ik_pe.magnet = Vector3(sinal_lado * 0.08, 0.62, -0.34)
+		ik_pe.max_iterations = 8
+		ik_pe.min_distance = 0.015
+		ik_pe.influence = 0.0
+		_esqueleto.add_child(ik_pe)
+		_ik_pes.append(ik_pe)
+
+		var alvo_mao := Node3D.new()
+		alvo_mao.name = "Mao" + lado.to_upper()
+		_ik_alvos.add_child(alvo_mao)
+		var ik_mao := SkeletonIK3D.new()
+		ik_mao.name = "IKMao" + lado.to_upper()
+		ik_mao.root_bone = "ombro_" + lado
+		ik_mao.tip_bone = "pulso_" + lado
+		ik_mao.target_node = NodePath("../../../IKAlvos/" + alvo_mao.name)
+		ik_mao.override_tip_basis = false
+		ik_mao.use_magnet = true
+		ik_mao.magnet = Vector3(sinal_lado * 0.38, 0.95, 0.38)
+		ik_mao.max_iterations = 8
+		ik_mao.min_distance = 0.02
+		ik_mao.influence = 0.0
+		_esqueleto.add_child(ik_mao)
+		_ik_maos[lado] = {"alvo": alvo_mao, "solver": ik_mao}
+
+
+func _iniciar_modificadores_ik() -> void:
+	if _ik_iniciado or not is_instance_valid(_esqueleto) \
+			or not is_inside_tree():
+		return
+	for solver: SkeletonIK3D in _ik_pes:
+		if is_instance_valid(solver):
+			solver.start()
+	for lado: String in _ik_maos.keys():
+		var solver: SkeletonIK3D = _ik_maos[lado]["solver"]
+		if is_instance_valid(solver):
+			solver.start()
+	_ik_iniciado = true
+
+
+func _atualizar_alvos_ik_pes(delta: float) -> void:
+	if not _ik_pes_ativo or not _ik_pes_apoiado \
+			or not is_instance_valid(_esqueleto) \
+			or not is_instance_valid(_ik_alvos):
+		for solver: SkeletonIK3D in _ik_pes:
+			if is_instance_valid(solver):
+				solver.influence = 0.0
+		return
+	_ik_pes_t += delta
+	if _ik_pes_t < _ik_pes_intervalo:
+		for solver: SkeletonIK3D in _ik_pes:
+			if is_instance_valid(solver):
+				solver.influence = move_toward(solver.influence, 0.82,
+					clampf(delta * 8.0, 0.0, 1.0))
+		return
+	_ik_pes_t = 0.0
+	var mundo := get_world_3d()
+	if mundo == null:
+		return
+	var espaco := mundo.direct_space_state
+	var pai := get_parent()
+	_ik_pes_excluir.clear()
+	if pai is CollisionObject3D:
+		_ik_pes_excluir.append((pai as CollisionObject3D).get_rid())
+	for i: int in 2:
+		var lado: String = "e" if i == 0 else "d"
+		var nome_osso := "tornozelo_" + lado
+		var indice: int = int(_ossos.get(nome_osso, -1))
+		if indice < 0:
+			continue
+		var pose_pe: Transform3D = _esqueleto.get_bone_global_pose(indice)
+		var pe_mundo: Vector3 = _esqueleto.global_transform * pose_pe.origin
+		var inicio := pe_mundo + Vector3.UP * 0.34
+		var fim := pe_mundo - Vector3.UP * 0.62
+		var consulta := PhysicsRayQueryParameters3D.create(inicio, fim)
+		consulta.exclude = _ik_pes_excluir
+		consulta.collide_with_areas = false
+		var impacto: Dictionary = espaco.intersect_ray(consulta)
+		var dados: Dictionary = _ik_maos.get(lado, {})
+		var alvo: Node3D = _ik_alvos.get_node_or_null(
+			"Pe" + lado.to_upper()) as Node3D
+		var solver: SkeletonIK3D = _ik_pes[i]
+		if impacto.is_empty() or not is_instance_valid(alvo):
+			solver.influence = move_toward(solver.influence, 0.0,
+				clampf(delta * 10.0, 0.0, 1.0))
+			continue
+		var normal: Vector3 = (impacto["normal"] as Vector3).normalized()
+		var base := global_basis.orthonormalized()
+		var frente := (base.z - normal * base.z.dot(normal)).normalized()
+		if frente.length_squared() < 0.01:
+			frente = Vector3.FORWARD
+		var lateral := normal.cross(frente).normalized()
+		frente = lateral.cross(normal).normalized()
+		alvo.global_transform = Transform3D(Basis(lateral, normal, frente),
+			(impacto["position"] as Vector3) + normal * 0.035)
+		solver.influence = move_toward(solver.influence, 0.82,
+			clampf(delta * 8.0, 0.0, 1.0))
+
+
 func animacoes_disponiveis() -> Array:
 	if _anims.is_empty():
 		_anims = _definir_anims()
