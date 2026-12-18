@@ -142,6 +142,7 @@ var _celular_brilho: float = 0.0
 var _celular_transicao: float = 1.0
 var _celular_de: Transform3D
 var _esqueleto_marley: Skeleton3D
+var _coleta_ik_tween: Tween
 var _gesto_celular_t: float = 0.0
 var _anim_parar_em: Dictionary = {}  # ator -> s restantes p/ parar_animacao()
 const SENTADO_Y: float = 0.06  # compensa bacia sentada afundada no assento
@@ -950,6 +951,7 @@ func _pegar_pickup(id: String) -> void:
 				3.0, false)
 			return
 		pickup["pego"] = true
+		_animar_coleta_visual(pickup["no"] as Node3D)
 		(pickup["no"] as Node3D).visible = false
 		_som_espacial(Audio.interagir_pegar(),
 			_marley.global_position, -14.0)
@@ -965,6 +967,7 @@ func _pegar_pickup(id: String) -> void:
 		_salvar_checkpoint()
 		return
 	pickup["pego"] = true
+	_animar_coleta_visual(pickup["no"] as Node3D)
 	(pickup["no"] as Node3D).visible = false
 	_som_espacial(Audio.interagir_pegar(), _marley.global_position, -14.0)
 	match id:
@@ -2913,6 +2916,57 @@ func _interagir() -> void:
 				_pegar_pickup(_interacao_atual.trim_prefix("pickup:"))
 
 
+## Resposta corporal comum às coletas. A animação dá a intenção; o IK
+## só entra quando o objeto está realmente ao alcance do ombro, evitando
+## esticar o braço até itens no chão ou puxar a mão através do cenário.
+func _animar_coleta_visual(item: Node3D) -> void:
+	if not is_instance_valid(_corpo_marley):
+		return
+	if _corpo_marley.has_method("tocar_animacao"):
+		_corpo_marley.call("tocar_animacao", "pegar_objeto", 1.9)
+	if not is_instance_valid(item):
+		return
+	# O alvo é avaliado depois da antecipação/inclinação do corpo.
+	var atraso := create_tween()
+	atraso.tween_interval(0.48)
+	atraso.tween_callback(_ativar_ik_coleta.bind(item))
+
+
+func _ativar_ik_coleta(item: Node3D) -> void:
+	if not is_instance_valid(item) or not is_instance_valid(_corpo_marley):
+		return
+	if not _corpo_marley.has_method("definir_alvo_ik_mao"):
+		return
+	if _esqueleto_marley == null or not is_instance_valid(_esqueleto_marley) \\
+			or not _esqueleto_marley.is_inside_tree():
+		_esqueleto_marley = null
+		for no: Node in _corpo_marley.find_children("*", "Skeleton3D", true, false):
+			_esqueleto_marley = no as Skeleton3D
+			break
+	if _esqueleto_marley == null:
+		return
+	var esc: Skeleton3D = _esqueleto_marley
+	var indice_ombro: int = esc.find_bone("ombro_d")
+	if indice_ombro < 0:
+		return
+	var ombro: Vector3 = (esc.global_transform * esc.get_bone_global_pose(indice_ombro)).origin
+	var pos_alvo: Vector3 = item.global_position + Vector3(0, 0.08, 0)
+	# A cadeia do braço não deve ser esticada além do alcance humano.
+	if ombro.distance_to(pos_alvo) > 0.95:
+		return
+	var alvo := Transform3D(esc.global_basis, pos_alvo)
+	var corpo_ref: Node3D = _corpo_marley
+	var aplicar_peso := func(peso: float) -> void:
+		if is_instance_valid(corpo_ref):
+			corpo_ref.call("definir_alvo_ik_mao", "d", alvo, peso)
+	_coleta_ik_tween = create_tween()
+	_coleta_ik_tween.tween_method(aplicar_peso, 0.0, 0.52, 0.20)
+	_coleta_ik_tween.tween_interval(0.28)
+	_coleta_ik_tween.tween_method(aplicar_peso, 0.52, 0.0, 0.22)
+	_coleta_ik_tween.tween_callback(
+		Callable(corpo_ref, "limpar_alvo_ik_mao").bind("d"))
+
+
 func _pegar_item(id: String) -> void:
 	# Já pego não pega de novo: no restore o registro de interagíveis
 	# nasce completo e a mochila duplicava comida/kit (QA Q).
@@ -2930,6 +2984,7 @@ func _pegar_item(id: String) -> void:
 	if _capitulo1 != null and id == "garrafa":
 		_capitulo1.adicionar_item("agua", 1)
 	var item: Node3D = _mundo.itens[id]
+	_animar_coleta_visual(item)
 	item.visible = false
 	if id == "mochila":
 		# Dentro da mochila: comida + kit médico — é o que a escolha
@@ -3803,6 +3858,7 @@ func _pegar_suprimento(id: String) -> void:
 	if bool(sup["pego"]):
 		return
 	sup["pego"] = true
+	_animar_coleta_visual(sup["no"] as Node3D)
 	(sup["no"] as Node3D).visible = false
 	_som_espacial(Audio.interagir_pegar(), _marley.global_position, -14.0)
 	if id == "foto":
