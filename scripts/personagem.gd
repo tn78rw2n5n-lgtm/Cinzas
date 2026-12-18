@@ -2572,6 +2572,19 @@ func _animar(delta_bruto: float) -> void:
 	var fechar: float = 0.085 + 0.04 * sin(_tempo * 0.9 + _fase_ind) \
 		- 0.03 * _p_cansaco
 	fechar = maxf(fechar, _p_carregando * 0.85)
+	# Interações com objetos têm preensão própria: a mão abre antes
+	# do contato e fecha durante o levantamento, em vez de manter
+	# a mesma garra durante toda a animação.
+	if _anim_nome == "pegar_prato":
+		var fase_pega: float = clampf(_anim_t / maxf(_anim_dur, 0.01), 0.0, 1.0)
+		var contato_pega: float = smoothstep(0.24, 0.48, fase_pega) \
+			* (1.0 - smoothstep(0.72, 0.94, fase_pega))
+		fechar = lerpf(fechar, 0.62, contato_pega * _anim_peso)
+	elif _anim_nome == "servir_mesa":
+		var fase_servir: float = clampf(_anim_t / maxf(_anim_dur, 0.01), 0.0, 1.0)
+		var apoio_prato: float = smoothstep(0.12, 0.38, fase_servir) \
+			* (1.0 - smoothstep(0.72, 0.96, fase_servir))
+		fechar = lerpf(fechar, 0.20, apoio_prato * _anim_peso)
 	if escalando:
 		fechar = maxf(fechar, 0.9)
 	if _gesto_dir_tipo == "celular" and _gesto_dir_t < _gesto_dir_dur:
