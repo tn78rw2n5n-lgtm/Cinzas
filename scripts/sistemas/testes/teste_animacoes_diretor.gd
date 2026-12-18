@@ -20,6 +20,8 @@ func _executar() -> void:
 	for nome: String in ["servir_mesa", "pegar_prato", "lavar_louca",
 			"beijar_cabeca", "pegar_controle"]:
 		_checar(disponiveis.has(nome), "animação doméstica disponível: " + nome)
+		_checar(corpo.tocar_animacao(nome),
+			"API aceita a animação doméstica: " + nome)
 	var pedidos: Dictionary = {}
 	for passo: Array in Prologo.passos():
 		var acao: String = String(passo[4])
@@ -34,6 +36,7 @@ func _executar() -> void:
 	for nome: String in pedidos.keys():
 		_checar(disponiveis.has(nome),
 			"prólogo não solicita animação inexistente: " + nome)
+	corpo.free()
 	print("TESTE_ANIMACOES_DIRETOR: %d passaram, %d falharam" % [_passou, _falhas])
 	quit(0 if _falhas == 0 else 1)
 
