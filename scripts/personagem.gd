@@ -677,6 +677,22 @@ const _ATOR_NO_CENA: Dictionary = {
 	"tv": "TVLigada"}
 
 
+## Ajusta microvida e linguagem corporal por identidade do elenco.
+## Mantém a variação aleatória individual como base; o perfil só dá
+## uma assinatura consistente, sem transformar ninguém em caricatura.
+func _aplicar_perfil_atuacao(identidade: String) -> void:
+	var ajuste: Dictionary = {}
+	match identidade:
+		_:
+			return
+	_ind_gesto_amp = clampf(_ind_gesto_amp * float(ajuste.get("gesto", 1.0)), 0.55, 1.35)
+	_ind_resp_freq = clampf(_ind_resp_freq * float(ajuste.get("respiracao", 1.0)), 0.65, 1.3)
+	_ind_peso_pref = clampf(_ind_peso_pref * float(ajuste.get("peso", 1.0)) + float(ajuste.get("apoio", 0.0)), -0.55, 0.55)
+	_face_tensao = clampf(_face_tensao * float(ajuste.get("tensao", 1.0)), 0.75, 1.35)
+	_ind_piscar = clampf(_ind_piscar * float(ajuste.get("piscar", 1.0)), 0.65, 1.4)
+	_face_sorriso_assim = clampf(_face_sorriso_assim + float(ajuste.get("assimetria", 0.0)), -0.3, 0.3)
+
+
 func _gesto_diretor(valor: String) -> void:
 	if valor == "olhar_limpar":
 		limpar_olhar()
