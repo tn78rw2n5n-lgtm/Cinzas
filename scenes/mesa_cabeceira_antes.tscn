@@ -1,4 +1,4 @@
-[gd_scene load_steps=10 format=3]
+[gd_scene load_steps=12 format=3]
 
 [sub_resource type="StandardMaterial3D" id="Wood"]
 albedo_color = Color(0.32, 0.205, 0.125, 1)
@@ -42,6 +42,20 @@ bottom_radius = 0.025
 height = 0.035
 radial_segments = 12
 material = SubResource("Metal")
+
+[sub_resource type="CylinderMesh" id="Shade"]
+top_radius = 0.12
+bottom_radius = 0.19
+height = 0.25
+radial_segments = 20
+material = SubResource("Ceramic")
+
+[sub_resource type="SphereMesh" id="Bulb"]
+radius = 0.055
+height = 0.11
+radial_segments = 16
+rings = 8
+material = SubResource("Glow")
 
 [node name="MesaCabeceiraAntes" type="Node3D"]
 
@@ -100,6 +114,10 @@ position = Vector3(0, 0.19, 0)
 mesh = SubResource("Knob")
 scale = Vector3(1.0, 8.0, 1.0)
 
-[node name="CúpulaAbajur" type="MeshInstance3D" parent="Abajur"]
-position = Vector3(0, 0.39, 0)
-mesh = SubResource("Ceramic")
+[node name="Lampada" type="MeshInstance3D" parent="Abajur"]
+position = Vector3(0, 0.31, 0)
+mesh = SubResource("Bulb")
+
+[node name="CupulaAbajur" type="MeshInstance3D" parent="Abajur"]
+position = Vector3(0, 0.48, 0)
+mesh = SubResource("Shade")
