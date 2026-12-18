@@ -1972,7 +1972,7 @@ func _animar(delta_bruto: float) -> void:
 						+ assimetria_sob + tremor_sob \
 						+ enfase_sob * lado_fator, 0.0)
 			var rot_sob: Vector3 = base_sob[1] as Vector3
-			rot_sob.z += sinal_sob * float(ex[1]) * 0.34
+			rot_sob.z += sinal_sob * float(ex[1]) * 0.43
 			(sob_no as Node3D).rotation = rot_sob
 	if is_instance_valid(_boca):
 		# Abertura total: expressão (boca_y da tabela vira abertura,
