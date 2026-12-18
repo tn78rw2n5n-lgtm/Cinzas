@@ -1868,7 +1868,12 @@ func _animar(delta_bruto: float) -> void:
 	var olho_alvo := Vector2(
 		clampf(residuo.x * 0.55, -0.34, 0.34),
 		clampf(residuo.y * 0.55, -0.26, 0.26))
-	_olho_rot = _olho_rot.lerp(olho_alvo, 1.0 - exp(-delta * 26.0))
+	var resposta_olho: float = 26.0 \
+		+ float(_expr_pesos.get("surpresa", 0.0)) * 5.0 \
+		- float(_expr_pesos.get("tristeza", 0.0)) * 4.0
+	resposta_olho = clampf(resposta_olho, 18.0, 32.0)
+	_olho_rot = _olho_rot.lerp(olho_alvo,
+		1.0 - exp(-delta * resposta_olho))
 	# Piscar pela pálpebra (Frente BM): a calota desce e estica,
 	# cílios acompanham, globo achata só metade — íris não vira
 	# elipse de boneco. Expressão sobe/desce a pálpebra também.
