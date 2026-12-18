@@ -1882,7 +1882,7 @@ func _proximo_passo() -> void:
 	_prologo_t = 0.0
 	_em_intervalo_prologo = false
 	_hud.mostrar_legenda(String(passo[1]))
-	_atualizar_falante(String(passo[1]))
+	_atualizar_falante(String(passo[1]), String(passo[4]), passo[5])
 	# Duração 0 = proporcional à legenda (ver prologo.gd). Depois da
 	# exibição vem o intervalo sem legenda até a próxima fala.
 	_duracao_atual = Prologo.duracao_exibicao(passo)
@@ -1957,7 +1957,8 @@ func _proximo_passo() -> void:
 
 ## Quem fala gesticula/move a boca; risada liga o rindo de quem ri.
 ## Texto da legenda intacto — só leitura do prefixo do roteiro.
-func _atualizar_falante(legenda: String) -> void:
+func _atualizar_falante(legenda: String, acao: String = "",
+		movimentos_passo: Array = []) -> void:
 	# Normaliza o início da legenda antes de identificar o falante:
 	# uma indentação acidental não pode deixar a boca/LOD no ator errado.
 	var texto: String = legenda.strip_edges()
@@ -1980,6 +1981,19 @@ func _atualizar_falante(legenda: String) -> void:
 		# o celular na mão (aí o gesto celular manda nos braços).
 		var marley_sentado: bool = nome == "marley" and bool(corpo.get("sentado"))
 		corpo.set("gesticulando", nome == falante and not marley_sentado)
+		# Ouvinte não fica em pose morta entre as falas: uma reação
+		# discreta de escuta é o padrão, mas nunca pisa numa ação
+		# específica do roteiro nem num deslocamento em andamento.
+		if falante != "" and nome != falante:
+			var acao_explicita: bool = ("gesto:" + nome + ":") in acao \
+				or ("anim:" + nome + ":") in acao
+			var esta_movendo: bool = false
+			for movimento: Array in movimentos_passo:
+				if String(movimento[0]) == nome:
+					esta_movendo = true
+					break
+			if not acao_explicita and not esta_movendo:
+				corpo.set("gesto_pedido", "escuta")
 		corpo.set("rindo", todos_riem or (("RI]" in texto_maiusculo or "RI DA PRÓPRIA" in texto_maiusculo) and nome == "amaric"))
 		corpo.set("gestos_idle", nome != "josias")
 		# Olhos e cabeça miram a altura real do rosto do interlocutor,
