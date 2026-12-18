@@ -9,6 +9,7 @@ extends Node3D
 const C := preload("res://scripts/construtor.gd")
 const MesaPostaFamilia := preload("res://scenes/mesa_posta_familia.tscn")
 const LuzReboteFamilia := preload("res://scenes/luz_rebote_familia.tscn")
+const ArmarioCozinhaScene := preload("res://scenes/armario_cozinha.tscn")
 const Visual := preload("res://scripts/visual.gd")
 const Audio := preload("res://scripts/audio_sintetico.gd")
 
@@ -3359,10 +3360,9 @@ func _decoracao_casa() -> void:
 	# cuba, xicaras e panela sobre a boca (a chama do antes fica nela).
 	# Armário encurtado na Frente BV (termina em z=-12,86) pra abrir
 	# o topo da geladeira pro micro-ondas, sem invadir o eletro.
-	C.caixa(self, "ArmarioCozinha", Vector3(4.05, 2.05, -13.78), Vector3(0.55, 0.95, 1.84), Color(0.8, 0.76, 0.68), true, Vector3.ZERO, 0.75)
-	for i: int in 3:
-		C.caixa(self, "PortaArmarioCozinha", Vector3(3.765, 2.05, -14.38 + float(i) * 0.6), Vector3(0.025, 0.85, 0.54), Color(0.84, 0.8, 0.72), false, Vector3.ZERO, 0.72)
-		C.cilindro(self, "PuxadorArmario", Vector3(3.74, 1.72, -14.38 + float(i) * 0.6), 0.012, 0.012, 0.14, Color(0.6, 0.58, 0.5), false, Vector3(90, 0, 0), 8, 0.4)
+	var armario_cozinha: Node3D = ArmarioCozinhaScene.instantiate() as Node3D
+	armario_cozinha.name = "ArmarioCozinha"
+	add_child(armario_cozinha)
 	# Fogao branco CC0 (frente -X pra cozinha), limpo antes e
 	# empoeirado depois; panela/chaleira/chama apoiam no tampo dele.
 	_antes(C.modelo_cc0(self, "fogao", "FogaoAntes",
