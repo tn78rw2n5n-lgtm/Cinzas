@@ -11,12 +11,12 @@ extends Node3D
 const PersonagemScript := preload("res://scripts/personagem.gd")
 
 const SEQUENCIA_ROSTO: Array[Dictionary] = [
-	{"expressao": "neutro", "duracao": 2.2, "fala": false, "olhar": Vector3(0.0, 1.62, -8.4), "dor": 0.0, "cansaco": 0.0, "curvado": false},
-	{"expressao": "surpresa", "duracao": 1.7, "fala": true, "olhar": Vector3(-0.42, 1.72, -8.4), "dor": 0.0, "cansaco": 0.0, "curvado": false},
-	{"expressao": "medo", "duracao": 2.4, "fala": false, "olhar": Vector3(0.48, 1.58, -8.4), "dor": 0.08, "cansaco": 0.08, "curvado": true},
-	{"expressao": "tristeza", "duracao": 2.8, "fala": true, "olhar": Vector3(0.0, 1.22, -8.4), "dor": 0.12, "cansaco": 0.32, "curvado": true},
-	{"expressao": "raiva", "duracao": 2.0, "fala": false, "olhar": Vector3(0.0, 1.68, -8.4), "dor": 0.0, "cansaco": 0.0, "curvado": false},
-	{"expressao": "sofrimento", "duracao": 2.5, "fala": true, "olhar": Vector3(-0.25, 1.48, -8.4), "dor": 0.72, "cansaco": 0.48, "curvado": true},
+	{"expressao": "neutro", "duracao": 2.2, "fala": false, "olhar": Vector3(0.0, 1.62, -8.4), "dor": 0.0, "cansaco": 0.0, "curvado": false, "gesto": ""},
+	{"expressao": "surpresa", "duracao": 1.9, "fala": true, "olhar": Vector3(-0.42, 1.72, -8.4), "dor": 0.0, "cansaco": 0.0, "curvado": false, "gesto": "reage_escuta"},
+	{"expressao": "medo", "duracao": 2.4, "fala": false, "olhar": Vector3(0.48, 1.58, -8.4), "dor": 0.08, "cansaco": 0.08, "curvado": true, "gesto": "olhar"},
+	{"expressao": "tristeza", "duracao": 2.8, "fala": true, "olhar": Vector3(0.0, 1.22, -8.4), "dor": 0.12, "cansaco": 0.32, "curvado": true, "gesto": "suspiro"},
+	{"expressao": "raiva", "duracao": 2.0, "fala": false, "olhar": Vector3(0.0, 1.68, -8.4), "dor": 0.0, "cansaco": 0.0, "curvado": false, "gesto": "enfase"},
+	{"expressao": "sofrimento", "duracao": 2.5, "fala": true, "olhar": Vector3(-0.25, 1.48, -8.4), "dor": 0.72, "cansaco": 0.48, "curvado": true, "gesto": "desconforto"},
 ]
 
 var _corpo: Node3D
@@ -71,5 +71,8 @@ func _aplicar_etapa_rosto(indice: int) -> void:
 	_corpo.dor = float(etapa["dor"])
 	_corpo.cansaco = float(etapa["cansaco"])
 	_corpo.curvado = bool(etapa["curvado"])
-	_corpo.gesticulando = str(etapa["expressao"]) in ["surpresa", "raiva"]
+	_corpo.gesticulando = false
+	var gesto: String = str(etapa.get("gesto", ""))
+	if gesto != "":
+		_corpo.gesto_pedido = gesto
 	_corpo.olhar_para(etapa["olhar"], float(etapa["duracao"]) * 0.9)
