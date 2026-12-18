@@ -8,6 +8,7 @@ extends Node3D
 
 const C := preload("res://scripts/construtor.gd")
 const MesaPostaFamilia := preload("res://scenes/mesa_posta_familia.tscn")
+const LuzReboteFamilia := preload("res://scenes/luz_rebote_familia.tscn")
 const Visual := preload("res://scripts/visual.gd")
 const Audio := preload("res://scripts/audio_sintetico.gd")
 
@@ -3264,10 +3265,12 @@ func _era_antes_props() -> void:
 			C.material(Color(1.0, 0.9, 0.72), 0.7, 0.0, 0.9))
 	# Luz da varanda (fora de casa, nao vaza pra dentro com forca).
 	_luz_omni(Vector3(-0.95, 2.45, -6.2), Color(1.0, 0.87, 0.68), 0.5, 5.0, 1.4, 1)
-	# Preenchimento suave na altura dos rostos (mesa do jantar e sala):
-	# levanta a pele sem laranja, como rebote de parede clara faria.
-	for pos_fill: Vector3 in [Vector3(1.55, 1.65, -11.95), Vector3(-1.1, 1.6, -8.5)]:
-		_luz_omni(pos_fill, Color(1.0, 0.95, 0.9), 0.58, 4.2, 1.5, 1)
+	# Preenchimento de pele/olhos agora e uma cena propria:
+	# os dois rebotes acompanham a era antes e podem ser ajustados no editor.
+	var luz_rebote_familia: Node3D = LuzReboteFamilia.instantiate() as Node3D
+	luz_rebote_familia.name = "LuzReboteFamilia"
+	_antes(luz_rebote_familia)
+	add_child(luz_rebote_familia)
 	# Mesa de jantar posta (antes): travessa, pratos, cadeiras.
 	var jantar: Node3D = _antes(Node3D.new())
 	jantar.name = "MesaPosta"
