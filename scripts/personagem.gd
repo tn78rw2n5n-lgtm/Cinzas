@@ -3493,11 +3493,11 @@ func _definir_anims() -> Dictionary:
 			"ombro_e": Vector3(0.02, 0, -0.12), "cotovelo_e": Vector3(-0.28, 0, 0)},
 			Vector3(0, 0.006, 0.025)],
 		# Contato breve: punho amortece e ombro cede alguns graus.
-		[0.48, {"tronco": Vector3(0.065, 0.17, 0), "cabeca": Vector3(0.035, 0.29, 0),
-			"ombro_d": Vector3(-1.02, 0.37, 0.38), "cotovelo_d": Vector3(-0.42, -0.30, 0),
-			"pulso_d": Vector3(-0.48, 0, 0),
+		[0.48, {"tronco": Vector3(0.060, 0.15, 0), "cabeca": Vector3(0.030, 0.25, 0),
+			"ombro_d": Vector3(-0.94, 0.34, 0.34), "cotovelo_d": Vector3(-0.46, -0.28, 0),
+			"pulso_d": Vector3(-0.40, 0, 0),
 			"ombro_e": Vector3(0.02, 0, -0.12), "cotovelo_e": Vector3(-0.28, 0, 0)},
-			Vector3(0, -0.008, 0.035)],
+			Vector3(0, -0.006, 0.030)],
 		# A mao permanece um instante no ombro: contato com pausa,
 		# nao uma oscilacao continua de braco.
 		[0.60, {"tronco": Vector3(0.055, 0.15, 0), "cabeca": Vector3(0.025, 0.27, 0),
