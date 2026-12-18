@@ -1,0 +1,51 @@
+extends SceneTree
+## Garante que toda ação animada chamada pelo prólogo existe no personagem.
+## Rodar: godot --headless --path . --script res://scripts/sistemas/testes/teste_animacoes_diretor.gd
+
+const Personagem := preload("res://scripts/personagem.gd")
+const Prologo := preload("res://scripts/prologo.gd")
+
+var _falhas: int = 0
+var _passou: int = 0
+
+
+func _initialize() -> void:
+	call_deferred("_executar")
+
+
+func _executar() -> void:
+	await process_frame
+	var corpo := Personagem.new()
+	var disponiveis: Array = corpo.animacoes_disponiveis()
+	for nome: String in ["servir_mesa", "pegar_prato", "lavar_louca",
+			"beijar_cabeca", "pegar_controle"]:
+		_checar(disponiveis.has(nome), "animação doméstica disponível: " + nome)
+	var pedidos: Dictionary = {}
+	for passo: Array in Prologo.passos():
+		var acao: String = String(passo[4])
+		for comando: String in acao.split(";"):
+			if not comando.begins_with("anim:"):
+				continue
+			var partes: PackedStringArray = comando.split(":")
+			if partes.size() != 3:
+				_falha("comando de animação malformado: " + comando)
+				continue
+			pedidos[partes[2]] = true
+	for nome: String in pedidos.keys():
+		_checar(disponiveis.has(nome),
+			"prólogo não solicita animação inexistente: " + nome)
+	print("TESTE_ANIMACOES_DIRETOR: %d passaram, %d falharam" % [_passou, _falhas])
+	quit(0 if _falhas == 0 else 1)
+
+
+func _checar(condicao: bool, descricao: String) -> void:
+	if condicao:
+		_passou += 1
+		print("  ok   " + descricao)
+	else:
+		_falha(descricao)
+
+
+func _falha(descricao: String) -> void:
+	_falhas += 1
+	printerr("  FALHA " + descricao)
