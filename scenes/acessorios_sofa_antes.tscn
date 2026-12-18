@@ -1,4 +1,4 @@
-[gd_scene load_steps=7 format=3]
+[gd_scene load_steps=9 format=3]
 
 [sub_resource type="StandardMaterial3D" id="MatTerracota"]
 albedo_color = Color(0.68, 0.39, 0.23, 1)
@@ -26,6 +26,14 @@ material = SubResource("MatManta")
 size = Vector3(0.03, 0.34, 0.62)
 material = SubResource("MatManta")
 
+[sub_resource type="StandardMaterial3D" id="MatCostura"]
+albedo_color = Color(0.82, 0.72, 0.59, 1)
+roughness = 1.0
+
+[sub_resource type="BoxMesh" id="CosturaMesh"]
+size = Vector3(0.34, 0.006, 0.012)
+material = SubResource("MatCostura")
+
 [node name="AcessoriosSofaAntes" type="Node3D"]
 
 [node name="AlmofadaTerracota" type="MeshInstance3D" parent="."]
@@ -51,3 +59,17 @@ mesh = SubResource("MantaDobraMesh")
 position = Vector3(1.14, 0.54, 0)
 rotation_degrees = Vector3(0, 4, -3)
 mesh = SubResource("MantaCaidaMesh")
+
+[node name="CosturaAlmofadaTerracota" type="MeshInstance3D" parent="."]
+position = Vector3(-0.72, 0.71, -0.1)
+rotation_degrees = Vector3(-12, -7, -4)
+mesh = SubResource("CosturaMesh")
+
+[node name="CosturaAlmofadaVerde" type="MeshInstance3D" parent="."]
+position = Vector3(0.72, 0.71, -0.1)
+rotation_degrees = Vector3(-12, 7, 4)
+mesh = SubResource("CosturaMesh")
+
+[node name="BainhaManta" type="MeshInstance3D" parent="."]
+position = Vector3(0.98, 0.743, 0.31)
+mesh = SubResource("CosturaMesh")
