@@ -23,6 +23,7 @@ const GuardaRoupaAntesScene := preload("res://scenes/guarda_roupa_antes.tscn")
 const MochilaQuartoAntesScene := preload("res://scenes/mochila_quarto_antes.tscn")
 const Visual := preload("res://scripts/visual.gd")
 const Audio := preload("res://scripts/audio_sintetico.gd")
+const DetalhesInteriorCasaScene := preload("res://scenes/detalhes_interior_casa.tscn")
 
 var porta: Node3D
 var escombros_marta: Node3D
@@ -649,6 +650,9 @@ func _casa_marley() -> void:
 			Color(0.5, 0.47, 0.42).darkened(_rng.randf_range(0, 0.3)), false,
 			Vector3(_rng.randf_range(-16, 16), _rng.randf_range(0, 180), _rng.randf_range(-12, 12)))
 	_decoracao_casa()
+	var detalhes_interior := DetalhesInteriorCasaScene.instantiate()
+	detalhes_interior.name = "DetalhesArquitetonicosInterior"
+	add_child(detalhes_interior)
 	# Luz de preenchimento do interior (frestas da laje caída depois;
 	# na era antes vira só um respiro quente, as lâmpadas mandam).
 	_luz_casa = _luz_omni(Vector3(0, 2.4, -10.5), Color(1.0, 0.91, 0.8), 0.7, 9.0)
