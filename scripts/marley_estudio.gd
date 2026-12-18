@@ -1,6 +1,12 @@
 extends Node3D
 ## Ator de referência do Marley para inspeção de rosto, roupa e silhueta.
 ## A sequência de atuação é apenas ferramenta de revisão; não afeta a campanha.
+##
+## O padrão é "antes": a aparência limpa do jantar em família. Use
+## "depois" apenas para inspecionar a sujeira/fuligem da fase pós-explosão.
+
+@export_enum("antes", "depois") var era_visual: String = "antes"
+@export_enum("perto", "medio") var lod_visual: String = "perto"
 
 const PersonagemScript := preload("res://scripts/personagem.gd")
 
@@ -36,8 +42,8 @@ func _ready() -> void:
 		"idade": 0.12,
 		"etnia_afr": 0.35,
 		"etnia_asi": 0.1,
-		"era": "depois",
-		"lod": "perto",
+		"era": era_visual,
+		"lod": lod_visual,
 	})
 	_corpo.gesticulando = true
 	_corpo.gestos_idle = false
