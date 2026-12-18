@@ -190,4 +190,4 @@ Foram adicionadas cinco animações nomeadas para substituir os gestos genérico
 - `beijar_cabeca`: aproximação do tronco e inclinação da cabeça para o beijo da Marquise em Marley.
 - `pegar_controle`: alcance lateral/baixo a partir da postura sentada do Amaric.
 
-A suíte `teste_animacoes_diretor.gd` verifica que os nomes existem e percorre todos os comandos `anim:` declarados no roteiro do prólogo, impedindo que uma alteração de nome deixe uma ação cair silenciosamente no gesto de fallback. A validação é estrutural/headless; o contato exato entre mãos, prato, pia, controle e personagens ainda precisa de inspeção visual no aparelho.
+A suíte `teste_animacoes_diretor.gd` verifica que os nomes existem e percorre todos os comandos `anim:` declarados no roteiro do prólogo, impedindo que uma alteração de nome deixe uma ação cair silenciosamente no gesto de fallback. A suíte passou com 25/25 checagens no GitHub Actions (Godot 4.3). A validação é estrutural/headless; o contato exato entre mãos, prato, pia, controle e personagens ainda precisa de inspeção visual no aparelho.
