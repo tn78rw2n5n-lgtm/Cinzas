@@ -55,3 +55,6 @@ jobs:
 
       - name: Test director animation requests
         run: godot --headless --path . --script res://scripts/sistemas/testes/teste_animacoes_diretor.gd
+
+      - name: Test character IK setup
+        run: godot --headless --path . --script res://scripts/sistemas/testes/teste_ik_personagem.gd
