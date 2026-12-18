@@ -22,6 +22,32 @@ func _executar() -> void:
 		_checar(disponiveis.has(nome), "animação doméstica disponível: " + nome)
 		_checar(corpo.tocar_animacao(nome),
 			"API aceita a animação doméstica: " + nome)
+	# A interpolação cúbica deve preservar as chaves, manter continuidade
+	# e limitar overshoot para não estourar articulações em close-up.
+	var curva_inicio: Vector3 = corpo._catmull_rom_limitado(
+		Vector3(-0.4, 0, 0), Vector3.ZERO, Vector3(0.5, 0, 0),
+		Vector3(0.9, 0, 0), 0.0, 0.075)
+	var curva_fim: Vector3 = corpo._catmull_rom_limitado(
+		Vector3(-0.4, 0, 0), Vector3.ZERO, Vector3(0.5, 0, 0),
+		Vector3(0.9, 0, 0), 1.0, 0.075)
+	var curva_meio: Vector3 = corpo._catmull_rom_limitado(
+		Vector3(-0.4, 0, 0), Vector3.ZERO, Vector3(0.5, 0, 0),
+		Vector3(0.9, 0, 0), 0.5, 0.075)
+	_checar(curva_inicio.is_equal_approx(Vector3.ZERO),
+		"interpolação cúbica preserva a pose inicial")
+	_checar(curva_fim.is_equal_approx(Vector3(0.5, 0, 0)),
+		"interpolação cúbica preserva a pose final")
+	_checar(curva_meio.x >= -0.075 and curva_meio.x <= 0.575,
+		"interpolação cúbica limita overshoot das juntas")
+	var curva_antes: Vector3 = corpo._catmull_rom_limitado(
+		Vector3(-0.4, 0, 0), Vector3.ZERO, Vector3(0.5, 0, 0),
+		Vector3(0.9, 0, 0), 0.49, 0.075)
+	var curva_depois: Vector3 = corpo._catmull_rom_limitado(
+		Vector3(-0.4, 0, 0), Vector3.ZERO, Vector3(0.5, 0, 0),
+		Vector3(0.9, 0, 0), 0.51, 0.075)
+	_checar(curva_antes.distance_to(curva_depois) < 0.05,
+		"interpolação cúbica não dá salto entre amostras próximas")
+
 	var pedidos: Dictionary = {}
 	for passo: Array in Prologo.passos():
 		var acao: String = String(passo[4])
