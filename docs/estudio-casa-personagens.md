@@ -4,10 +4,12 @@ A cena `scenes/estudio_casa.tscn` é uma cena de trabalho isolada. Ela monta a c
 
 ## Como abrir
 
-1. Atualize o projeto na branch `foco-casa-personagens`.
+1. Atualize o projeto na branch `realismo-cinematografico-cc0`.
 2. Abra `scenes/estudio_casa.tscn` no Godot/Xogot.
 3. Execute a cena atual.
 4. No inspetor do nó raiz, altere `enquadramento` entre `ROSTO` e `CORPO`.
+5. Selecione `era_visual` no nó MarleyEstudio: `antes` mostra a aparência limpa do jantar; `depois` mostra a versão com sujeira/fuligem.
+6. Selecione `lod_visual`: `perto` para inspeção facial; `medio` para avaliar o custo e a leitura em distância de jogo.
 
 ## O que observar
 
@@ -21,4 +23,4 @@ A cena `scenes/estudio_casa.tscn` é uma cena de trabalho isolada. Ela monta a c
 
 Esta é uma bancada de revisão, não uma alteração do prólogo nem uma substituição do personagem usado pela campanha. A montagem completa do mundo continua como padrão. O modo isolado é ativado apenas por `modo_foco_casa`.
 
-A cena e os scripts foram gravados no GitHub, mas precisam ser executados no Godot para validar compilação, enquadramento real e desempenho no iPhone 13. A malha de LOD `perto` é deliberadamente pesada e deve ser usada somente para inspeção de um personagem próximo.
+A cena e os scripts estão no GitHub, mas precisam ser executados no Godot para validar compilação, enquadramento real e desempenho no iPhone 13. A malha de LOD `perto` é deliberadamente pesada e deve ser usada somente para inspeção de um personagem próximo.
