@@ -80,8 +80,8 @@ func _montar_eletrica() -> void:
 		detalhes.caixa(Vector3(4.291, 0.42, -12.05 + z_off), Vector3(0.012, 0.07, 0.035), sombra)
 		detalhes.caixa(Vector3(4.283, 0.42, -12.05 + z_off), Vector3(0.009, 0.012, 0.012), Color(0.82, 0.8, 0.72))
 
-	var placas_mi: MeshInstance3D = placas.fechar("PlacasEletricas", C.material_vertice("plastico", 0.9))
-	var detalhes_mi: MeshInstance3D = detalhes.fechar("DetalhesEletricos", C.material_vertice("plastico", 0.82))
+	var placas_mi: MeshInstance3D = placas.fechar("PlacasEletricas", C.material_vertice("generico", 0.9))
+	var detalhes_mi: MeshInstance3D = detalhes.fechar("DetalhesEletricos", C.material_vertice("generico", 0.82))
 	add_child(placas_mi)
 	add_child(detalhes_mi)
 
@@ -95,7 +95,7 @@ func _montar_luminaria_danificada() -> void:
 	metal.caixa(Vector3(0.35, 2.77, -12.0), Vector3(0.29, 0.025, 0.29), Color(0.26, 0.27, 0.26))
 	# Cabo rompido pendendo do lado da luminária.
 	metal.caixa(Vector3(0.48, 2.63, -11.92), Vector3(0.018, 0.27, 0.018), Color(0.13, 0.13, 0.12))
-	var luminaria: MeshInstance3D = base.fechar("LuminariaTeto", C.material_vertice("plastico", 0.82))
+	var luminaria: MeshInstance3D = base.fechar("LuminariaTeto", C.material_vertice("generico", 0.82))
 	var acabamento: MeshInstance3D = metal.fechar("MetalLuminariaECabo", C.material_vertice("metal_pintado", 0.94))
 	add_child(luminaria)
 	add_child(acabamento)
