@@ -900,3 +900,23 @@ iPhone 13 confirma: FPS/calor por nível com FOV 46 real
 (principalmente spawn/prólogo na Alta e o menu na Média sem corte
 de sombra), se a Automática assenta, tempo real do primeiro build
 e pressão de memória com os caches cheios.
+
+
+## Atualização posterior — integração do menu (2026-12-18)
+
+A medição BP acima descreve o menu **antes** da integração. O menu agora
+instancia `Otimizacao` depois de montar e fechar seus lotes, usando a câmera
+móvel como alvo. O módulo passa a gerenciar setores decorativos, faixas de
+visibilidade, orçamento de partículas e orçamento de luzes posicionais.
+
+As sombras continuam sob responsabilidade do catálogo específico do menu:
+`definir_sombras_externas(true)` faz o otimizador preservar `cast_shadow`
+e não executar seu corte por distância. O catálogo do menu é montado depois
+do chunking, para incluir os novos lotes. O spot e o brilho do farol ficam
+isentos do orçamento genérico de luzes, pois são elementos de identidade da
+cena.
+
+Foi adicionado um smoke test de boot do menu e uma suíte headless específica
+para verificar os dois modos de propriedade das sombras. **Ainda não há
+medição pós-integração** de draws/FPS nem validação no iPhone 13; não atribuir
+ganhos numéricos à mudança antes dessa rodada.
