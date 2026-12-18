@@ -1903,8 +1903,11 @@ func _animar(delta_bruto: float) -> void:
 						fator_o = 0.92
 					elif nome_peca_o == "DobraPalpebra":
 						fator_o = 0.45
-					peca_o.position = (entrada_o[1] as Vector3) \
-						+ Vector3(0.0, palpebra_dy * fator_o, 0.0)
+					var deslocamento_local: float = palpebra_dy
+					if nome_peca_o == "Palpebra" or nome_peca_o == "Cilios":
+					deslocamento_local -= atraso_piscar * 0.0078 * k_rosto * fator_o
+				peca_o.position = (entrada_o[1] as Vector3) \
+						+ Vector3(0.0, deslocamento_local * fator_o, 0.0)
 					if nome_peca_o == "Palpebra":
 						var esc_o: Vector3 = entrada_o[2] as Vector3
 						peca_o.scale = Vector3(esc_o.x,
