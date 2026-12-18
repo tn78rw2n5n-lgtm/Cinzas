@@ -1873,8 +1873,8 @@ func _animar(delta_bruto: float) -> void:
 	var residuo: Vector2 = (_olhar_alvo - olhar_antes) + _sacada
 	# Globo gira em ~40ms (sacada de verdade), não num frame só.
 	var olho_alvo := Vector2(
-		clampf(residuo.x * 0.55, -0.34, 0.34),
-		clampf(residuo.y * 0.55, -0.26, 0.26))
+		clampf(residuo.x * 0.68, -0.42, 0.42),
+		clampf(residuo.y * 0.68, -0.32, 0.32))
 	var resposta_olho: float = 26.0 \
 		+ float(_expr_pesos.get("surpresa", 0.0)) * 5.0 \
 		+ float(_expr_pesos.get("medo", 0.0)) * 2.5 \
