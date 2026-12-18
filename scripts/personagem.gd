@@ -2599,9 +2599,13 @@ func _animar(delta_bruto: float) -> void:
 		fechar = maxf(fechar, 0.65)
 	if _anim_nome in ["mexer_celular", "digitar"]:
 		fechar = maxf(fechar, 0.65 * _anim_peso)
-	if _anim_nome in ["recarregar", "trocar_equipamento", "pegar_objeto",
-			"examinar_objeto"]:
+	if _anim_nome in ["recarregar", "trocar_equipamento"]:
 		fechar = maxf(fechar, 0.75 * _anim_peso)
+	if _anim_nome in ["pegar_objeto", "examinar_objeto"]:
+		var fase_objeto: float = clampf(_anim_t / maxf(_anim_dur, 0.01), 0.0, 1.0)
+		var contato_objeto: float = smoothstep(0.16, 0.42, fase_objeto) \
+			* (1.0 - smoothstep(0.82, 0.98, fase_objeto))
+		fechar_d = lerpf(fechar_d, 0.68, contato_objeto * _anim_peso)
 	fechar = maxf(fechar, _cont_peso * 0.55)
 	fechar *= 1.0 - 0.85 * _caido
 	# Porte (Frente BY): a mão da arma fecha na empunhadura; a
