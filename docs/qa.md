@@ -158,7 +158,8 @@ Expandida a suíte `scripts/sistemas/testes/teste_sistemas.gd` com testes determ
 | QA reinício do zero (botão da pausa) | 2/2 (fase 2) |
 | QA menu Continuar / Novo+confirmar (troca real) | sem erro; save mantido/apagado |
 | Core (`teste_core.gd`) | 125/125 |
-| Sistemas (`teste_sistemas.gd`) | 65/65 |\n| IA+sistemas (`testes_headless.gd`) | 109/109 |
+| Sistemas (`teste_sistemas.gd`) | 65/65 |
+| IA+sistemas (`testes_headless.gd`) | 109/109 |
 | Parse de 35 scripts | ok (4 falsos positivos de autoload) |
 | Smoke menu + gameplay (300 frames) | exit 0, 0 SCRIPT ERROR |
 | CI Godot 4.3 (import + 3 suítes) | sucesso; 299 checagens no total |
