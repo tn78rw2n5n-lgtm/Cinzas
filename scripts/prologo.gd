@@ -302,7 +302,7 @@ static func passos() -> Array:
 		_p(0.0, "MARQUISE: Agora?", MARQUISE_SALA, "gesto:marquise:expr_surpresa;gesto:marquise:olhar_marley;gesto:marley:olhar_marquise", [], {"corte": true}),
 		_p(0.0, "MARLEY: É rapidinho.", MARLEY_SALA, "gesto:marley:olhar_marquise;gesto:marquise:olhar_marley", [], {"corte": true}),
 		_p(0.0, "MARQUISE: Rapidinho… Sei.", MARQUISE_SALA, "gesto:marquise:expr_neutro;gesto:marquise:suspiro", [], {"corte": true}),
-		_p(0.0, "MARQUISE: Não vai voltar tarde, hein?", SALA_DOIS, "gesto:marquise:olhar_marley;gesto:marley:expr_neutro;gesto:marley:olhar_marquise;", [], {"corte": true}),
+		_p(0.0, "MARQUISE: Não vai voltar tarde, hein?", SALA_DOIS, "gesto:marquise:expr_tristeza;gesto:marquise:olhar_marley;gesto:marley:expr_neutro;gesto:marley:olhar_marquise;", [], {"corte": true}),
 		_p(0.0, "MARLEY: Não, mãe.", MARLEY_SALA, "gesto:marley:olhar_marquise;gesto:marquise:olhar_marley", [], {"corte": true}),
 		_p(0.0, "MARQUISE: E leva um casaco. Tá ventando.", MARQUISE_SALA, "gesto:marquise:enfase", [], {"corte": true}),
 		_p(0.0, "MARLEY: Mãe, tá calor.", MARLEY_SALA, "gesto:marley:olhar_marquise;gesto:marquise:olhar_marley;gesto:marley:expr_alegria", [], {"corte": true}),
