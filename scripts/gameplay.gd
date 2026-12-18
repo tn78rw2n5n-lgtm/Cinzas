@@ -1726,9 +1726,18 @@ func _animacao(nome: String, anim: String) -> void:
 		if bool(corpo.tocar_animacao(anim)):
 			var dur: float = 4.0
 			match anim:
-				"comer", "beber":
-					dur = 5.0
-				"digitar", "mexer_celular":
+				"comer":
+					# Dois ciclos completos de 3,15s: a animação termina
+					# na pose neutra, nunca no meio da mão indo à boca.
+					dur = 6.3
+				"beber":
+					# Dois ciclos completos de 3,4s, incluindo gole,
+					# pausa e descida do copo.
+					dur = 6.8
+				"mexer_celular":
+					# Um ciclo inteiro; evita cortar o gesto no meio.
+					dur = 4.0
+				"digitar":
 					dur = 3.0
 				"sentar_mesa", "levantar_mesa", "sentar_sofa", "levantar_sofa", "abracar":
 					dur = 3.0
