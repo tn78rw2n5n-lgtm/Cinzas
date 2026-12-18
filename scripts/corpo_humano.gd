@@ -1558,21 +1558,61 @@ static func _camada(ctx: Dictionary, nome: String, _zona: float,
 		cor_camada.a = clampf(pos[li3].y / float(ctx["altura"]), 0.0, 1.0)
 		cor[li3] = cor_camada
 	var idx: PackedInt32Array = lay["idx"] as PackedInt32Array
-	# A bermuda deixa de ser uma calça pintada: remove da própria malha
-	# os triângulos abaixo da barra. O corpo nessa faixa volta à pele em
-	# _malha_corpo. Triângulos que cruzam a linha são mantidos nesta etapa
-	# para evitar rasgo/abertura; a barra contínua será refinada depois.
+	# Bermuda: recorte exato dos triângulos na altura da barra.
+	# Cada face é recortada como polígono contra o plano Y=limite; os
+	# vértices de interseção recebem UV, cor e pesos interpolados. Isso
+	# elimina a antiga borda serrilhada causada pelo teste de centroide.
 	if nome == "pants" and bool(ctx.get("bermuda", false)):
 		var limite_barra: float = float(ctx["altura"]) * 0.425
-		var idx_b: PackedInt32Array = PackedInt32Array()
-		for tri_b: int in range(0, idx.size(), 3):
-			var a_b: int = idx[tri_b]
-			var b_b: int = idx[tri_b + 1]
-			var c_b: int = idx[tri_b + 2]
-			if (pos[a_b].y + pos[b_b].y + pos[c_b].y) / 3.0 >= limite_barra:
-				idx_b.append(a_b)
-				idx_b.append(b_b)
-				idx_b.append(c_b)
+		var idx_b := PackedInt32Array()
+		var idx_original: PackedInt32Array = idx
+		for tri_b: int in range(0, idx_original.size(), 3):
+			var poligono: Array[Dictionary] = []
+			for canto_b: int in 3:
+				var id_b: int = idx_original[tri_b + canto_b]
+				poligono.append({"id": id_b, "p": pos[id_b]})
+			var recortado: Array[Dictionary] = []
+			for lado_b: int in poligono.size():
+				var atual_b: Dictionary = poligono[lado_b]
+				var anterior_b: Dictionary = poligono[(lado_b - 1 + poligono.size()) % poligono.size()]
+				var pa_b: Vector3 = anterior_b["p"]
+				var pb_b: Vector3 = atual_b["p"]
+				var dentro_a: bool = pa_b.y >= limite_barra
+				var dentro_b: bool = pb_b.y >= limite_barra
+				if dentro_a != dentro_b:
+					var t_b: float = clampf((limite_barra - pa_b.y) / (pb_b.y - pa_b.y), 0.0, 1.0)
+					var ia_b: int = int(anterior_b["id"])
+					var ib_b: int = int(atual_b["id"])
+					var novo_b: int = pos.size()
+					pos.append(pa_b.lerp(pb_b, t_b))
+					cor.append(cor[ia_b].lerp(cor[ib_b], t_b))
+					uv.append(uv[ia_b].lerp(uv[ib_b], t_b))
+					uv2.append(uv2[ia_b].lerp(uv2[ib_b], t_b))
+					var pesos_temp: Array[float] = []
+					for slot_b: int in 4:
+						pesos_temp.append(lerpf(pesos[ia_b * 4 + slot_b], pesos[ib_b * 4 + slot_b], t_b))
+						ossos.append(ossos[ia_b * 4 + slot_b])
+						pesos.append(pesos_temp[slot_b])
+				var soma_peso_b: float = 0.0
+				for slot_norm_b: int in 4:
+					soma_peso_b += pesos[novo_b * 4 + slot_norm_b]
+				if soma_peso_b > 0.0001:
+					for slot_norm_b2: int in 4:
+						pesos[novo_b * 4 + slot_norm_b2] /= soma_peso_b
+				# A interseção nasce exatamente na linha da barra.
+				recortado.append({"id": novo_b, "p": pos[novo_b]})
+				if dentro_b:
+					recortado.append(atual_b)
+				elif dentro_a:
+					pass
+				else:
+					pass
+				elif dentro_b:
+					recortado.append(atual_b)
+			for fan_b: int in range(1, recortado.size() - 1):
+				idx_b.append(int(recortado[0]["id"]))
+				idx_b.append(int(recortado[fan_b]["id"]))
+				idx_b.append(int(recortado[fan_b + 1]["id"]))
 		idx = idx_b
 	# Gola polo em painéis próprios sobre a superfície da camisa. Os
 	# vértices herdam os quatro pesos do vértice corporal mais próximo,
