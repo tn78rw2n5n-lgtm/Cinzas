@@ -230,7 +230,7 @@ static func passos() -> Array:
 		_p(0.0, "JOSIAS: Esse menino, quando era pequeno, era o primeiro a sentar na mesa.", COZ_DOIS_AJ, "gesto:josias:olhar_marley;gesto:marley:olhar_josias;gesto:marley:escuta;gesto:marley:apoia_maos;gesto:amaric:escuta;gesto:amaric:apoia_maos;gesto:josias:apoia_maos;anim:amaric:comer", [], {"corte": true}),
 		_p(0.0, "MARLEY: Vô, eu tava assistindo uma coisa.", COZ_MARLEY, "gesto:marley:olhar_josias;gesto:josias:olhar_marley;gesto:marley:hesita", [], {"corte": true}),
 		_p(0.0, "MARQUISE: Uma coisa muito importante, pelo visto. Tive que chamar umas três vezes.", COZ_MARQUISE, "gesto:marquise:olhar_marley;gesto:marley:olhar_marquise;gesto:marley:desconforto;gesto:marquise:enfase", [], {"corte": true}),
-		_p(0.0, "AMARIC: Deixa o menino. Deve estar resolvendo os problemas do país.", COZ_AMARIC, "gesto:amaric:olhar_marley;gesto:marley:olhar_amaric;", [], {"corte": true}),
+		_p(0.0, "AMARIC: Deixa o menino. Deve estar resolvendo os problemas do país.", COZ_AMARIC, "gesto:amaric:olhar_marley;gesto:marley:olhar_amaric;gesto:marley:ajusta_postura;gesto:josias:reage_escuta;", [], {"corte": true}),
 		_p(0.0, "MARLEY: Exatamente. Tô trabalhando pra melhorar o Brasil.", COZ_MARLEY, "gesto:marley:olhar_amaric;gesto:amaric:olhar_marley;gesto:josias:olhar_marley;gesto:marquise:olhar_marley;anim:josias:comer", [], {"corte": true}),
 		_p(0.0, "JOSIAS: Então começa lavando os pratos depois.", COZ_JOSIAS, "gesto:josias:expr_alegria;gesto:josias:olhar_marley;", [], {"corte": true}),
 		_p(2.0, "[Amaric ri]", COZ_AMARIC, "risada:amaric", [], {"corte": true}),
