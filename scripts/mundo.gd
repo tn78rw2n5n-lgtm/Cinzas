@@ -19,6 +19,7 @@ const TapeteSalaScene := preload("res://scenes/tapete_sala.tscn")
 const CamaQuartoAntesScene := preload("res://scenes/cama_quarto_antes.tscn")
 const AcessoriosSofaAntesScene := preload("res://scenes/acessorios_sofa_antes.tscn")
 const MesaCabeceiraAntesScene := preload("res://scenes/mesa_cabeceira_antes.tscn")
+const GuardaRoupaAntesScene := preload("res://scenes/guarda_roupa_antes.tscn")
 const Visual := preload("res://scripts/visual.gd")
 const Audio := preload("res://scripts/audio_sintetico.gd")
 
@@ -4052,15 +4053,11 @@ func _moveis_antes() -> void:
 		Vector3(0.02, 0.6, 0.8), Color(0.5, 0.36, 0.23), false)
 	C.esfera(porta_quarto, "MacanetaPortaQuarto", Vector3(-0.07, 1.02, 0.98),
 		0.035, Color(0.65, 0.58, 0.42), Vector3.ONE, false, 0.35)
-	# Guarda-roupa reto com portas e puxadores.
-	C.caixa(raiz, "GuardaRoupaAntes", Vector3(-4.02, 1.05, -11.6), Vector3(0.68, 2.1, 1.6), Color(0.52, 0.38, 0.25), false, Vector3.ZERO, 0.82, 0.0, 0.0, 0.0, "madeira")
-	C.caixa(raiz, "CornijaGuardaRoupa", Vector3(-4.0, 2.13, -11.6), Vector3(0.74, 0.07, 1.68), Color(0.46, 0.32, 0.2), false, Vector3.ZERO, 0.82, 0.0, 0.0, 0.0, "madeira")
-	C.caixa(raiz, "RodapeGuardaRoupa", Vector3(-3.68, 0.06, -11.6), Vector3(0.04, 0.12, 1.56), Color(0.44, 0.3, 0.19), false)
-	for i: int in 2:
-		C.caixa(raiz, "PortaGuardaRoupa", Vector3(-3.66, 1.05, -12.0 + float(i) * 0.8), Vector3(0.03, 1.92, 0.74), Color(0.5, 0.36, 0.23), false, Vector3.ZERO, 0.82, 0.0, 0.0, 0.0, "madeira")
-		C.caixa(raiz, "MolduraPortaGuarda", Vector3(-3.64, 1.32, -12.0 + float(i) * 0.8), Vector3(0.018, 1.1, 0.56), Color(0.46, 0.32, 0.2), false)
-		C.caixa(raiz, "MolduraPortaGuardaBaixa", Vector3(-3.64, 0.42, -12.0 + float(i) * 0.8), Vector3(0.018, 0.55, 0.56), Color(0.46, 0.32, 0.2), false)
-		C.cilindro(raiz, "PuxadorGuarda", Vector3(-3.62, 1.05, -11.68 + float(i) * 0.16), 0.018, 0.018, 0.22, Color(0.62, 0.58, 0.45), false, Vector3.ZERO, 8, 0.4)
+	# Guarda-roupa de madeira com duas folhas, molduras e puxadores metálicos.
+	var guarda_roupa_antes: Node3D = GuardaRoupaAntesScene.instantiate() as Node3D
+	guarda_roupa_antes.name = "GuardaRoupaAntes"
+	guarda_roupa_antes.position = Vector3(-4.02, 0.0, -11.6)
+	raiz.add_child(guarda_roupa_antes)
 	# Mesa de cabeceira completa: gaveta, ferragens, pés, prateleira e abajur.
 	var mesa_cabeceira: Node3D = MesaCabeceiraAntesScene.instantiate() as Node3D
 	mesa_cabeceira.name = "MesaCabeceiraAntes"
