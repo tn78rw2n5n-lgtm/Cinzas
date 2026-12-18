@@ -1958,15 +1958,19 @@ func _proximo_passo() -> void:
 ## Quem fala gesticula/move a boca; risada liga o rindo de quem ri.
 ## Texto da legenda intacto — só leitura do prefixo do roteiro.
 func _atualizar_falante(legenda: String) -> void:
+	# Normaliza o início da legenda antes de identificar o falante:
+	# uma indentação acidental não pode deixar a boca/LOD no ator errado.
+	var texto: String = legenda.strip_edges()
+	var texto_maiusculo: String = texto.to_upper()
 	# Foco do orçamento de LOD acompanha quem fala no prólogo (no
 	# intervalo sem legenda volta pro Marley, plano respirando).
 	if _etapa == Etapa.PROLOGO and not _passos.is_empty():
-		_definir_cutscene_otim(true, _foco_da_fala(legenda))
+		_definir_cutscene_otim(true, _foco_da_fala(texto))
 	var falante: String = ""
 	for nome: String in ["marley", "amaric", "marquise", "josias"]:
-		if legenda.begins_with(nome.to_upper() + ":"):
+		if texto_maiusculo.begins_with(nome.to_upper() + ":"):
 			falante = nome
-	var todos_riem: bool = "todos riem" in legenda
+	var todos_riem: bool = "todos riem" in texto_maiusculo
 	for nome: String in ["marley", "amaric", "marquise", "josias"]:
 		var corpo: Node = _corpo_de(nome)
 		if corpo == null:
@@ -1976,10 +1980,11 @@ func _atualizar_falante(legenda: String) -> void:
 		# o celular na mão (aí o gesto celular manda nos braços).
 		var marley_sentado: bool = nome == "marley" and bool(corpo.get("sentado"))
 		corpo.set("gesticulando", nome == falante and not marley_sentado)
-		corpo.set("rindo", todos_riem or (("ri]" in legenda or "ri da própria" in legenda) and nome == "amaric"))
+		corpo.set("rindo", todos_riem or (("RI]" in texto_maiusculo or "RI DA PRÓPRIA" in texto_maiusculo) and nome == "amaric"))
 		corpo.set("gestos_idle", nome != "josias")
-		# Olhar: ouvintes olham pra quem fala; quem fala olha pro
-		# Marley (ou pra mesa, se é o Marley falando no jantar).
+		# Olhos e cabeça miram a altura real do rosto do interlocutor,
+		# não apenas o yaw do tronco. Isso evita que personagens sentados
+		# olhem para o peito ou acima da cabeça de quem está em pé.
 		var ator: Node3D = _marley if nome == "marley" else _atores.get(nome)
 		var alvo_nome: String = falante
 		if alvo_nome == "" or alvo_nome == nome:
@@ -1989,7 +1994,13 @@ func _atualizar_falante(legenda: String) -> void:
 			var dir_alvo: Vector3 = alvo.global_position - ator.global_position
 			var yaw_alvo: float = atan2(dir_alvo.x, dir_alvo.z)
 			var desvio: float = clampf(wrapf(yaw_alvo - ator.rotation.y, -PI, PI), -0.55, 0.55)
-			corpo.set("olhar_desvio", Vector2(desvio, 0.04))
+			corpo.set("olhar_desvio", Vector2(desvio, 0.0))
+			if corpo.has_method("olhar_para"):
+				var altura_alvo: float = float(alvo.get("_altura")) if alvo.get("_altura") != null else 1.7
+				var ponto_olhos: Vector3 = alvo.global_position + Vector3.UP * altura_alvo * 0.93
+				corpo.call("olhar_para", ponto_olhos)
+		elif corpo.has_method("limpar_olhar"):
+			corpo.call("limpar_olhar")
 
 func _acao_prologo(acao: String) -> void:
 	# Gestos e risadas têm sintaxe própria: "gesto:<ator>:<tipo>".
