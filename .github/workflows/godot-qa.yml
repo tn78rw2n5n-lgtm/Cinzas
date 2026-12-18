@@ -38,6 +38,9 @@ jobs:
       - name: Import project resources
         run: godot --headless --editor --path . --quit
 
+      - name: Boot main menu scene
+        run: godot --headless --path . --quit-after 3
+
       - name: Test core systems
         run: godot --headless --verbose --path . --script res://scripts/core/testes/teste_core.gd
 
@@ -46,3 +49,6 @@ jobs:
 
       - name: Test AI and integrated systems
         run: godot --headless --path . --script res://scripts/ia/testes_headless.gd
+
+      - name: Test optimizer shadow ownership
+        run: godot --headless --path . --script res://scripts/sistemas/testes/teste_otimizacao.gd
