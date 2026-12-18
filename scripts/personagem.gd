@@ -2609,6 +2609,11 @@ func _aplicar_gesto_diretor(tipo: String, t: float, dur: float,
 			e["omb_d"] = (e["omb_d"] as Vector3).lerp(Vector3(0.045, 0.025, 0.065), env)
 			e["cot_d"] = (e["cot_d"] as Vector3).lerp(Vector3(-0.16, -0.035, 0), env)
 			e["tronco"] = (e["tronco"] as Vector3) + Vector3(-0.018 * env, 0, 0)
+		"concorda":
+			var nod: float = sin(kd * PI) * env
+			e["cabeca_pitch"] = float(e["cabeca_pitch"]) + 0.085 * nod
+			e["tronco"] = (e["tronco"] as Vector3) + Vector3(0.018 * nod, 0, 0)
+			e["omb_e"] = (e["omb_e"] as Vector3).lerp(Vector3(-0.018, 0, -0.012), env)
 		"risada":
 			e["omb_e"] = (e["omb_e"] as Vector3).lerp(Vector3(-0.3, 0, -0.45), env)
 			e["omb_d"] = (e["omb_d"] as Vector3).lerp(Vector3(-0.3, 0, 0.45), env)
