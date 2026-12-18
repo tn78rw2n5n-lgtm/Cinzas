@@ -120,8 +120,12 @@ zero pelo botão real da pausa.
   comportamento. Não considerar a dificuldade como pendência aberta.
   **Validação pendente:** percorrer Fácil/Normal/Difícil no aparelho e
   confirmar percepção, dano recebido, exposição, cura e quantidade de loot.
-- **Salvar checkpoint na pausa durante o prólogo** é recusado em
-  silêncio (sem feedback no botão).
+- **Salvar checkpoint durante o prólogo — nota histórica superada
+  (2026-12-18):** a recusa continua intencional (não existe posição
+  pós-prólogo para retomar), mas já não é silenciosa. `gameplay.gd`
+  chama `_avisar_resultado_salvar("prologo")`; `hud.gd` traduz isso
+  em mensagem explícita: o checkpoint libera assim que Marley acorda
+  nos escombros. A linha antiga não é uma pendência atual.
 - Faca e garrafa ficam a <1 m: o candidato de interação pode ser a
   vizinha da frente; o texto do botão corresponde ao item pego, mas
   vale afastar os itens ou pesar mais a distância no candidato.
