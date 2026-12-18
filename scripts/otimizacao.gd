@@ -181,6 +181,8 @@ var _iniciado: bool = false
 var _sombras_externas: bool = false
 # Cenas com skyline/escala próprios podem manter faixas explícitas.
 var _faixas_externas: bool = false
+# Cena pode manter seus materiais/cull_mode autorais sem auditoria de superfícies.
+var _backface_externo: bool = false
 var _tempo_setor: float = 0.0
 var _tempo_lod: float = 0.0
 var _tempo_debug: float = 0.0
@@ -250,6 +252,11 @@ func definir_sombras_externas(ativas: bool) -> void:
 ## Faixas explícitas continuam intactas; setores e demais orçamentos seguem ativos.
 func definir_faixas_externas(ativas: bool) -> void:
 	_faixas_externas = ativas
+
+
+## Não reescreve cull_mode nem consulta superfícies dos materiais da cena.
+func definir_backface_externo(ativo: bool) -> void:
+	_backface_externo = ativo
 
 
 ## Nível 0 Baixa, 1 Média, 2 Alta (o Config chama via sinal; manual ok).
@@ -1020,7 +1027,8 @@ func _auditar() -> void:
 			geometrias.append(chunk)
 	_auditar_malhas(geometrias)
 	_auditar_particulas(geometrias)
-	_auditar_backface(geometrias)
+	if not _backface_externo:
+		_auditar_backface(geometrias)
 	_relatorio["setores"] = _setores.size()
 	_relatorio["luzes_gerenciadas"] = _luzes.size()
 	_relatorio["auditoria_ms"] = snappedf(
