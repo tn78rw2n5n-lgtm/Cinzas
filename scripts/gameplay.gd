@@ -143,6 +143,7 @@ var _celular_transicao: float = 1.0
 var _celular_de: Transform3D
 var _esqueleto_marley: Skeleton3D
 var _coleta_ik_tween: Tween
+var _coleta_atraso_tween: Tween
 var _gesto_celular_t: float = 0.0
 var _anim_parar_em: Dictionary = {}  # ator -> s restantes p/ parar_animacao()
 const SENTADO_Y: float = 0.06  # compensa bacia sentada afundada no assento
@@ -2922,14 +2923,19 @@ func _interagir() -> void:
 func _animar_coleta_visual(item: Node3D) -> void:
 	if not is_instance_valid(_corpo_marley):
 		return
+	if _coleta_atraso_tween != null and _coleta_atraso_tween.is_running():
+		_coleta_atraso_tween.kill()
+	if _coleta_ik_tween != null and _coleta_ik_tween.is_running():
+		_coleta_ik_tween.kill()
+		_corpo_marley.call("limpar_alvo_ik_mao", "d")
 	if _corpo_marley.has_method("tocar_animacao"):
 		_corpo_marley.call("tocar_animacao", "pegar_objeto", 1.9)
 	if not is_instance_valid(item):
 		return
 	# O alvo é avaliado depois da antecipação/inclinação do corpo.
-	var atraso := create_tween()
-	atraso.tween_interval(0.48)
-	atraso.tween_callback(_ativar_ik_coleta.bind(item))
+	_coleta_atraso_tween = create_tween()
+	_coleta_atraso_tween.tween_interval(0.48)
+	_coleta_atraso_tween.tween_callback(_ativar_ik_coleta.bind(item))
 
 
 func _ativar_ik_coleta(item: Node3D) -> void:
