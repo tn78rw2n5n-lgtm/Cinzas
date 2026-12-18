@@ -683,6 +683,10 @@ const _ATOR_NO_CENA: Dictionary = {
 func _aplicar_perfil_atuacao(identidade: String) -> void:
 	var ajuste: Dictionary = {}
 	match identidade:
+		"marley":
+			ajuste = {"gesto": 0.88, "respiracao": 1.04, "peso": 0.82,
+				"apoio": 0.04, "tensao": 1.02, "piscar": 1.08,
+				"assimetria": 0.025}
 		_:
 			return
 	_ind_gesto_amp = clampf(_ind_gesto_amp * float(ajuste.get("gesto", 1.0)), 0.55, 1.35)
