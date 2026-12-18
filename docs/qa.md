@@ -126,9 +126,12 @@ zero pelo botão real da pausa.
   chama `_avisar_resultado_salvar("prologo")`; `hud.gd` traduz isso
   em mensagem explícita: o checkpoint libera assim que Marley acorda
   nos escombros. A linha antiga não é uma pendência atual.
-- Faca e garrafa ficam a <1 m: o candidato de interação pode ser a
-  vizinha da frente; o texto do botão corresponde ao item pego, mas
-  vale afastar os itens ou pesar mais a distância no candidato.
+- **Faca/garrafa próximas — cobertura automatizada adicionada em 2026-12-18:**
+  `teste_sistemas.gd` agora verifica seleção por direção, troca ao virar
+  o olhar, filtro por etapa, alcance horizontal em balcão, contato imediato,
+  bloqueio de interações desabilitadas e coleta de uso único. A sensação
+  tátil e a leitura do botão com os dois objetos próximos ainda precisam
+  de conferência no iPhone 13.
 - Prólogo inteiro no harness mede ~480 s simulados com passos de
   0,5 s (quantização: 135 passos arredondam pra cima); o roteiro
   (`Prologo.duracao_total()`, exibição + intervalos) é 397 s ≈
@@ -138,7 +141,7 @@ zero pelo botão real da pausa.
   falso positivo conhecido: nas cenas o autoload existe e o smoke
   roda com zero `SCRIPT ERROR`.
 
-## Resultados (2026-12-17, Godot 4.3 headless nesta VM)
+## Frente Y — regressão da interação contextual (2026-12-18)\n\nExpandida a suíte `scripts/sistemas/testes/teste_sistemas.gd` com testes determinísticos do seletor usado pelos pertences: prioridade de prefixo, escolha pelo olhar entre faca/garrafa, histerese ao trocar de alvo, distância horizontal para itens sobre balcão, exclusão de objetos atrás, tolerância de contato, interações desabilitadas e coleta de uso único. A execução desta nova cobertura ainda está pendente; não contabilizar como aprovada até rodar no Godot 4.3. A validação visual/tátil do botão continua sendo feita no aparelho.\n\n## Resultados (2026-12-17, Godot 4.3 headless nesta VM)
 
 | Suíte | Resultado |
 |---|---|
