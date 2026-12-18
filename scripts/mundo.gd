@@ -14,6 +14,7 @@ const PrateleiraCozinhaScene := preload("res://scenes/prateleira_cozinha.tscn")
 const UtensiliosFogaoScene := preload("res://scenes/utensilios_fogao.tscn")
 const PiaCozinhaScene := preload("res://scenes/pia_cozinha.tscn")
 const CortinaSalaScene := preload("res://scenes/cortina_sala.tscn")
+const MolduraFotoScene := preload("res://scenes/moldura_foto.tscn")
 const Visual := preload("res://scripts/visual.gd")
 const Audio := preload("res://scripts/audio_sintetico.gd")
 
@@ -3340,8 +3341,10 @@ func _decoracao_casa() -> void:
 	# Quadros na parede da sala (um é a foto da família emoldurada).
 	for i: int in 3:
 		var qx: float = -3.6 + float(i) * 1.15
-		C.caixa(self, "Quadro", Vector3(qx, 2.05, -14.8), Vector3(0.85, 0.65, 0.05), Color(0.35, 0.24, 0.15), false)
-		C.caixa(self, "PassePartout", Vector3(qx, 2.05, -14.772), Vector3(0.76, 0.56, 0.015), Color(0.92, 0.9, 0.84), false)
+		var moldura_foto: Node3D = MolduraFotoScene.instantiate() as Node3D
+		moldura_foto.name = "QuadroFamilia_%d" % i
+		moldura_foto.position = Vector3(qx, 2.05, -14.8)
+		add_child(moldura_foto)
 		_plano_imagem(self, "FotoQuadro", Vector3(qx, 2.05, -14.76), Vector2(0.68, 0.48),
 			Vector3.ZERO, ["praia", "familia", "farol"][i])
 	# Cortina da janela da frente: só-antes (depois resta a queimada
