@@ -453,20 +453,29 @@ static func conjunto(tipo: String) -> Dictionary:
 					tom *= 0.92 + 0.15 * smoothstep(0.3, 0.8, b)
 					rug = 0.99
 				"tecido":
-					var trama: float = 0.5 + 0.5 * sin(u * TAU * 30.0) * sin(v * TAU * 30.0)
-					h = 0.5 + (trama - 0.5) * 0.045 + (md - 0.5) * 0.06
-					tom = 0.97 + trama * 0.03 + (b - 0.5) * 0.06  # desbotado leve
-					rug = 1.0
+					# Trama cruzada de fios, com urdume ligeiramente irregular,
+					# microfiapos e variação de tingimento em escala larga.
+					var urdume: float = sin((u * 44.0 + (md - 0.5) * 0.9) * TAU)
+					var trama_fio: float = sin((v * 38.0 + (f - 0.5) * 0.7) * TAU)
+					var cruzamento: float = urdume * trama_fio
+					var fiapo: float = smoothstep(0.82, 0.98, f + (b - 0.5) * 0.22)
+					var trama: float = 0.5 + cruzamento * 0.32 + urdume * 0.12
+					h = 0.5 + cruzamento * 0.035 + (md - 0.5) * 0.045 + fiapo * 0.012
+					tom = 0.955 + cruzamento * 0.025 + (b - 0.5) * 0.055 - fiapo * 0.018
+					rug = 0.94 + trama * 0.06
 				"ceramica":
-					# Piso ceramico: placas 4x4, rejunte, trinca e sujeira.
+					# Esmalte com nuvens tonais suaves, microcasca de laranja,
+					# juntas e raras marcas de uso; placa continua legivel.
 					var rejunte: float = maxf(col_aux[x], row_aux[y])
 					var placa: float = float(((x >> 5) * 7 + (y >> 5) * 13) % 5) / 5.0
-					var trinca: float = smoothstep(0.986, 0.999, 1.0 - absf(b * 2.0 - 1.0))
-					h = 0.66 + (f - 0.5) * 0.02 - rejunte * 0.12 - trinca * 0.1
-					tom = 0.96 + placa * 0.03 + (f - 0.5) * 0.02
-					tom = lerpf(tom, 0.88, rejunte)
-					tom *= (1.0 - trinca * 0.28) * (0.95 + 0.09 * smoothstep(0.3, 0.8, md))
-					rug = lerpf(0.34 + f * 0.14, 0.92, rejunte)
+					var trinca: float = smoothstep(0.989, 0.9995, 1.0 - absf(b * 2.0 - 1.0))
+					var esmalte: float = (md - 0.5) * 0.045 + (f - 0.5) * 0.018
+					var poro_esmalte: float = smoothstep(0.91, 0.99, ce) * 0.025
+					h = 0.66 + esmalte * 0.28 - rejunte * 0.12 - trinca * 0.1 - poro_esmalte
+					tom = 0.965 + placa * 0.022 + esmalte - poro_esmalte * 0.45
+					tom = lerpf(tom, 0.86, rejunte)
+					tom *= (1.0 - trinca * 0.28) * (0.96 + 0.07 * smoothstep(0.3, 0.8, md))
+					rug = lerpf(0.3 + f * 0.12 + poro_esmalte, 0.92, rejunte)
 				"folhagem":
 					# Massa de folhas: celulas = tufos, variacao verde seca.
 					var tufo: float = ce
