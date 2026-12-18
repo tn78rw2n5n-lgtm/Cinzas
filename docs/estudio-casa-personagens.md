@@ -7,7 +7,7 @@ A cena `scenes/estudio_casa.tscn` é uma cena de trabalho isolada. Ela monta a c
 1. Atualize o projeto na branch `realismo-cinematografico-cc0`.
 2. Abra `scenes/estudio_casa.tscn` no Godot/Xogot.
 3. Execute a cena atual.
-4. No inspetor do nó raiz, altere `enquadramento` entre `ROSTO` e `CORPO`.
+4. A bancada abre por padrão em `CORPO` para avaliar silhueta e figurino. No inspetor do nó raiz, altere `enquadramento` para `ROSTO` quando quiser revisar o close facial.
 5. Selecione `era_visual` no nó MarleyEstudio: `antes` mostra a aparência limpa do jantar; `depois` mostra a versão com sujeira/fuligem.
 6. Selecione `lod_visual`: `perto` para inspeção facial; `medio` para avaliar o custo e a leitura em distância de jogo.
 
@@ -28,4 +28,4 @@ A cena e os scripts estão no GitHub, mas precisam ser executados no Godot para 
 
 ## Roupa aprovada do Marley — reconstrução
 
-A roupa-piloto é polo preta fosca e bermuda jeans azul. A bancada usa `roupa_override=true`, `bermuda=true` e `botoes=true` para impedir que a identidade do elenco sobrescreva as cores escolhidas. A camada de bermuda atual é somente uma prévia de cor: o corte real da malha, a gola polo em volume, a carcela, os bolsos e as costuras precisam ser modelados como geometria/UV antes da aprovação final. Não confundir a prévia com asset final.
+A roupa-piloto é polo preta fosca e bermuda jeans azul. A bancada usa `roupa_override=true`, `bermuda=true` e `polo=true` para impedir que a identidade do elenco sobrescreva as cores escolhidas. A polo agora tem carcela curta com dois pontos de botão e leitura inicial das pontas da gola; a bermuda tem barra tonal, linha de pesponto e variação de superfície inspirada em denim. Ainda são detalhes de cor na camada procedural, não geometria independente: o corte real da malha, gola em volume, bolsos e costuras físicas continuam pendentes. Não confundir este avanço de lookdev com figurino final.
