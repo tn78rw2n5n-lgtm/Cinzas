@@ -495,26 +495,29 @@ void fragment() {
 	base = mix(base, vec3(dot(base, vec3(0.333))), 0.34);
 	float k = altura / 1.8;
 	float by = v_cor.a * altura;
-	// Mancha larga de tom (sangue sob a pele não é uniforme).
+	// Variação dérmica em três escalas: subtom largo, rubor suave e
+	// pequenas diferenças locais (sem transformar pele em mármore).
 	float mancha = ruido(UV * 9.0 + semente);
-	base *= 0.996 + 0.008 * mancha;
+	float subtom = ruido(UV * 23.0 + semente * 1.7);
+	base *= 0.989 + 0.018 * mancha;
+	base *= mix(vec3(0.99, 0.965, 0.95), vec3(1.012, 0.99, 0.982), subtom);
 	float poro = 0.0;
 	float fade_poro = 0.0;
 	if (nivel > 0) {
-		// Poro: células finas em UV com fade antes de cintilar.
+		// Poro e microtextura: contraste baixo, fade antes de cintilar.
 		vec2 uv_p = UV * 1500.0;
 		fade_poro = clamp(1.1 - fwidth(uv_p.x) * 1.6, 0.0, 1.0)
 			* clamp(1.1 - fwidth(uv_p.y) * 1.6, 0.0, 1.0);
 		poro = ruido(uv_p + semente * 7.0);
 		float poro2 = ruido(uv_p * 0.37 + 31.0);
-		base *= 1.0 - smoothstep(0.62, 0.95, poro) * 0.020 * fade_poro;
-		base *= 0.991 + 0.018 * poro2 * fade_poro;
-		// Relevo de poro um pouco mais legível em close, ainda
-		// abaixo do limiar de granulação à distância no iPhone.
-		vec3 nmap = vec3(0.5 + (poro - 0.5) * 0.19 * fade_poro,
-			0.5 + (poro2 - 0.5) * 0.19 * fade_poro, 1.0);
+		float micro_poro = smoothstep(0.64, 0.94, poro);
+		base *= 1.0 - micro_poro * 0.024 * fade_poro;
+		base *= 0.989 + 0.021 * poro2 * fade_poro;
+		// Relevo de poro e pequenas irregularidades da superfície.
+		vec3 nmap = vec3(0.5 + (poro - 0.5) * 0.22 * fade_poro,
+			0.5 + (poro2 - 0.5) * 0.21 * fade_poro, 1.0);
 		NORMAL_MAP = normalize(nmap);
-		NORMAL_MAP_DEPTH = 0.10;
+		NORMAL_MAP_DEPTH = 0.12;
 	}
 	// Veia/tendão do antebraço e dorso da mão: estrias azuladas
 	// alongadas, só na faixa de altura do braço e longe do tronco.
