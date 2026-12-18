@@ -1,4 +1,4 @@
-# Arquitetura — Cinzas de Aracaju
+# Arquitetura — Cinzas
 
 Mapa de sistemas, dependências, núcleo reutilizável (`scripts/core/`),
 IA/sistemas, suíte de testes consolidada e auditoria de
