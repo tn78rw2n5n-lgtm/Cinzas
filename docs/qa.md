@@ -167,7 +167,9 @@ Expandida a suíte `scripts/sistemas/testes/teste_sistemas.gd` com testes determ
 | Core (`teste_core.gd`) | 125/125 |
 | Sistemas (`teste_sistemas.gd`) | 65/65 |
 | IA+sistemas (`testes_headless.gd`) | 109/109 |
-| Total | 299 checagens; execução concluída com sucesso |
+| Otimizador (`teste_otimizacao.gd`) | 2/2 |
+| Animações do diretor (`teste_animacoes_diretor.gd`) | 25/25 |
+| Total | 326 checagens; execução concluída com sucesso |
 
 Observação do CI: `teste_core.gd` termina com exit 0, mas o Godot reporta `ObjectDB instances leaked at exit` e `3 resources still in use at exit`. As 125 checagens passam; o aviso de liberação de recursos fica registrado para investigação separada, sem mascará-lo como falha funcional.
 Observação do CI: `teste_core.gd` termina com exit 0, mas o Godot reporta `ObjectDB instances leaked at exit` e `3 resources still in use at exit`. As 125 checagens passam; o aviso de liberação de recursos fica registrado para investigação separada, sem mascará-lo como falha funcional.
@@ -347,7 +349,7 @@ controle nem o visual do piso enterrado no iPhone 13.
   MultiMeshes convertidos em lotes menores.
 - O workflow inclui boot headless da cena principal e teste dedicado da
   política de sombras/faixas. Execução CI #20, Godot 4.3: boot concluído;
-  core 125/125, sistemas 65/65, IA+integração 109/109, otimizador 2/2 —
-  301 checagens, 0 `SCRIPT ERROR`. O renderer dummy ainda imprime
+  core 125/125, sistemas 65/65, IA+integração 109/109, otimizador 2/2,
+  animações do diretor 25/25 — 326 checagens, 0 `SCRIPT ERROR`. O renderer dummy ainda imprime
   `Parameter "m" is null` no boot e o core mantém aviso de três recursos
   em uso ao sair. A medição no iPhone 13 continua pendente.
