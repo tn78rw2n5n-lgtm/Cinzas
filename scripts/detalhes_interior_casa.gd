@@ -138,9 +138,9 @@ func _montar_detritos_piso() -> void:
 	# Manchas de pó muito discretas, quebradas em polígonos para evitar
 	# círculos perfeitos ou decals de borda artificial.
 	poeira.tri(Vector3(-4.27, 0.012, -8.42), Vector3(-3.96, 0.012, -8.51), Vector3(-4.08, 0.012, -8.91), Color(0.31, 0.29, 0.26))
-	poeira.tri(Vector3(-4.27, 0.012, -8.42), Vector3(-4.08, 0.012, -8.91), Vector3(-4.34, 0.012, -8.79), Color(0.29, 0.27, 0.24, 0.48))
+	poeira.tri(Vector3(-4.27, 0.012, -8.42), Vector3(-4.08, 0.012, -8.91), Vector3(-4.34, 0.012, -8.79), Color(0.29, 0.27, 0.24))
 	poeira.tri(Vector3(-4.28, 0.012, -13.10), Vector3(-3.99, 0.012, -13.17), Vector3(-4.13, 0.012, -13.56), Color(0.33, 0.30, 0.26))
-	poeira.tri(Vector3(-4.28, 0.012, -13.10), Vector3(-4.13, 0.012, -13.56), Vector3(-4.35, 0.012, -13.43), Color(0.31, 0.28, 0.24, 0.42))
+	poeira.tri(Vector3(-4.28, 0.012, -13.10), Vector3(-4.13, 0.012, -13.56), Vector3(-4.35, 0.012, -13.43), Color(0.31, 0.28, 0.24))
 	var cacos_mi: MeshInstance3D = cacos.fechar("FragmentosRebocoPiso", C.material_vertice("concreto", 0.98))
 	var poeira_mi: MeshInstance3D = poeira.fechar("PoeiraAcumuladaRodape", C.material_vertice("concreto", 1.0))
 	add_child(cacos_mi)
@@ -183,6 +183,7 @@ func _montar_revestimento_cozinha() -> void:
 func _montar_eletrica() -> void:
 	var placas := C.Malha.new()
 	var detalhes := C.Malha.new()
+	var parafusos := C.Malha.new()
 	var branco := Color(0.72, 0.70, 0.64)
 	var sombra := Color(0.16, 0.17, 0.17)
 
@@ -190,17 +191,28 @@ func _montar_eletrica() -> void:
 	placas.caixa(Vector3(-4.342, 1.42, -10.0), Vector3(0.035, 0.19, 0.13), branco)
 	detalhes.caixa(Vector3(-4.315, 1.42, -10.0), Vector3(0.012, 0.075, 0.035), sombra)
 	detalhes.caixa(Vector3(-4.292, 1.42, -10.0), Vector3(0.014, 0.012, 0.075), Color(0.88, 0.86, 0.78))
+	# Cabeças dos parafusos embutidas na placa, sem peças físicas separadas.
+	for y_off: float in [-0.072, 0.072]:
+		parafusos.viga(Vector3(-4.289, 1.42 + y_off, -10.0),
+			Vector3(-4.284, 1.42 + y_off, -10.0), 0.009,
+			Color(0.32, 0.32, 0.30), 8)
 
 	# Tomada baixa na parede da cozinha: placa, dois alojamentos e pinos.
 	placas.caixa(Vector3(4.365, 0.42, -12.05), Vector3(0.035, 0.16, 0.19), branco)
 	for z_off: float in [-0.045, 0.045]:
 		detalhes.caixa(Vector3(4.337, 0.42, -12.05 + z_off), Vector3(0.012, 0.07, 0.035), sombra)
 		detalhes.caixa(Vector3(4.329, 0.42, -12.05 + z_off), Vector3(0.009, 0.012, 0.012), Color(0.82, 0.8, 0.72))
+	for y_off: float in [-0.058, 0.058]:
+		parafusos.viga(Vector3(4.343, 0.42 + y_off, -12.05),
+			Vector3(4.338, 0.42 + y_off, -12.05), 0.008,
+			Color(0.30, 0.30, 0.28), 8)
 
 	var placas_mi: MeshInstance3D = placas.fechar("PlacasEletricas", C.material_vertice("generico", 0.9))
 	var detalhes_mi: MeshInstance3D = detalhes.fechar("DetalhesEletricos", C.material_vertice("generico", 0.82))
+	var parafusos_mi: MeshInstance3D = parafusos.fechar("ParafusosEletricos", C.material_vertice("metal_pintado", 0.88))
 	add_child(placas_mi)
 	add_child(detalhes_mi)
+	add_child(parafusos_mi)
 
 
 func _montar_luminaria_danificada() -> void:
