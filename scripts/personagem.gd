@@ -599,8 +599,8 @@ func _aplicar_boca(abertura: float, largura: float, dy: float,
 					esc_base.z)
 			"LabioInferior":
 				peca.position = pos_base + Vector3(0.0,
-					-a_pos * 0.0060 * k + aperto * 0.0036 * k,
-					-a_pos * 0.0011 * k)
+					-a_pos * 0.0080 * k + aperto * 0.0042 * k,
+					-a_pos * 0.0018 * k)
 				peca.scale = Vector3(esc_base.x * (1.0 - 0.05 * a_pos),
 					esc_base.y * (1.0 - 0.20 * a_pos + 0.08 * aperto),
 					esc_base.z)
