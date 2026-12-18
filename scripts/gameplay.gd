@@ -2339,7 +2339,9 @@ func _processar_prologo(delta: float) -> void:
 	var duracao: float = _duracao_atual
 	_prologo_t += delta
 	var k: float = clampf(_prologo_t / duracao, 0.0, 1.0)
-	var suave: float = k * k * (3.0 - 2.0 * k)
+	# Smootherstep (5ª ordem): velocidade e aceleração chegam a zero
+	# nas duas pontas do plano, reduzindo a sensação de câmera robótica.
+	var suave: float = k * k * k * (k * (k * 6.0 - 15.0) + 10.0)
 	# Câmera dirigida: desliza entre planos (ou fica no corte), com deriva
 	# lenta dentro do plano, FOV interpolado e tremor na explosão.
 	var pos: Vector3 = _cam_de.lerp(_cam_para, suave) + _deriva_atual * k
