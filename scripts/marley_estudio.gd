@@ -2,7 +2,7 @@ extends Node3D
 ## Ator de referência do Marley para inspeção de rosto, roupa e silhueta.
 ## A sequência de atuação é apenas ferramenta de revisão; não afeta a campanha.
 ##
-## O padrão é "antes": a aparência limpa do jantar em família. Use
+## Roupa-piloto aprovada: polo preta e bermuda jeans azul. O padrão é "antes": a aparência limpa do jantar em família. Use
 ## "depois" apenas para inspecionar a sujeira/fuligem da fase pós-explosão.
 
 @export_enum("antes", "depois") var era_visual: String = "antes"
@@ -32,8 +32,11 @@ func _ready() -> void:
 		"identidade": "marley",
 		"altura": 1.9,
 		"pele": Color(0.70, 0.54, 0.44),
-		"camisa": Color(0.31, 0.36, 0.41),
-		"calca": Color(0.24, 0.27, 0.36),
+		"camisa": Color(0.018, 0.020, 0.024), # polo preta fosca
+		"calca": Color(0.105, 0.205, 0.335), # jeans azul escuro
+		"roupa_override": true,
+		"bermuda": true,
+		"botoes": true,
 		"cabelo": Color(0.09, 0.06, 0.04),
 		"olhos": Color(0.12, 0.32, 0.16),
 		"cavanhaque": true,
