@@ -60,7 +60,7 @@ material_override = SubResource("Material_toalha")
 
 [node name="BarraCentroMesa" type="MeshInstance3D" parent="."]
 position = Vector3(3.24, 0.779, -13.4)
-scale = Vector3(1, 1, 1)
+scale = Vector3(1, 0.5, 0.12)
 mesh = SubResource("Mesh_toalha")
 material_override = SubResource("Material_borda")
 
