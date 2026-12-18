@@ -19,12 +19,12 @@ extends Node3D
 const PersonagemScript := preload("res://scripts/personagem.gd")
 
 const SEQUENCIA_ROSTO: Array[Dictionary] = [
-	{"expressao": "neutro", "duracao": 2.2, "fala": false, "olhar": Vector3(0.0, 1.62, -8.4), "dor": 0.0, "cansaco": 0.0, "curvado": false, "gesto": ""},
-	{"expressao": "surpresa", "duracao": 1.9, "fala": true, "olhar": Vector3(-0.42, 1.72, -8.4), "dor": 0.0, "cansaco": 0.0, "curvado": false, "gesto": "reage_escuta"},
-	{"expressao": "medo", "duracao": 2.4, "fala": false, "olhar": Vector3(0.48, 1.58, -8.4), "dor": 0.08, "cansaco": 0.08, "curvado": true, "gesto": "olhar"},
-	{"expressao": "tristeza", "duracao": 2.8, "fala": true, "olhar": Vector3(0.0, 1.22, -8.4), "dor": 0.12, "cansaco": 0.32, "curvado": true, "gesto": "suspiro"},
-	{"expressao": "raiva", "duracao": 2.0, "fala": false, "olhar": Vector3(0.0, 1.68, -8.4), "dor": 0.0, "cansaco": 0.0, "curvado": false, "gesto": "enfase"},
-	{"expressao": "sofrimento", "duracao": 2.5, "fala": true, "olhar": Vector3(-0.25, 1.48, -8.4), "dor": 0.72, "cansaco": 0.48, "curvado": true, "gesto": "desconforto"},
+	{"expressao": "neutro", "intensidade": 0.72, "duracao": 2.2, "fala": false, "olhar": Vector3(0.0, 1.62, -8.4), "dor": 0.0, "cansaco": 0.0, "curvado": false, "gesto": ""},
+	{"expressao": "surpresa", "intensidade": 0.92, "duracao": 1.9, "fala": true, "olhar": Vector3(-0.42, 1.72, -8.4), "dor": 0.0, "cansaco": 0.0, "curvado": false, "gesto": "reage_escuta"},
+	{"expressao": "medo", "intensidade": 0.88, "duracao": 2.4, "fala": false, "olhar": Vector3(0.48, 1.58, -8.4), "dor": 0.08, "cansaco": 0.08, "curvado": true, "gesto": "olhar"},
+	{"expressao": "tristeza", "intensidade": 0.82, "duracao": 2.8, "fala": true, "olhar": Vector3(0.0, 1.22, -8.4), "dor": 0.12, "cansaco": 0.32, "curvado": true, "gesto": "suspiro"},
+	{"expressao": "raiva", "intensidade": 0.76, "duracao": 2.0, "fala": false, "olhar": Vector3(0.0, 1.68, -8.4), "dor": 0.0, "cansaco": 0.0, "curvado": false, "gesto": "enfase"},
+	{"expressao": "sofrimento", "intensidade": 0.94, "duracao": 2.5, "fala": true, "olhar": Vector3(-0.25, 1.48, -8.4), "dor": 0.72, "cansaco": 0.48, "curvado": true, "gesto": "desconforto"},
 ]
 
 var _corpo: Node3D
@@ -91,8 +91,40 @@ func definir_etapa(indice: int) -> void:
 
 
 func retomar_sequencia() -> void:
+	if _etapa_rosto < 0:
+		_aplicar_etapa_rosto(0)
 	_sequencia_encerrada = false
 	reproduzir_sequencia = true
+
+
+func avancar_etapa() -> void:
+	if SEQUENCIA_ROSTO.is_empty():
+		return
+	_sequencia_encerrada = false
+	var proxima := posmod(_etapa_rosto + 1, SEQUENCIA_ROSTO.size())
+	_aplicar_etapa_rosto(proxima)
+
+
+func voltar_etapa() -> void:
+	if SEQUENCIA_ROSTO.is_empty():
+		return
+	_sequencia_encerrada = false
+	var anterior := posmod(_etapa_rosto - 1, SEQUENCIA_ROSTO.size())
+	_aplicar_etapa_rosto(anterior)
+
+
+func reiniciar_atuacao() -> void:
+	_sequencia_encerrada = false
+	_aplicar_etapa_rosto(0)
+	reproduzir_sequencia = true
+
+
+func obter_etapa_atual() -> int:
+	return _etapa_rosto
+
+
+func obter_corpo() -> Node3D:
+	return _corpo
 
 
 func pausar_sequencia() -> void:
@@ -103,7 +135,7 @@ func _aplicar_etapa_rosto(indice: int) -> void:
 	_etapa_rosto = indice
 	var etapa: Dictionary = SEQUENCIA_ROSTO[indice]
 	_tempo_etapa = float(etapa["duracao"]) + pausa_entre_etapas
-	_corpo.definir_expressao(str(etapa["expressao"]), clampf(0.92 * intensidade_atuacao, 0.0, 1.0), transicao_expressao)
+	_corpo.definir_expressao(str(etapa["expressao"]), clampf(float(etapa.get("intensidade", 0.85)) * intensidade_atuacao, 0.0, 1.0), transicao_expressao)
 	_corpo.falando = bool(etapa["fala"])
 	_corpo.dor = float(etapa["dor"])
 	_corpo.cansaco = float(etapa["cansaco"])
@@ -112,4 +144,4 @@ func _aplicar_etapa_rosto(indice: int) -> void:
 	var gesto: String = str(etapa.get("gesto", ""))
 	if gesto != "":
 		_corpo.gesto_pedido = gesto
-	_corpo.olhar_para(etapa["olhar"], float(etapa["duracao"]) * 0.9)
+	_corpo.olhar_para(etapa["olhar"], float(etapa.get("duracao_olhar", etapa["duracao"])) * 0.9)
