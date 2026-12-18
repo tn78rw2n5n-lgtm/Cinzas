@@ -48,6 +48,24 @@ func _executar() -> void:
 	_checar(curva_antes.distance_to(curva_depois) < 0.05,
 		"interpolação cúbica não dá salto entre amostras próximas")
 
+	# O olhar roteirizado acompanha o ator em movimento, não uma
+	# coordenada congelada quando a fala começou.
+	var alvo_olhar := Node3D.new()
+	alvo_olhar.position = Vector3(1.0, 1.2, 2.0)
+	corpo._olhar_no = alvo_olhar
+	corpo._olhar_altura = 1.35
+	corpo._atualizar_alvo_olhar_vivo()
+	_checar(corpo._olhar_mundo.is_equal_approx(
+		Vector3(1.0, 2.55, 2.0)),
+		"olhar roteirizado mira a altura dos olhos do interlocutor")
+	alvo_olhar.position = Vector3(2.0, 1.5, 4.0)
+	corpo._atualizar_alvo_olhar_vivo()
+	_checar(corpo._olhar_mundo.is_equal_approx(
+		Vector3(2.0, 2.85, 4.0)),
+		"olhar acompanha o interlocutor quando ele se move")
+	alvo_olhar.free()
+	corpo._olhar_no = null
+
 	var pedidos: Dictionary = {}
 	for passo: Array in Prologo.passos():
 		var acao: String = String(passo[4])
