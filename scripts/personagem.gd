@@ -556,8 +556,12 @@ func _atualizar_fala(delta: float) -> void:
 		1.0 - exp(-delta * (5.0 if _fala_sobr_alvo > _fala_sobr else 3.0)))
 	_fala_cabeca = _fala_cabeca.lerp(_fala_cabeca_alvo,
 		1.0 - exp(-delta * 3.2))
+	# A mandíbula acompanha a sílaba com ataque mais vivo e retorno
+	# mais pesado, evitando uma abertura que pareça flutuar em platôs.
+	var taxa_mandibula: float = 3.1 if _fala_abertura > _fala_lenta \
+		else 2.0
 	_fala_lenta = lerpf(_fala_lenta, _fala_abertura,
-		1.0 - exp(-delta * 2.5))
+		1.0 - exp(-delta * taxa_mandibula))
 
 
 ## Boca por peças (Frente BM): abertura 0..~1.1 (negativo = lábios
