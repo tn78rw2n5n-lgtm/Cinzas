@@ -1558,6 +1558,22 @@ static func _camada(ctx: Dictionary, nome: String, _zona: float,
 		cor_camada.a = clampf(pos[li3].y / float(ctx["altura"]), 0.0, 1.0)
 		cor[li3] = cor_camada
 	var idx: PackedInt32Array = lay["idx"] as PackedInt32Array
+	# A bermuda deixa de ser uma calça pintada: remove da própria malha
+	# os triângulos abaixo da barra. O corpo nessa faixa volta à pele em
+	# _malha_corpo. Triângulos que cruzam a linha são mantidos nesta etapa
+	# para evitar rasgo/abertura; a barra contínua será refinada depois.
+	if nome == "pants" and bool(ctx.get("bermuda", false)):
+		var limite_barra: float = float(ctx["altura"]) * 0.425
+		var idx_b: PackedInt32Array = PackedInt32Array()
+		for tri_b: int in range(0, idx.size(), 3):
+			var a_b: int = idx[tri_b]
+			var b_b: int = idx[tri_b + 1]
+			var c_b: int = idx[tri_b + 2]
+			if (pos[a_b].y + pos[b_b].y + pos[c_b].y) / 3.0 >= limite_barra:
+				idx_b.append(a_b)
+				idx_b.append(b_b)
+				idx_b.append(c_b)
+		idx = idx_b
 	# Fios soltos baratos (3 tris cada) na borda/topo do cabelo: quebram
 	# a silhueta de capacete e o vento do shader de tecido move as
 	# pontas (uv2.x alto). Determinístico pela posição.
@@ -1903,10 +1919,6 @@ static func _cor_camada(ctx: Dictionary, nome: String, v: int,
 					0.18 * banda)
 			var calca: Color = ctx["calca"] as Color
 			var altura_calca: float = float(ctx["altura"])
-			if bool(ctx.get("bermuda", false)) and p.y < altura_calca * 0.425:
-				# A bermuda termina na metade da coxa; abaixo da barra, a
-				# camada acompanha a cor da pele para revelar visualmente a perna.
-				return _dobra(ctx["pele"] as Color, p)
 			var c2: Color = _dobra(calca, p)
 			if bool(ctx.get("bermuda", false)):
 				var altura_rel_bermuda: float = p.y / altura_calca
@@ -3820,8 +3832,15 @@ static func _malha_corpo(ctx: Dictionary, contaminado: bool,
 				as Dictionary)[chave_membros] as PackedByteArray
 			var codigo: int = int(item[1])
 			for v_t: int in nv:
-				if interior[v_t] == 1:
-					topo[v_t] = codigo
+				if interior[v_t] != 1:
+					continue
+				# Bermuda: o corpo volta a ser pele abaixo da barra.
+				# A chave do cache inclui o tipo de peça para não contaminar
+				# personagens que continuam usando calça comprida.
+				if str(item[0]) == "pants" and bool(ctx.get("bermuda", false)) \
+						and pos[v_t].y < altura_ctx * 0.425:
+					continue
+				topo[v_t] = codigo
 		_cache_camada_topo[chave_topo] = topo
 	var nomes_topo: Array[String] = ["", "shoe", "pants", "shirt",
 		"belt", "hair", "long", "beard", "goatee"]
