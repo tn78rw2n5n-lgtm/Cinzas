@@ -371,28 +371,25 @@ static func conjunto(tipo: String) -> Dictionary:
 						h -= junta * 0.18
 						tom *= 1.0 - junta * 0.13
 				"reboco":
-					# Reboco pintado de casa brasileira: tinta quase lisa,
-					# variacao so em mancha grande e MUITO sutil. O salpico
-					# tipo granito (campo fino + normal forte) foi removido
-					# a pedido do usuario; dano da era depois vem dos
-					# decals (fuligem/rachadura/descascado), nao daqui.
-					# Frente AW: descasca/fio fracos e raros — no close
-					# ainda pontilhavam a parede (queixa do usuario).
-					# Dano legivel continua sendo trabalho dos decals.
-					var descasca: float = smoothstep(0.93, 0.99, b + (md - 0.5) * 0.1)
-					var fio: float = smoothstep(0.992, 0.9995, 1.0 - absf(medio[i] * 2.0 - 1.0))
-					h = 0.6 + (md - 0.5) * 0.05 + (f - 0.5) * 0.014 - descasca * 0.14 - fio * 0.08
-					tom = 0.97 + (b - 0.5) * 0.055 + (f - 0.5) * 0.012
-					tom = lerpf(tom, 0.93 + f * 0.03, descasca * 0.4)
-					tom *= 1.0 - fio * 0.15
-					tom *= 0.975 + 0.045 * smoothstep(0.25, 0.75, md)
-					rug = 0.94
+					# Massa fina de reboco com marcas largas de desempenadeira;
+					# sem pontilhado/granulado forte nas paredes internas.
+					var descasca: float = smoothstep(0.96, 0.995, b + (md - 0.5) * 0.08)
+					var fio: float = smoothstep(0.995, 0.9998, 1.0 - absf(medio[i] * 2.0 - 1.0))
+					var passada: float = sin((v * 18.0 + (md - 0.5) * 0.85) * TAU)
+					var nuvem: float = (b - 0.5) * 0.72 + (md - 0.5) * 0.28
+					h = 0.6 + (nuvem * 0.035) + passada * 0.004 - descasca * 0.1 - fio * 0.05
+					tom = 0.972 + nuvem * 0.035 + passada * 0.002
+					tom = lerpf(tom, 0.93 + f * 0.025, descasca * 0.3)
+					tom *= 1.0 - fio * 0.08
+					rug = 0.92 + (1.0 - md) * 0.025
 				"tinta":
-					# Parede interna pintada: lisa de verdade. So respira
-					# em escala grande (+-2%), sem grao, sem fio, sem mancha.
-					h = 0.55 + (md - 0.5) * 0.035
-					tom = 0.985 + (b - 0.5) * 0.035 + (md - 0.5) * 0.02
-					rug = 0.92
+					# Tinta acrilica fosca: rolo quase imperceptivel,
+					# pequenas diferencas de absorcao sem ruido salpicado.
+					var rolo: float = sin((v * 13.0 + (md - 0.5) * 0.3) * TAU)
+					var absorcao: float = (b - 0.5) * 0.7 + (md - 0.5) * 0.3
+					h = 0.55 + absorcao * 0.025 + rolo * 0.002
+					tom = 0.986 + absorcao * 0.025 + rolo * 0.0015
+					rug = 0.9 + (1.0 - md) * 0.025
 				"madeira":
 					# Veios longos com pequenas ondulacoes, poros e nos
 					# discretos; evita o aspecto de listras sinusoidais perfeitas.
