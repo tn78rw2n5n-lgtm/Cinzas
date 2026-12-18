@@ -3145,6 +3145,12 @@ static func montar(opcoes: Dictionary) -> Dictionary:
 				_material_cor(pele.darkened(0.22), 0.65),
 				Vector3(0.0, 0.0098 * s, raio_olho * 0.72),
 				Vector3(0.5, 1.08, 0.5), Vector3(0.0, 0.0, PI / 2.0))
+			# Margem inferior discreta: acompanha a curvatura do globo sem
+			# virar um risco escuro ou fechar a abertura do olho.
+			_peca(olho_no, "MargemPalpebraInferior", cilio[0] as Mesh,
+				_material_cor(pele.darkened(0.13), 0.72),
+				Vector3(0.0, -0.0088 * s, raio_olho * 0.73),
+				Vector3(0.43, 0.72, 0.42), Vector3(0.0, 0.0, PI / 2.0))
 		# Sobrancelha UNICA e continua, rente a pele: os 2 trechos em V
 		# com rotacao Y invertida flutuavam como tracos pretos soltos.
 		# Capsula achatada (espessura vertical > profundidade), ponta
