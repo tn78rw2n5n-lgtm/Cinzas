@@ -67,6 +67,7 @@ func _montar_fissuras_parede() -> void:
 func _montar_revestimento_cozinha() -> void:
 	var base := C.Malha.new()
 	var azulejos := C.Malha.new()
+	var fragmentos := C.Malha.new()
 	var rejunte := Color(0.39, 0.39, 0.36)
 	var ceramica := Color(0.76, 0.73, 0.66)
 	# Painel de argamassa por trás dos azulejos, na parede leste.
@@ -75,15 +76,25 @@ func _montar_revestimento_cozinha() -> void:
 		for coluna: int in 8:
 			var y := 1.10 + float(linha) * 0.285
 			var z := -14.30 + float(coluna) * 0.305
+			# Duas peças ausentes deixam a argamassa exposta; uma terceira
+			# sobrevive só em fragmentos junto à borda inferior.
+			if (linha == 1 and coluna == 5) or (linha == 3 and coluna == 1):
+				continue
 			var variacao := 0.035 * sin(float(linha * 11 + coluna * 7))
 			var cor := ceramica.darkened(absf(variacao)) if variacao < 0.0 else ceramica.lightened(variacao)
-			azulejos.caixa(Vector3(4.296, y, z), Vector3(0.028, 0.265, 0.285), cor)
+			if linha == 0 and coluna == 6:
+				fragmentos.caixa(Vector3(4.296, y - 0.095, z - 0.07), Vector3(0.028, 0.065, 0.13), cor.darkened(0.08))
+				fragmentos.caixa(Vector3(4.296, y + 0.035, z + 0.075), Vector3(0.028, 0.045, 0.11), cor.lightened(0.04))
+			else:
+				azulejos.caixa(Vector3(4.296, y, z), Vector3(0.028, 0.265, 0.285), cor)
 	# Faixa de acabamento mais escura no limite inferior do revestimento.
 	base.caixa(Vector3(4.285, 0.94, -13.25), Vector3(0.055, 0.055, 2.55), Color(0.48, 0.43, 0.35))
 	var painel: MeshInstance3D = base.fechar("ArgamassaEAcabamento", C.material_vertice("ceramica", 0.92))
 	var pecas: MeshInstance3D = azulejos.fechar("AzulejosCozinha", C.material_vertice("ceramica", 0.72))
+	var cacos: MeshInstance3D = fragmentos.fechar("FragmentosAzulejo", C.material_vertice("ceramica", 0.88))
 	add_child(painel)
 	add_child(pecas)
+	add_child(cacos)
 
 
 func _montar_eletrica() -> void:
