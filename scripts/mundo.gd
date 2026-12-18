@@ -12,6 +12,7 @@ const LuzReboteFamilia := preload("res://scenes/luz_rebote_familia.tscn")
 const ArmarioCozinhaScene := preload("res://scenes/armario_cozinha.tscn")
 const PrateleiraCozinhaScene := preload("res://scenes/prateleira_cozinha.tscn")
 const UtensiliosFogaoScene := preload("res://scenes/utensilios_fogao.tscn")
+const PiaCozinhaScene := preload("res://scenes/pia_cozinha.tscn")
 const Visual := preload("res://scripts/visual.gd")
 const Audio := preload("res://scripts/audio_sintetico.gd")
 
@@ -3379,11 +3380,9 @@ func _decoracao_casa() -> void:
 		{"cor": Color(0.74, 0.71, 0.67), "colisao": Vector3(0.5, 0.86, 0.62),
 		"fallback_tam": Vector3(0.5, 0.86, 0.65),
 		"fallback_cor": Color(0.72, 0.71, 0.68)}))
-	C.caixa(self, "PiaCozinha", Vector3(3.95, 0.46, -14.3), Vector3(0.75, 0.92, 1.1), Color(0.78, 0.76, 0.7), true, Vector3.ZERO, 0.7)
-	C.caixa(self, "TampoPia", Vector3(3.95, 0.94, -14.3), Vector3(0.8, 0.045, 1.16), Color(0.72, 0.71, 0.67), false, Vector3.ZERO, 0.3, 0.45)
-	C.caixa(self, "CubaPia", Vector3(3.92, 0.955, -14.3), Vector3(0.52, 0.03, 0.72), Color(0.63, 0.64, 0.63), false, Vector3.ZERO, 0.3, 0.55)
-	for i: int in 2:
-		C.caixa(self, "PortaBalcaoPia", Vector3(3.565, 0.46, -14.57 + float(i) * 0.54), Vector3(0.025, 0.78, 0.48), Color(0.82, 0.8, 0.74), false, Vector3.ZERO, 0.72)
+	var pia_cozinha: Node3D = PiaCozinhaScene.instantiate() as Node3D
+	pia_cozinha.name = "PiaCozinha"
+	add_child(pia_cozinha)
 	var utensilios_fogao: Node3D = UtensiliosFogaoScene.instantiate() as Node3D
 	utensilios_fogao.name = "UtensiliosFogao"
 	add_child(utensilios_fogao)
