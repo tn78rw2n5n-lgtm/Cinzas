@@ -58,3 +58,12 @@ Foi iniciado um perfil visual separado para o Marley no estúdio: camisa preta, 
 - Triângulos que atravessam a linha da barra são mantidos nesta etapa para reduzir o risco de buracos. Isso significa que o contorno ainda segue a tesselação original e pode ficar irregular; a barra contínua, o acabamento e a geometria independente continuam pendentes.
 
 **Validação:** alteração confirmada em commit no GitHub. Não foi possível executar a cena no Godot/Xogot nesta rodada; portanto, ainda não afirmo que o recorte esteja visualmente aprovado ou livre de falhas de parsing/deformação.
+
+
+## Estado da quarta rodada — gola polo em malha skinned
+
+- A camada da camisa agora recebe dois painéis de gola como geometria adicional, em vez de depender apenas das pontas desenhadas por cor na superfície.
+- Os painéis têm frente, verso e bordas laterais finas; os novos vértices herdam os quatro pesos de skinning do vértice original mais próximo para acompanhar o tronco.
+- A carcela e os botões ainda são leitura de superfície, e a gola é uma primeira peça geométrica simples, não um molde de alfaiataria final. O caimento precisa ser avaliado em close e durante rotação/inclinação do tronco.
+
+**Validação:** código gravado no GitHub; sem execução no Godot/Xogot nesta rodada. Não há aprovação visual nem medição de desempenho no iPhone 13.
