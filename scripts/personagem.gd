@@ -292,6 +292,10 @@ var _mochila_rot: Vector2 = Vector2.ZERO  # pitch/roll da mola
 var _mochila_rot_vel: Vector2 = Vector2.ZERO
 var _mochila_bounce: float = 0.0
 var _mochila_bounce_vel: float = 0.0
+# Reação secundária do tecido à aceleração dos braços/tronco (não só à raiz).
+var _tecido_pose_ant: Vector3 = Vector3.ZERO
+var _tecido_vel_ang_ant: Vector3 = Vector3.ZERO
+var _tecido_pose_iniciado: bool = false
 # --- Frente BM: fala/facial close ---
 var _rng_fala := RandomNumberGenerator.new()
 var _boca_pecas: Dictionary = {}  # nome -> [nó, pos_base, escala_base]
@@ -2450,6 +2454,11 @@ func _animar(delta_bruto: float) -> void:
 			_aplicar_boca(lerpf(_facial_abertura, abertura_anim,
 				peso_anim), _facial_largura, _facial_dy, _facial_rot)
 
+	# A roupa acompanha também a aceleração angular da pose: braços que
+	# alcançam, lavam, servem ou abraçam transmitem impulso às mangas e
+	# ao tronco do tecido, sem adicionar ossos ou simulação por vértice.
+	_atualizar_reacao_tecido_animacao(pose, delta)
+
 	# Alvos de pé são atualizados depois da pose procedural, usando a
 	# posição real dos tornozelos no esqueleto e sondas espaçadas.
 	_atualizar_alvos_ik_pes(delta)
@@ -2964,6 +2973,51 @@ func _atualizar_alvos_ik_pes(delta: float) -> void:
 			clampf(delta * 8.0, 0.0, 1.0))
 
 
+## Reação secundária: aceleração angular do tronco e dos braços alimenta
+## a mola do tecido. O shader já calcula trama, costuras, rugas e balanço;
+## aqui a roupa recebe a força transmitida pela animação, mesmo parado.
+func _atualizar_reacao_tecido_animacao(pose: Dictionary, delta: float) -> void:
+	if delta <= 0.0001 or (_mat_roupa == null and _mat_cabelo == null):
+		return
+	var tronco: Vector3 = pose.get("tronco", Vector3.ZERO)
+	var ombros: Vector3 = (
+		pose.get("ombro_e", Vector3.ZERO)
+		+ pose.get("ombro_d", Vector3.ZERO)) * 0.22
+	var cotovelos: Vector3 = (
+		pose.get("cotovelo_e", Vector3.ZERO)
+		+ pose.get("cotovelo_d", Vector3.ZERO)) * 0.07
+	var pose_secundaria: Vector3 = tronco * 0.54 + ombros + cotovelos
+	if not _tecido_pose_iniciado:
+		_tecido_pose_ant = pose_secundaria
+		_tecido_vel_ang_ant = Vector3.ZERO
+		_tecido_pose_iniciado = true
+		return
+	var velocidade_angular: Vector3 = (
+		pose_secundaria - _tecido_pose_ant) / maxf(delta, 0.0001)
+	var variacao_velocidade: Vector3 = (
+		velocidade_angular - _tecido_vel_ang_ant)
+	_tecido_pose_ant = pose_secundaria
+	_tecido_vel_ang_ant = velocidade_angular
+	# Conversão angular -> impulso tangencial pequeno em m/s.
+	# Limite evita rajadas de tecido quando o jogo retoma após pausa.
+	var impulso_local := Vector3(
+		-variacao_velocidade.z,
+		-variacao_velocidade.x,
+		-variacao_velocidade.y) * 0.018
+	impulso_local = impulso_local.limit_length(0.075)
+	if impulso_local.length_squared() < 0.0000005:
+		return
+	var impulso_mundo: Vector3 = global_transform.basis * impulso_local
+	if _mat_roupa != null:
+		Tecido.impulso(_mat_roupa, impulso_mundo)
+	if _mat_cabelo != null:
+		Tecido.impulso(_mat_cabelo, impulso_mundo * 0.42)
+	if is_instance_valid(_mochila):
+		_mochila_rot_vel += Vector2(
+			variacao_velocidade.x, variacao_velocidade.y
+			).limit_length(2.5) * 0.003
+
+
 func animacoes_disponiveis() -> Array:
 	if _anims.is_empty():
 		_anims = _definir_anims()
@@ -3041,26 +3095,50 @@ func _amostrar_animacao(delta: float) -> Dictionary:
 	var quadros: Array = def["quadros"] as Array
 	var fase: float = _anim_t / maxf(_anim_dur, 0.01)
 	fase = fmod(fase, 1.0) if _anim_loop else clampf(fase, 0.0, 1.0)
+	var indice_a: int = 0
 	var a: Array = quadros[0]
 	var b: Array = quadros[quadros.size() - 1]
 	for i: int in quadros.size() - 1:
 		if fase >= float(quadros[i][0]) and fase <= float(quadros[i + 1][0]):
 			a = quadros[i]
 			b = quadros[i + 1]
+			indice_a = i
 			break
 	var span: float = maxf(float(b[0]) - float(a[0]), 0.0001)
 	var k: float = clampf((fase - float(a[0])) / span, 0.0, 1.0)
-	k = k * k * (3.0 - 2.0 * k)
+	# Catmull-Rom limitado: mantém velocidade contínua entre quadros,
+	# em vez de parar e arrancar em cada chave como o smoothstep local.
+	# Em loops, ignora a chave duplicada do fim ao buscar vizinhos.
+	var indice_prev: int = indice_a - 1
+	var indice_next: int = indice_a + 2
+	if _anim_loop:
+		if indice_prev < 0:
+			indice_prev = quadros.size() - 2
+		if indice_next >= quadros.size():
+			indice_next = 1
+	else:
+		indice_prev = maxi(indice_prev, 0)
+		indice_next = mini(indice_next, quadros.size() - 1)
+	var quadro_prev: Array = quadros[indice_prev]
+	var quadro_next: Array = quadros[indice_next]
+	var prev_pose: Dictionary = quadro_prev[1] as Dictionary
 	var pa: Dictionary = a[1] as Dictionary
 	var pb: Dictionary = b[1] as Dictionary
-	var pose: Dictionary = {}
+	var next_pose: Dictionary = quadro_next[1] as Dictionary
+	var nomes_pose: Dictionary = {}
 	for nome: String in pa.keys():
-		pose[nome] = (pa[nome] as Vector3).lerp(
-			pb.get(nome, pa[nome]) as Vector3, k)
-	for nome2: String in pb.keys():
-		if not pose.has(nome2):
-			pose[nome2] = (pb[nome2] as Vector3) * k
-	var raiz: Vector3 = (a[2] as Vector3).lerp(b[2] as Vector3, k)
+		nomes_pose[nome] = true
+	for nome: String in pb.keys():
+		nomes_pose[nome] = true
+	var pose: Dictionary = {}
+	for nome: String in nomes_pose.keys():
+		var p1: Vector3 = pa.get(nome, Vector3.ZERO)
+		var p2: Vector3 = pb.get(nome, p1)
+		var p0: Vector3 = prev_pose.get(nome, p1)
+		var p3: Vector3 = next_pose.get(nome, p2)
+		pose[nome] = _catmull_rom_limitado(p0, p1, p2, p3, k, 0.075)
+	var raiz: Vector3 = _catmull_rom_limitado(
+		quadro_prev[2], a[2], b[2], quadro_next[2], k, 0.025)
 	if _cross_t < 1.0 and not _cross_pose.is_empty():
 		_cross_t = minf(_cross_t + delta / 0.28, 1.0)
 		var kc: float = _cross_t * _cross_t * (3.0 - 2.0 * _cross_t)
@@ -3075,6 +3153,28 @@ func _amostrar_animacao(delta: float) -> Dictionary:
 	_ultima_raiz_anim = raiz
 	var peso: float = _anim_peso * _anim_peso * (3.0 - 2.0 * _anim_peso)
 	return {"pose": pose, "raiz": raiz, "peso": peso}
+
+
+## Curva cúbica com limite de segurança: continuidade de velocidade
+## sem overshoot exagerado em cotovelos, joelhos ou deslocamento da raiz.
+func _catmull_rom_limitado(p0: Vector3, p1: Vector3, p2: Vector3,
+		p3: Vector3, k: float, margem: float) -> Vector3:
+	var k2: float = k * k
+	var k3: float = k2 * k
+	var valor: Vector3 = 0.5 * (
+		2.0 * p1
+		+ (-p0 + p2) * k
+		+ (2.0 * p0 - 5.0 * p1 + 4.0 * p2 - p3) * k2
+		+ (-p0 + 3.0 * p1 - 3.0 * p2 + p3) * k3)
+	var limite: Vector3 = Vector3.ONE * margem
+	var minimo := Vector3(
+		minf(p1.x, p2.x), minf(p1.y, p2.y), minf(p1.z, p2.z)) - limite
+	var maximo := Vector3(
+		maxf(p1.x, p2.x), maxf(p1.y, p2.y), maxf(p1.z, p2.z)) + limite
+	return Vector3(
+		clampf(valor.x, minimo.x, maximo.x),
+		clampf(valor.y, minimo.y, maximo.y),
+		clampf(valor.z, minimo.z, maximo.z))
 
 
 ## Quadros-chave [fase, pose, raiz]. Convenções de eixo iguais às da
