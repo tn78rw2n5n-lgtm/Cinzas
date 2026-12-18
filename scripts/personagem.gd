@@ -232,6 +232,10 @@ var _boca_base: Vector3 = Vector3.ZERO
 var _olhar_mundo: Vector3 = Vector3.ZERO
 var _olhar_ativo: bool = false
 var _olhar_dur: float = 0.0
+# Alvo vivo de diálogo: acompanha o interlocutor em vez de mirar
+# numa posição congelada no instante em que a fala começou.
+var _olhar_no: Node3D
+var _olhar_altura: float = 1.35
 var _sacada: Vector2 = Vector2.ZERO
 var _sacada_t: float = 0.8
 var _cont_alerta: float = 0.0
@@ -634,6 +638,7 @@ func definir_expressao(nome: String, intensidade: float = 1.0,
 
 ## Olhos lideram, cabeça segue com atraso. duracao 0 = até limpar.
 func olhar_para(pos_mundo: Vector3, duracao: float = 0.0) -> void:
+	_olhar_no = null
 	_olhar_mundo = pos_mundo
 	_olhar_ativo = true
 	_olhar_dur = duracao
@@ -642,6 +647,7 @@ func olhar_para(pos_mundo: Vector3, duracao: float = 0.0) -> void:
 func limpar_olhar() -> void:
 	_olhar_ativo = false
 	_olhar_dur = 0.0
+	_olhar_no = null
 
 
 ## Gesto do diretor (prólogo): além dos gestos corporais
@@ -714,11 +720,12 @@ func _olhar_ator_cena(ator: String) -> void:
 	if alvo == null or not (alvo is Node3D) or alvo == self \
 			or alvo == get_parent():
 		return
-	var pos_alvo: Vector3 = (alvo as Node3D).global_position
-	# Olhos do alvo (TV: centro da tela fica ~1,05m; ator sentado ou
-	# em pé, 1,35m lê como rosto sem mirar no topo da cabeça).
-	pos_alvo.y += 1.05 if ator == "tv" else 1.35
-	olhar_para(pos_alvo)
+	var no_alvo := alvo as Node3D
+	_olhar_altura = 1.05 if ator == "tv" else 1.35
+	_olhar_no = no_alvo
+	olhar_para(no_alvo.global_position + Vector3.UP * _olhar_altura)
+	# olhar_para limpa alvos anteriores; registra o nó vivo depois da
+	# posição inicial para continuar acompanhando o interlocutor.
 
 
 ## Empurrão/golpe/queda: direção no espaço do corpo (x lateral,
@@ -1755,6 +1762,13 @@ func _animar(delta_bruto: float) -> void:
 		["suspeita", "perseguir", "atacar"]
 	_olhar_t -= delta
 	if _olhar_ativo and is_inside_tree():
+		if is_instance_valid(_olhar_no):
+			_olhar_mundo = _olhar_no.global_position \
+				+ Vector3.UP * _olhar_altura
+		elif _olhar_no != null:
+			# O ator saiu da cena: não deixa referência morta nem tenta
+			# seguir um transform inválido durante o restante do diálogo.
+			_olhar_no = null
 		var local_olho: Vector3 = global_transform.affine_inverse() \
 			* _olhar_mundo
 		var dist_xz: float = Vector2(local_olho.x, local_olho.z).length()
