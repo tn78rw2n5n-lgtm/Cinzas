@@ -2050,8 +2050,8 @@ func _animar(delta_bruto: float) -> void:
 	var guarda_recuo: float = clampf(-dir_frente, 0.0, 1.0) * movimento
 	var omb_e := Vector3(balanco_braco * amp_braco
 			* (1.0 if dir_frente >= 0.0 else -1.0)
-		+ idle_k * (0.022 * respirar_atrasado
-			+ 0.014 * sin(_tempo * 0.83 + _fase_ind)) + atraso_braco
+		+ idle_k * (0.032 * respirar_atrasado
+			+ 0.020 * sin(_tempo * 0.83 + _fase_ind)) + atraso_braco
 		- 0.45 * guarda_recuo + 0.12 * _p_cansaco,
 		0.0, -0.075 - 0.03 * movimento - 0.22 * guarda_recuo
 			- dir_lateral * 0.10 * movimento
