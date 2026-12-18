@@ -719,7 +719,47 @@ static func _tangentes(pos: PackedVector3Array, nor: PackedVector3Array,
 	return out
 
 
+static func _validar_malha_debug(bruta: Dictionary) -> void:
+	# Guarda de desenvolvimento: encontra arrays desalinhados, índices fora
+	# da malha e pesos de skinning que não somam 1 antes de chegar à GPU.
+	# Executa só em builds de debug para não cobrar varredura no iPhone final.
+	var pos_v: PackedVector3Array = bruta["pos"] as PackedVector3Array
+	var nor_v: PackedVector3Array = bruta["nor"] as PackedVector3Array
+	var tan_v: PackedFloat32Array = bruta["tan"] as PackedFloat32Array
+	var cor_v: PackedColorArray = bruta["cor"] as PackedColorArray
+	var uv_v: PackedVector2Array = bruta["uv"] as PackedVector2Array
+	var uv2_v: PackedVector2Array = bruta["uv2"] as PackedVector2Array
+	var ossos_v: PackedInt32Array = bruta["ossos"] as PackedInt32Array
+	var pesos_v: PackedFloat32Array = bruta["pesos"] as PackedFloat32Array
+	var idx_v: PackedInt32Array = bruta["idx"] as PackedInt32Array
+	var n_v: int = pos_v.size()
+	if nor_v.size() != n_v or cor_v.size() != n_v or uv_v.size() != n_v or uv2_v.size() != n_v:
+		push_warning("Cinzas: atributos por vértice desalinhados (%d vértices)." % n_v)
+	if tan_v.size() != n_v * 4 or ossos_v.size() != n_v * 4 or pesos_v.size() != n_v * 4:
+		push_warning("Cinzas: tangentes/ossos/pesos não têm quatro componentes por vértice.")
+	if idx_v.size() % 3 != 0:
+		push_warning("Cinzas: índice da malha não fecha em triângulos.")
+	for indice_v: int in idx_v:
+		if indice_v < 0 or indice_v >= n_v:
+			push_warning("Cinzas: índice de triângulo fora dos limites da malha: %d." % indice_v)
+			break
+	if ossos_v.size() == n_v * 4 and pesos_v.size() == n_v * 4:
+		for vertice_v: int in n_v:
+			var soma_v: float = 0.0
+			for slot_v: int in 4:
+				var peso_v: float = pesos_v[vertice_v * 4 + slot_v]
+				if peso_v < -0.0001:
+					push_warning("Cinzas: peso de skinning negativo no vértice %d." % vertice_v)
+					return
+				soma_v += peso_v
+			if absf(soma_v - 1.0) > 0.025:
+				push_warning("Cinzas: pesos de skinning somam %.4f no vértice %d." % [soma_v, vertice_v])
+				return
+
+
 static func _para_array_mesh(bruta: Dictionary) -> ArrayMesh:
+	if OS.is_debug_build():
+		_validar_malha_debug(bruta)
 	var idx: PackedInt32Array = bruta["idx"] as PackedInt32Array
 	# Godot considera frente o triângulo em sentido horário; a malha do
 	# MakeHuman/Three.js é anti-horário visto de fora -> inverte cada tri.
