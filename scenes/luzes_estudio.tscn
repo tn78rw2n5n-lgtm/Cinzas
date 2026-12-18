@@ -4,3 +4,6 @@
 
 [node name="LuzesEstudio" type="Node3D"]
 script = ExtResource("1")
+intensidade_principal = 1.0
+intensidade_preenchimento = 1.0
+habilitar_catchlight = true
