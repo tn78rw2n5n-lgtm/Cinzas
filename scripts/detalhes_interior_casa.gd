@@ -151,6 +151,7 @@ func _montar_revestimento_cozinha() -> void:
 	var base := C.Malha.new()
 	var azulejos := C.Malha.new()
 	var fragmentos := C.Malha.new()
+	var fissuras := C.Malha.new()
 	var rejunte := Color(0.39, 0.39, 0.36)
 	var ceramica := Color(0.76, 0.73, 0.66)
 	# Painel de argamassa por trás dos azulejos, na parede leste.
@@ -170,14 +171,36 @@ func _montar_revestimento_cozinha() -> void:
 				fragmentos.caixa(Vector3(4.335, y + 0.035, z + 0.075), Vector3(0.028, 0.045, 0.11), cor.lightened(0.04))
 			else:
 				azulejos.caixa(Vector3(4.335, y, z), Vector3(0.028, 0.265, 0.285), cor)
+	# Fissuras superficiais atravessam a esmaltação sem abrir um vão
+	# profundo: a malha fica quase coplanar à face frontal dos azulejos.
+	var esmalte_gasto := Color(0.30, 0.29, 0.26)
+	var x_fissura := 4.318
+	for trecho: Array in [
+		[Vector3(x_fissura, 1.49, -13.18), Vector3(x_fissura, 1.43, -13.13)],
+		[Vector3(x_fissura, 1.43, -13.13), Vector3(x_fissura, 1.39, -13.06)],
+		[Vector3(x_fissura, 1.39, -13.06), Vector3(x_fissura, 1.32, -13.02)],
+		[Vector3(x_fissura, 1.43, -13.13), Vector3(x_fissura, 1.37, -13.20)],
+		[Vector3(x_fissura, 1.66, -12.72), Vector3(x_fissura, 1.61, -12.78)],
+		[Vector3(x_fissura, 1.61, -12.78), Vector3(x_fissura, 1.55, -12.80)],
+		[Vector3(x_fissura, 1.55, -12.80), Vector3(x_fissura, 1.50, -12.86)],
+	]:
+		fissuras.viga(trecho[0], trecho[1], 0.0028, esmalte_gasto, 5, 0.0018)
+	# Pequenas lascas claras na borda inferior de uma peça quebrada.
+	fragmentos.tri(
+		Vector3(4.317, 1.025, -12.93),
+		Vector3(4.317, 1.045, -12.88),
+		Vector3(4.317, 1.012, -12.85),
+		ceramica.lightened(0.12))
 	# Faixa de acabamento mais escura no limite inferior do revestimento.
 	base.caixa(Vector3(4.335, 0.94, -13.25), Vector3(0.055, 0.055, 2.55), Color(0.48, 0.43, 0.35))
 	var painel: MeshInstance3D = base.fechar("ArgamassaEAcabamento", C.material_vertice("ceramica", 0.92))
 	var pecas: MeshInstance3D = azulejos.fechar("AzulejosCozinha", C.material_vertice("ceramica", 0.72))
 	var cacos: MeshInstance3D = fragmentos.fechar("FragmentosAzulejo", C.material_vertice("ceramica", 0.88))
+	var trincas: MeshInstance3D = fissuras.fechar("FissurasEsmalteAzulejos", C.material_vertice("ceramica", 0.98))
 	add_child(painel)
 	add_child(pecas)
 	add_child(cacos)
+	add_child(trincas)
 
 
 func _montar_eletrica() -> void:
