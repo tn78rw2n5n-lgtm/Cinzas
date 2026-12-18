@@ -345,6 +345,9 @@ controle nem o visual do piso enterrado no iPhone 13.
   superfícies/backface fica desativada nessa cena.
 - A catalogação de sombras acontece depois do chunking, incluindo os
   MultiMeshes convertidos em lotes menores.
-- O workflow agora inclui boot headless da cena principal e teste dedicado
-  da política de sombras. A nova execução ainda precisa confirmar essa
-  integração; a medição no iPhone 13 continua pendente.
+- O workflow inclui boot headless da cena principal e teste dedicado da
+  política de sombras/faixas. Execução CI #20, Godot 4.3: boot concluído;
+  core 125/125, sistemas 65/65, IA+integração 109/109, otimizador 2/2 —
+  301 checagens, 0 `SCRIPT ERROR`. O renderer dummy ainda imprime
+  `Parameter "m" is null` no boot e o core mantém aviso de três recursos
+  em uso ao sair. A medição no iPhone 13 continua pendente.
