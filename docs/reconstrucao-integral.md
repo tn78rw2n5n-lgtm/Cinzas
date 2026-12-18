@@ -46,4 +46,14 @@ Foi iniciado um perfil visual separado para o Marley no estúdio: camisa preta, 
 - A bancada abre agora em corpo inteiro para que o figurino seja o primeiro elemento avaliado; o close facial continua disponível no inspetor.
 - O perfil de Marley ativa explicitamente `polo=true`.
 
-**Limite ainda aberto:** a camada procedural continua sendo uma superfície derivada da malha corporal. A bermuda ainda não foi recortada e construída como peça independente; a gola ainda não tem volume de malha separado. Não houve execução no Godot nesta rodada, portanto a sintaxe e o resultado visual precisam de validação no editor. A próxima etapa técnica é converter a roupa em geometria própria e revisar as deformações nos ossos do quadril, tronco e ombros.
+**Limite ainda aberto:** a camada procedural continua sendo uma superfície derivada da malha corporal. A gola ainda não tem volume de malha separado. Não houve execução no Godot nesta rodada, portanto a sintaxe e o resultado visual precisam de validação no editor. A próxima etapa técnica é construir gola/carcela com volume e revisar deformações nos ossos do quadril, tronco e ombros.
+
+
+## Estado da terceira rodada — recorte geométrico inicial da bermuda
+
+- A malha da camada de calça agora descarta triângulos abaixo da linha de barra configurada em 42,5% da altura do personagem quando a opção bermuda está ativa; a perna do corpo volta a ser exibida como pele nessa região.
+- A máscara que pinta o corpo sob a roupa também respeita a opção de bermuda, evitando que a perna continue marcada como tecido azul depois do recorte.
+- O identificador do cache de pintura inclui o tipo de peça, para não reutilizar a máscara de bermuda em personagens com calça comprida.
+- Triângulos que atravessam a linha da barra são mantidos nesta etapa para reduzir o risco de buracos. Isso significa que o contorno ainda segue a tesselação original e pode ficar irregular; a barra contínua, o acabamento e a geometria independente continuam pendentes.
+
+**Validação:** alteração confirmada em commit no GitHub. Não foi possível executar a cena no Godot/Xogot nesta rodada; portanto, ainda não afirmo que o recorte esteja visualmente aprovado ou livre de falhas de parsing/deformação.
