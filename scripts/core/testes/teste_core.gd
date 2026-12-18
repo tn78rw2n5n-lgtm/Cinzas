@@ -201,6 +201,7 @@ func _testar_pool() -> void:
 	_checar(pool.disponiveis() == 0, "esvaziar descarta livres")
 	pool.preaquecer(5)
 	_checar(pool.disponiveis() == 2, "preaquecer respeita capacidade")
+	pool.esvaziar()  # não deixar os objetos pré-aquecidos vivos ao sair do teste
 
 
 func _testar_validacao() -> void:
