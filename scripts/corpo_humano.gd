@@ -3016,7 +3016,7 @@ static func montar(opcoes: Dictionary) -> Dictionary:
 		var dy_olho: float = -0.024 * s if identidade == "marquise" else 0.0
 		olho_no.position = Vector3(sinal * olho_d.x,
 			olho_d.y + 0.0028 * s + dy_olho,
-			olho_d.z - 0.005 * s) - pescoco
+			olho_d.z + 0.0015 * s) - pescoco
 		anexo.add_child(olho_no)
 		olhos.append(olho_no)
 		var raio_olho: float = 0.0112 * s
