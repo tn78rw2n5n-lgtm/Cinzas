@@ -1874,6 +1874,8 @@ func _animar(delta_bruto: float) -> void:
 	# elipse de boneco. Expressão sobe/desce a pálpebra também.
 	var k_rosto: float = _altura / 1.8
 	var fechamento: float = clampf(1.0 - piscar_y, 0.0, 1.0)
+	# Os dois olhos não precisam fechar no mesmo milissegundo: a
+	# diferença é quase imperceptível, mas quebra o efeito mecânico.
 	var globo_y: float = clampf(0.52 + 0.48 * minf(olho_y, 1.0),
 		0.45, 1.02)
 	var palpebra_dy: float = -fechamento * 0.0078 * k_rosto \
