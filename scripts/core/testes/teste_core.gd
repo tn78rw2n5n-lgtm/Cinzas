@@ -77,8 +77,9 @@ func _testar_maquina_estados() -> void:
 	_checar(fsm.ir_para(0), "modo livre permite transição não declarada")
 	_checar(fsm.tempo_no_estado() >= 0.0, "tempo_no_estado")
 	# Solta explicitamente o objeto e os Callables capturados pelo teste.
-	fsm.transicao_recusada.disconnect(fsm.transicao_recusada.get_connections()[0]["callable"]) \
-		if not fsm.transicao_recusada.get_connections().is_empty() else null
+	var conexoes_fsm: Array = fsm.transicao_recusada.get_connections()
+	if not conexoes_fsm.is_empty():
+		fsm.transicao_recusada.disconnect(conexoes_fsm[0]["callable"])
 	fsm = null
 	ordem.clear()
 	recusas.clear()
