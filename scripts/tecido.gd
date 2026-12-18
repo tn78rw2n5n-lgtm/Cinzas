@@ -499,13 +499,14 @@ void fragment() {
 			* clamp(1.1 - fwidth(uv_p.y) * 1.6, 0.0, 1.0);
 		poro = ruido(uv_p + semente * 7.0);
 		float poro2 = ruido(uv_p * 0.37 + 31.0);
-		base *= 1.0 - smoothstep(0.62, 0.95, poro) * 0.014 * fade_poro;
-		base *= 0.994 + 0.012 * poro2 * fade_poro;
-		// Relevo do poro em espaço tangente (tangente da malha).
-		vec3 nmap = vec3(0.5 + (poro - 0.5) * 0.14 * fade_poro,
-			0.5 + (poro2 - 0.5) * 0.14 * fade_poro, 1.0);
+		base *= 1.0 - smoothstep(0.62, 0.95, poro) * 0.020 * fade_poro;
+		base *= 0.991 + 0.018 * poro2 * fade_poro;
+		// Relevo de poro um pouco mais legível em close, ainda
+		// abaixo do limiar de granulação à distância no iPhone.
+		vec3 nmap = vec3(0.5 + (poro - 0.5) * 0.19 * fade_poro,
+			0.5 + (poro2 - 0.5) * 0.19 * fade_poro, 1.0);
 		NORMAL_MAP = normalize(nmap);
-		NORMAL_MAP_DEPTH = 0.07;
+		NORMAL_MAP_DEPTH = 0.10;
 	}
 	// Veia/tendão do antebraço e dorso da mão: estrias azuladas
 	// alongadas, só na faixa de altura do braço e longe do tronco.
