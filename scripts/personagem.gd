@@ -2749,7 +2749,7 @@ func _fechar_dedos(k: float, k_e: float = -1.0) -> void:
 			var micro: float = 0.028 * sin(_tempo * 1.13 + _fase_ind
 				+ float(fi) * 0.9 + float(lado) * 2.1) * (1.0 - k_lado)
 			var forca: float = maxf(k_lado * cascata[fi] + micro, 0.0)
-			var abrir_lado: float = abertura[fi] * (1.0 - clampf(k_lado, 0.0, 1.0))
+			var abrir_lado: float = sinal * abertura[fi] * (1.0 - clampf(k_lado, 0.0, 1.0))
 			if _ossos.has(base):
 				_esqueleto.set_bone_pose_rotation(int(_ossos[base]),
 					Quaternion.from_euler(Vector3(0, abrir_lado, sinal * forca * 0.72)))
