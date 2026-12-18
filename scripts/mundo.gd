@@ -17,6 +17,7 @@ const CortinaSalaScene := preload("res://scenes/cortina_sala.tscn")
 const MolduraFotoScene := preload("res://scenes/moldura_foto.tscn")
 const TapeteSalaScene := preload("res://scenes/tapete_sala.tscn")
 const CamaQuartoAntesScene := preload("res://scenes/cama_quarto_antes.tscn")
+const AcessoriosSofaAntesScene := preload("res://scenes/acessorios_sofa_antes.tscn")
 const Visual := preload("res://scripts/visual.gd")
 const Audio := preload("res://scripts/audio_sintetico.gd")
 
@@ -3972,12 +3973,10 @@ func _moveis_antes() -> void:
 		{"cor": Color(1.03, 0.99, 0.95),
 		"fallback_tam": Vector3(2.66, 0.85, 1.06),
 		"fallback_cor": Color(0.42, 0.5, 0.6)})
-	for i: int in 2:
-		var almofada: Node3D = C.esfera(raiz, "AlmofadaSofa", Vector3(-3.62 + float(i) * 1.44, 0.62, -9.3), 0.24,
-			[Color(0.78, 0.52, 0.3), Color(0.46, 0.6, 0.5)][i], Vector3(1.0, 0.95, 0.42), false, 0.99, "tecido", 14)
-		almofada.rotation_degrees = Vector3(-12, float(i) * 14.0 - 7.0, float(i) * 8.0 - 4.0)
-	C.caixa(raiz, "MantaSofa", Vector3(-1.92, 0.74, -9.2), Vector3(0.3, 0.04, 0.7), Color(0.55, 0.36, 0.32), false, Vector3(0, 4, 0), 0.99, 0.0, 0.0, 0.0, "tecido")
-	C.caixa(raiz, "MantaSofaCaida", Vector3(-1.76, 0.56, -9.2), Vector3(0.03, 0.34, 0.62), Color(0.52, 0.34, 0.3), false, Vector3(0, 4, -3), 0.99, 0.0, 0.0, 0.0, "tecido")
+	var acessorios_sofa: Node3D = AcessoriosSofaAntesScene.instantiate() as Node3D
+	acessorios_sofa.name = "AcessoriosSofaAntes"
+	acessorios_sofa.position = Vector3(-2.9, 0.02, -9.2)
+	raiz.add_child(acessorios_sofa)
 	C.caixa(raiz, "TapeteLimpo", Vector3(-2.7, 0.115, -8.8), Vector3(2.45, 0.02, 1.65), Color(0.56, 0.33, 0.35), false, Vector3.ZERO, 0.99, 0.0, 0.0, 0.0, "tecido")
 	C.modelo_cc0(raiz, "planta_vaso", "PlantaVerdeAntes",
 		Vector3(0.9, 0.02, -7.7), Vector3(0, 20, 0), Vector3.ONE * 1.18,
