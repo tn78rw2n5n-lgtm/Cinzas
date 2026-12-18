@@ -292,6 +292,10 @@ var _mochila_rot: Vector2 = Vector2.ZERO  # pitch/roll da mola
 var _mochila_rot_vel: Vector2 = Vector2.ZERO
 var _mochila_bounce: float = 0.0
 var _mochila_bounce_vel: float = 0.0
+# Reação secundária do tecido à aceleração dos braços/tronco (não só à raiz).
+var _tecido_pose_ant: Vector3 = Vector3.ZERO
+var _tecido_vel_ang_ant: Vector3 = Vector3.ZERO
+var _tecido_pose_iniciado: bool = false
 # --- Frente BM: fala/facial close ---
 var _rng_fala := RandomNumberGenerator.new()
 var _boca_pecas: Dictionary = {}  # nome -> [nó, pos_base, escala_base]
@@ -2450,6 +2454,11 @@ func _animar(delta_bruto: float) -> void:
 			_aplicar_boca(lerpf(_facial_abertura, abertura_anim,
 				peso_anim), _facial_largura, _facial_dy, _facial_rot)
 
+	# A roupa acompanha também a aceleração angular da pose: braços que
+	# alcançam, lavam, servem ou abraçam transmitem impulso às mangas e
+	# ao tronco do tecido, sem adicionar ossos ou simulação por vértice.
+	_atualizar_reacao_tecido_animacao(pose, delta)
+
 	# Alvos de pé são atualizados depois da pose procedural, usando a
 	# posição real dos tornozelos no esqueleto e sondas espaçadas.
 	_atualizar_alvos_ik_pes(delta)
@@ -2962,6 +2971,51 @@ func _atualizar_alvos_ik_pes(delta: float) -> void:
 			(impacto["position"] as Vector3) + normal * 0.035)
 		solver.influence = move_toward(solver.influence, 0.82,
 			clampf(delta * 8.0, 0.0, 1.0))
+
+
+## Reação secundária: aceleração angular do tronco e dos braços alimenta
+## a mola do tecido. O shader já calcula trama, costuras, rugas e balanço;
+## aqui a roupa recebe a força transmitida pela animação, mesmo parado.
+func _atualizar_reacao_tecido_animacao(pose: Dictionary, delta: float) -> void:
+	if delta <= 0.0001 or (_mat_roupa == null and _mat_cabelo == null):
+		return
+	var tronco: Vector3 = pose.get("tronco", Vector3.ZERO)
+	var ombros: Vector3 = (
+		pose.get("ombro_e", Vector3.ZERO)
+		+ pose.get("ombro_d", Vector3.ZERO)) * 0.22
+	var cotovelos: Vector3 = (
+		pose.get("cotovelo_e", Vector3.ZERO)
+		+ pose.get("cotovelo_d", Vector3.ZERO)) * 0.07
+	var pose_secundaria: Vector3 = tronco * 0.54 + ombros + cotovelos
+	if not _tecido_pose_iniciado:
+		_tecido_pose_ant = pose_secundaria
+		_tecido_vel_ang_ant = Vector3.ZERO
+		_tecido_pose_iniciado = true
+		return
+	var velocidade_angular: Vector3 = (
+		pose_secundaria - _tecido_pose_ant) / maxf(delta, 0.0001)
+	var variacao_velocidade: Vector3 = (
+		velocidade_angular - _tecido_vel_ang_ant)
+	_tecido_pose_ant = pose_secundaria
+	_tecido_vel_ang_ant = velocidade_angular
+	# Conversão angular -> impulso tangencial pequeno em m/s.
+	# Limite evita rajadas de tecido quando o jogo retoma após pausa.
+	var impulso_local := Vector3(
+		-variacao_velocidade.z,
+		-variacao_velocidade.x,
+		-variacao_velocidade.y) * 0.018
+	impulso_local = impulso_local.limit_length(0.075)
+	if impulso_local.length_squared() < 0.0000005:
+		return
+	var impulso_mundo: Vector3 = global_transform.basis * impulso_local
+	if _mat_roupa != null:
+		Tecido.impulso(_mat_roupa, impulso_mundo)
+	if _mat_cabelo != null:
+		Tecido.impulso(_mat_cabelo, impulso_mundo * 0.42)
+	if is_instance_valid(_mochila):
+		_mochila_rot_vel += Vector2(
+			variacao_velocidade.x, variacao_velocidade.y
+			).limit_length(2.5) * 0.003
 
 
 func animacoes_disponiveis() -> Array:
