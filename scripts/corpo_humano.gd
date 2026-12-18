@@ -1888,7 +1888,16 @@ static func _cor_camada(ctx: Dictionary, nome: String, v: int,
 				return _dobra(ctx["cor_calcado"] as Color, p).darkened(
 					0.18 * banda)
 			var calca: Color = ctx["calca"] as Color
+			var altura_calca: float = float(ctx["altura"])
+			if bool(ctx.get("bermuda", false)) and p.y < altura_calca * 0.425:
+				# A bermuda termina na metade da coxa; abaixo da barra, a
+				# camada acompanha a cor da pele para revelar visualmente a perna.
+				return _dobra(ctx["pele"] as Color, p)
 			var c2: Color = _dobra(calca, p)
+			if bool(ctx.get("bermuda", false)):
+				var barra_bermuda: float = exp(-pow((p.y / altura_calca - 0.425) / 0.008, 2.0))
+				c2 = c2.darkened(0.16 * barra_bermuda)
+				c2 = c2.lerp(calca.lightened(0.28), barra_bermuda * 0.24)
 			# Bolso frontal (arco), braguilha, costura lateral, cós.
 			if p.z > 0.05 * k and p.y > altura * 0.47 \
 					and p.y < altura * 0.565:
@@ -2430,6 +2439,8 @@ static func montar(opcoes: Dictionary) -> Dictionary:
 	var largura: float = clampf(_num(opcoes, "largura", 1.0), 0.6, 1.6)
 	var volume: float = clampf(_num(opcoes, "volume", largura), 0.6, 1.6)
 	var cavanhaque: bool = _bool(opcoes, "cavanhaque", false)
+	var roupa_override: bool = _bool(opcoes, "roupa_override", false)
+	var bermuda: bool = _bool(opcoes, "bermuda", false)
 	var barba: bool = _bool(opcoes, "barba", false)
 	var oculos: bool = _bool(opcoes, "oculos", false)
 	var cinto: bool = _bool(opcoes, "cinto", true)
@@ -2495,8 +2506,9 @@ static func montar(opcoes: Dictionary) -> Dictionary:
 	match identidade:
 		"marley":
 			pele = pele.lerp(Color(0.79, 0.64, 0.54), 0.88)
-			camisa = Color(0.37, 0.43, 0.50)
-			calca = Color(0.31, 0.34, 0.40)
+			if not roupa_override:
+				camisa = Color(0.37, 0.43, 0.50)
+				calca = Color(0.31, 0.34, 0.40)
 			cor_olhos = Color(0.23, 0.26, 0.16)  # castanho-esverdeado
 			cabelo = Color(0.10, 0.08, 0.06)
 			etnia_afr = minf(etnia_afr, 0.30)
@@ -2581,7 +2593,7 @@ static func montar(opcoes: Dictionary) -> Dictionary:
 		barriga, botoes, _num(opcoes, "ombros", 1.0), sujeira_pele,
 		oculos, identidade, estampa, cor_olhos.to_html(),
 		_num(opcoes, "rasgo", 0.0), _num(opcoes, "rasgo_x", 0.0),
-		_num(opcoes, "rasgo_y", 0.0)])
+		_num(opcoes, "rasgo_y", 0.0), bermuda])
 	var chave_cache: String = lod + "|" + chave_base
 	var meshes: Dictionary = {}
 	var olho_real := Vector3.ZERO  # derivado da malha, guardado no cache
@@ -2702,6 +2714,7 @@ static func montar(opcoes: Dictionary) -> Dictionary:
 			"camisa": camisa, "calca": calca, "cabelo": cabelo,
 			"calcado": calcado, "cor_calcado": cor_calcado,
 			"botoes": botoes, "idade": idade, "olho": olho0,
+			"bermuda": bermuda,
 			"sujeira": sujeira_pele, "feminino": feminino, "estampa": estampa,
 			"rasgo": _num(opcoes, "rasgo", 0.0),
 			"rasgo_x": _num(opcoes, "rasgo_x", 0.0),
