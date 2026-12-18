@@ -9,3 +9,7 @@ lod_visual = "perto"
 reproduzir_sequencia = true
 velocidade_sequencia = 1.0
 transicao_expressao = 0.38
+pausa_entre_etapas = 0.25
+intensidade_atuacao = 1.0
+repetir_sequencia = true
+etapa_inicial = 0
