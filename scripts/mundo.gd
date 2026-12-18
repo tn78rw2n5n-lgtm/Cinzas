@@ -11,6 +11,7 @@ const MesaPostaFamilia := preload("res://scenes/mesa_posta_familia.tscn")
 const LuzReboteFamilia := preload("res://scenes/luz_rebote_familia.tscn")
 const ArmarioCozinhaScene := preload("res://scenes/armario_cozinha.tscn")
 const PrateleiraCozinhaScene := preload("res://scenes/prateleira_cozinha.tscn")
+const UtensiliosFogaoScene := preload("res://scenes/utensilios_fogao.tscn")
 const Visual := preload("res://scripts/visual.gd")
 const Audio := preload("res://scripts/audio_sintetico.gd")
 
@@ -3383,12 +3384,9 @@ func _decoracao_casa() -> void:
 	C.caixa(self, "CubaPia", Vector3(3.92, 0.955, -14.3), Vector3(0.52, 0.03, 0.72), Color(0.63, 0.64, 0.63), false, Vector3.ZERO, 0.3, 0.55)
 	for i: int in 2:
 		C.caixa(self, "PortaBalcaoPia", Vector3(3.565, 0.46, -14.57 + float(i) * 0.54), Vector3(0.025, 0.78, 0.48), Color(0.82, 0.8, 0.74), false, Vector3.ZERO, 0.72)
-	C.cilindro(self, "Panela", Vector3(3.82, 0.96, -12.05), 0.14, 0.125, 0.15, Color(0.62, 0.64, 0.66), false, Vector3.ZERO, 16, 0.3)
-	C.cilindro(self, "TampaPanela", Vector3(3.82, 1.045, -12.05), 0.145, 0.145, 0.03, Color(0.7, 0.72, 0.74), false, Vector3.ZERO, 16, 0.28)
-	C.esfera(self, "BotaoTampaPanela", Vector3(3.82, 1.08, -12.05), 0.028, Color(0.14, 0.14, 0.15), Vector3.ONE, false, 0.5, "", 10)
-	for lado_alca: float in [-1.0, 1.0]:
-		C.cilindro(self, "AlcaPanela", Vector3(3.82 + lado_alca * 0.16, 0.99, -12.05), 0.014, 0.014, 0.09, Color(0.2, 0.2, 0.21), false, Vector3(0, 0, 90), 8, 0.5)
-	C.cilindro(self, "Chaleira", Vector3(4.12, 0.96, -11.72), 0.085, 0.105, 0.16, Color(0.68, 0.7, 0.72), false, Vector3.ZERO, 14, 0.3)
+	var utensilios_fogao: Node3D = UtensiliosFogaoScene.instantiate() as Node3D
+	utensilios_fogao.name = "UtensiliosFogao"
+	add_child(utensilios_fogao)
 	# Prateleira da cozinha com xícaras e potes (Frente BD: as
 	# xícaras ficavam a 0,56m, enterradas dentro da mesa de 0,75m).
 	var prateleira_cozinha: Node3D = PrateleiraCozinhaScene.instantiate() as Node3D
