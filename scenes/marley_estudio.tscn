@@ -4,3 +4,8 @@
 
 [node name="MarleyEstudio" type="Node3D"]
 script = ExtResource("1")
+era_visual = "antes"
+lod_visual = "perto"
+reproduzir_sequencia = true
+velocidade_sequencia = 1.0
+transicao_expressao = 0.38
