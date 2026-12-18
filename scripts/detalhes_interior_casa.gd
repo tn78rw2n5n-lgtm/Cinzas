@@ -193,8 +193,8 @@ func _montar_eletrica() -> void:
 	detalhes.caixa(Vector3(-4.292, 1.42, -10.0), Vector3(0.014, 0.012, 0.075), Color(0.88, 0.86, 0.78))
 	# Cabeças dos parafusos embutidas na placa, sem peças físicas separadas.
 	for y_off: float in [-0.072, 0.072]:
-		parafusos.viga(Vector3(-4.289, 1.42 + y_off, -10.0),
-			Vector3(-4.284, 1.42 + y_off, -10.0), 0.009,
+		parafusos.viga(Vector3(-4.316, 1.42 + y_off, -10.0),
+			Vector3(-4.311, 1.42 + y_off, -10.0), 0.009,
 			Color(0.32, 0.32, 0.30), 8)
 
 	# Tomada baixa na parede da cozinha: placa, dois alojamentos e pinos.
