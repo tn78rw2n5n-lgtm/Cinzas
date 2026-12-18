@@ -3019,12 +3019,12 @@ static func montar(opcoes: Dictionary) -> Dictionary:
 			olho_d.z + 0.0015 * s) - pescoco
 		anexo.add_child(olho_no)
 		olhos.append(olho_no)
-		var raio_olho: float = 0.0112 * s
-		var esfera: Array = _primitiva("esfera_%0.4f_%d" % [0.0119 * sq, seg],
+		var raio_olho: float = 0.0120 * s
+		var esfera: Array = _primitiva("esfera_%0.4f_%d" % [0.0127 * sq, seg],
 			func() -> Mesh:
 				var m := SphereMesh.new()
-				m.radius = 0.0119 * sq
-				m.height = 0.0238 * sq
+				m.radius = 0.0127 * sq
+				m.height = 0.0254 * sq
 				m.radial_segments = seg
 				m.rings = maxi(6, seg / 2)
 				return m)
