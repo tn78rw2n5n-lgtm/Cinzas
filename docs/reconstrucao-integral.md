@@ -70,3 +70,11 @@ Foi iniciado um perfil visual separado para o Marley no estúdio: camisa preta, 
 
 
 - Os detalhes geométricos da gola e dos botões foram ampliados em commits posteriores desta rodada. Ainda não há validação visual no editor, e a distribuição dos pesos herdados do vértice mais próximo precisa ser observada em movimento.
+
+## Estado da quinta rodada — integridade de malha e lookdev
+
+- O recorte da barra da bermuda agora reutiliza a mesma interseção geométrica para cada aresta compartilhada entre triângulos. Isso evita vértices duplicados no mesmo ponto, microfendas e falsas bordas internas na bainha.
+- Foi adicionada uma validação de desenvolvimento antes de criar o `ArrayMesh`: confere alinhamento dos atributos por vértice, índices, quatro influências de skinning e soma dos pesos. Ela só roda em build de debug; não acrescenta essa varredura ao build final.
+- A bancada recebeu ambiente e luz principal controlados para facilitar a inspeção de volume do rosto e do figurino.
+
+**Validação pendente:** os avisos da nova verificação só poderão ser avaliados ao executar a cena no Godot. Não houve compilação nem teste visual nesta rodada. A iluminação também precisa ser ajustada a partir de uma captura real do editor, não presumida como definitiva.
