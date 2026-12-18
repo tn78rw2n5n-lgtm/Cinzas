@@ -10,6 +10,7 @@ const C := preload("res://scripts/construtor.gd")
 const MesaPostaFamilia := preload("res://scenes/mesa_posta_familia.tscn")
 const LuzReboteFamilia := preload("res://scenes/luz_rebote_familia.tscn")
 const ArmarioCozinhaScene := preload("res://scenes/armario_cozinha.tscn")
+const PrateleiraCozinhaScene := preload("res://scenes/prateleira_cozinha.tscn")
 const Visual := preload("res://scripts/visual.gd")
 const Audio := preload("res://scripts/audio_sintetico.gd")
 
@@ -3390,23 +3391,10 @@ func _decoracao_casa() -> void:
 	C.cilindro(self, "Chaleira", Vector3(4.12, 0.96, -11.72), 0.085, 0.105, 0.16, Color(0.68, 0.7, 0.72), false, Vector3.ZERO, 14, 0.3)
 	# Prateleira da cozinha com xícaras e potes (Frente BD: as
 	# xícaras ficavam a 0,56m, enterradas dentro da mesa de 0,75m).
-	var prateleira_cozinha := C.Malha.new()
-	prateleira_cozinha.caixa(Vector3(1.55, 1.52, -14.78),
-		Vector3(1.15, 0.045, 0.26), Color(0.52, 0.38, 0.24))
-	for lado_prat: float in [-1.0, 1.0]:
-		prateleira_cozinha.caixa(Vector3(1.55 + lado_prat * 0.45, 1.4, -14.82),
-			Vector3(0.04, 0.2, 0.18), Color(0.35, 0.3, 0.26))
-	var prateleira_mi: MeshInstance3D = prateleira_cozinha.fechar(
-		"PrateleiraCozinha", C.material_vertice("madeira", 0.82))
-	prateleira_mi.set_meta("otim_isento", true)
-	add_child(prateleira_mi)
-	for i: int in 3:
-		C.cilindro(self, "Xicara", Vector3(1.22 + float(i) * 0.24, 1.59, -14.78), 0.045, 0.035, 0.09,
-			[Color(0.8, 0.35, 0.3), Color(0.3, 0.5, 0.75), Color(0.9, 0.85, 0.75)][i], false, Vector3.ZERO, 10, 0.4)
-	for i: int in 2:
-		C.cilindro(self, "PoteCozinha", Vector3(1.92 + float(i) * 0.2, 1.63, -14.78),
-			0.07, 0.075, 0.17, [Color(0.85, 0.8, 0.68), Color(0.62, 0.5, 0.38)][i],
-			false, Vector3.ZERO, 12, 0.5)
+	var prateleira_cozinha: Node3D = PrateleiraCozinhaScene.instantiate() as Node3D
+	prateleira_cozinha.name = "PrateleiraCozinha"
+	prateleira_cozinha.set_meta("otim_isento", true)
+	add_child(prateleira_cozinha)
 	# Quarto: escrivaninha, cadeira, abajur, pôster, violão encostado.
 	C.caixa(self, "Escrivaninha", Vector3(-3.4, 0.74, -12.2), Vector3(1.4, 0.06, 0.7), Color(0.52, 0.38, 0.24), true, Vector3.ZERO, 0.82, 0.0, 0.0, 0.0, "madeira")
 	C.caixa(self, "GaveteiroEscrivaninha", Vector3(-3.82, 0.37, -12.2), Vector3(0.5, 0.68, 0.62), Color(0.48, 0.34, 0.21), true, Vector3.ZERO, 0.85, 0.0, 0.0, 0.0, "madeira")
