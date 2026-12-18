@@ -36,7 +36,8 @@ func _ready() -> void:
 		"calca": Color(0.105, 0.205, 0.335), # jeans azul escuro
 		"roupa_override": true,
 		"bermuda": true,
-		"botoes": true,
+		"polo": true,
+		"botoes": false,
 		"cabelo": Color(0.09, 0.06, 0.04),
 		"olhos": Color(0.12, 0.32, 0.16),
 		"cavanhaque": true,
