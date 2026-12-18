@@ -1996,7 +1996,12 @@ func _atualizar_falante(legenda: String) -> void:
 			var desvio: float = clampf(wrapf(yaw_alvo - ator.rotation.y, -PI, PI), -0.55, 0.55)
 			corpo.set("olhar_desvio", Vector2(desvio, 0.0))
 			if corpo.has_method("olhar_para"):
-				var altura_alvo: float = float(alvo.get("_altura")) if alvo.get("_altura") != null else 1.7
+				# A altura pertence ao corpo visual, não ao Player raiz
+				# (Marley é CharacterBody3D e não expõe _altura).
+				var corpo_alvo: Node = _corpo_de(alvo_nome)
+				var altura_alvo: float = 1.7
+				if corpo_alvo != null and corpo_alvo.get("_altura") != null:
+					altura_alvo = float(corpo_alvo.get("_altura"))
 				var ponto_olhos: Vector3 = alvo.global_position + Vector3.UP * altura_alvo * 0.93
 				corpo.call("olhar_para", ponto_olhos)
 		elif corpo.has_method("limpar_olhar"):
