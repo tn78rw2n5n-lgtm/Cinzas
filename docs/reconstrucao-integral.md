@@ -67,3 +67,6 @@ Foi iniciado um perfil visual separado para o Marley no estúdio: camisa preta, 
 - A carcela e os botões ainda são leitura de superfície, e a gola é uma primeira peça geométrica simples, não um molde de alfaiataria final. O caimento precisa ser avaliado em close e durante rotação/inclinação do tronco.
 
 **Validação:** código gravado no GitHub; sem execução no Godot/Xogot nesta rodada. Não há aprovação visual nem medição de desempenho no iPhone 13.
+
+
+- Os detalhes geométricos da gola e dos botões foram ampliados em commits posteriores desta rodada. Ainda não há validação visual no editor, e a distribuição dos pesos herdados do vértice mais próximo precisa ser observada em movimento.
