@@ -14,6 +14,7 @@ const LuzesEstudioScene := preload("res://scenes/luzes_estudio.tscn")
 
 
 func _ready() -> void:
+	_montar_ambiente()
 	var mundo := MundoScript.new()
 	mundo.name = "MundoCasa"
 	mundo.modo_foco_casa = true
@@ -53,3 +54,23 @@ func _montar_camera() -> void:
 		camera.look_at(Vector3(0.0, 0.96, -10.65), Vector3.UP)
 	add_child(camera)
 	camera.current = true
+
+func _montar_ambiente() -> void:
+	# Fundo neutro e iluminação ambiente controlada: evita que a inspeção
+	# dependa do céu/tonemapping padrão do projeto e mantém a pele legível.
+	var ambiente := Environment.new()
+	ambiente.background_mode = Environment.BG_COLOR
+	ambiente.background_color = Color(0.026, 0.032, 0.043)
+	ambiente.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
+	ambiente.ambient_light_color = Color(0.58, 0.64, 0.76)
+	ambiente.ambient_light_energy = 0.42
+	ambiente.tonemap_mode = Environment.TONE_MAPPER_FILMIC
+	ambiente.adjustment_enabled = true
+	ambiente.adjustment_brightness = 1.0
+	ambiente.adjustment_contrast = 1.08
+	ambiente.adjustment_saturation = 0.92
+	var mundo_visual := WorldEnvironment.new()
+	mundo_visual.name = "AmbienteInspecao"
+	mundo_visual.environment = ambiente
+	add_child(mundo_visual)
+
