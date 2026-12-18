@@ -9,3 +9,14 @@ script = ExtResource("1")
 current = true
 near = 0.06
 far = 80.0
+
+[node name="PontosDeEnquadramento" type="Node3D" parent="."]
+
+[node name="PontoMarley" type="Marker3D" parent="PontosDeEnquadramento"]
+position = Vector3(0, 0.04, -10.65)
+
+[node name="AlvoRosto" type="Marker3D" parent="PontosDeEnquadramento"]
+position = Vector3(0, 1.62, -10.65)
+
+[node name="AlvoCorpo" type="Marker3D" parent="PontosDeEnquadramento"]
+position = Vector3(0, 0.96, -10.65)
