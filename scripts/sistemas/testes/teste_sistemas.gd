@@ -10,6 +10,7 @@ const Inventario := preload("res://scripts/sistemas/inventario.gd")
 const EstadoJogador := preload("res://scripts/sistemas/estado_jogador.gd")
 const Dificuldade := preload("res://scripts/sistemas/dificuldade.gd")
 const Interacao := preload("res://scripts/sistemas/interacao.gd")
+const Otimizacao := preload("res://scripts/otimizacao.gd")
 
 var _passou: int = 0
 var _falhou: int = 0
@@ -26,6 +27,7 @@ func _init() -> void:
 	_teste_save_compatibilidade()
 	_teste_extremos()
 	_teste_interacao_contextual()
+	_teste_sombras_externas()
 	print("TESTE_SISTEMAS: %d passaram, %d falharam" % [_passou, _falhou])
 	quit(0 if _falhou == 0 else 1)
 
@@ -436,3 +438,43 @@ func _teste_interacao_contextual() -> void:
 		"uso único remove o objeto depois da interação")
 	_ok(not bool(unico.interagir("item:unico").get("aceito", false)),
 		"objeto removido não pode ser coletado duas vezes")
+
+
+func _teste_sombras_externas() -> void:
+	print("[otimizacao: sombras externas]")
+	var raiz := Node3D.new()
+	root.add_child(raiz)
+	var camera := Camera3D.new()
+	raiz.add_child(camera)
+	var malha := MeshInstance3D.new()
+	malha.mesh = BoxMesh.new()
+	malha.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+	raiz.add_child(malha)
+	var otim := Otimizacao.new()
+	raiz.add_child(otim)
+	otim.definir_sombras_externas(true)
+	otim.definir_alvo(camera)
+	otim.iniciar(raiz)
+	otim._aplicar_nivel(1)
+	_ok(malha.cast_shadow == GeometryInstance3D.SHADOW_CASTING_SETTING_ON,
+		"modo externo preserva sombras da cena")
+	otim.free()
+	raiz.free()
+
+	var raiz_padrao := Node3D.new()
+	root.add_child(raiz_padrao)
+	var camera_padrao := Camera3D.new()
+	raiz_padrao.add_child(camera_padrao)
+	var detalhe := MeshInstance3D.new()
+	detalhe.mesh = BoxMesh.new()
+	detalhe.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON
+	raiz_padrao.add_child(detalhe)
+	var otim_padrao := Otimizacao.new()
+	raiz_padrao.add_child(otim_padrao)
+	otim_padrao.definir_alvo(camera_padrao)
+	otim_padrao.iniciar(raiz_padrao)
+	otim_padrao._aplicar_nivel(1)
+	_ok(detalhe.cast_shadow == GeometryInstance3D.SHADOW_CASTING_SETTING_OFF,
+		"modo padrão continua aplicando corte de sombras")
+	otim_padrao.free()
+	raiz_padrao.free()
