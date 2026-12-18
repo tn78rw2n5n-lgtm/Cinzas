@@ -579,7 +579,7 @@ func _aplicar_boca(abertura: float, largura: float, dy: float,
 	var aperto: float = maxf(-a, 0.0)
 	var k: float = _altura / 1.8
 	_boca.scale = Vector3(
-		clampf(largura * (1.0 - 0.08 * a_pos), 0.6, 1.45), 1.0, 1.0)
+		clampf(largura * (1.0 - 0.10 * a_pos), 0.6, 1.48), 1.0, 1.0)
 	_boca.position = _boca_base + Vector3(0.0,
 		dy - a_pos * 0.0016 * k, a_pos * 0.0005 * k)
 	_boca.rotation.z = rot_z
