@@ -143,27 +143,49 @@ func _particulas_esfera(pai: Node, nome: String, pos: Vector3, quantidade: int,
 func _texturizar_movel(no: Node, tipo_raiz: String = "") -> void:
 	for filho: Node in no.get_children():
 		if filho is MeshInstance3D:
+			var mi := filho as MeshInstance3D
 			var nome: String = String(filho.name).to_lower()
 			var tipo: String = tipo_raiz
+			# Raiz do "granito" (frente casa): a cor da cena era
+			# descartada e todo movel ganhava madeira BRANCA
+			# salpicada (guarda-roupa nogueira virava pedra clara).
+			# Agora a cor autoral da cena manda; so a textura PBR
+			# entra por cima. Sem material na cena, cai no padrao.
 			var cor: Color = Color.WHITE
+			var tem_cor: bool = false
+			var mat_cena: Material = mi.material_override
+			if mat_cena == null and mi.mesh != null \
+					and mi.mesh.get_surface_count() > 0:
+				mat_cena = mi.mesh.surface_get_material(0)
+			if mat_cena is StandardMaterial3D:
+				cor = (mat_cena as StandardMaterial3D).albedo_color
+				tem_cor = true
 			if "puxador" in nome or "fivela" in nome or "handle" in nome:
 				tipo = "metal_pintado"
-				cor = Color(0.72, 0.62, 0.43)
+				if not tem_cor:
+					cor = Color(0.72, 0.62, 0.43)
 			elif "abajur" in nome or "cupula" in nome or "lampada" in nome:
 				tipo = "ceramica"
-				cor = Color(0.9, 0.78, 0.58)
+				if not tem_cor:
+					cor = Color(0.9, 0.78, 0.58)
 			elif "mochila" in String(no.name).to_lower() or "bolso" in nome or "alca" in nome or "costura" in nome:
 				tipo = "tecido"
-				cor = Color(0.34, 0.43, 0.32)
+				if not tem_cor:
+					cor = Color(0.34, 0.43, 0.32)
 			elif "colchao" in nome or "colcha" in nome or "travesseiro" in nome or "dobra" in nome or "queda" in nome:
 				tipo = "tecido"
-				cor = Color(0.72, 0.75, 0.78)
+				if not tem_cor:
+					cor = Color(0.72, 0.75, 0.78)
 			elif tipo == "":
 				tipo = "madeira"
-				cor = Color(0.58, 0.39, 0.25)
+				if not tem_cor:
+					cor = Color(0.58, 0.39, 0.25)
 			if tipo != "":
-				(filho as MeshInstance3D).material_override = Visual.material_superficie(
-					tipo, cor, 1.6, false, false, 0.9)
+				# UV larga no movel: 1,6 repeticoes comprimia o
+				# veio em listra fina salpicada na porta.
+				var escala_uv: float = 0.9 if tipo == "madeira" else 1.3
+				mi.material_override = Visual.material_superficie(
+					tipo, cor, escala_uv, false, false, 0.9)
 		_texturizar_movel(filho, tipo_raiz)
 
 
@@ -471,8 +493,11 @@ func _parede(nome: String, pos: Vector3, tam: Vector3, cor: Color, rot: Vector3 
 func _casa_marley() -> void:
 	# Casa no MEIO do quarteirão (x=0), frente pra rua (+Z), destruída:
 	# telhado desabado pra dentro, paredes rachadas, interior explorável.
-	var parede: Color = Color(0.87, 0.82, 0.73)
-	var parede_int: Color = Color(0.93, 0.91, 0.86)
+	# Areia quente um tom abaixo do branco (frente casa): a 0,93 a
+	# divisoria estourava chapada sob o plafon e comia a sombra;
+	# assim a pintura lisa segura gradiente e a foto/movel destaca.
+	var parede: Color = Color(0.84, 0.78, 0.68)
+	var parede_int: Color = Color(0.87, 0.82, 0.74)
 	# Paredes laterais e fundo (altura 3,1m), frente com vão de porta/janela.
 	_parede("CasaParedeE", Vector3(-4.5, 1.55, -11), Vector3(0.3, 3.1, 8.0), parede)
 	_parede("CasaParedeD", Vector3(4.5, 1.55, -11), Vector3(0.3, 3.1, 8.0), parede)
@@ -3142,7 +3167,9 @@ func aplicar_era(antes: bool) -> void:
 		_ventilador.rotation.x = 0.0 if antes else deg_to_rad(7.0)
 		_ventilador.rotation.z = 0.0 if antes else deg_to_rad(4.0)
 	if _luz_casa != null:
-		_luz_casa.light_energy = 0.40 if antes else 0.7
+		# Antes: so respiro (0,22) — a 0,40 esta omni central
+		# duplicava os plafons e lavava o gradiente da parede.
+		_luz_casa.light_energy = 0.22 if antes else 0.7
 	# Atmosfera da era pelo perfil unico (Frente Z): ceu/fog/ACES/
 	# glow/grading e as 3 luzes existentes; exposicao do perfil
 	# (antes 1,08 / depois 1,0) vira o ponto de partida do adaptativo.
@@ -3194,7 +3221,7 @@ func _era_antes_props() -> void:
 	telhado_casa_antes.set_meta("otim_isento", true)
 	add_child(telhado_casa_antes)
 	_antes(telhado_casa_antes)
-	_antes(C.caixa(self, "ForroCasaAntes", Vector3(0, 3.04, -11), Vector3(9.2, 0.09, 8.2), Color(0.92, 0.9, 0.85), false, Vector3.ZERO, 0.94, 0.0, 0.0, 0.0, "tinta"))
+	_antes(C.caixa(self, "ForroCasaAntes", Vector3(0, 3.04, -11), Vector3(9.2, 0.09, 8.2), Color(0.88, 0.85, 0.79), false, Vector3.ZERO, 0.94, 0.0, 0.0, 0.0, "tinta"))
 	# TV ligada na sala (tela emissiva de noticiário) sobre o rack.
 	var tv: Node3D = _antes(Node3D.new())
 	tv.name = "TVLigada"
@@ -3226,14 +3253,16 @@ func _era_antes_props() -> void:
 	C.texto_3d(tv, "AO VIVO", Vector3(0.5, 1.42, -0.13), Vector3(0, 180, 0), 64, 0.0015, Color(1, 0.85, 0.8), 30.0)
 	# Luz azulada da TV na sala escura (respira no _process).
 	_luz_tv = _luz_omni(Vector3(-2.7, 1.15, -8.6), Color(0.55, 0.68, 1.0),
-		0.25, 5.0, 1.0, 1)
+		0.25, 4.2, 1.3, 1)
 	# Rebote quente muito suave para os planos da família: a TV continua
 	# sendo a fonte azul principal; estas luzes só evitam rostos sem volume
-	# nos planos médios. Sem sombra, exclusivas da era antes.
+	# nos planos médios. Sem sombra, exclusivas da era antes. (Frente
+	# casa: mais fracas/curtas — somadas ao plafon+fill da familia,
+	# achatavam a parede; o fill de rosto mora em luz_rebote_familia.)
 	_luz_omni(Vector3(-0.7, 2.55, -9.65), Color(1.0, 0.82, 0.66),
-		0.16, 5.8, 1.4, 1, "ReboteSalaAntes")
+		0.1, 4.6, 1.5, 1, "ReboteSalaAntes")
 	_luz_omni(Vector3(2.75, 2.45, -13.0), Color(1.0, 0.86, 0.72),
-		0.12, 4.4, 1.5, 1, "ReboteJantarAntes")
+		0.08, 3.8, 1.6, 1, "ReboteJantarAntes")
 	# Jornal impresso na mesa da cozinha (manchete da guerra).
 	var jornal: Node3D = _antes(Node3D.new())
 	jornal.name = "JornalMesa"
@@ -3295,12 +3324,27 @@ func _era_antes_props() -> void:
 	C.caixa(frente_antes, "QuadroBicicletaAntes", Vector3(4.04, 0.58, -6.52), Vector3(0.78, 0.05, 0.05), Color(0.55, 0.22, 0.2), false, Vector3(0, 0, 6), 0.5, 0.5)
 	C.caixa(frente_antes, "CaixaCorreioAntes", Vector3(1.35, 0.92, -2.72), Vector3(0.34, 0.3, 0.5), Color(0.62, 0.34, 0.22), false, Vector3.ZERO, 0.55, 0.4)
 	C.cilindro(frente_antes, "PosteCorreioAntes", Vector3(1.35, 0.38, -2.78), 0.035, 0.035, 0.8, Color(0.4, 0.32, 0.22), false, Vector3.ZERO, 8)
-	# Luz quente de casa a noite: quente mas natural. Antes eram 4
-	# omnis fortes e laranjas sem sombra se somando pela parede —
-	# saturava tudo e sujava os rostos. Agora: energia menor, cor
-	# menos laranja, alcance curto e plafons visiveis na fonte.
+	# Luz quente de casa a noite (frente casa): o plafon e a luz-
+	# chave de cada comodo — quente, com queda de verdade
+	# (atenuacao 1,6, alcance 5,2) pra parede ter gradiente e o
+	# canto escurecer, em vez do banho chapado de antes (ambiente
+	# 0,78 + 10 omnis sem sombra). O plafon da sala projeta
+	# sombra suave (sofa/movel na parede/piso); quem orca e a
+	# otimizacao (TETO_SOMBRAS_LUZ: so na Alta, 1 posicional) —
+	# na Media/Baixa o contato assado segura o volume.
+	var indice_plafon: int = 0
 	for pos_luz: Vector3 in [Vector3(-1.8, 2.55, -9.2), Vector3(3.0, 2.55, -13.2), Vector3(-2.9, 2.4, -13.2)]:
-		_luz_omni(pos_luz, Color(1.0, 0.92, 0.82), 0.88, 6.2, 1.35, 1)
+		# Cozinha um fio mais fraca: o plafon fica a ~0,9m do
+		# armario suspenso e estourava as portas em branco chapado.
+		var plafon: OmniLight3D = _luz_omni(pos_luz, Color(1.0, 0.88, 0.72),
+			0.95 if indice_plafon == 1 else 1.15, 5.2, 1.6, 1,
+			"PlafonSala" if indice_plafon == 0 else "")
+		if indice_plafon == 0:
+			plafon.shadow_enabled = true
+			plafon.shadow_blur = 1.6
+			plafon.shadow_opacity = 0.55
+			plafon.shadow_bias = 0.06
+		indice_plafon += 1
 		C.cilindro(frente_antes, "PlafonCasa", pos_luz + Vector3(0, 0.3, 0), 0.17, 0.23, 0.11,
 			Color(1.0, 0.9, 0.72), false, Vector3.ZERO, 16, 0.7)
 		C.definir_material(frente_antes.get_child(frente_antes.get_child_count() - 1),
@@ -3371,7 +3415,7 @@ func _decoracao_casa() -> void:
 	# Interior decorado e texturizado (vale pras duas eras; depois da
 	# bomba continua lá, sujo e torto pelo contexto).
 	# Piso de cerâmica com textura + tapete da sala.
-	C.caixa(self, "PisoCasa", Vector3(0, 0.03, -11), Vector3(8.9, 0.07, 7.9), Color(0.79, 0.73, 0.64), true, Vector3.ZERO, 0.55, 0.0, 0.0, 0.0, "ceramica")
+	C.caixa(self, "PisoCasa", Vector3(0, 0.03, -11), Vector3(8.9, 0.07, 7.9), Color(0.72, 0.65, 0.55), true, Vector3.ZERO, 0.55, 0.0, 0.0, 0.0, "ceramica")
 	var tapete_sala: Node3D = TapeteSalaScene.instantiate() as Node3D
 	tapete_sala.name = "TapeteSala"
 	tapete_sala.position = Vector3(-2.7, 0, -8.8)
@@ -3400,6 +3444,9 @@ func _decoracao_casa() -> void:
 	var armario_cozinha: Node3D = ArmarioCozinhaScene.instantiate() as Node3D
 	armario_cozinha.name = "ArmarioCozinha"
 	add_child(armario_cozinha)
+	# Melamina lisa com leve variacao (tinta), cor da cena preservada:
+	# sem textura o armario lia bloco bege chapado contra a parede.
+	_texturizar_movel(armario_cozinha, "tinta")
 	# Fogao branco CC0 (frente -X pra cozinha), limpo antes e
 	# empoeirado depois; panela/chaleira/chama apoiam no tampo dele.
 	_antes(C.modelo_cc0(self, "fogao", "FogaoAntes",
@@ -3596,7 +3643,9 @@ func _decoracao_casa_extra() -> void:
 	# Aparador CC0 na parede oeste da sala + mesinha no canto do sofá.
 	C.modelo_cc0(self, "armario", "AparadorSala", Vector3(-4.0, 0.02, -8.02),
 		Vector3(0, 90, 0), Vector3.ONE,
-		{"cor": Color(0.94, 0.9, 0.86), "colisao": Vector3(1.15, 1.15, 0.6),
+		# Tint quente: a textura CC0 e branca desgastada e lia
+		# granito claro ao lado da TV; tingida le movel de madeira.
+		{"cor": Color(0.74, 0.62, 0.5), "colisao": Vector3(1.15, 1.15, 0.6),
 		"fallback_tam": Vector3(1.19, 1.18, 0.62),
 		"fallback_cor": Color(0.8, 0.76, 0.68)})
 	C.modelo_cc0(self, "mesinha", "MesinhaSofa", Vector3(-1.45, 0.02, -9.35),
@@ -4549,6 +4598,13 @@ func _decals_e_contato() -> void:
 	contato.append([Vector3(4.0, 0.085, -11), Vector2(1.3, 7.8), 0.0])
 	# Sob os moveis da casa (ancora sofa/mesa/cama/geladeira no piso).
 	contato.append([Vector3(-2.9, 0.085, -9.2), Vector2(2.7, 1.5), 0.0])
+	# Casa (frente casa): movel encostado na parede ganha pe de
+	# sombra — sem isso, na Media/Baixa (sem sombra omni) o
+	# guarda-roupa/rack flutuavam sobre o piso claro.
+	contato.append([Vector3(-4.0, 0.085, -11.6), Vector2(1.15, 1.95), 0.0])
+	contato.append([Vector3(-2.7, 0.085, -7.9), Vector2(2.0, 0.85), 0.0])
+	contato.append([Vector3(-4.0, 0.085, -8.02), Vector2(0.95, 1.45), 0.0])
+	contato.append([Vector3(-3.4, 0.085, -12.2), Vector2(1.6, 0.95), 0.0])
 	contato.append([Vector3(3.1, 0.085, -13.4), Vector2(2.0, 1.4), 0.0])
 	contato.append([Vector3(-3.55, 0.085, -13.9), Vector2(2.0, 2.6), 0.0])
 	contato.append([Vector3(3.95, 0.085, -12.55), Vector2(1.3, 1.2), 0.0])

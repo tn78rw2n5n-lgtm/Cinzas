@@ -116,7 +116,11 @@ static func perfil_atmosfera(era: String, nivel_q: int) -> Dictionary:
 				"chao_fundo": Color(0.06, 0.05, 0.05),
 				"chao_horizonte": Color(0.14, 0.13, 0.12),
 				"chao_curva": 0.06, "sol_angulo": 10.0, "sol_curva": 0.05,
-				"ambiente_energia": 0.78, "ambiente_ceu": 0.3,
+				# Ambiente baixo de proposito (frente casa): com 0,78 o
+				# interior da noite lia chapado/diurno e apagava o
+				# gradiente quente dos plafons; quem ilumina a casa
+				# sao as omnis locais, o ambiente so segura o preto.
+				"ambiente_energia": 0.44, "ambiente_ceu": 0.3,
 				"ambiente_cor": Color(0.62, 0.59, 0.55),
 				"fog": false, "fog_cor": Color(0.66, 0.58, 0.48),
 				"fog_energia": 0.94, "fog_espalha": 0.3,
@@ -130,7 +134,9 @@ static func perfil_atmosfera(era: String, nivel_q: int) -> Dictionary:
 				"sol_cor": Color(0.65, 0.75, 1.0), "sol_energia": 0.3,
 				"sombra_opacidade": 1.0, "sombra_blur": blur,
 				"frio_rot": Vector3(-42.0, 132.0, 0.0),
-				"frio_cor": Color(0.45, 0.58, 0.85), "frio_energia": 0.15,
+				# Frio sem sombra vaza pela parede: 0,15 achatava o
+				# interior; 0,07 e so o luar do quintal/rua.
+				"frio_cor": Color(0.45, 0.58, 0.85), "frio_energia": 0.07,
 				"rebote_rot": Vector3(58.0, -24.0, 0.0),
 				"rebote_cor": Color(0.85, 0.62, 0.42), "rebote_energia": 0.0,
 			}
@@ -383,28 +389,39 @@ static func conjunto(tipo: String) -> Dictionary:
 					tom *= 1.0 - fio * 0.08
 					rug = 0.92 + (1.0 - md) * 0.025
 				"tinta":
-					# Tinta acrilica fosca: rolo quase imperceptivel,
-					# pequenas diferencas de absorcao sem ruido salpicado.
+					# Tinta acrilica fosca (frente casa): parede lisa,
+					# mas nao chapada — variacao LARGA de absorcao
+					# (nuvem de ~1m na repeticao de ~3m, +-2,5% de tom
+					# e um fio de temperatura quente/fria) + rolo
+					# quase imperceptivel. Zero campo fino: nada de
+					# salpico/granito; quem da volume e a luz caindo.
 					var rolo: float = sin((v * 13.0 + (md - 0.5) * 0.3) * TAU)
 					var absorcao: float = (b - 0.5) * 0.7 + (md - 0.5) * 0.3
-					h = 0.55 + absorcao * 0.025 + rolo * 0.002
-					tom = 0.986 + absorcao * 0.025 + rolo * 0.0015
-					rug = 0.9 + (1.0 - md) * 0.025
+					h = 0.55 + absorcao * 0.04 + rolo * 0.003
+					tom = 0.978 + absorcao * 0.05 + rolo * 0.002
+					cr = tom * (1.0 + (b - 0.5) * 0.018)
+					cg = tom
+					cb = tom * (1.0 - (b - 0.5) * 0.022)
+					rug = 0.9 + (1.0 - md) * 0.03
 				"madeira":
-					# Veios longos com pequenas ondulacoes, poros e nos
-					# discretos; evita o aspecto de listras sinusoidais perfeitas.
-					var veio_warp: float = (md - 0.5) * 1.8 + (f - 0.5) * 0.55
-					var fibra: float = 0.5 + 0.5 * sin((u * 21.0 + veio_warp) * TAU)
-					var fibra_fina: float = 0.5 + 0.5 * sin((u * 67.0 + (b - 0.5) * 2.4) * TAU)
-					var poro_madeira: float = smoothstep(0.68, 0.9, ce) * (0.55 + f * 0.45)
-					var no_madeira: float = smoothstep(0.82, 0.97, b + (md - 0.5) * 0.18)
-					var veio: float = fibra * 0.72 + fibra_fina * 0.28
-					h = 0.54 + (veio - 0.5) * 0.13 + (f - 0.5) * 0.055 - poro_madeira * 0.045 - no_madeira * 0.12
-					tom = 0.88 + veio * 0.12 + (b - 0.5) * 0.075 - poro_madeira * 0.055 - no_madeira * 0.09
+					# Movel de melamina/lamina (frente casa): veio
+					# LONGO e discreto, sem poro celular salpicado —
+					# o poro forte + fibra fina densa lia como
+					# granito no guarda-roupa/armario do print.
+					# Variacao mora na escala larga (b/md); o fino
+					# so quebra o brilho.
+					var veio_warp: float = (md - 0.5) * 1.8 + (f - 0.5) * 0.35
+					var fibra: float = 0.5 + 0.5 * sin((u * 13.0 + veio_warp) * TAU)
+					var fibra_fina: float = 0.5 + 0.5 * sin((u * 41.0 + (b - 0.5) * 2.4) * TAU)
+					var poro_madeira: float = smoothstep(0.82, 0.96, ce) * (0.4 + f * 0.3)
+					var no_madeira: float = smoothstep(0.86, 0.98, b + (md - 0.5) * 0.18)
+					var veio: float = fibra * 0.85 + fibra_fina * 0.15
+					h = 0.54 + (veio - 0.5) * 0.09 + (f - 0.5) * 0.03 - poro_madeira * 0.02 - no_madeira * 0.07
+					tom = 0.905 + veio * 0.085 + (b - 0.5) * 0.06 - poro_madeira * 0.022 - no_madeira * 0.05
 					if row_aux[y] > 0.0:  # junta entre tabuas
-						h -= 0.18
-						tom *= 0.78
-					rug = 0.82 - veio * 0.07 + poro_madeira * 0.08
+						h -= 0.08
+						tom *= 0.9
+					rug = 0.78 - veio * 0.06 + poro_madeira * 0.05
 				"metal_ferrugem":
 					# Chapa pintada/gasta + ferrugem alaranjada aspera.
 					var ferrugem: float = smoothstep(0.58, 0.78, b + (md - 0.5) * 0.35)
@@ -466,9 +483,10 @@ static func conjunto(tipo: String) -> Dictionary:
 					var rejunte: float = maxf(col_aux[x], row_aux[y])
 					var placa: float = float(((x >> 5) * 7 + (y >> 5) * 13) % 5) / 5.0
 					var trinca: float = smoothstep(0.989, 0.9995, 1.0 - absf(b * 2.0 - 1.0))
-					var esmalte: float = (md - 0.5) * 0.045 + (f - 0.5) * 0.018
-					var poro_esmalte: float = smoothstep(0.91, 0.99, ce) * 0.025
-					h = 0.66 + esmalte * 0.28 - rejunte * 0.12 - trinca * 0.1 - poro_esmalte
+					var esmalte: float = (md - 0.5) * 0.045 + (f - 0.5) * 0.008
+					# Poro raro/fraco: o piso da casa salpicava granito.
+					var poro_esmalte: float = smoothstep(0.96, 0.995, ce) * 0.012
+					h = 0.66 + esmalte * 0.14 - rejunte * 0.12 - trinca * 0.1 - poro_esmalte
 					tom = 0.965 + placa * 0.022 + esmalte - poro_esmalte * 0.45
 					tom = lerpf(tom, 0.86, rejunte)
 					tom *= (1.0 - trinca * 0.28) * (0.96 + 0.07 * smoothstep(0.3, 0.8, md))
@@ -602,7 +620,7 @@ static func conjunto(tipo: String) -> Dictionary:
 	var escala_cavidade: float = 2.2
 	match tipo:
 		"tinta":
-			forca = 0.2
+			forca = 0.3
 			escala_cavidade = 0.4
 		"reboco", "generico":
 			forca = 0.35
@@ -681,11 +699,13 @@ static func material_superficie(tipo: String, cor: Color, escala_uv: float = 2.0
 	m.normal_texture = conj["normal"]
 	match tipo:
 		"tinta":
-			m.normal_scale = 0.12
-		"reboco", "generico", "tecido", "ceramica":
+			m.normal_scale = 0.18
+		"ceramica":
+			m.normal_scale = 0.22
+		"reboco", "generico", "tecido":
 			m.normal_scale = 0.3
 		"madeira":
-			m.normal_scale = 0.42
+			m.normal_scale = 0.32
 		"ciclovia", "meio_fio":
 			m.normal_scale = 0.34
 		"faixa_pintura", "metal_pintado":
@@ -709,7 +729,7 @@ static func material_superficie(tipo: String, cor: Color, escala_uv: float = 2.0
 	m.ao_texture_channel = BaseMaterial3D.TEXTURE_CHANNEL_RED
 	match tipo:
 		"tinta":
-			m.ao_light_affect = 0.15
+			m.ao_light_affect = 0.25
 		"reboco", "generico", "tecido":
 			m.ao_light_affect = 0.35
 		"madeira", "ceramica", "ciclovia", "pedra_portuguesa", "meio_fio", "asfalto", "asfalto_remendado", "calcada", "concreto", "telha", "faixa_pintura", "metal_pintado":
