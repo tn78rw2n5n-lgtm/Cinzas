@@ -88,22 +88,55 @@ static var _disco_ok: bool = true  # false desliga o disco na sessão (sem spam 
 static var _pasta_pronta: bool = false
 
 
+const _TETO_CACHE_BYTES: int = 24 * 1024 * 1024
+static var _cache_ordem: Array[String] = []  # LRU do cache geral
+static var _cache_bytes: int = 0
+
+
 static func _cacheado(chave: String, fabrica: Callable) -> AudioStreamWAV:
 	if _cache.has(chave):
+		_cache_ordem.erase(chave)
+		_cache_ordem.append(chave)
 		return _cache[chave] as AudioStreamWAV
 	var stream: AudioStreamWAV = _ler_disco(chave)
 	if stream == null:
 		stream = fabrica.call()
 		_gravar_disco(chave, stream)
-	# Teto de cache: sons de movimento (passo_/esc_) são curtos e podem
-	# ser ressintetizados; os longos (violino, ambientes) nunca saem,
-	# ressintetizar 37s de violino no meio do jogo seria um engasgo.
-	if _cache.size() >= 160:
-		for antiga: String in _cache.keys():
-			if antiga.begins_with("passo_") or antiga.begins_with("esc_"):
-				_cache.erase(antiga)
-				break
+	return _inserir_cache(chave, stream)
+
+
+## Insere no cache geral com teto LRU (main thread sempre:
+## quem renderiza em worker entrega as amostras e quem chama
+## isto e o deferred de conclusao).
+static func _inserir_cache(chave: String,
+		stream: AudioStreamWAV) -> AudioStreamWAV:
+	if _cache.has(chave):
+		return _cache[chave] as AudioStreamWAV
 	_cache[chave] = stream
+	_cache_ordem.append(chave)
+	_cache_bytes += stream.data.size()
+	# 24h: teto em BYTES com despejo LRU (antes o teto era so
+	# contagem e so passo/esc saia: trilha+comodos+bases somavam
+	# dezenas de MB de PCM residentes no iPhone). Violino do menu
+	# e protegido (ressintetizar 37 s no meio do jogo = engasgo);
+	# quem esta tocando segura a propria referencia, despejar do
+	# cache nunca corta som em curso — so volta a sintetizar/ler
+	# do disco na proxima vez.
+	while (_cache_bytes > _TETO_CACHE_BYTES
+			or _cache.size() > 160) and _cache_ordem.size() > 1:
+		var vitima: String = ""
+		for candidata: String in _cache_ordem:
+			if candidata != chave \
+					and candidata != "violino_menu":
+				vitima = candidata
+				break
+		if vitima == "":
+			break
+		var velho := _cache.get(vitima) as AudioStreamWAV
+		if velho != null:
+			_cache_bytes -= velho.data.size()
+		_cache.erase(vitima)
+		_cache_ordem.erase(vitima)
 	return stream
 
 
@@ -399,7 +432,8 @@ static func _wav(amostras: PackedFloat32Array, loop: bool) -> AudioStreamWAV:
 
 ## Fecha um loop: `amostras` deve ter `fade_s` de sobra no fim; a cauda é
 ## misturada sobre o começo e cortada, então a emenda é contínua.
-static func _fechar_loop(amostras: PackedFloat32Array, fade_s: float) -> PackedFloat32Array:
+static func _fechar_loop(amostras: PackedFloat32Array, fade_s: float,
+		potencia_igual: bool = false) -> PackedFloat32Array:
 	var fade_n: int = int(fade_s * float(TAXA))
 	var n: int = amostras.size() - fade_n
 	var saida := PackedFloat32Array()
@@ -408,7 +442,15 @@ static func _fechar_loop(amostras: PackedFloat32Array, fade_s: float) -> PackedF
 		saida[i] = amostras[i]
 	for i: int in fade_n:
 		var peso: float = float(i) / float(fade_n)
-		saida[i] = amostras[i] * peso + amostras[n + i] * (1.0 - peso)
+		if potencia_igual:
+			# 24h: crossfade linear de ruido nao-correlacionado
+			# afunda -3 dB no meio da emenda (buraco audivel a
+			# cada volta do loop); sin/cos mantem a potencia.
+			saida[i] = amostras[i] * sin(peso * PI * 0.5) \
+				+ amostras[n + i] * cos(peso * PI * 0.5)
+		else:
+			saida[i] = amostras[i] * peso \
+				+ amostras[n + i] * (1.0 - peso)
 	return saida
 
 
@@ -3395,6 +3437,7 @@ static func metricas() -> Dictionary:
 			bytes += stream.data.size()
 	return {"sons_em_memoria": _cache.size(),
 		"trims_em_memoria": _cache_trim.size(),
+		"teto_cache_bytes": _TETO_CACHE_BYTES,
 		"pcm_em_memoria_bytes": bytes,
 		"fila_preaquecer": _fila_preaquecer.size(),
 		"cache_disco_bytes_conhecido": _disco_bytes,
@@ -3441,6 +3484,13 @@ class AmbienteCidade extends Node:
 	var _duck_alvo: float = 1.0
 	var _duck_espera: float = 0.0  # hold pos-fala: nao bombeia entre falas
 	var _intensidade: float = 1.0
+	var escritas_intensidade: int = 0  # QA perf onda 10
+	var escritas_dialogo: int = 0  # QA perf onda 11
+	var escritas_silencio: int = 0  # QA perf onda 11
+	var escritas_qualidade: int = 0  # QA perf onda 12
+	var escritas_era_area: int = 0  # QA perf onda 13
+	var _dialogo_visto: bool = false
+	var _duck_alvo_visto: float = 1.0
 	var _master: float = 1.0
 	var _silencio: bool = false
 	var _silencio_fator: float = 1.0
@@ -3454,6 +3504,7 @@ class AmbienteCidade extends Node:
 	var _intervalo_preaquecer: float = 0.3
 	var _eventos_tocados: int = 0
 	var _eventos_recusados: int = 0
+	var _ultimo_fator: float = -1.0  # evita escrever volume a toa
 
 	func _ready() -> void:
 		_rng.randomize()
@@ -3481,6 +3532,18 @@ class AmbienteCidade extends Node:
 	func definir_era_area(antes: bool, area: String, fade_s: float = -1.0) -> void:
 		var area_n: String = String(_audio.call(
 			"normalizar_area_ambiente", antes, area))
+		# 24h: repetir a mesma era/area (gameplay chama em toda
+		# transicao de gatilho) nao reseta a agenda nem apaga
+		# evento tocando — cidade nao recomeca do zero.
+		# Onda 13: com pendente da MESMA era/area tambem
+		# nao remonta (o _process aplica quando ficar
+		# pronto); remontar a agenda a cada chamada
+		# atrasava os eventos da cidade.
+		if _tem_alvo and antes == _antes and area_n == _area:
+			return
+		# Perf (onda 13): so a troca de verdade conta
+		# escrita; a assentada acima nao remonta agenda.
+		escritas_era_area += 1
 		var mudou_era: bool = _tem_alvo and antes != _antes
 		var mudou_area: bool = _tem_alvo and area_n != _area
 		_antes = antes
@@ -3499,6 +3562,13 @@ class AmbienteCidade extends Node:
 	## pré-aquecimento mais espaçado na Baixa (menos pico de CPU).
 	## Rebaixar com eventos tocando apaga o excedente com fade.
 	func definir_qualidade(nivel: int) -> void:
+		# Perf (onda 12): qualidade assentada nao revarre
+		# os slots nem reescreve teto/intervalo (sinal de
+		# Config pode repetir na troca de cena).
+		if clampi(nivel, 0, 2) == _nivel \
+				and escritas_qualidade > 0:
+			return
+		escritas_qualidade += 1
 		_nivel = clampi(nivel, 0, 2)
 		_teto_eventos = [1, 2, 3][_nivel]
 		_intervalo_preaquecer = [0.45, 0.3, 0.22][_nivel]
@@ -3512,8 +3582,20 @@ class AmbienteCidade extends Node:
 
 	## Ducking sob diálogo/legenda: ataque rápido, volta lenta.
 	func definir_dialogo(ativo: bool, reducao_db: float = -7.0) -> void:
+		var novo_alvo: float = db_to_linear(reducao_db) \
+				if ativo else 1.0
+		# Perf (onda 11): dialogo assentado nao rearma o
+		# hold de saida (chamada repetida adiava a volta
+		# do ambiente pra sempre) nem reescreve o alvo.
+		if ativo == _dialogo_visto \
+				and is_equal_approx(novo_alvo, _duck_alvo_visto) \
+				and escritas_dialogo > 0:
+			return
+		_dialogo_visto = ativo
+		_duck_alvo_visto = novo_alvo
+		escritas_dialogo += 1
 		_dialogo = ativo
-		_duck_alvo = db_to_linear(reducao_db) if ativo else 1.0
+		_duck_alvo = novo_alvo
 		# Hold de 0,45 s ao sair da fala: o intervalo real entre falas
 		# nao pode virar sobe-desce do ambiente (pumping). Nova fala
 		# dentro do hold cancela a volta sem nenhum degrau.
@@ -3521,12 +3603,22 @@ class AmbienteCidade extends Node:
 
 	## Intensidade geral 0..1 (ex.: 0,4 dentro de casa, 1 na rua).
 	func definir_intensidade(valor: float) -> void:
-		_intensidade = clampf(valor, 0.0, 1.0)
+		# Perf (onda 10): intensidade assentada (gameplay
+		# chama por frame pos-bomba) nao reescreve.
+		var nova_intensidade: float = clampf(valor, 0.0, 1.0)
+		if is_equal_approx(nova_intensidade, _intensidade):
+			return
+		_intensidade = nova_intensidade
+		escritas_intensidade += 1
 
 	## Silêncio suave sem desligar o sistema (respiro pré-explosão,
 	## corte pra preto). Volta com fade ao desligar.
 	func silenciar(ativo: bool) -> void:
+		# Perf (onda 11): silencio assentado nao reescreve.
+		if ativo == _silencio and escritas_silencio > 0:
+			return
 		_silencio = ativo
+		escritas_silencio += 1
 
 	## Desliga tudo com fade e limpa agenda/pendência.
 	func parar(fade_s: float = 1.2) -> void:
@@ -3704,8 +3796,11 @@ class AmbienteCidade extends Node:
 		_silencio_fator = move_toward(_silencio_fator, alvo_silencio,
 			taxa_silencio * delta)
 		var fator: float = _duck * _master * _silencio_fator
+		var fator_mudou: bool = absf(fator - _ultimo_fator) > 0.0005
+		_ultimo_fator = fator
 		for base: Dictionary in _bases:
-			var ganho: float = move_toward(float(base["ganho"]),
+			var ganho_antes: float = float(base["ganho"])
+			var ganho: float = move_toward(ganho_antes,
 				float(base["alvo"]), float(base["velocidade"]) * delta)
 			base["ganho"] = ganho
 			var player := base["player"] as AudioStreamPlayer
@@ -3716,11 +3811,13 @@ class AmbienteCidade extends Node:
 				continue
 			if not player.playing and ganho > 0.001:
 				player.play()
-			var curva: float = sin(clampf(ganho, 0.0, 1.0) * PI * 0.5)
-			player.volume_db = float(base["db"]) \
-				+ linear_to_db(maxf(curva * fator, 0.0001))
+			if fator_mudou or ganho != ganho_antes:
+				var curva: float = sin(clampf(ganho, 0.0, 1.0) * PI * 0.5)
+				player.volume_db = float(base["db"]) \
+					+ linear_to_db(maxf(curva * fator, 0.0001))
 		for slot: Dictionary in _tocando:
-			var ganho_ev: float = move_toward(float(slot["ganho"]),
+			var ganho_ev_antes: float = float(slot["ganho"])
+			var ganho_ev: float = move_toward(ganho_ev_antes,
 				float(slot["alvo"]), float(slot["velocidade"]) * delta)
 			slot["ganho"] = ganho_ev
 			var player_ev := slot["player"] as AudioStreamPlayer
@@ -3729,18 +3826,24 @@ class AmbienteCidade extends Node:
 					player_ev.stop()
 				slot["chave"] = ""
 				continue
-			player_ev.volume_db = float(slot["db"]) \
-				+ linear_to_db(maxf(ganho_ev * fator, 0.0001))
+			if fator_mudou or ganho_ev != ganho_ev_antes:
+				player_ev.volume_db = float(slot["db"]) \
+					+ linear_to_db(maxf(ganho_ev * fator, 0.0001))
 		if not _tem_alvo or _silencio or _intensidade <= 0.02:
 			return
+		var indice_agenda: int = 0
 		for item: Dictionary in _agenda:
+			indice_agenda += 1
 			item["restante"] = float(item["restante"]) - delta
 			if float(item["restante"]) > 0.0:
 				continue
 			var nome: String = String(item["nome"])
 			if _dialogo:
-				# Evento não pisa na fala: espera o diálogo acabar.
-				item["restante"] = _rng.randf_range(3.0, 6.0)
+				# Evento nao pisa na fala e a volta e escalonada
+				# por indice: sem rajada de cachorro+carro+crianca
+				# no segundo em que a legenda sai.
+				item["restante"] = 3.0 + float(indice_agenda) * 2.7 \
+					+ _rng.randf_range(0.0, 2.0)
 			elif not bool(_audio.call("evento_ambiente_pronto", nome)):
 				_audio.call("preaquecer_ambiente_cidade", _antes, _area)
 				item["restante"] = 2.0
@@ -3807,6 +3910,9 @@ class SonsEspaciais extends Node3D:
 	var _duck_alvo_db: float = 0.0
 	var _duck_espera: float = 0.0
 	var _interior: bool = false
+	var escritas_interior: int = 0  # QA perf onda 14
+	var escritas_ducking: int = 0  # QA perf onda 14
+	var escritas_qualidade_espacial: int = 0  # QA perf onda 15
 	var _tocados: int = 0
 	var _roubados: int = 0
 	var _recusados: int = 0
@@ -3827,10 +3933,18 @@ class SonsEspaciais extends Node3D:
 			_prioridades.append(-1)
 			_inicios_ms.append(0)
 			_volumes_base.append(-8.0)
+		set_process(false)  # 24h: sem duck em movimento, sem tick
 
 	## Qualidade 0/1/2: teto de vozes simultâneas 4/6/8. Rebaixar
 	## corta as vozes de menor prioridade acima do teto.
 	func definir_qualidade(nivel: int) -> void:
+		# Perf (onda 15): qualidade assentada nao varre as
+		# 8 vozes nem ordena ativos (opcao reaplicada por
+		# cena); so a troca de nivel corta voz acima do teto.
+		if clampi(nivel, 0, 2) == _nivel \
+				and escritas_qualidade_espacial > 0:
+			return
+		escritas_qualidade_espacial += 1
 		_nivel = clampi(nivel, 0, 2)
 		_teto = [4, 6, 8][_nivel]
 		var ativos: Array[int] = []
@@ -3850,13 +3964,28 @@ class SonsEspaciais extends Node3D:
 	## Ducking sob diálogo: -4 dB nas vozes espaciais (tiro continua
 	## audível, ambiente de combate recua). Ataque rápido, volta lenta.
 	func definir_ducking(dialogo: bool) -> void:
-		_duck_alvo_db = -4.0 if dialogo else 0.0
+		# Perf (onda 14): ducking assentado nao rearma a
+		# espera nem acorda o tick (diretor chama por
+		# fala; repetir o false adiava a volta do volume).
+		var novo_alvo: float = -4.0 if dialogo else 0.0
+		if is_equal_approx(novo_alvo, _duck_alvo_db) \
+				and escritas_ducking > 0:
+			return
+		escritas_ducking += 1
+		_duck_alvo_db = novo_alvo
 		_duck_espera = 0.0 if dialogo else 0.4
+		set_process(true)
 
 	## Interior (casa): vozes espaciais passam pelo bus de reverb
 	## curto de comodo; fora, Master direto. Troca de bus nao corta
 	## som em curso. Quem chama: gameplay ao entrar/sair da casa.
 	func definir_interior(interior: bool) -> void:
+		# Perf (onda 14): interior assentado nao reescreve
+		# o bus das 8 vozes nem relê o bus (gameplay chama
+		# por area; so a troca de comodo escreve).
+		if interior == _interior and escritas_interior > 0:
+			return
+		escritas_interior += 1
 		_interior = interior
 		var bus: StringName = &"Master"
 		if interior:
@@ -3876,6 +4005,8 @@ class SonsEspaciais extends Node3D:
 		for i: int in _players.size():
 			if _players[i].playing:
 				_players[i].volume_db = _volumes_base[i] + _duck_db
+		if is_equal_approx(_duck_db, _duck_alvo_db):
+			set_process(false)
 
 	## Toca [param stream] na posição do mundo. prioridade: 0 fundo
 	## (passo de NPC), 1 normal (interação/contaminado), 2 crítico
@@ -4119,6 +4250,582 @@ const EMOCOES_VOZ: Dictionary = {
 		"tremor": 0.05, "aspereza": -0.02, "sopro": 1.2, "pausa": 1.75,
 		"final": 0.3, "jitter": 0.9, "ataque": 0.7, "respiracao": 1.5,
 		"banda": 1.1},
+	# Onda 4: emocoes das expressoes das ondas 2-3 com voz
+	# propria — antes expr_ansiedade/determinacao/gratidao etc.
+	# caiam no neutro e o rosto dizia uma coisa, a voz outra.
+	# Ansiedade: rapido, agudo, pausas curtas, tremor contido.
+	"ansiedade": {"f0": 1.08, "ritmo": 1.22, "faixa": 1.1,
+		"ganho": 0.95, "tremor": 0.35, "aspereza": 0.0,
+		"sopro": 1.45, "pausa": 0.62, "final": 1.3, "jitter": 1.9,
+		"ataque": 0.95, "respiracao": 1.9, "banda": 0.8},
+	# Panico: urgencia com medo — mais agudo, tremor e sopro.
+	"panico": {"f0": 1.18, "ritmo": 1.35, "faixa": 1.4,
+		"ganho": 1.02, "tremor": 0.7, "aspereza": 0.03,
+		"sopro": 1.9, "pausa": 0.5, "final": 1.4, "jitter": 2.6,
+		"ataque": 1.2, "respiracao": 2.2, "banda": 0.62},
+	# Determinacao: firme, ritmo controlado, final que pousa.
+	"determinacao": {"f0": 0.98, "ritmo": 0.94, "faixa": 0.85,
+		"ganho": 1.02, "tremor": 0.0, "aspereza": 0.02,
+		"sopro": 0.85, "pausa": 1.05, "final": 0.55, "jitter": 0.7,
+		"ataque": 1.15, "respiracao": 0.85},
+	# Esperanca: sobe no final, faixa aberta, leve.
+	"esperanca": {"f0": 1.04, "ritmo": 0.96, "faixa": 1.15,
+		"ganho": 0.96, "tremor": 0.05, "aspereza": -0.02,
+		"sopro": 1.05, "pausa": 1.1, "final": 0.35, "jitter": 0.85,
+		"ataque": 0.85, "respiracao": 1.05, "banda": 1.15},
+	# Gratidao: quente e devagar, perto do carinho sem sussurrar.
+	"gratidao": {"f0": 0.98, "ritmo": 0.9, "faixa": 0.8,
+		"ganho": 0.92, "tremor": 0.05, "aspereza": -0.04,
+		"sopro": 1.1, "pausa": 1.25, "final": 0.65, "jitter": 0.8,
+		"ataque": 0.7, "respiracao": 1.1, "banda": 1.25},
+	# Culpa: baixo, pausas longas, final que arrasta.
+	"culpa": {"f0": 0.92, "ritmo": 0.84, "faixa": 0.6,
+		"ganho": 0.88, "tremor": 0.2, "aspereza": -0.02,
+		"sopro": 1.3, "pausa": 1.5, "final": 1.55, "jitter": 1.35,
+		"ataque": 0.65, "respiracao": 1.45},
+	# Frustracao: tenso e seco, ataque duro sem virar grito.
+	"frustracao": {"f0": 1.02, "ritmo": 1.05, "faixa": 0.9,
+		"ganho": 1.0, "tremor": 0.12, "aspereza": 0.06,
+		"sopro": 0.8, "pausa": 0.85, "final": 1.0, "jitter": 1.3,
+		"ataque": 1.35, "respiracao": 0.95},
+	# Serenidade: lento, faixa estreita, respiracao calma.
+	"serenidade": {"f0": 0.97, "ritmo": 0.86, "faixa": 0.62,
+		"ganho": 0.9, "tremor": 0.0, "aspereza": -0.04,
+		"sopro": 1.15, "pausa": 1.35, "final": 0.75, "jitter": 0.65,
+		"ataque": 0.62, "respiracao": 1.0, "banda": 1.2},
+	# Curiosidade: pergunta na voz, final suspenso pra cima.
+	"curiosidade": {"f0": 1.06, "ritmo": 1.0, "faixa": 1.2,
+		"ganho": 0.97, "tremor": 0.0, "aspereza": -0.01,
+		"sopro": 1.0, "pausa": 0.95, "final": 0.25, "jitter": 0.9,
+		"ataque": 0.9, "respiracao": 1.0},
+	# Nojo: aspereza e banda estreita, ritmo que recua.
+	"nojo": {"f0": 0.96, "ritmo": 0.92, "faixa": 0.75,
+		"ganho": 0.94, "tremor": 0.08, "aspereza": 0.09,
+		"sopro": 0.9, "pausa": 1.0, "final": 1.1, "jitter": 1.1,
+		"ataque": 1.05, "respiracao": 0.9, "banda": 0.7},
+	# Onda 5: emocoes das expressoes da onda 4 com voz propria
+	# (expr_saudade/desamparo/teimosia/impaciencia/duvida/
+	# confianca/sono/frio nao caem mais no neutro/cansaco).
+	# Saudade: quente e suspensa, final que nao pousa de vez.
+	"saudade": {"f0": 0.95, "ritmo": 0.84, "faixa": 0.7,
+		"ganho": 0.9, "tremor": 0.12, "aspereza": -0.03,
+		"sopro": 1.3, "pausa": 1.45, "final": 0.45, "jitter": 1.05,
+		"ataque": 0.62, "respiracao": 1.35, "banda": 1.18},
+	# Desamparo: pequeno, soprado, pausas de quem nao sabe o que
+	# fazer — abaixo da tristeza, sem soluco do choro.
+	"desamparo": {"f0": 0.93, "ritmo": 0.78, "faixa": 0.45,
+		"ganho": 0.84, "tremor": 0.3, "aspereza": -0.02,
+		"sopro": 1.65, "pausa": 1.65, "final": 1.35, "jitter": 1.55,
+		"ataque": 0.55, "respiracao": 1.8, "banda": 0.9},
+	# Teimosia: curto e seco, ataque duro, final que bate a porta.
+	"teimosia": {"f0": 0.99, "ritmo": 0.92, "faixa": 0.62,
+		"ganho": 1.0, "tremor": 0.0, "aspereza": 0.05,
+		"sopro": 0.78, "pausa": 0.9, "final": 0.5, "jitter": 0.75,
+		"ataque": 1.4, "respiracao": 0.85},
+	# Impaciencia: rapido, cortado, pausas curtas sem panico.
+	"impaciencia": {"f0": 1.05, "ritmo": 1.24, "faixa": 0.95,
+		"ganho": 0.98, "tremor": 0.08, "aspereza": 0.04,
+		"sopro": 0.95, "pausa": 0.58, "final": 0.85, "jitter": 1.25,
+		"ataque": 1.25, "respiracao": 1.15},
+	# Duvida: hesita no meio, final suspenso de pergunta interna.
+	"duvida": {"f0": 1.01, "ritmo": 0.86, "faixa": 0.85,
+		"ganho": 0.93, "tremor": 0.06, "aspereza": -0.01,
+		"sopro": 1.15, "pausa": 1.55, "final": 0.3, "jitter": 0.95,
+		"ataque": 0.68, "respiracao": 1.25, "banda": 1.05},
+	# Confianca: peito aberto, ritmo firme, final que assenta.
+	"confianca": {"f0": 1.0, "ritmo": 0.97, "faixa": 0.95,
+		"ganho": 1.03, "tremor": 0.0, "aspereza": -0.01,
+		"sopro": 0.88, "pausa": 1.0, "final": 0.6, "jitter": 0.65,
+		"ataque": 1.05, "respiracao": 0.9, "banda": 1.12},
+	# Sono: mais lento e arrastado que o cansaco, final caindo.
+	"sono": {"f0": 0.9, "ritmo": 0.72, "faixa": 0.4,
+		"ganho": 0.84, "tremor": 0.12, "aspereza": -0.02,
+		"sopro": 1.7, "pausa": 1.8, "final": 1.8, "jitter": 1.35,
+		"ataque": 0.5, "respiracao": 2.2, "banda": 0.95},
+	# Onda 6: emocoes das expressoes da onda 5 com voz propria
+	# (carinho ja existia). Desespero: quebrado, sopro e tremor
+	# altos, pausa longa — abaixo do panico, sem gritar.
+	"desespero": {"f0": 0.94, "ritmo": 0.8, "faixa": 0.5,
+		"ganho": 0.88, "tremor": 0.45, "aspereza": 0.02,
+		"sopro": 1.75, "pausa": 1.7, "final": 1.5, "jitter": 1.7,
+		"ataque": 0.5, "respiracao": 2.0, "banda": 0.92},
+	# Coragem: peito aberto, ataque firme, final que assenta
+	# mais alto que a determinacao (decisao, nao teimosia).
+	"coragem": {"f0": 1.02, "ritmo": 0.98, "faixa": 1.05,
+		"ganho": 1.06, "tremor": 0.0, "aspereza": 0.0,
+		"sopro": 0.85, "pausa": 0.9, "final": 0.55, "jitter": 0.6,
+		"ataque": 1.15, "respiracao": 0.85, "banda": 1.15},
+	# Irritacao: contida e cortante, mais seca que a raiva.
+	"irritacao": {"f0": 1.01, "ritmo": 1.08, "faixa": 0.8,
+		"ganho": 0.99, "tremor": 0.05, "aspereza": 0.07,
+		"sopro": 0.8, "pausa": 0.75, "final": 0.6, "jitter": 0.9,
+		"ataque": 1.3, "respiracao": 0.9},
+	# Alerta: tenso e contido, faixa larga sem virar urgencia.
+	"alerta": {"f0": 1.06, "ritmo": 1.05, "faixa": 1.15,
+		"ganho": 0.95, "tremor": 0.1, "aspereza": 0.01,
+		"sopro": 0.95, "pausa": 1.1, "final": 0.7, "jitter": 1.0,
+		"ataque": 1.0, "respiracao": 1.1, "banda": 1.1},
+	# Calor: arrastado e soprado, ombros caidos na voz.
+	"calor": {"f0": 0.94, "ritmo": 0.84, "faixa": 0.55,
+		"ganho": 0.88, "tremor": 0.08, "aspereza": -0.02,
+		"sopro": 1.55, "pausa": 1.4, "final": 1.3, "jitter": 1.2,
+		"ataque": 0.55, "respiracao": 1.9, "banda": 0.98},
+	# Fome: pequeno e lento, final caindo (corpo pedindo).
+	"fome": {"f0": 0.93, "ritmo": 0.82, "faixa": 0.5,
+		"ganho": 0.86, "tremor": 0.1, "aspereza": -0.02,
+		"sopro": 1.4, "pausa": 1.45, "final": 1.4, "jitter": 1.25,
+		"ataque": 0.55, "respiracao": 1.7, "banda": 0.95},
+	# Sede: seco e raspado, aspereza alta, sopro curto.
+	"sede": {"f0": 0.96, "ritmo": 0.86, "faixa": 0.55,
+		"ganho": 0.88, "tremor": 0.12, "aspereza": 0.09,
+		"sopro": 1.1, "pausa": 1.35, "final": 1.25, "jitter": 1.3,
+		"ataque": 0.6, "respiracao": 1.5, "banda": 0.9},
+	# Frio: tremor no corpo da voz, banda estreita, sopro curto.
+	"frio": {"f0": 1.03, "ritmo": 0.94, "faixa": 0.68,
+		"ganho": 0.92, "tremor": 0.55, "aspereza": 0.02,
+		"sopro": 1.35, "pausa": 1.05, "final": 1.05, "jitter": 2.1,
+		"ataque": 0.85, "respiracao": 1.6, "banda": 0.72},
+	# Onda 7: emocoes das expressoes da onda 6 com voz
+	# propria. Admiracao: olhar sobe na voz, faixa aberta,
+	# final suspenso de quem esta vendo algo grande.
+	"admiracao": {"f0": 1.07, "ritmo": 0.92, "faixa": 1.25,
+		"ganho": 0.96, "tremor": 0.05, "aspereza": -0.02,
+		"sopro": 1.2, "pausa": 1.2, "final": 0.35, "jitter": 0.85,
+		"ataque": 0.75, "respiracao": 1.2, "banda": 1.18},
+	# Desapontamento: ombros caem na voz, final que desce
+	# e nao volta (abaixo da tristeza, sem choro).
+	"desapontamento": {"f0": 0.93, "ritmo": 0.86, "faixa": 0.55,
+		"ganho": 0.88, "tremor": 0.08, "aspereza": -0.02,
+		"sopro": 1.3, "pausa": 1.4, "final": 1.55, "jitter": 1.1,
+		"ataque": 0.6, "respiracao": 1.45, "banda": 0.98},
+	# Empolgacao: quica no calcanhar — rapido, faixa larga,
+	# ataque vivo sem virar urgencia.
+	"empolgacao": {"f0": 1.1, "ritmo": 1.18, "faixa": 1.35,
+		"ganho": 1.04, "tremor": 0.05, "aspereza": -0.01,
+		"sopro": 1.05, "pausa": 0.75, "final": 0.6, "jitter": 1.0,
+		"ataque": 1.15, "respiracao": 1.15, "banda": 1.12},
+	# Constrangimento: olhar desvia na voz — baixo, pausas
+	# de quem procura a palavra, final que some.
+	"constrangimento": {"f0": 0.97, "ritmo": 0.88, "faixa": 0.6,
+		"ganho": 0.86, "tremor": 0.12, "aspereza": -0.01,
+		"sopro": 1.35, "pausa": 1.5, "final": 1.2, "jitter": 1.25,
+		"ataque": 0.55, "respiracao": 1.5, "banda": 0.95},
+	# Enjoo: recua na voz, aspereza e banda estreita,
+	# ritmo que segura a respiracao.
+	"enjoo": {"f0": 0.95, "ritmo": 0.84, "faixa": 0.6,
+		"ganho": 0.88, "tremor": 0.18, "aspereza": 0.07,
+		"sopro": 1.45, "pausa": 1.35, "final": 1.25, "jitter": 1.4,
+		"ataque": 0.6, "respiracao": 1.9, "banda": 0.72},
+	# Pressa: bate a ponta do pe — cortado, pausas curtas,
+	# sem o tremor do panico.
+	"pressa": {"f0": 1.05, "ritmo": 1.28, "faixa": 0.9,
+		"ganho": 1.0, "tremor": 0.06, "aspereza": 0.03,
+		"sopro": 1.1, "pausa": 0.55, "final": 0.85, "jitter": 1.15,
+		"ataque": 1.25, "respiracao": 1.35},
+	# Dor contida: tronco dobra tremendo — pequeno, soprado,
+	# ataque que segura o gemido.
+	"dor_contida": {"f0": 0.94, "ritmo": 0.82, "faixa": 0.5,
+		"ganho": 0.86, "tremor": 0.4, "aspereza": 0.03,
+		"sopro": 1.6, "pausa": 1.5, "final": 1.4, "jitter": 1.65,
+		"ataque": 0.5, "respiracao": 1.95, "banda": 0.88},
+	# Vigilia: varre o escuro — contido, faixa larga,
+	# pausa de escuta entre as frases.
+	"vigilia": {"f0": 1.0, "ritmo": 0.94, "faixa": 1.05,
+		"ganho": 0.92, "tremor": 0.08, "aspereza": 0.0,
+		"sopro": 1.15, "pausa": 1.45, "final": 0.65, "jitter": 0.95,
+		"ataque": 0.85, "respiracao": 1.4, "banda": 1.05},
+	# Onda 8: emocoes das expressoes da onda 7 com voz
+	# propria. Melancolia: olhar longe, lento e soprado,
+	# final que cai devagar sem choro.
+	"melancolia": {"f0": 0.92, "ritmo": 0.8, "faixa": 0.5,
+		"ganho": 0.86, "tremor": 0.07, "aspereza": -0.02,
+		"sopro": 1.5, "pausa": 1.5, "final": 1.45, "jitter": 1.05,
+		"ataque": 0.55, "respiracao": 1.7, "banda": 0.95},
+	# Euforia: quica no calcanhar — mais rapido e largo
+	# que a empolgacao, ataque vivo, final pra cima.
+	"euforia": {"f0": 1.13, "ritmo": 1.24, "faixa": 1.45,
+		"ganho": 1.07, "tremor": 0.06, "aspereza": -0.01,
+		"sopro": 1.0, "pausa": 0.65, "final": 0.5, "jitter": 1.05,
+		"ataque": 1.25, "respiracao": 1.1, "banda": 1.18},
+	# Timidez: olhar desvia — baixo, soprado, pausas de
+	# quem procura coragem, final que some.
+	"timidez": {"f0": 0.98, "ritmo": 0.86, "faixa": 0.55,
+		"ganho": 0.82, "tremor": 0.14, "aspereza": -0.01,
+		"sopro": 1.45, "pausa": 1.55, "final": 1.3, "jitter": 1.3,
+		"ataque": 0.5, "respiracao": 1.6, "banda": 0.92},
+	# Preocupacao: tronco inclina — contido, tremor leve,
+	# pausa de quem varre o problema.
+	"preocupacao": {"f0": 1.0, "ritmo": 0.92, "faixa": 0.7,
+		"ganho": 0.9, "tremor": 0.2, "aspereza": 0.01,
+		"sopro": 1.3, "pausa": 1.35, "final": 1.1, "jitter": 1.35,
+		"ataque": 0.7, "respiracao": 1.65, "banda": 1.0},
+	# Assombro: recua de peito aberto — faixa larga,
+	# ataque subito, final suspenso do susto.
+	"assombro": {"f0": 1.12, "ritmo": 1.02, "faixa": 1.4,
+		"ganho": 1.0, "tremor": 0.25, "aspereza": 0.02,
+		"sopro": 1.25, "pausa": 1.1, "final": 0.45, "jitter": 1.4,
+		"ataque": 1.3, "respiracao": 1.8, "banda": 1.15},
+	# Resignacao: ombros caem — o mais lento e baixo,
+	# final que desce e nao volta, sem desespero.
+	"resignacao": {"f0": 0.9, "ritmo": 0.76, "faixa": 0.45,
+		"ganho": 0.84, "tremor": 0.06, "aspereza": -0.02,
+		"sopro": 1.55, "pausa": 1.6, "final": 1.6, "jitter": 1.0,
+		"ataque": 0.5, "respiracao": 1.75, "banda": 0.94},
+	# Saciedade: tronco solta — macio, lento, final
+	# satisfeito que pousa.
+	"saciedade": {"f0": 0.95, "ritmo": 0.84, "faixa": 0.6,
+		"ganho": 0.9, "tremor": 0.04, "aspereza": -0.02,
+		"sopro": 1.35, "pausa": 1.4, "final": 1.15, "jitter": 0.9,
+		"ataque": 0.6, "respiracao": 1.55, "banda": 1.0},
+	# Desdem: queixo sobe — seco, faixa estreita,
+	# final cortado de quem vira as costas.
+	"desdem": {"f0": 1.0, "ritmo": 0.95, "faixa": 0.5,
+		"ganho": 0.92, "tremor": 0.03, "aspereza": 0.04,
+		"sopro": 1.05, "pausa": 1.05, "final": 0.8, "jitter": 0.85,
+		"ataque": 0.95, "respiracao": 1.15, "banda": 0.9},
+	# Onda 9: emocoes das expressoes da onda 8 com voz
+	# propria. Nostalgia: olhar longe quente, final
+	# suspenso que nao pousa (acima da melancolia).
+	"nostalgia": {"f0": 0.94, "ritmo": 0.82, "faixa": 0.58,
+		"ganho": 0.88, "tremor": 0.06, "aspereza": -0.03,
+		"sopro": 1.4, "pausa": 1.5, "final": 0.5, "jitter": 0.95,
+		"ataque": 0.58, "respiracao": 1.55, "banda": 1.05},
+	# Encanto: peito abre — faixa aberta macia, final
+	# pra cima sem a pressa da euforia.
+	"encanto": {"f0": 1.06, "ritmo": 0.94, "faixa": 1.22,
+		"ganho": 0.96, "tremor": 0.03, "aspereza": -0.03,
+		"sopro": 1.1, "pausa": 1.15, "final": 0.42, "jitter": 0.8,
+		"ataque": 0.72, "respiracao": 1.15, "banda": 1.2},
+	# Apreensao: tronco inclina varrendo — contido,
+	# tremor maior que a preocupacao, pausa de escuta.
+	"apreensao": {"f0": 1.03, "ritmo": 0.96, "faixa": 0.82,
+		"ganho": 0.9, "tremor": 0.32, "aspereza": 0.01,
+		"sopro": 1.4, "pausa": 1.3, "final": 0.95, "jitter": 1.55,
+		"ataque": 0.78, "respiracao": 1.8, "banda": 0.95},
+	# Contemplacao: ombros soltam, olhar alto — o mais
+	# macio, pausa longa, final que flutua.
+	"contemplacao": {"f0": 0.96, "ritmo": 0.8, "faixa": 0.55,
+		"ganho": 0.86, "tremor": 0.02, "aspereza": -0.04,
+		"sopro": 1.3, "pausa": 1.65, "final": 0.4, "jitter": 0.7,
+		"ataque": 0.55, "respiracao": 1.5, "banda": 1.15},
+	# Arrependimento: tronco e cabeca caem — baixo,
+	# pausas de quem remoe, final que arrasta.
+	"arrependimento": {"f0": 0.91, "ritmo": 0.8, "faixa": 0.52,
+		"ganho": 0.86, "tremor": 0.14, "aspereza": -0.02,
+		"sopro": 1.45, "pausa": 1.6, "final": 1.5, "jitter": 1.2,
+		"ataque": 0.55, "respiracao": 1.7, "banda": 0.95},
+	# Incredulidade: queixo sobe, cabeca inclina — faixa
+	# larga de pergunta, final suspenso pra cima.
+	"incredulidade": {"f0": 1.08, "ritmo": 0.98, "faixa": 1.3,
+		"ganho": 0.98, "tremor": 0.08, "aspereza": 0.0,
+		"sopro": 1.15, "pausa": 1.05, "final": 0.3, "jitter": 1.1,
+		"ataque": 0.95, "respiracao": 1.3, "banda": 1.1},
+	# Satisfacao: tronco solta — macio e assentado,
+	# final que pousa satisfeito (acima da saciedade).
+	"satisfacao": {"f0": 0.97, "ritmo": 0.88, "faixa": 0.68,
+		"ganho": 0.92, "tremor": 0.02, "aspereza": -0.03,
+		"sopro": 1.2, "pausa": 1.3, "final": 0.7, "jitter": 0.75,
+		"ataque": 0.65, "respiracao": 1.35, "banda": 1.08},
+	# Acolhimento: bracos abrem pra receber — quente,
+	# perto do carinho com faixa mais aberta.
+	"acolhimento": {"f0": 0.98, "ritmo": 0.9, "faixa": 0.85,
+		"ganho": 0.92, "tremor": 0.0, "aspereza": -0.04,
+		"sopro": 1.15, "pausa": 1.25, "final": 0.6, "jitter": 0.7,
+		"ataque": 0.68, "respiracao": 1.1, "banda": 1.25},
+	# Onda 10: emocoes das expressoes da onda 9 com voz
+	# propria. Entusiasmo: peito abre e raiz sobe — faixa
+	# larga, ritmo vivo, final pra cima (acima do encanto).
+	"entusiasmo": {"f0": 1.09, "ritmo": 1.04, "faixa": 1.35,
+		"ganho": 0.98, "tremor": 0.02, "aspereza": -0.02,
+		"sopro": 1.05, "pausa": 1.0, "final": 0.38, "jitter": 0.8,
+		"ataque": 0.85, "respiracao": 1.2, "banda": 1.25},
+	# Hesitacao: tronco cede de lado, mao no queixo —
+	# contido, pausa longa de quem nao decide.
+	"hesitacao": {"f0": 0.99, "ritmo": 0.86, "faixa": 0.62,
+		"ganho": 0.88, "tremor": 0.12, "aspereza": 0.0,
+		"sopro": 1.3, "pausa": 1.55, "final": 0.55, "jitter": 1.15,
+		"ataque": 0.55, "respiracao": 1.5, "banda": 0.98},
+	# Protecao: tronco avanca, bracos fazem cerca — firme
+	# e perto, final que assenta sem gritar.
+	"protecao": {"f0": 0.97, "ritmo": 0.92, "faixa": 0.7,
+		"ganho": 0.94, "tremor": 0.04, "aspereza": 0.01,
+		"sopro": 1.1, "pausa": 1.15, "final": 1.0, "jitter": 0.8,
+		"ataque": 0.8, "respiracao": 1.25, "banda": 1.0},
+	# Despedida: tronco cede, mao acena contida — baixo,
+	# final que desce devagar (acima da resignacao).
+	"despedida": {"f0": 0.93, "ritmo": 0.8, "faixa": 0.55,
+		"ganho": 0.87, "tremor": 0.08, "aspereza": -0.03,
+		"sopro": 1.45, "pausa": 1.55, "final": 1.35, "jitter": 0.95,
+		"ataque": 0.55, "respiracao": 1.65, "banda": 1.02},
+	# Reencontro: bracos abrem pra abracar — quente e
+	# largo, final suspenso de quem ainda nao acredita.
+	"reencontro": {"f0": 1.05, "ritmo": 0.96, "faixa": 1.28,
+		"ganho": 0.97, "tremor": 0.1, "aspereza": -0.03,
+		"sopro": 1.2, "pausa": 1.2, "final": 0.45, "jitter": 1.0,
+		"ataque": 0.8, "respiracao": 1.45, "banda": 1.22},
+	# Apetite: tronco inclina pro prato — macio e vivo,
+	# final que pousa com vontade.
+	"apetite": {"f0": 1.02, "ritmo": 0.95, "faixa": 0.88,
+		"ganho": 0.93, "tremor": 0.0, "aspereza": -0.03,
+		"sopro": 1.25, "pausa": 1.1, "final": 0.65, "jitter": 0.75,
+		"ataque": 0.7, "respiracao": 1.3, "banda": 1.15},
+	# Descanso: ombros soltam, raiz desce — o mais lento
+	# e macio, pausa longa (acima da contemplacao).
+	"descanso": {"f0": 0.94, "ritmo": 0.78, "faixa": 0.5,
+		"ganho": 0.85, "tremor": 0.0, "aspereza": -0.04,
+		"sopro": 1.4, "pausa": 1.7, "final": 0.85, "jitter": 0.65,
+		"ataque": 0.5, "respiracao": 1.6, "banda": 1.1},
+	# Pertencimento: bracos acolhem, maos se seguram —
+	# quente e assentado, perto do acolhimento.
+	"pertencimento": {"f0": 0.97, "ritmo": 0.87, "faixa": 0.78,
+		"ganho": 0.91, "tremor": 0.0, "aspereza": -0.04,
+		"sopro": 1.2, "pausa": 1.35, "final": 0.7, "jitter": 0.7,
+		"ataque": 0.62, "respiracao": 1.2, "banda": 1.2},
+	# Onda 11: emocoes das expressoes da onda 10 com voz
+	# propria. Aconchego: tronco acolhe, maos se seguram —
+	# quente e perto, final que pousa (acima do carinho).
+	"aconchego": {"f0": 0.96, "ritmo": 0.84, "faixa": 0.72,
+		"ganho": 0.9, "tremor": 0.0, "aspereza": -0.04,
+		"sopro": 1.3, "pausa": 1.4, "final": 0.72, "jitter": 0.68,
+		"ataque": 0.58, "respiracao": 1.3, "banda": 1.18},
+	# Inquietacao: tronco cede de lado, cabeca varre —
+	# contido e tremido, pausa de quem nao assenta.
+	"inquietacao": {"f0": 1.02, "ritmo": 0.94, "faixa": 0.8,
+		"ganho": 0.9, "tremor": 0.16, "aspereza": 0.01,
+		"sopro": 1.25, "pausa": 1.3, "final": 0.5, "jitter": 1.25,
+		"ataque": 0.62, "respiracao": 1.45, "banda": 1.0},
+	# Devaneio: cabeca sobe de lado, ombros soltam — o
+	# mais macio e suspenso, final que nao pousa.
+	"devaneio": {"f0": 0.98, "ritmo": 0.8, "faixa": 0.62,
+		"ganho": 0.87, "tremor": 0.0, "aspereza": -0.04,
+		"sopro": 1.45, "pausa": 1.6, "final": 0.42, "jitter": 0.62,
+		"ataque": 0.5, "respiracao": 1.55, "banda": 1.12},
+	# Cumplicidade: tronco avanca de lado, mao estende —
+	# perto e vivo, final compartilhado que sobe leve.
+	"cumplicidade": {"f0": 1.0, "ritmo": 0.92, "faixa": 0.9,
+		"ganho": 0.92, "tremor": 0.02, "aspereza": -0.03,
+		"sopro": 1.15, "pausa": 1.15, "final": 0.48, "jitter": 0.78,
+		"ataque": 0.7, "respiracao": 1.25, "banda": 1.2},
+	# Estranheza: cabeca inclina, mao no queixo — faixa
+	# torta, pausa longa de quem nao reconhece.
+	"estranheza": {"f0": 1.01, "ritmo": 0.88, "faixa": 0.95,
+		"ganho": 0.9, "tremor": 0.08, "aspereza": 0.0,
+		"sopro": 1.3, "pausa": 1.45, "final": 0.52, "jitter": 1.05,
+		"ataque": 0.58, "respiracao": 1.4, "banda": 1.02},
+	# Mansidao: ombros soltam pra tras, raiz desce —
+	# lento e assentado, final que desce macio.
+	"mansidao": {"f0": 0.94, "ritmo": 0.8, "faixa": 0.55,
+		"ganho": 0.87, "tremor": 0.0, "aspereza": -0.04,
+		"sopro": 1.35, "pausa": 1.55, "final": 0.95, "jitter": 0.65,
+		"ataque": 0.52, "respiracao": 1.5, "banda": 1.08},
+	# Aperto no peito: tronco fecha, maos no peito —
+	# contido e tremido, final que nao solta.
+	"aperto_peito": {"f0": 0.97, "ritmo": 0.86, "faixa": 0.6,
+		"ganho": 0.89, "tremor": 0.14, "aspereza": 0.01,
+		"sopro": 1.4, "pausa": 1.5, "final": 0.6, "jitter": 1.1,
+		"ataque": 0.55, "respiracao": 1.6, "banda": 0.98},
+	# Leveza: peito abre, bracos abrem, raiz sobe —
+	# claro e solto, final pra cima (acima da satisfacao).
+	"leveza": {"f0": 1.04, "ritmo": 0.96, "faixa": 1.05,
+		"ganho": 0.93, "tremor": 0.0, "aspereza": -0.03,
+		"sopro": 1.1, "pausa": 1.05, "final": 0.4, "jitter": 0.72,
+		"ataque": 0.72, "respiracao": 1.3, "banda": 1.22},
+	# Onda 12: emocoes das expressoes da onda 11 com voz
+	# propria. Abrigo: tronco acolhe, maos se seguram —
+	# quente e fechado, final que pousa dentro.
+	"abrigo": {"f0": 0.95, "ritmo": 0.83, "faixa": 0.68,
+		"ganho": 0.89, "tremor": 0.0, "aspereza": -0.04,
+		"sopro": 1.35, "pausa": 1.45, "final": 0.78, "jitter": 0.66,
+		"ataque": 0.56, "respiracao": 1.35, "banda": 1.14},
+	# Sobressalto: tronco recua, bracos abrem — ataque
+	# seco, faixa larga, final que nao assenta.
+	"sobressalto": {"f0": 1.08, "ritmo": 0.98, "faixa": 1.2,
+		"ganho": 0.95, "tremor": 0.12, "aspereza": 0.02,
+		"sopro": 1.3, "pausa": 1.25, "final": 0.45, "jitter": 1.3,
+		"ataque": 0.9, "respiracao": 1.55, "banda": 1.05},
+	# Sonolencia: tronco cede, cabeca cai — o mais lento
+	# e pesado, pausa longa (acima do descanso).
+	"sonolencia": {"f0": 0.92, "ritmo": 0.74, "faixa": 0.45,
+		"ganho": 0.84, "tremor": 0.0, "aspereza": -0.04,
+		"sopro": 1.5, "pausa": 1.8, "final": 0.9, "jitter": 0.6,
+		"ataque": 0.46, "respiracao": 1.65, "banda": 1.06},
+	# Intimidade: tronco avanca de lado, mao estende —
+	# perto e macio, final compartilhado suspenso.
+	"intimidade": {"f0": 0.98, "ritmo": 0.86, "faixa": 0.75,
+		"ganho": 0.9, "tremor": 0.0, "aspereza": -0.04,
+		"sopro": 1.3, "pausa": 1.35, "final": 0.5, "jitter": 0.66,
+		"ataque": 0.58, "respiracao": 1.3, "banda": 1.18},
+	# Pudor: olhar cai de lado, maos se seguram baixas —
+	# contido e baixo, final que se esconde.
+	"pudor": {"f0": 0.96, "ritmo": 0.85, "faixa": 0.58,
+		"ganho": 0.86, "tremor": 0.05, "aspereza": -0.02,
+		"sopro": 1.35, "pausa": 1.5, "final": 0.8, "jitter": 0.85,
+		"ataque": 0.52, "respiracao": 1.45, "banda": 1.08},
+	# Desvelo: tronco avanca cuidando, maos abertas —
+	# quente e atento, final que pousa cuidando.
+	"desvelo": {"f0": 0.99, "ritmo": 0.88, "faixa": 0.82,
+		"ganho": 0.91, "tremor": 0.0, "aspereza": -0.03,
+		"sopro": 1.25, "pausa": 1.3, "final": 0.7, "jitter": 0.7,
+		"ataque": 0.62, "respiracao": 1.3, "banda": 1.2},
+	# Quietude: ombros soltam pra tras, raiz desce —
+	# lento e assentado, final que desce macio.
+	"quietude": {"f0": 0.94, "ritmo": 0.79, "faixa": 0.52,
+		"ganho": 0.86, "tremor": 0.0, "aspereza": -0.04,
+		"sopro": 1.4, "pausa": 1.65, "final": 0.92, "jitter": 0.62,
+		"ataque": 0.5, "respiracao": 1.55, "banda": 1.1},
+	# Aguardo: tronco gira pra porta, cabeca vigia —
+	# contido e suspenso, final que espera resposta.
+	"aguardo": {"f0": 1.0, "ritmo": 0.87, "faixa": 0.7,
+		"ganho": 0.89, "tremor": 0.06, "aspereza": -0.01,
+		"sopro": 1.3, "pausa": 1.55, "final": 0.42, "jitter": 0.95,
+		"ataque": 0.58, "respiracao": 1.5, "banda": 1.05},
+	# Onda 13: emocoes das expressoes da onda 12 com voz
+	# propria. Realizacao: peito abre, bracos abrem —
+	# quente e firme, final que pousa orgulhoso.
+	"realizacao": {"f0": 1.02, "ritmo": 0.9, "faixa": 0.95,
+		"ganho": 0.93, "tremor": 0.0, "aspereza": -0.03,
+		"sopro": 1.2, "pausa": 1.25, "final": 0.72, "jitter": 0.68,
+		"ataque": 0.66, "respiracao": 1.25, "banda": 1.22},
+	# Desafogo: tronco solta, ombros caem — ar que sai,
+	# final que desce aliviado.
+	"desafogo": {"f0": 0.96, "ritmo": 0.84, "faixa": 0.72,
+		"ganho": 0.9, "tremor": 0.0, "aspereza": -0.04,
+		"sopro": 1.45, "pausa": 1.4, "final": 0.85, "jitter": 0.64,
+		"ataque": 0.54, "respiracao": 1.6, "banda": 1.15},
+	# Empenho: tronco avanca focado, maos na tarefa —
+	# firme e contido, final que nao larga.
+	"empenho": {"f0": 0.99, "ritmo": 0.92, "faixa": 0.62,
+		"ganho": 0.92, "tremor": 0.0, "aspereza": -0.01,
+		"sopro": 1.15, "pausa": 1.15, "final": 0.66, "jitter": 0.6,
+		"ataque": 0.7, "respiracao": 1.2, "banda": 1.12},
+	# Distracao: tronco gira, cabeca vaga — longe e
+	# macio, final que se perde de lado.
+	"distracao": {"f0": 0.97, "ritmo": 0.82, "faixa": 0.66,
+		"ganho": 0.87, "tremor": 0.0, "aspereza": -0.03,
+		"sopro": 1.35, "pausa": 1.6, "final": 0.48, "jitter": 0.8,
+		"ataque": 0.5, "respiracao": 1.45, "banda": 1.1},
+	# Perplexidade: cabeca rola, mao sobe confusa —
+	# faixa larga, final que pergunta sem fechar.
+	"perplexidade": {"f0": 1.04, "ritmo": 0.9, "faixa": 1.1,
+		"ganho": 0.91, "tremor": 0.08, "aspereza": -0.01,
+		"sopro": 1.3, "pausa": 1.45, "final": 0.4, "jitter": 1.05,
+		"ataque": 0.62, "respiracao": 1.5, "banda": 1.08},
+	# Zelo: tronco avanca cuidando, maos abertas —
+	# quente e atento, final que guarda com cuidado.
+	"zelo": {"f0": 0.98, "ritmo": 0.87, "faixa": 0.78,
+		"ganho": 0.9, "tremor": 0.0, "aspereza": -0.04,
+		"sopro": 1.28, "pausa": 1.35, "final": 0.74, "jitter": 0.66,
+		"ataque": 0.6, "respiracao": 1.32, "banda": 1.2},
+	# Afobacao: tronco avanca, bracos abrem — rapido e
+	# atropelado, final que nao espera.
+	"afobacao": {"f0": 1.06, "ritmo": 1.08, "faixa": 1.0,
+		"ganho": 0.94, "tremor": 0.1, "aspereza": 0.01,
+		"sopro": 1.35, "pausa": 0.95, "final": 0.44, "jitter": 1.15,
+		"ataque": 0.82, "respiracao": 1.6, "banda": 1.04},
+	# Relaxamento: ombros soltam pra tras, raiz desce —
+	# lento e solto, final que desce sem pressa.
+	"relaxamento": {"f0": 0.94, "ritmo": 0.8, "faixa": 0.55,
+		"ganho": 0.87, "tremor": 0.0, "aspereza": -0.04,
+		"sopro": 1.42, "pausa": 1.6, "final": 0.9, "jitter": 0.6,
+		"ataque": 0.48, "respiracao": 1.58, "banda": 1.12},
+	# Onda 14: emocoes das expressoes da onda 13 com voz
+	# propria. Contentamento: peito abre, bracos abrem —
+	# quente e leve, final que pousa contente.
+	"contentamento": {"f0": 1.03, "ritmo": 0.9, "faixa": 0.9,
+		"ganho": 0.92, "tremor": 0.0, "aspereza": -0.03,
+		"sopro": 1.22, "pausa": 1.3, "final": 0.78, "jitter": 0.66,
+		"ataque": 0.62, "respiracao": 1.28, "banda": 1.2},
+	# Sossego: ombros soltam, cabeca rola — lento e
+	# assentado, final que desce sossegado.
+	"sossego": {"f0": 0.93, "ritmo": 0.78, "faixa": 0.5,
+		"ganho": 0.86, "tremor": 0.0, "aspereza": -0.04,
+		"sopro": 1.44, "pausa": 1.7, "final": 0.94, "jitter": 0.58,
+		"ataque": 0.46, "respiracao": 1.6, "banda": 1.1},
+	# Expectativa: tronco avanca, cabeca pra rua —
+	# suspenso e atento, final que espera a resposta.
+	"expectativa": {"f0": 1.02, "ritmo": 0.88, "faixa": 0.85,
+		"ganho": 0.9, "tremor": 0.05, "aspereza": -0.01,
+		"sopro": 1.3, "pausa": 1.5, "final": 0.42, "jitter": 0.92,
+		"ataque": 0.6, "respiracao": 1.48, "banda": 1.08},
+	# Cordialidade: tronco avanca, mao estende — quente
+	# e aberto, final que cumprimenta pousando.
+	"cordialidade": {"f0": 1.0, "ritmo": 0.9, "faixa": 0.8,
+		"ganho": 0.91, "tremor": 0.0, "aspereza": -0.03,
+		"sopro": 1.24, "pausa": 1.28, "final": 0.72, "jitter": 0.64,
+		"ataque": 0.64, "respiracao": 1.26, "banda": 1.18},
+	# Atencao: cabeca vira escutando, mao na orelha —
+	# contido e focado, final que nao larga o som.
+	"atencao": {"f0": 0.99, "ritmo": 0.86, "faixa": 0.6,
+		"ganho": 0.89, "tremor": 0.04, "aspereza": -0.01,
+		"sopro": 1.28, "pausa": 1.45, "final": 0.5, "jitter": 0.85,
+		"ataque": 0.58, "respiracao": 1.45, "banda": 1.06},
+	# Receio: tronco recua, maos fecham no peito —
+	# baixo e contido, final que se encolhe.
+	"receio": {"f0": 0.97, "ritmo": 0.84, "faixa": 0.58,
+		"ganho": 0.87, "tremor": 0.09, "aspereza": 0.0,
+		"sopro": 1.38, "pausa": 1.5, "final": 0.62, "jitter": 1.0,
+		"ataque": 0.52, "respiracao": 1.55, "banda": 1.04},
+	# Descontracao: ombros soltam pra tras, raiz desce —
+	# solto e leve, final que ri por dentro.
+	"descontracao": {"f0": 0.98, "ritmo": 0.88, "faixa": 0.75,
+		"ganho": 0.9, "tremor": 0.0, "aspereza": -0.03,
+		"sopro": 1.32, "pausa": 1.35, "final": 0.82, "jitter": 0.7,
+		"ataque": 0.54, "respiracao": 1.4, "banda": 1.14},
+	# Apreco: tronco avanca cuidando, maos abertas —
+	# quente e grato, final que guarda com carinho.
+	"apreco": {"f0": 0.99, "ritmo": 0.87, "faixa": 0.76,
+		"ganho": 0.9, "tremor": 0.0, "aspereza": -0.04,
+		"sopro": 1.3, "pausa": 1.38, "final": 0.76, "jitter": 0.65,
+		"ataque": 0.6, "respiracao": 1.34, "banda": 1.2},
+	# Onda 15: emocoes das expressoes da onda 14 com voz
+	# propria. Foco de estudo: tronco avanca pra pagina,
+	# cabeca desce — contido e firme, final que nao solta.
+	"foco_estudo": {"f0": 0.98, "ritmo": 0.84, "faixa": 0.55,
+		"ganho": 0.88, "tremor": 0.0, "aspereza": -0.02,
+		"sopro": 1.26, "pausa": 1.42, "final": 0.52, "jitter": 0.8,
+		"ataque": 0.56, "respiracao": 1.42, "banda": 1.06},
+	# Interesse: tronco avanca, cabeca vira — aberto e
+	# curioso, final que pergunta querendo mais.
+	"interesse": {"f0": 1.03, "ritmo": 0.92, "faixa": 0.92,
+		"ganho": 0.91, "tremor": 0.0, "aspereza": -0.03,
+		"sopro": 1.24, "pausa": 1.3, "final": 0.4, "jitter": 0.72,
+		"ataque": 0.64, "respiracao": 1.3, "banda": 1.16},
+	# Compreensao: peito abre, bracos abrem — quente e
+	# assentado, final que pousa entendendo.
+	"compreensao": {"f0": 1.0, "ritmo": 0.86, "faixa": 0.74,
+		"ganho": 0.9, "tremor": 0.0, "aspereza": -0.04,
+		"sopro": 1.3, "pausa": 1.4, "final": 0.8, "jitter": 0.62,
+		"ataque": 0.58, "respiracao": 1.36, "banda": 1.2},
+	# Confusao de estudo: cabeca rola, mao na testa —
+	# suspenso e torto, final que nao fecha a conta.
+	"confusao_estudo": {"f0": 1.01, "ritmo": 0.86, "faixa": 0.88,
+		"ganho": 0.89, "tremor": 0.07, "aspereza": -0.01,
+		"sopro": 1.34, "pausa": 1.52, "final": 0.44, "jitter": 1.02,
+		"ataque": 0.54, "respiracao": 1.5, "banda": 1.06},
+	# Esforco mental: tronco avanca, cabeca desce —
+	# apertado e lento, final que empurra a palavra.
+	"esforco_mental": {"f0": 0.97, "ritmo": 0.8, "faixa": 0.52,
+		"ganho": 0.88, "tremor": 0.06, "aspereza": 0.0,
+		"sopro": 1.36, "pausa": 1.5, "final": 0.66, "jitter": 0.95,
+		"ataque": 0.52, "respiracao": 1.52, "banda": 1.04},
+	# Alivio de estudo: ombros soltam, cabeca cai — lento
+	# e solto, final que desce aliviado.
+	"alivio_estudo": {"f0": 0.94, "ritmo": 0.79, "faixa": 0.56,
+		"ganho": 0.87, "tremor": 0.0, "aspereza": -0.04,
+		"sopro": 1.44, "pausa": 1.62, "final": 0.92, "jitter": 0.58,
+		"ataque": 0.47, "respiracao": 1.6, "banda": 1.12},
+	# Espanto de estudo: tronco recua, bracos abrem —
+	# alto e curto, final que abre sem fechar.
+	"espanto_estudo": {"f0": 1.07, "ritmo": 0.94, "faixa": 1.05,
+		"ganho": 0.93, "tremor": 0.08, "aspereza": -0.01,
+		"sopro": 1.32, "pausa": 1.34, "final": 0.38, "jitter": 1.08,
+		"ataque": 0.74, "respiracao": 1.54, "banda": 1.08},
+	# Determinacao de estudo: tronco avanca firme, maos
+	# fecham — firme e assentado, final que crava.
+	"determinacao_estudo": {"f0": 0.99, "ritmo": 0.85, "faixa": 0.68,
+		"ganho": 0.91, "tremor": 0.0, "aspereza": -0.02,
+		"sopro": 1.27, "pausa": 1.36, "final": 0.84, "jitter": 0.7,
+		"ataque": 0.66, "respiracao": 1.38, "banda": 1.14},
 }
 
 const _ALIASES_VOZ: Dictionary = {
@@ -4155,6 +4862,7 @@ static var _cache_voz_misses: int = 0
 static var _cache_voz_bytes: int = 0
 static var _sinteses_voz: int = 0
 static var _tempo_sintese_voz_ms: int = 0
+static var _tempo_sintese_voz_max_ms: int = 0
 static var _fila_voz: Array = []  # pre-aquecimento incremental
 ## Dublagem/vocalizacao ligada? Padrao sim. Quem liga/desliga e a
 ## opcao do jogador (integracao chama definir_voz_ligada); desligada,
@@ -4207,6 +4915,10 @@ static func personagem_da_legenda(legenda: String) -> String:
 	if not ":" in texto:
 		return ""
 	var falante: String = texto.split(":", true, 1)[0].strip_edges()
+	# "MARLEY (sussurrando):" / "JORNALISTA 2 (TV):" — a rubrica
+	# do falante nao pode apagar a voz da fala inteira.
+	if "(" in falante:
+		falante = falante.split("(", true, 1)[0].strip_edges()
 	var chave: String = falante.to_lower()
 	if "jornalista 2" in chave:
 		return "jornalista2"
@@ -4231,23 +4943,35 @@ static func texto_da_fala(legenda: String) -> String:
 	var personagem: String = personagem_da_legenda(legenda)
 	if personagem != "" and ":" in texto:
 		texto = texto.split(":", true, 1)[1].strip_edges()
-	# Rubricas internas "[ri]", "[pausa]" não são faladas.
+	# Rubricas internas "[ri]", "[pausa]" e "(sussurrando)",
+	# "(rindo)" nao sao faladas: a de parenteses vazava pra
+	# sintese e o personagem dizia a rubrica em voz alta.
 	var limpo: String = ""
-	var dentro: bool = false
+	var dentro: int = 0
 	for i: int in texto.length():
 		var c: int = texto.unicode_at(i)
-		if c == 91:  # [
-			dentro = true
-		elif c == 93:  # ]
-			dentro = false
-		elif not dentro:
+		if c == 91 or c == 40:  # [ (
+			dentro += 1
+		elif c == 93 or c == 41:  # ] )
+			dentro = maxi(dentro - 1, 0)
+		elif dentro == 0:
 			limpo += String.chr(c)
+	# Rubrica removida nao deixa espaco duplo no texto falavel
+	# (hash da gravacao e silabas leem este texto).
+	while "  " in limpo:
+		limpo = limpo.replace("  ", " ")
 	return limpo.strip_edges()
 
 
 
 ## Liga/desliga a vocalizacao (opcao "dublagem" do jogador).
+static var _escritas_voz_ligada: int = 0  # QA perf onda 17
 static func definir_voz_ligada(ligada: bool) -> void:
+	# Perf (onda 17): opcao assentada nao conta escrita
+	# (menu/pausa reaplicam por cena).
+	if ligada == _voz_ligada and _escritas_voz_ligada > 0:
+		return
+	_escritas_voz_ligada += 1
 	_voz_ligada = ligada
 
 
@@ -4268,13 +4992,13 @@ const _LEXICO_EMOCAO: Dictionary = {
 	"raiva": ["cala a boca", "idiota", "desgraça", "desgraca",
 		"some daqui", "não acredito em você", "mentiroso", "covarde",
 		"seu filho da"],
-	"cansaco": ["cansado", "cansada", "exausto", "exausta", "sono",
+	"cansaco": ["cansado", "cansada", "exausto", "exausta",
 		"não aguento mais", "nao aguento mais", "sem dormir",
 		"preciso descansar", "minhas pernas"],
 	"alegria": ["consegui", "conseguimos", "que bom", "graças a deus",
 		"gracas a deus", "deu certo", "achei", "está vivo", "ta vivo",
 		"tá vivo", "haha", "kkk", "[ri]", "[risada]"],
-	"tristeza": ["morreu", "saudade", "desculpa", "perdão", "perdao",
+	"tristeza": ["morreu", "desculpa", "perdão", "perdao",
 		"não deu tempo", "nao deu tempo", "foi embora", "adeus",
 		"sinto muito", "chorando", "[chora]"],
 	"urgencia": ["corre", "rápido", "rapido", "agora!", "vem logo",
@@ -4290,13 +5014,543 @@ const _LEXICO_EMOCAO: Dictionary = {
 		"não acredito nisso, cara"],
 	"pensativo": ["deixa eu pensar", "hm...", "hmm", "sei lá",
 		"sei la", "talvez", "não sei bem", "nao sei bem"],
+	# Onda 4: lexico das emocoes novas (fronteira de palavra e
+	# negacao colada valem igual — ver emocao_inferida).
+	"ansiedade": ["ansioso", "ansiosa", "nervoso", "nervosa",
+		"não consigo esperar", "nao consigo esperar",
+		"cadê ele", "cade ele", "demorando demais"],
+	"determinacao": ["eu vou conseguir", "um passo de cada vez",
+		"eu consigo", "não vou desistir", "nao vou desistir",
+		"primeiro o kaick", "eu vou"],
+	"gratidao": ["obrigado", "obrigada", "valeu, mano",
+		"valeu mano", "de verdade, obrigado", "graças a você"],
+	"esperanca": ["vai dar certo", "tem que ter", "tomara que",
+		"a gente vai se ver", "vai ficar tudo bem",
+		"estão vivos", "estao vivos"],
+	"culpa": ["foi minha culpa", "minha culpa",
+		"eu devia ter ficado", "devia ter ficado",
+		"foi culpa minha"],
+	"frustracao": ["que droga", "de novo isso", "não aguento isso",
+		"nao aguento isso", "sempre a mesma coisa"],
+	"serenidade": ["tá tudo bem", "ta tudo bem",
+		"respira devagar", "fica calmo", "fica calma",
+		"tudo bem agora"],
+	"curiosidade": ["o que é isso", "o que e isso",
+		"que barulho é esse", "que barulho e esse",
+		"o que aconteceu aqui"],
+	"panico": ["socorro!", "corre, corre", "eles tão vindo",
+		"eles tao vindo", "não olha pra trás"],
+	# Onda 5: lexico das emocoes da onda 4 (fronteira de palavra
+	# e negacao colada valem igual — ver emocao_inferida).
+	"saudade": ["saudade", "sinto falta", "que falta",
+		"queria que ele tivesse aqui", "queria que ela tivesse aqui"],
+	"desamparo": ["não sei o que fazer", "nao sei o que fazer",
+		"não consigo sozinho", "nao consigo sozinho",
+		"me ajuda, por favor", "não me deixa aqui"],
+	"teimosia": ["não vou", "nao vou", "já disse que não",
+		"ja disse que nao", "não adianta insistir",
+		"nao adianta insistir"],
+	"impaciencia": ["bora logo", "demora demais", "cadê você",
+		"cade voce", "já era pra ter", "ja era pra ter"],
+	"duvida": ["será que", "sera que", "não sei se",
+		"nao sei se", "e se não der", "e se nao der"],
+	"confianca": ["confia em mim", "deixa comigo",
+		"eu dou conta", "tá comigo", "ta comigo"],
+	"sono": ["sono", "quero dormir", "preciso dormir",
+		"tô caindo de sono", "to caindo de sono"],
+	"frio": ["tô com frio", "to com frio", "que frio",
+		"tremendo de frio", "gelado aqui"],
+	# Onda 6: lexico das emocoes da onda 5 (fronteira/negacao
+	# valem igual). "não tenho coragem" nao vira coragem.
+	"desespero": ["não tem saída", "nao tem saida",
+		"acabou tudo", "não aguento ver isso",
+		"nao aguento ver isso", "perdi todo mundo"],
+	"coragem": ["vou mesmo assim", "pode vir",
+		"não tenho medo de ir", "nao tenho medo de ir",
+		"a gente consegue atravessar"],
+	"irritacao": ["para com isso", "chega disso",
+		"que saco", "não enche", "nao enche"],
+	"alerta": ["fica atento", "fica atenta", "olho vivo",
+		"não baixa a guarda", "nao baixa a guarda",
+		"tem alguma coisa aqui"],
+	"calor": ["tô com calor", "to com calor", "que calor",
+		"calor demais", "suando demais"],
+	"fome": ["tô com fome", "to com fome", "que fome",
+		"fome demais", "barriga roncando"],
+	"sede": ["tô com sede", "to com sede", "que sede",
+		"sede demais", "garganta seca"],
+	# Onda 7: lexico das emocoes da onda 6 (fronteira/
+	# negacao valem igual). "sem pressa" nao vira pressa.
+	"admiracao": ["que lindo", "olha isso", "nunca vi",
+		"que vista", "impressionante"],
+	"desapontamento": ["achei que ia dar", "não foi dessa vez",
+		"nao foi dessa vez", "que pena", "era pra ter dado"],
+	"empolgacao": ["bora, bora", "consegui, consegui",
+		"a gente achou", "é isso, é isso", "vamos conseguir"],
+	"constrangimento": ["foi mal, foi mal", "desculpa aí",
+		"desculpa ai", "não era pra falar", "nao era pra falar"],
+	"enjoo": ["que cheiro", "tô enjoado", "to enjoado",
+		"tô enjoada", "to enjoada", "vou vomitar"],
+	"pressa": ["tô com pressa", "to com pressa",
+		"preciso ir agora", "tá tarde demais", "ta tarde demais"],
+	"dor_contida": ["tá doendo", "ta doendo", "ai, meu",
+		"segura a dor", "dói demais", "doi demais"],
+	"vigilia": ["fica de olho", "de vigia", "não dorme",
+		"nao dorme", "olho no escuro"],
+	# Onda 8: lexico das emocoes da onda 7 (fronteira/
+	# negacao valem igual). "sem preocupacao" nao vira
+	# preocupacao; "anda logo" continua urgencia (gesto
+	# anda_logo e do corpo, nao da voz).
+	"melancolia": ["que saudade daqui", "era tão bom",
+		"era tao bom", "não volta mais", "nao volta mais",
+		"olhando a noite"],
+	"euforia": ["a gente conseguiu", "é ele, é ele",
+		"e ele, e ele", "não acredito, é você",
+		"nao acredito, e voce"],
+	"timidez": ["desculpa incomodar", "se não for pedir",
+		"se nao for pedir", "posso só", "posso so"],
+	"preocupacao": ["tô preocupado", "to preocupado",
+		"tô preocupada", "to preocupada", "e se ele",
+		"e se ela", "será que ele tá bem"],
+	"assombro": ["que foi aquilo", "meu deus, olha",
+		"não pode ser isso", "nao pode ser isso"],
+	"resignacao": ["fazer o quê", "fazer o que",
+		"é o que tem", "e o que tem", "não tem jeito",
+		"nao tem jeito"],
+	"saciedade": ["tô satisfeito", "to satisfeito",
+		"tô satisfeita", "to satisfeita", "barriga cheia",
+		"já comi demais", "ja comi demais"],
+	"desdem": ["tanto faz pra mim", "problema seu",
+		"não me importa mais", "nao me importa mais"],
+	# Onda 9: lexico das emocoes da onda 8 (fronteira/
+	# negacao valem igual). "sem nostalgia" nao vira
+	# nostalgia; termos longos pra nao roubar fala alheia.
+	"nostalgia": ["que nostalgia", "lembra quando a gente",
+		"naquele tempo era", "a casa era cheia"],
+	"encanto": ["que coisa linda", "olha que bonito",
+		"nunca vi nada assim", "que noite bonita"],
+	"apreensao": ["tô apreensivo", "to apreensivo",
+		"tô apreensiva", "to apreensiva",
+		"alguma coisa tá errada", "alguma coisa ta errada"],
+	"contemplacao": ["olhando o farol", "só olhando a noite",
+		"so olhando a noite", "que silêncio bom",
+		"que silencio bom"],
+	"arrependimento": ["me arrependo", "devia ter voltado",
+		"foi mal ter ido", "não devia ter saído",
+		"nao devia ter saido"],
+	"incredulidade": ["não acredito que é você",
+		"nao acredito que e voce", "é você mesmo",
+		"e voce mesmo", "como pode ser"],
+	"satisfacao": ["tô bem agora", "to bem agora",
+		"valeu a pena", "foi bom demais"],
+	"acolhimento": ["vem cá, fica", "vem ca, fica",
+		"tá em casa aqui", "ta em casa aqui",
+		"senta aqui comigo"],
+	# Onda 10: lexico das emocoes da onda 9 (fronteira/
+	# negacao valem igual). "sem entusiasmo" nao vira
+	# entusiasmo; termos longos pra nao roubar fala alheia.
+	"entusiasmo": ["tô empolgado demais", "to empolgado demais",
+		"que alegria boa", "bora comemorar isso"],
+	"hesitacao": ["não sei se vou", "nao sei se vou",
+		"tô em dúvida aqui", "to em duvida aqui",
+		"deixa eu pensar um pouco"],
+	"protecao": ["fica atrás de mim", "fica atras de mim",
+		"eu te protejo aqui", "não chega perto dela"],
+	"despedida": ["vou sentir saudade daqui",
+		"fica bem por aqui", "até um dia desses",
+		"ate um dia desses"],
+	"reencontro": ["te ver de novo aqui",
+		"achei que tinha te perdido",
+		"você tá vivo mesmo", "voce ta vivo mesmo"],
+	"apetite": ["que cheiro bom de comida",
+		"abriu meu apetite", "tô com vontade de comer",
+		"to com vontade de comer"],
+	"descanso": ["só descansar um pouco", "so descansar um pouco",
+		"ombro soltou agora", "respirar e descansar"],
+	"pertencimento": ["aqui é meu lugar", "aqui e meu lugar",
+		"essa casa é minha", "essa casa e minha",
+		"pertenço a esse lugar"],
+	# Onda 11: lexico das emocoes da onda 10 (fronteira/
+	# negacao valem igual). "sem aconchego" nao vira
+	# aconchego; termos longos pra nao roubar fala alheia.
+	"aconchego": ["que aconchego bom", "tô aconchegado aqui",
+		"to aconchegado aqui", "fica aqui comigo um pouco"],
+	"inquietacao": ["tô inquieto demais", "to inquieto demais",
+		"não consigo ficar parado", "nao consigo ficar parado"],
+	"devaneio": ["viajei aqui agora", "tava longe daqui agora",
+		"olhando o céu da noite", "olhando o ceu da noite"],
+	"cumplicidade": ["só entre a gente", "so entre a gente",
+		"segredo nosso aqui", "tamo junto nisso"],
+	"estranheza": ["que estranho isso aqui", "não reconheço esse lugar",
+		"nao reconheco esse lugar", "tudo diferente aqui"],
+	"mansidao": ["tô manso agora", "to manso agora",
+		"sem pressa nenhuma agora", "calma que tá tudo bem"],
+	"aperto_peito": ["aperto no peito aqui", "peito apertado demais",
+		"falta ar aqui dentro"],
+	"leveza": ["tô leve agora", "to leve agora",
+		"peso saiu de mim", "respirando leve aqui"],
+	# Onda 12: lexico das emocoes da onda 11 (fronteira/
+	# negacao valem igual). "sem abrigo" nao vira abrigo;
+	# termos longos pra nao roubar fala alheia.
+	"abrigo": ["aqui tô abrigado", "aqui to abrigado",
+		"abrigo seguro aqui", "fica abrigado aqui"],
+	"sobressalto": ["que susto foi esse", "tomei um susto aqui",
+		"quase pulei da cadeira"],
+	"sonolencia": ["olhos pesados demais",
+		"sonolência batendo aqui", "sonolencia batendo aqui",
+		"sono batendo forte"],
+	"intimidade": ["só a gente sabe disso", "so a gente sabe disso",
+		"perto assim de você", "perto assim de voce"],
+	"pudor": ["que vergonha de mim", "não consigo olhar pra ela",
+		"nao consigo olhar pra ela", "vergonha do que eu fiz"],
+	"desvelo": ["cuido de você aqui", "cuido de voce aqui",
+		"deixa que eu cuido", "tô cuidando de tudo aqui"],
+	"quietude": ["quietude boa aqui", "tudo quieto agora aqui",
+		"silêncio bom demais", "silencio bom demais"],
+	"aguardo": ["tô esperando ela voltar", "to esperando ela voltar",
+		"aguardando aqui na porta", "esperando a resposta dela"],
+	# Onda 13: lexico das emocoes da onda 12 (fronteira/
+	# negacao valem igual). "sem relaxamento" nao vira
+	# relaxamento; termos longos pra nao roubar fala.
+	"realizacao": ["terminei e ficou bom",
+		"fiz isso com as minhas mãos",
+		"fiz isso com as minhas maos",
+		"ficou pronto do meu jeito"],
+	"desafogo": ["que alívio bom aqui", "que alivio bom aqui",
+		"soltei o ar de vez", "peso caiu dos ombros"],
+	"empenho": ["tô empenhado nisso aqui",
+		"to empenhado nisso aqui",
+		"foco total nessa tarefa",
+		"caprichando em cada detalhe"],
+	"distracao": ["viajei olhando pra longe",
+		"tava distraído aqui agora",
+		"tava distraido aqui agora",
+		"perdi o fio da conversa"],
+	"perplexidade": ["não entendi nada disso",
+		"nao entendi nada disso",
+		"que negócio é esse aqui",
+		"que negocio e esse aqui",
+		"fiquei perplexo com isso"],
+	"zelo": ["cuidando com todo zelo",
+		"com zelo em cada canto",
+		"guardando isso com cuidado",
+		"zelando por cada detalhe"],
+	"afobacao": ["tô afobado demais aqui",
+		"to afobado demais aqui",
+		"fazendo tudo de uma vez",
+		"correndo sem olhar direito"],
+	"relaxamento": ["tô relaxado demais aqui",
+		"to relaxado demais aqui",
+		"ombros soltos de vez",
+		"relaxando sem pressa nenhuma"],
+	# Onda 14: lexico das emocoes da onda 13 (fronteira/
+	# negacao valem igual). "sem sossego" nao vira
+	# sossego; termos longos pra nao roubar fala.
+	"contentamento": ["tô contente demais aqui",
+		"to contente demais aqui",
+		"contentamento bom demais",
+		"feliz com isso aqui agora"],
+	"sossego": ["sossego bom demais aqui",
+		"tô sossegado demais aqui",
+		"to sossegado demais aqui",
+		"quieto e sossegado aqui"],
+	"expectativa": ["na expectativa disso aqui",
+		"esperando ansioso por isso",
+		"expectativa grande demais aqui",
+		"de olho esperando ela chegar"],
+	"cordialidade": ["prazer em te ver aqui",
+		"que bom te ver de novo",
+		"seja bem-vindo aqui em casa",
+		"seja bem vindo aqui em casa"],
+	"atencao": ["prestando atenção nisso aqui",
+		"prestando atencao nisso aqui",
+		"ouvindo com atenção total",
+		"ouvindo com atencao total"],
+	"receio": ["tô com receio disso aqui",
+		"to com receio disso aqui",
+		"receio de voltar pra lá",
+		"receio de voltar pra la"],
+	"descontracao": ["tô descontraído demais aqui",
+		"to descontraido demais aqui",
+		"descontração boa demais aqui",
+		"solto e descontraído aqui"],
+	"apreco": ["tenho apreço por você aqui",
+		"tenho apreco por voce aqui",
+		"apreço grande por essa casa",
+		"guardo isso com apreço"],
+	# Onda 15: lexico das emocoes da onda 14 (fronteira/
+	# negacao valem igual). Termos longos pra nao roubar
+	# fala; "sem foco" nao vira foco de estudo.
+	"foco_estudo": ["tô focado demais aqui",
+		"to focado demais aqui",
+		"concentrado nisso aqui agora",
+		"foco total nisso aqui"],
+	"interesse": ["tô interessado demais aqui",
+		"to interessado demais aqui",
+		"interesse grande nisso aqui",
+		"quero saber mais disso aqui"],
+	"compreensao": ["agora eu entendi isso aqui",
+		"compreendi tudo isso aqui agora",
+		"faz sentido isso aqui agora",
+		"entendi o que você quis dizer"],
+	"confusao_estudo": ["tô confuso demais aqui",
+		"to confuso demais aqui",
+		"confusão grande na minha cabeça",
+		"não tô entendendo nada aqui"],
+	"esforco_mental": ["pensando forte nisso aqui",
+		"esforço mental grande demais aqui",
+		"forçando a cabeça nisso aqui",
+		"tentando lembrar disso aqui"],
+	"alivio_estudo": ["que alívio bom demais aqui",
+		"que alivio bom demais aqui",
+		"tô aliviado demais aqui",
+		"to aliviado demais aqui"],
+	"espanto_estudo": ["tô espantado demais aqui",
+		"to espantado demais aqui",
+		"espanto grande demais aqui",
+		"não acredito nisso aqui agora"],
+	"determinacao_estudo": ["determinado a estudar isso aqui",
+		"determinação no estudo de verdade",
+		"vou estudar até entender isso",
+		"firme no estudo até o fim"],
 }
 
 
+static func _eh_letra(c: int) -> bool:
+	return (c >= 97 and c <= 122) or (c >= 224 and c <= 255)
+
+
+const _TETO_CACHE_EMOCAO: int = 48
+static var _cache_emocao: Dictionary = {}
+static var _cache_emocao_hits: int = 0
+
+
+static func cache_emocao_hits() -> int:
+	return _cache_emocao_hits
+
+
+static func cache_emocao_tamanho() -> int:
+	return _cache_emocao.size()
+
+
 static func emocao_inferida(texto: String) -> String:
+	# Cache por texto exato (onda 7): pre-aquecer, tocar e
+	# envelope resolvem a mesma fala; a inferencia e funcao
+	# pura do texto, entao o cache nao muda resultado.
+	if _cache_emocao.has(texto):
+		_cache_emocao_hits += 1
+		# Perf (onda 9): hit promove pra cauda (LRU) —
+		# a fala repetida da cena atual nao e despejada
+		# pela metade antiga so por ter nascido cedo.
+		var guardada: String = String(_cache_emocao[texto])
+		_cache_emocao.erase(texto)
+		_cache_emocao[texto] = guardada
+		return guardada
+	var resultado: String = _emocao_inferida_sem_cache(texto)
+	if _cache_emocao.size() >= _TETO_CACHE_EMOCAO:
+		# Perf (onda 8): despeja a metade mais antiga, nao
+		# o cache inteiro — a fala repetida da cena atual
+		# continua acertando depois do teto.
+		for chave: String in _cache_emocao.keys() \
+				.slice(0, _TETO_CACHE_EMOCAO / 2):
+			_cache_emocao.erase(chave)
+	_cache_emocao[texto] = resultado
+	return resultado
+
+
+static func _emocao_inferida_sem_cache(texto: String) -> String:
 	var personagem: String = personagem_da_legenda(texto)
 	if personagem.begins_with("jornalista"):
 		return "neutro"
+	# Rubrica/parenteses sao removidos do texto falavel, entao a
+	# emocao deles so existe no texto CRU: ler antes do lexico
+	# (antes "[sussurra] vem ca" vocalizava neutro em volume cheio).
+	var cru: String = texto.to_lower()
+	for par: Array in [["[sussurra", "sussurro"],
+			["(sussurrando)", "sussurro"],
+			["[chora", "choro"], ["(chorando)", "choro"],
+			["[soluça", "choro"], ["[ri]", "rindo"],
+			["[rindo", "rindo"], ["(rindo)", "rindo"],
+			["[risada", "rindo"], ["(gritando)", "urgencia"],
+			["(tossindo)", "cansaco"], ["(gemendo)", "tristeza"],
+			["(ansioso)", "ansiedade"], ["(ansiosa)", "ansiedade"],
+			["(em pânico)", "panico"], ["(em panico)", "panico"],
+			["(determinado)", "determinacao"],
+			["(grato)", "gratidao"], ["(grata)", "gratidao"],
+			["(culpado)", "culpa"], ["(frustrado)", "frustracao"],
+			["(sereno)", "serenidade"], ["(curioso)", "curiosidade"],
+			["(soluçando)", "choro"], ["(solucando)", "choro"],
+			["(com saudade)", "saudade"],
+			["(desamparado)", "desamparo"],
+			["(desamparada)", "desamparo"],
+			["(teimoso)", "teimosia"], ["(teimosa)", "teimosia"],
+			["(impaciente)", "impaciencia"],
+			["(em dúvida)", "duvida"], ["(em duvida)", "duvida"],
+			["(confiante)", "confianca"],
+			["(com sono)", "sono"], ["(sonolento)", "sono"],
+			["(sonolenta)", "sono"], ["(bocejando)", "sono"],
+			["(com frio)", "frio"],
+			["(tremendo de frio)", "frio"],
+			["(desesperado)", "desespero"],
+			["(desesperada)", "desespero"],
+			["(com coragem)", "coragem"],
+			["(corajoso)", "coragem"], ["(corajosa)", "coragem"],
+			["(irritado)", "irritacao"],
+			["(irritada)", "irritacao"],
+			["(em alerta)", "alerta"], ["(atento)", "alerta"],
+			["(atenta)", "alerta"],
+			["(com calor)", "calor"], ["(com fome)", "fome"],
+			["(com sede)", "sede"],
+			["(admirado)", "admiracao"],
+			["(admirada)", "admiracao"],
+			["(desapontado)", "desapontamento"],
+			["(desapontada)", "desapontamento"],
+			["(empolgado)", "empolgacao"],
+			["(empolgada)", "empolgacao"],
+			["(constrangido)", "constrangimento"],
+			["(constrangida)", "constrangimento"],
+			["(enjoado)", "enjoo"], ["(enjoada)", "enjoo"],
+			["(com enjoo)", "enjoo"],
+			["(com pressa)", "pressa"],
+			["(apressado)", "pressa"],
+			["(apressada)", "pressa"],
+			["(com dor)", "dor_contida"],
+			["(segurando a dor)", "dor_contida"],
+			["(de vigília)", "vigilia"],
+			["(de vigilia)", "vigilia"],
+			["(vigiando)", "vigilia"],
+			["(melancólico)", "melancolia"],
+			["(melancolico)", "melancolia"],
+			["(melancólica)", "melancolia"],
+			["(eufórico)", "euforia"],
+			["(euforico)", "euforia"],
+			["(eufórica)", "euforia"],
+			["(tímido)", "timidez"], ["(timido)", "timidez"],
+			["(tímida)", "timidez"],
+			["(preocupado)", "preocupacao"],
+			["(preocupada)", "preocupacao"],
+			["(assombrado)", "assombro"],
+			["(assombrada)", "assombro"],
+			["(resignado)", "resignacao"],
+			["(resignada)", "resignacao"],
+			["(satisfeito)", "saciedade"],
+			["(satisfeita)", "saciedade"],
+			["(com desdém)", "desdem"],
+			["(com desdem)", "desdem"],
+			["(nostálgico)", "nostalgia"],
+			["(nostalgico)", "nostalgia"],
+			["(nostálgica)", "nostalgia"],
+			["(encantado)", "encanto"],
+			["(encantada)", "encanto"],
+			["(apreensivo)", "apreensao"],
+			["(apreensiva)", "apreensao"],
+			["(contemplando)", "contemplacao"],
+			["(arrependido)", "arrependimento"],
+			["(arrependida)", "arrependimento"],
+			["(incrédulo)", "incredulidade"],
+			["(incredulo)", "incredulidade"],
+			["(incrédula)", "incredulidade"],
+			["(com satisfação)", "satisfacao"],
+			["(com satisfacao)", "satisfacao"],
+			["(acolhedor)", "acolhimento"],
+			["(acolhedora)", "acolhimento"],
+			["(entusiasmado)", "entusiasmo"],
+			["(entusiasmada)", "entusiasmo"],
+			["(hesitante)", "hesitacao"],
+			["(com hesitação)", "hesitacao"],
+			["(protetor)", "protecao"],
+			["(protetora)", "protecao"],
+			["(se despedindo)", "despedida"],
+			["(de despedida)", "despedida"],
+			["(de reencontro)", "reencontro"],
+			["(com apetite)", "apetite"],
+			["(descansado)", "descanso"],
+			["(descansada)", "descanso"],
+			["(pertencente)", "pertencimento"],
+			["(com pertencimento)", "pertencimento"],
+			["(aconchegado)", "aconchego"],
+			["(aconchegada)", "aconchego"],
+			["(com aconchego)", "aconchego"],
+			["(inquieto)", "inquietacao"],
+			["(inquieta)", "inquietacao"],
+			["(devaneando)", "devaneio"],
+			["(em devaneio)", "devaneio"],
+			["(cúmplice)", "cumplicidade"],
+			["(cumplice)", "cumplicidade"],
+			["(estranhando)", "estranheza"],
+			["(com estranheza)", "estranheza"],
+			["(manso)", "mansidao"],
+			["(mansa)", "mansidao"],
+			["(com aperto no peito)", "aperto_peito"],
+			["(peito apertado)", "aperto_peito"],
+			["(leve)", "leveza"],
+			["(com leveza)", "leveza"],
+			["(em abrigo)", "abrigo"],
+			["(se abrigando)", "abrigo"],
+			["(sobressalto)", "sobressalto"],
+			["(com sobressalto)", "sobressalto"],
+			["(com sonolência)", "sonolencia"],
+			["(olhos pesados)", "sonolencia"],
+			["(com intimidade)", "intimidade"],
+			["(íntimo)", "intimidade"],
+			["(com pudor)", "pudor"],
+			["(pudor)", "pudor"],
+			["(com desvelo)", "desvelo"],
+			["(desvelado)", "desvelo"],
+			["(em quietude)", "quietude"],
+			["(com quietude)", "quietude"],
+			["(em aguardo)", "aguardo"],
+			["(aguardando)", "aguardo"],
+			["(realizado)", "realizacao"],
+			["(com realização)", "realizacao"],
+			["(aliviado)", "desafogo"],
+			["(com desafogo)", "desafogo"],
+			["(empenhado)", "empenho"],
+			["(com empenho)", "empenho"],
+			["(distraído)", "distracao"],
+			["(com distração)", "distracao"],
+			["(perplexo)", "perplexidade"],
+			["(com perplexidade)", "perplexidade"],
+			["(zeloso)", "zelo"],
+			["(com zelo)", "zelo"],
+			["(afobado)", "afobacao"],
+			["(com afobação)", "afobacao"],
+			["(relaxado)", "relaxamento"],
+			["(em relaxamento)", "relaxamento"],
+			["(contente)", "contentamento"],
+			["(com contentamento)", "contentamento"],
+			["(sossegado)", "sossego"],
+			["(em sossego)", "sossego"],
+			["(na expectativa)", "expectativa"],
+			["(com expectativa)", "expectativa"],
+			["(cordial)", "cordialidade"],
+			["(com cordialidade)", "cordialidade"],
+			["(com atenção)", "atencao"],
+			["(prestando atenção)", "atencao"],
+			["(com receio)", "receio"],
+			["(receoso)", "receio"],
+			["(descontraído)", "descontracao"],
+			["(com descontração)", "descontracao"],
+			["(com apreço)", "apreco"],
+			["(apreço)", "apreco"],
+			["(focado no estudo)", "foco_estudo"],
+			["(concentrado)", "foco_estudo"],
+			["(interessado)", "interesse"],
+			["(com interesse)", "interesse"],
+			["(compreendendo)", "compreensao"],
+			["(entendendo agora)", "compreensao"],
+			["(confuso com)", "confusao_estudo"],
+			["(com confusão)", "confusao_estudo"],
+			["(esforço mental)", "esforco_mental"],
+			["(pensando forte)", "esforco_mental"],
+			["(alívio do estudo)", "alivio_estudo"],
+			["(aliviado do estudo)", "alivio_estudo"],
+			["(espantado)", "espanto_estudo"],
+			["(com espanto)", "espanto_estudo"],
+			["(determinado a estudar)", "determinacao_estudo"],
+			["(determinação no estudo)", "determinacao_estudo"]]:
+		if String(par[0]) in cru:
+			return String(par[1])
 	var fala: String = texto_da_fala(texto).to_lower()
 	if fala == "":
 		fala = texto.to_lower()
@@ -4312,10 +5566,24 @@ static func emocao_inferida(texto: String) -> String:
 				var achou: int = fala.find(termo, busca)
 				if achou < 0:
 					break
+				# Fronteira de palavra: "corredor" nao e "corre",
+				# "sonolento" nao e "sono" — substring crua dava
+				# urgencia/cansaco em fala calma de exploracao.
+				var antes_c: int = fala.unicode_at(achou - 1) \
+					if achou > 0 else 32
+				var fim: int = achou + termo.length()
+				var depois_c: int = fala.unicode_at(fim) \
+					if fim < fala.length() else 32
+				if _eh_letra(antes_c) or _eh_letra(depois_c):
+					busca = achou + 1
+					continue
+				# Negacao so cancela colada no termo ("nao corre");
+				# "nao sei, corre!" continua urgencia.
 				var antes: String = fala.substr(
-					maxi(achou - 14, 0), mini(achou, 14))
-				if "não " in antes or "nao " in antes \
-						or "nunca " in antes or "sem " in antes:
+					maxi(achou - 12, 0), mini(achou, 12)).strip_edges()
+				if antes.ends_with("não") or antes.ends_with("nao") \
+						or antes.ends_with("nunca") \
+						or antes.ends_with("sem"):
 					busca = achou + termo.length()
 					continue
 				pontos += 2
@@ -4467,6 +5735,13 @@ static func _gravacao_voz(personagem: String,
 			var recurso: Resource = load(tentativa)
 			if recurso is AudioStream:
 				return recurso as AudioStream
+	# Teto (onda 17): uma entrada por fala do jogo inteiro
+	# crescia sem limite; despeja metade e o disco volta a
+	# ser consultado 1x por fala despejada (barato, raro).
+	if _gravacao_ausente.size() >= 512:
+		for chave_aus: String in _gravacao_ausente.keys() \
+				.slice(0, 256):
+			_gravacao_ausente.erase(chave_aus)
 	_gravacao_ausente[caminho] = true
 	return null
 
@@ -4496,30 +5771,27 @@ static func canal_da_legenda(legenda: String,
 ## forca sem canal. `distancia_m` > 0 afasta: ganho cai e o agudo
 ## some (passa-baixa), sem renormar o RMS. emocao "auto" infere do
 ## texto. Gravacao real no caminho convencional vence a sintese.
-static func voz_fala(personagem: String, texto: String,
-		duracao: float = 0.0, emocao: String = "neutro",
-		qualidade: int = 1, canal: String = "",
-		distancia_m: float = 0.0,
-		estado: String = "") -> AudioStreamWAV:
+static func _resolver_pedido_voz(personagem: String, texto: String,
+		duracao: float, emocao: String, qualidade: int,
+		canal: String, distancia_m: float,
+		estado: String) -> Dictionary:
 	if not _voz_ligada:
-		return null
+		return {}
 	var chave_personagem: String = normalizar_personagem_voz(personagem)
 	if chave_personagem == "":
 		chave_personagem = personagem_da_legenda(texto)
 		if chave_personagem == "":
-			return null
+			return {}
 	var fala: String = texto_da_fala(texto)
 	if fala == "":
-		return null
-	var gravada: AudioStream = _gravacao_voz(chave_personagem, texto)
-	if gravada is AudioStreamWAV:
-		return gravada as AudioStreamWAV
+		return {}
 	var emocao_n: String = emocao.to_lower().strip_edges()
-	var intensidade: float = 0.5
+	# Intensidade da escrita SEMPRE (declarada ou inferida): o
+	# gameplay resolve a emocao e passa explicita, entao limitar
+	# ao "auto" fazia grito e sussurro sairem no mesmo ganho/tom.
+	var intensidade: float = intensidade_inferida(texto)
 	if emocao_n == "auto" or emocao_n == "":
 		emocao_n = emocao_inferida(texto)
-		# Intensidade da escrita acompanha a emocao inferida.
-		intensidade = intensidade_inferida(texto)
 	elif emocao_n not in EMOCOES_VOZ and "+" not in emocao_n \
 			and ">" not in emocao_n:
 		emocao_n = "neutro"
@@ -4540,21 +5812,20 @@ static func voz_fala(personagem: String, texto: String,
 	var chave_cache: String = "voz|%s|%s|%.1f|%d|%s|%.0f|%s|%s|%.2f" % [
 		chave_personagem, emocao_n, duracao_q, qualidade_n, canal_n,
 		distancia_q, fala.md5_text(), estado_n, intensidade]
+	return {"personagem": chave_personagem, "fala": fala,
+		"emocao": emocao_n, "estado": estado_n, "canal": canal_n,
+		"qualidade": qualidade_n, "duracao_q": duracao_q,
+		"distancia_q": distancia_q, "intensidade": intensidade,
+		"chave_cache": chave_cache}
+
+
+## Insere no cache de voz com teto LRU (main thread sempre:
+## quem renderiza em worker entrega amostras e o deferred de
+## conclusao chama isto). Ja presente = mantem o existente.
+static func _inserir_cache_voz(chave_cache: String,
+		stream: AudioStreamWAV) -> AudioStreamWAV:
 	if _cache_voz.has(chave_cache):
-		_cache_voz_hits += 1
-		# LRU: quem toca de novo nao e despejado primeiro.
-		_cache_voz_ordem.erase(chave_cache)
-		_cache_voz_ordem.append(chave_cache)
 		return _cache_voz[chave_cache] as AudioStreamWAV
-	_cache_voz_misses += 1
-	var t_sintese: int = Time.get_ticks_msec()
-	var stream: AudioStreamWAV = _voz_fala_impl(chave_personagem,
-		fala, duracao, emocao_n, qualidade_n, canal_n, distancia_q,
-		estado_n, intensidade)
-	_sinteses_voz += 1
-	_tempo_sintese_voz_ms += Time.get_ticks_msec() - t_sintese
-	if stream == null:
-		return null
 	_cache_voz[chave_cache] = stream
 	_cache_voz_ordem.append(chave_cache)
 	_cache_voz_bytes += stream.data.size()
@@ -4566,6 +5837,214 @@ static func voz_fala(personagem: String, texto: String,
 			_cache_voz_bytes -= velho.data.size()
 		_cache_voz.erase(antiga)
 	return stream
+
+
+static func voz_fala(personagem: String, texto: String,
+		duracao: float = 0.0, emocao: String = "neutro",
+		qualidade: int = 1, canal: String = "",
+		distancia_m: float = 0.0,
+		estado: String = "") -> AudioStreamWAV:
+	var pedido: Dictionary = _resolver_pedido_voz(personagem, texto,
+		duracao, emocao, qualidade, canal, distancia_m, estado)
+	if pedido.is_empty():
+		return null
+	var gravada: AudioStream = _gravacao_voz(
+		String(pedido["personagem"]), texto)
+	if gravada is AudioStreamWAV:
+		return gravada as AudioStreamWAV
+	var chave_cache: String = String(pedido["chave_cache"])
+	if _cache_voz.has(chave_cache):
+		_cache_voz_hits += 1
+		# LRU: quem toca de novo nao e despejado primeiro.
+		_cache_voz_ordem.erase(chave_cache)
+		_cache_voz_ordem.append(chave_cache)
+		return _cache_voz[chave_cache] as AudioStreamWAV
+	_cache_voz_misses += 1
+	var t_sintese: int = Time.get_ticks_msec()
+	# Duracao quantizada tambem na sintese: a chave do cache e o
+	# PCM nascem do mesmo numero (repetir = mesmo stream).
+	var stream: AudioStreamWAV = _voz_fala_impl(
+		String(pedido["personagem"]), String(pedido["fala"]),
+		float(pedido["duracao_q"]), String(pedido["emocao"]),
+		int(pedido["qualidade"]), String(pedido["canal"]),
+		float(pedido["distancia_q"]), String(pedido["estado"]),
+		float(pedido["intensidade"]))
+	_sinteses_voz += 1
+	var ms_sintese: int = Time.get_ticks_msec() - t_sintese
+	_tempo_sintese_voz_ms += ms_sintese
+	_tempo_sintese_voz_max_ms = maxi(_tempo_sintese_voz_max_ms,
+		ms_sintese)
+	if stream == null:
+		return null
+	return _inserir_cache_voz(chave_cache, stream)
+
+
+## A fala ja toca sem sintetizar? (cache ou gravacao real).
+## Nao sintetiza, nao promove LRU: so consulta.
+static func voz_pronta(personagem: String, texto: String,
+		duracao: float = 0.0, emocao: String = "neutro",
+		qualidade: int = 1, canal: String = "",
+		distancia_m: float = 0.0, estado: String = "") -> bool:
+	var pedido: Dictionary = _resolver_pedido_voz(personagem, texto,
+		duracao, emocao, qualidade, canal, distancia_m, estado)
+	if pedido.is_empty():
+		return false
+	if _cache_voz.has(String(pedido["chave_cache"])):
+		return true
+	return _gravacao_voz(String(pedido["personagem"]), texto) != null
+
+
+## Pre-aquecimento ASSINCRONO de voz (onda 3): a sintese fria
+## sincrona custava 124-177ms na main thread (medido na onda 2)
+## no frame em que a legenda entra ou no intervalo. Aqui o
+## render puro (amostras locais, semente fixa) roda no
+## WorkerThreadPool, UM por vez pra nao disputar CPU com o
+## jogo, e a insercao no cache volta pra main via deferred —
+## mesmo desenho da trilha. PCM byte a byte igual ao sincrono.
+## Retorna true se ja esta pronta ou foi agendada; false se a
+## fala nao vocaliza (rubrica/WhatsApp/voz desligada) ou a fila
+## estourou o teto. Quem toca antes de ficar pronta cai no
+## caminho sincrono de sempre (nunca espera, nunca atrasa a
+## legenda); a conclusao tardia nao duplica bytes no cache.
+const _TETO_FILA_VOZ_ASYNC: int = 24
+static var _fila_voz_async: Array = []  # pedidos aguardando worker
+static var _voz_async_ativo: String = ""  # chave renderizando
+static var _voz_async_tarefa: int = -1
+static var _voz_async_encerrando: bool = false
+static var _voz_async_agendadas: int = 0
+static var _voz_async_concluidas: int = 0
+
+
+static func preaquecer_voz_async(personagem: String, texto: String,
+		duracao: float = 0.0, emocao: String = "neutro",
+		qualidade: int = 1, canal: String = "",
+		distancia_m: float = 0.0, estado: String = "") -> bool:
+	var pedido: Dictionary = _resolver_pedido_voz(personagem, texto,
+		duracao, emocao, qualidade, canal, distancia_m, estado)
+	if pedido.is_empty():
+		return false
+	var chave: String = String(pedido["chave_cache"])
+	if _cache_voz.has(chave) or _voz_async_ativo == chave:
+		return true
+	for i_pend: int in _fila_voz_async.size():
+		if String(_fila_voz_async[i_pend]["chave_cache"]) == chave:
+			# Onda 17: pedir de novo = virou a proxima fala
+			# (intervalo pre-aquece a seguinte); promove pra
+			# frente em vez de esperar atras de pedido velho.
+			if i_pend > 0:
+				var promovido: Dictionary = \
+					_fila_voz_async[i_pend]
+				_fila_voz_async.remove_at(i_pend)
+				_fila_voz_async.push_front(promovido)
+			return true
+	if _gravacao_voz(String(pedido["personagem"]), texto) != null:
+		return true
+	if _fila_voz_async.size() >= _TETO_FILA_VOZ_ASYNC:
+		# Fila cheia: o pedido novo (proxima fala) e mais
+		# urgente que o fundo da fila (fala de daqui a pouco);
+		# descarta o mais velho aguardando, nunca o ativo.
+		_fila_voz_async.pop_front()
+	_fila_voz_async.append(pedido)
+	_voz_async_agendadas += 1
+	_voz_async_encerrando = false
+	_despachar_voz_async()
+	return true
+
+
+static func _despachar_voz_async() -> void:
+	if _voz_async_ativo != "" or _fila_voz_async.is_empty():
+		return
+	var pedido: Dictionary = _fila_voz_async.pop_front()
+	_voz_async_ativo = String(pedido["chave_cache"])
+	_voz_async_tarefa = WorkerThreadPool.add_task(
+		_render_voz_async.bind(pedido))
+
+
+static func _render_voz_async(pedido: Dictionary) -> void:
+	# Worker: so amostras locais. Nada de cache/disco/stream aqui.
+	var amostras: PackedFloat32Array = _voz_fala_amostras(
+		String(pedido["personagem"]), String(pedido["fala"]),
+		float(pedido["duracao_q"]), String(pedido["emocao"]),
+		int(pedido["qualidade"]), String(pedido["canal"]),
+		float(pedido["distancia_q"]), String(pedido["estado"]),
+		float(pedido["intensidade"]))
+	# App encerrando com render em curso: sem arvore, nao ha
+	# main pra receber a conclusao (erro de teardown no QA).
+	var arvore := Engine.get_main_loop() as SceneTree
+	if arvore == null or arvore.root == null:
+		return
+	_concluir_voz_async.call_deferred(
+		String(pedido["chave_cache"]), amostras)
+
+
+static func _concluir_voz_async(chave_cache: String,
+		amostras: PackedFloat32Array) -> void:
+	_voz_async_ativo = ""
+	_voz_async_tarefa = -1
+	_voz_async_concluidas += 1
+	if not amostras.is_empty() and not _cache_voz.has(chave_cache):
+		_inserir_cache_voz(chave_cache, _wav(amostras, false))
+	if not _voz_async_encerrando:
+		_despachar_voz_async()
+
+
+## Encerramento limpo: espera o render em curso (max ~200ms)
+## e descarta a fila, em vez de deixar o worker chamando
+## funcao de script ja descarregado no teardown (SCRIPT
+## ERROR no quit do QA). Quem chama: VozDialogo._exit_tree.
+static func aguardar_voz_async() -> void:
+	_voz_async_encerrando = true
+	_fila_voz_async.clear()
+	if _voz_async_tarefa >= 0:
+		WorkerThreadPool.wait_for_task_completion(_voz_async_tarefa)
+		_voz_async_tarefa = -1
+		_voz_async_ativo = ""
+
+
+## Pressao de memoria: despeja os LRU mais antigos do cache de
+## voz ate liberar `fracao` dos bytes (1.0 = tudo). Quem esta
+## tocando segura a propria referencia: despejar nunca corta a
+## fala em curso, so volta a sintetizar na proxima vez.
+static func liberar_memoria_voz(fracao: float = 0.5) -> int:
+	var alvo: int = int(float(_cache_voz_bytes) \
+		* clampf(fracao, 0.0, 1.0))
+	var liberados: int = 0
+	while liberados < alvo and not _cache_voz_ordem.is_empty():
+		var antiga: String = _cache_voz_ordem.pop_front()
+		var velho := _cache_voz.get(antiga) as AudioStreamWAV
+		if velho != null:
+			_cache_voz_bytes -= velho.data.size()
+			liberados += velho.data.size()
+		_cache_voz.erase(antiga)
+	return liberados
+
+
+## Pressao de memoria geral: voz + cache de sons (trilha e
+## violino do menu protegidos: ressintetizar dezenas de
+## segundos sob pressao e pior que o PCM residente; o resto
+## volta do disco/sintese sob demanda).
+static func liberar_memoria(fracao: float = 0.5) -> int:
+	var liberados: int = liberar_memoria_voz(fracao)
+	var alvo: int = int(float(_cache_bytes) \
+		* clampf(fracao, 0.0, 1.0))
+	var liberados_geral: int = 0
+	while liberados_geral < alvo and _cache_ordem.size() > 1:
+		var vitima: String = ""
+		for candidata: String in _cache_ordem:
+			if candidata != "violino_menu" \
+					and not candidata.begins_with(
+						"trilha_noite_cafe_"):
+				vitima = candidata
+				break
+		if vitima == "":
+			break
+		var velho := _cache.get(vitima) as AudioStreamWAV
+		if velho != null:
+			_cache_bytes -= velho.data.size()
+			liberados_geral += velho.data.size()
+		_cache.erase(vitima)
+		_cache_ordem.erase(vitima)
+	return liberados + liberados_geral
 
 
 ## Atalho: fala com estado fisico (ferido/doente/frio/
@@ -4611,6 +6090,7 @@ static func metricas_voz() -> Dictionary:
 	return {"perfis": PERFIS_VOZ.size(),
 		"emocoes": EMOCOES_VOZ.size(),
 		"voz_ligada": _voz_ligada,
+		"escritas_voz_ligada": _escritas_voz_ligada,
 		"cache_voz_entradas": _cache_voz.size(),
 		"cache_voz_bytes": _cache_voz_bytes,
 		"cache_voz_hits": _cache_voz_hits,
@@ -4621,17 +6101,39 @@ static func metricas_voz() -> Dictionary:
 		"tempo_sintese_voz_ms_total": _tempo_sintese_voz_ms,
 		"tempo_sintese_voz_ms_media": float(
 			_tempo_sintese_voz_ms) / float(maxi(_sinteses_voz, 1)),
-		"fila_voz_restante": _fila_voz.size()}
+		"tempo_sintese_voz_ms_max": _tempo_sintese_voz_max_ms,
+		"fila_voz_restante": _fila_voz.size(),
+		"voz_async_pendentes": _fila_voz_async.size()
+			+ (1 if _voz_async_ativo != "" else 0),
+		"voz_async_agendadas": _voz_async_agendadas,
+		"voz_async_concluidas": _voz_async_concluidas}
 
 
 ## Pre-aquecimento incremental de voz: enfileira as proximas
 ## falas e sintetiza UMA por passo (chamar 1x/frame no intervalo
 ## entre legendas ou no carregamento — nunca a fila inteira num
 ## frame so, que e onde o engasgo mora).
+const _TETO_FILA_VOZ: int = 32
+
+
 static func enfileirar_voz_lote(falas: Array) -> int:
 	var enfileiradas: int = 0
 	for item: Variant in falas:
+		if _fila_voz.size() >= _TETO_FILA_VOZ:
+			break
 		if item is Array and (item as Array).size() >= 3:
+			# Dedup: a mesma fala enfileirada 2x sintetizava 2x
+			# (a segunda so batia no cache, mas ocupava o passo).
+			var chave_fila: String = "%s|%s" % [String(item[0]),
+				String(item[1]).md5_text()]
+			var ja: bool = false
+			for existente: Array in _fila_voz:
+				if "%s|%s" % [String(existente[0]),
+						String(existente[1]).md5_text()] == chave_fila:
+					ja = true
+					break
+			if ja:
+				continue
 			_fila_voz.append(item)
 			enfileiradas += 1
 	return enfileiradas
@@ -4643,7 +6145,9 @@ static func preaquecer_voz_passo() -> int:
 	var linha: Array = _fila_voz.pop_front()
 	var emocao_item: String = String(linha[3]) \
 		if linha.size() >= 4 else "auto"
-	preaquecer_voz(String(linha[0]), String(linha[1]),
+	# Agenda no worker: o passo era sintese sincrona de
+	# 124-177ms na main thread disfarcada de "incremental".
+	preaquecer_voz_async(String(linha[0]), String(linha[1]),
 		float(linha[2]), emocao_item)
 	return _fila_voz.size()
 
@@ -4920,6 +6424,20 @@ static func _voz_fala_impl(personagem: String, fala: String,
 		qualidade: int, canal: String = "",
 		distancia_m: float = 0.0, estado: String = "",
 		intensidade: float = 0.5) -> AudioStreamWAV:
+	var amostras: PackedFloat32Array = _voz_fala_amostras(
+		personagem, fala, duracao, emocao, qualidade, canal,
+		distancia_m, estado, intensidade)
+	return null if amostras.is_empty() else _wav(amostras, false)
+
+
+## Render puro da voz: amostras locais, semente fixa, nenhum
+## cache/disco/recurso — seguro no WorkerThreadPool (onda 3).
+## Vazio = nada pra vocalizar (silabas vazias).
+static func _voz_fala_amostras(personagem: String, fala: String,
+		duracao: float, emocao: String,
+		qualidade: int, canal: String = "",
+		distancia_m: float = 0.0, estado: String = "",
+		intensidade: float = 0.5) -> PackedFloat32Array:
 	var perfil: Dictionary = PERFIS_VOZ[personagem]
 	var resolvida: Array = _resolver_emocao(emocao)
 	var emo: Dictionary = resolvida[0]
@@ -4927,7 +6445,7 @@ static func _voz_fala_impl(personagem: String, fala: String,
 	var est: Dictionary = ESTADOS_VOZ.get(estado, {})
 	var silabas: Array = _silabas_da_fala(fala)
 	if silabas.is_empty():
-		return null
+		return PackedFloat32Array()
 	# Grito escrito (CAIXA ALTA / "!") sobe intensidade e tom.
 	var letras: int = 0
 	var maiusculas: int = 0
@@ -5064,17 +6582,28 @@ static func _voz_fala_impl(personagem: String, fala: String,
 	var pulso_riso: float = float(emo.get("pulso_riso", 0.0))
 	# Presenca F4/F5 derivada do brilho do perfil (Marquise tem,
 	# Amaric quase nao): e o "corte" da voz na mix.
-	var presenca: float = clampf(0.05 + 0.16 * (brilho - 0.7),
-		0.02, 0.14)
+	# 24h: presenca mais forte — com o tilt por frequencia a
+	# Marquise ficou mais escura que o Amaric no proxy de agudo;
+	# F4/F5 e o que separa voz aberta de voz de peito.
+	var presenca: float = clampf(0.05 + 0.45 * (brilho - 0.7),
+		0.02, 0.30)
 	var escala_f: float = float(perfil["formante"]) \
 		* float(est.get("formante", 1.0))
-	var harmonicos: int = [6, 9, 12][qualidade]
+	# 24h: harmonicos por FREQUENCIA, nao por contagem. Com 9 fixos
+	# o Amaric (90 Hz) parava em 810 Hz e F2/F3 nunca soavam — voz
+	# grave virava ronco sem vogal. A wavetable e lookup: subir o
+	# teto (Baixa 3,8k / Media 5,2k / Alta 6,5k) custa so montar a
+	# tabela 1x por vogal, zero por amostra tocada.
+	var teto_hz: float = [3800.0, 5200.0, 6500.0][qualidade]
+	var harmonicos: int = clampi(int(teto_hz
+		/ maxf(float(perfil["f0"]), 40.0)), 8, 48)
 	var tabelas_vogal: Dictionary = {}  # wavetable por vogal+nasal
 	var respiracoes: Array = []  # [inicio_s, dur_s, ganho] nas pausas
 	if resp_inicial > 0.0:
 		respiracoes.append([0.01, resp_inicial * escala_tempo,
 			0.055 * respiracao])
 	var jitter_estado: float = 0.0
+	var contorno_anterior: float = 1.0  # 24h: f0 sem degrau
 	var fase_nasal: float = 0.0
 	var fase_palatal: float = 0.0
 	var fase: float = 0.0
@@ -5167,8 +6696,16 @@ static func _voz_fala_impl(personagem: String, fala: String,
 		# Blocos de 16 amostras: envelope, f0 (tremor/rouquidão) e
 		# ataque consonantal são lentos — recalcular por amostra
 		# custava pow/sin à toa. Ruído por LCG local determinístico.
-		var passo_fase: float = f0_base * f0_mult_s * contorno \
+		var passo_fase: float = f0_base * f0_mult_s \
 			* jitter / float(TAXA)
+		# Piso do envelope: dentro da palavra a voz nao zera entre
+		# silabas (era o "ba-ba-ba" robotico); antes de pausa e na
+		# ultima silaba o piso cai pra frase pousar de verdade.
+		var piso_env: float = 0.38
+		if float(silaba[2]) >= 0.08:
+			piso_env = 0.14
+		if indice == silabas.size() - 1:
+			piso_env = 0.05
 		var env_atual: float = 0.0
 		var i: int = inicio
 		while i < fim:
@@ -5178,11 +6715,12 @@ static func _voz_fala_impl(personagem: String, fala: String,
 			var u_fim: float = float(bloco_fim - inicio) \
 				/ float(maxi(fim - inicio, 1))
 			var t: float = float(i) / float(TAXA)
-			var env_alvo: float = pow(sin(PI * clampf(u_fim, 0.0, 1.0)),
+			var env_alvo: float = piso_env + (1.0 - piso_env) \
+				* pow(sin(PI * clampf(u_fim, 0.0, 1.0)),
 				0.65 * dinamica)
-			# Shimmer: amplitude respira ~10 Hz, nunca metronomo.
-			env_alvo *= 1.0 + shimmer * sin(TAU * 10.3 * t \
-				+ float(indice) * 1.7)
+			# Shimmer: amplitude respira ~10 Hz, fase continua
+			# (o salto de fase por silaba virava clique ritmico).
+			env_alvo *= 1.0 + shimmer * sin(TAU * 10.3 * t)
 			if soluco > 0.0:
 				# Soluco: quebra irregular do envelope ~3,7 Hz.
 				var quebra: float = pow(maxf(sin(TAU * 3.7 * t
@@ -5194,13 +6732,19 @@ static func _voz_fala_impl(personagem: String, fala: String,
 					* sin(TAU * 5.5 * t + float(indice))
 			var env_passo: float = (env_alvo - env_atual) \
 				/ float(maxi(bloco_fim - i, 1))
-			jitter_estado = clampf(jitter_estado \
-				+ (rng.randf() * 2.0 - 1.0) * 0.55, -1.0, 1.0)
+			# Jitter como processo lento (OU): passeio com retorno
+			# ao centro, nao sorteio novo a cada 0,7 ms (aspereza).
+			jitter_estado = clampf(jitter_estado * 0.82 \
+				+ (rng.randf() * 2.0 - 1.0) * 0.22, -1.0, 1.0)
 			# Vibrato tardio: entra depois de 35% da silaba tonica.
 			var vib: float = vibrato * acento \
 				* smoothstep(0.35, 1.0, u) \
-				* sin(TAU * vibrato_hz * t + float(indice))
-			var passo_bloco: float = passo_fase \
+				* sin(TAU * vibrato_hz * t)
+			# Contorno desliza da silaba anterior nos primeiros
+			# 45% (entonacao e curva, nao escada de degraus).
+			var contorno_u: float = lerpf(contorno_anterior,
+				contorno, smoothstep(0.0, 0.45, u))
+			var passo_bloco: float = passo_fase * contorno_u \
 				* (1.0 + tremor * 0.035 * sin(TAU * tremor_hz * t) \
 				+ rouquidao * 0.02 * sin(TAU * 27.0 * t + 1.3) \
 				+ jitter_estado * jitter_amt + vib)
@@ -5215,7 +6759,11 @@ static func _voz_fala_impl(personagem: String, fala: String,
 			var escala_ataque: float = 1.0
 			var ruido_agudo: float = 0.0
 			var ruido_grave: float = 0.0
-			var dur_fric: float = clampf(0.34 * ataque_s, 0.14, 0.5)
+			# Duracao de consoante e absoluta (~90 ms de
+			# fricativa), nao fracao da silaba: silaba longa
+			# nao vira "ssss" de 180 ms.
+			var dur_fric: float = minf(clampf(0.34 * ataque_s,
+				0.14, 0.5), 0.09 / maxf(dur_silaba, 0.05))
 			if ataque == 1 and u < dur_fric:  # fricativas
 				var forma: float = sin(PI * u / dur_fric)
 				match caractere_ataque:
@@ -5241,7 +6789,9 @@ static func _voz_fala_impl(personagem: String, fala: String,
 						ruido_agudo = 0.38 * ataque_s * forma
 			elif ataque == 2:  # plosivas
 				var sonora: bool = caractere_ataque in [98, 100, 103]
-				if u < (0.10 if sonora else 0.16):
+				var u_ocl: float = minf(0.10 if sonora else 0.16,
+					0.055 / maxf(dur_silaba, 0.05))
+				if u < u_ocl:
 					# Oclusao: sonora tem barra de vozeamento
 					# (f0 grave audivel), surda e silencio.
 					escala_ataque = 0.24 if sonora else 0.04
@@ -5281,66 +6831,84 @@ static func _voz_fala_impl(personagem: String, fala: String,
 			if not tabela_anterior.is_empty() and u < 0.25:
 				peso_coart = (1.0 - u / 0.25) * 0.55
 			# Inclinacao espectral: ataque brilhante, fim escuro.
-			var alfa_corpo: float = lerpf(1.0, 0.55, u)
+			var alfa_corpo: float = 1.0 - 0.45 * u
+			# 24h: coeficientes do bloco fora do loop de amostras
+			# (u e fixo no bloco; fmod/%/lerpf por amostra custava
+			# ~metade da sintese — fala fria era hitch de ~190 ms
+			# na VM). Timbre identico, so aritmetica mais barata.
+			var coef_corpo: float = escala_ataque * vozeamento
+			var coef_suave: float = sopro_s * 1.6 \
+				+ (1.0 - vozeamento) * 0.85 + ruido_grave \
+				- ruido_agudo
+			var ganho_silaba: float = acento \
+				* (1.12 if enfase else 1.0)
+			var tem_nasal: bool = ataque == 3 and u < 0.42
+			var ganho_nasal: float = 0.16 * sin(PI * u / 0.42) \
+				if tem_nasal else 0.0
+			var tem_palatal: bool = (tem_nasal
+				and caractere_ataque == 1003) or (ataque == 4
+				and caractere_ataque == 1002 and u < 0.55)
+			var ganho_palatal: float = 0.0
+			if tem_palatal:
+				ganho_palatal = (0.05 * sin(PI * u / 0.42)
+					if ataque == 3 else 0.045 * sin(PI * u / 0.55))
+			var tem_coda_nasal: bool = coda == 3 and u > 0.6
+			var passo_nasal: float = TAU * 250.0 * escala_f \
+				/ float(TAXA)
+			var passo_palatal: float = TAU * 2300.0 * escala_f \
+				/ float(TAXA)
 			for j: int in range(i, bloco_fim):
 				env_atual += env_passo
 				fase += passo_bloco
-				var pos_tabela: float = fmod(fase, 2.0) * 256.0
-				var indice_tabela: int = int(pos_tabela) % 512
+				if fase >= 2.0:
+					fase -= 2.0
+				var pos_tabela: float = fase * 256.0
+				var indice_tabela: int = int(pos_tabela)
 				var fracao_tabela: float = pos_tabela \
-					- floorf(pos_tabela)
-				var corpo: float = lerpf(tabela[indice_tabela],
-					tabela[(indice_tabela + 1) % 512], fracao_tabela)
+					- float(indice_tabela)
+				var indice2: int = (indice_tabela + 1) & 511
+				var corpo: float = tabela[indice_tabela] \
+					+ (tabela[indice2] - tabela[indice_tabela]) \
+					* fracao_tabela
 				if peso_ditongo > 0.01:
-					corpo = lerpf(corpo, lerpf(
-						tabela_ditongo[indice_tabela],
-						tabela_ditongo[(indice_tabela + 1) % 512],
-						fracao_tabela), peso_ditongo)
+					var corpo_d: float = tabela_ditongo[indice_tabela] \
+						+ (tabela_ditongo[indice2]
+						- tabela_ditongo[indice_tabela]) \
+						* fracao_tabela
+					corpo += (corpo_d - corpo) * peso_ditongo
 				if peso_coart > 0.01:
-					corpo = lerpf(corpo, lerpf(
-						tabela_anterior[indice_tabela],
-						tabela_anterior[(indice_tabela + 1) % 512],
-						fracao_tabela), peso_coart)
-				corpo_suave = lerpf(corpo_suave, corpo, alfa_corpo)
-				corpo = corpo_suave
+					var corpo_a: float = tabela_anterior[indice_tabela] \
+						+ (tabela_anterior[indice2]
+						- tabela_anterior[indice_tabela]) \
+						* fracao_tabela
+					corpo += (corpo_a - corpo) * peso_coart
+				corpo_suave += (corpo - corpo_suave) * alfa_corpo
 				estado_ruido = (estado_ruido * 1103515245 + 12345) \
 					& 0x7fffffff
 				var ruido: float = float(estado_ruido) \
-					/ 1073741824.0 - 1.0
-				ruido_suave = lerpf(ruido_suave, ruido, 0.24)
-				var valor: float = corpo * escala_ataque \
-					* vozeamento \
-					+ ruido_suave * (sopro_s * 1.6
-						+ (1.0 - vozeamento) * 0.85) \
-					+ (ruido - ruido_suave) * ruido_agudo \
-					+ ruido_suave * ruido_grave
-				if ataque == 3 and u < 0.42:
-					# Murmurio nasal ~250 Hz; nh soma palatal.
-					fase_nasal += TAU * 250.0 * escala_f \
-						/ float(TAXA)
-					valor += 0.16 * sin(fase_nasal) \
-						* sin(PI * u / 0.42)
-					if caractere_ataque == 1003:
-						fase_palatal += TAU * 2300.0 * escala_f \
-							/ float(TAXA)
-						valor += 0.05 * sin(fase_palatal) \
-							* sin(PI * u / 0.42)
-				if ataque == 4 and caractere_ataque == 1002 \
-						and u < 0.55:
-					fase_palatal += TAU * 2300.0 * escala_f \
-						/ float(TAXA)
-					valor += 0.045 * sin(fase_palatal) \
-						* sin(PI * u / 0.55)
-				if coda == 3 and u > 0.6:
-					fase_nasal += TAU * 250.0 * escala_f \
-						/ float(TAXA)
-					valor += 0.15 * sin(fase_nasal) * coda_u
-				amostras[j] += valor * env_atual * acento \
-					* (1.12 if enfase else 1.0)
+					* 9.3132257e-10 - 1.0
+				ruido_suave += (ruido - ruido_suave) * 0.24
+				var valor: float = corpo_suave * coef_corpo \
+					+ ruido_suave * coef_suave \
+					+ ruido * ruido_agudo
+				if tem_nasal:
+					fase_nasal += passo_nasal
+					valor += ganho_nasal * sin(fase_nasal)
+				if tem_palatal:
+					fase_palatal += passo_palatal
+					valor += ganho_palatal * sin(fase_palatal)
+				if tem_coda_nasal:
+					fase_nasal += passo_nasal
+					valor += 0.15 * coda_u * sin(fase_nasal)
+				amostras[j] += valor * env_atual * ganho_silaba
 			i = bloco_fim
+		contorno_anterior = contorno
 		tabela_anterior = tabela_ditongo if ditongo != 0 else tabela
+		# 24h: pausa escala igual a silaba. O sqrt antigo fazia a
+		# fala comprimida (legenda curta) somar mais que o alvo e
+		# vazar pro intervalo entre falas.
 		var pausa_s: float = float(silaba[2]) * pausa_mult \
-			* sqrt(escala_tempo)
+			* escala_tempo
 		if pausa_s >= 0.26 and indice < silabas.size() - 1:
 			# Respiracao sutil na pausa longa (nunca na ultima: a
 			# cauda e silencio pra legenda sair limpa).
@@ -5373,6 +6941,7 @@ static func _voz_fala_impl(personagem: String, fala: String,
 		var resp_inicio: int = int(float(resp[0]) * float(TAXA))
 		var resp_n: int = int(float(resp[1]) * float(TAXA))
 		var resp_suave: float = 0.0
+		var resp_suave2: float = 0.0
 		for j: int in resp_n:
 			var i: int = resp_inicio + j
 			if i < 0 or i >= amostras.size():
@@ -5381,28 +6950,68 @@ static func _voz_fala_impl(personagem: String, fala: String,
 				& 0x7fffffff
 			var branco: float = float(estado_ruido) \
 				/ 1073741824.0 - 1.0
+			# Dois polos: respiro e ar grave de peito/garganta,
+			# nao chiado agudo de um polo so.
 			resp_suave = lerpf(resp_suave, branco, 0.16)
+			resp_suave2 = lerpf(resp_suave2, resp_suave, 0.22)
 			var u_resp: float = float(j) / float(maxi(resp_n, 1))
-			amostras[i] += resp_suave * float(resp[2]) \
+			amostras[i] += resp_suave2 * float(resp[2]) * 1.7 \
 				* sin(PI * u_resp)
 	if suspiro:
 		var sus_inicio: int = maxi(int(tempo * float(TAXA)) - 400, 0)
 		var sus_suave: float = 0.0
+		var sus_suave2: float = 0.0
 		for i: int in range(sus_inicio, amostras.size()):
 			estado_ruido = (estado_ruido * 1103515245 + 12345) \
 				& 0x7fffffff
 			var branco2: float = float(estado_ruido) \
 				/ 1073741824.0 - 1.0
 			sus_suave = lerpf(sus_suave, branco2, 0.14)
+			sus_suave2 = lerpf(sus_suave2, sus_suave, 0.22)
 			var u_sus: float = float(i - sus_inicio) \
 				/ float(maxi(amostras.size() - sus_inicio, 1))
-			amostras[i] += sus_suave * 0.045 * respiracao \
+			amostras[i] += sus_suave2 * 0.075 * respiracao \
 				* sin(PI * clampf(u_sus, 0.0, 1.0))
-	_normalizar_rms(amostras, 0.15 * float(emo["ganho"]) * grito
-		* float(est.get("ganho", 1.0))
+	_normalizar_voz_ativa(amostras, 0.165 * float(emo["ganho"])
+		* grito * float(est.get("ganho", 1.0))
 		* (0.9 + 0.2 * intensidade), 0.88)
 	_aplicar_canal_voz(amostras, canal, distancia_m)
-	return _wav(amostras, false)
+	return amostras
+
+
+## Normaliza pelo RMS ATIVO (janelas de 20 ms acima de 20% da
+## janela mais forte): fala com pausa longa nao nasce mais alta
+## que fala corrida so porque o silencio diluiu o RMS total.
+static func _normalizar_voz_ativa(amostras: PackedFloat32Array,
+		rms_alvo: float, pico_max: float) -> void:
+	var passo: int = maxi(int(0.02 * float(TAXA)), 1)
+	var maior: float = 0.0
+	var pico: float = 0.0
+	var janelas := PackedFloat32Array()
+	var i: int = 0
+	while i + passo <= amostras.size():
+		var soma_j: float = 0.0
+		for j: int in range(i, i + passo):
+			soma_j += amostras[j] * amostras[j]
+			pico = maxf(pico, absf(amostras[j]))
+		var r: float = sqrt(soma_j / float(passo))
+		janelas.append(r)
+		maior = maxf(maior, r)
+		i += passo
+	if maior <= 0.0 or pico <= 0.0:
+		return
+	var soma: float = 0.0
+	var n: int = 0
+	for r: float in janelas:
+		if r > maior * 0.2:
+			soma += r * r
+			n += 1
+	if n == 0:
+		return
+	var rms: float = sqrt(soma / float(n))
+	var escala: float = minf(rms_alvo / rms, pico_max / pico)
+	for k: int in amostras.size():
+		amostras[k] *= escala
 
 
 ## Wavetable de 2 ciclos da vogal (formantes F1-F3 + peito +
@@ -5426,13 +7035,17 @@ static func _tabela_vogal_voz(vogal: int, nasal: bool,
 		if freq_h > 6500.0:
 			amps[k] = 0.0
 			continue
-		var molde: float = 0.22
+			# Base plana baixa: com 0,22 o monte entre formantes
+		# enchia e "a"/"i" diferiam so no papel.
+		var molde: float = 0.10
 		for f: int in 3:
 			var centro: float = float(formantes[f]) * escala_f
-			var largura: float = (130.0 + centro * 0.22) \
+			# 24h: banda mais estreita (90+0,12F; antes 130+0,22F
+			# borrava F2/F3 num monte so e "a"/"i" soavam iguais).
+			var largura: float = (90.0 + centro * 0.12) \
 				* brilho * banda
 			var dist: float = (freq_h - centro) / largura
-			molde += [1.0, 0.65, 0.35][f] * exp(-dist * dist)
+			molde += [1.0, 0.85, 0.55][f] * exp(-dist * dist)
 		var dist_peito: float = (freq_h - 180.0) / 170.0
 		molde += peito * exp(-dist_peito * dist_peito)
 		var nasal_total: float = nasal_amt * (2.6 if nasal else 1.0)
@@ -5444,9 +7057,17 @@ static func _tabela_vogal_voz(vogal: int, nasal: bool,
 			molde *= 1.0 - 0.45 * exp(-dist_anti * dist_anti)
 		var dist_f4: float = (freq_h - 3400.0 * escala_f) / 520.0
 		var dist_f5: float = (freq_h - 4200.0 * escala_f) / 620.0
-		molde += presenca * exp(-dist_f4 * dist_f4) \
-			+ presenca * 0.6 * exp(-dist_f5 * dist_f5)
-		amps[k] = pow(rolamento, float(k)) * molde
+		# 24h: rolamento por FREQUENCIA (referencia 136 Hz), nao
+		# por indice do harmonico. Por indice, voz grave (Amaric
+		# 90 Hz) perdia F2/F3: 2700 Hz era o harmonico 30 e
+		# 0,72^30 ~ 5e-5, enquanto Marquise chegava la no 13.
+		# Tilt espectral real e por oitava/Hz, igual pra todos.
+		# Presenca F4/F5 entra DEPOIS do tilt: dentro do molde
+		# ela era multiplicada por ~1e-6 e nao existia no som.
+		amps[k] = pow(rolamento,
+			maxf(freq_h / 136.0 - 1.0, 0.0)) * molde \
+			+ presenca * 0.18 * (exp(-dist_f4 * dist_f4)
+				+ 0.6 * exp(-dist_f5 * dist_f5))
 		soma_amps += amps[k]
 	if soma_amps > 0.0:
 		for k: int in harmonicos:
@@ -5494,7 +7115,9 @@ static func _aplicar_canal_voz(amostras: PackedFloat32Array,
 	var ganho: float = 1.0 / (1.0 + 0.16 * maxf(distancia_m, 0.0))
 	var alfa_lp: float = 1.0
 	if distancia_m > 0.0:
-		alfa_lp = clampf(2.2 / (2.2 + distancia_m), 0.08, 1.0)
+		# Ar nao abafa tanto a 10 m: quem cai e o ganho e a
+		# razao direto/reverb; o agudo cede devagar (24h).
+		alfa_lp = clampf(exp(-distancia_m / 26.0), 0.42, 1.0)
 	if canal == "radio":
 		alfa_lp = minf(alfa_lp, 0.42)
 		ganho *= 0.92
@@ -5504,7 +7127,9 @@ static func _aplicar_canal_voz(amostras: PackedFloat32Array,
 		alfa_lp = minf(alfa_lp, 0.10)
 		ganho *= 0.78
 	elif canal == "telefone":
-		alfa_lp = minf(alfa_lp, 0.5)
+		# Faixa telefonica real ~300-3400 Hz (antes o passa-baixa
+		# fechava em ~1,7k e a voz sumia no aparelho).
+		alfa_lp = minf(alfa_lp, 0.64)
 		ganho *= 0.95
 	elif canal == "eco_rua":
 		alfa_lp = minf(alfa_lp, 0.35)
@@ -5525,13 +7150,16 @@ static func _aplicar_canal_voz(amostras: PackedFloat32Array,
 			x = x - hp_estado  # corta grave: alto-falante pequeno
 			x = x / (1.0 + 0.5 * absf(x)) * 1.25  # saturacao leve
 		if canal == "telefone":
-			hp_estado = lerpf(hp_estado, x, 0.04)
+			hp_estado = lerpf(hp_estado, x, 0.085)
 			x = x - hp_estado  # corta grave do aparelho
 			x = x / (1.0 + 0.55 * absf(x)) * 1.3  # compressao dura
 		if alfa_lp < 1.0:
 			lp2 = lerpf(lp2, x, alfa_lp)
 			x = lp2
-			if canal == "radio":
+			if canal in ["radio", "telefone"]:
+				# Dois polos: um so deixava o telefone mais
+				# brilhante que a presenca (o corta-grave
+				# infla a razao de agudo).
 				lp = lerpf(lp, x, alfa_lp)
 				x = lp
 		if canal == "radio":
@@ -5597,6 +7225,11 @@ class VozDialogo extends Node:
 	var _duck_hold_s: float = 0.0  # segura o duck apos a fala (anti-pumping)
 	var _falas_tocadas: int = 0
 	var _falas_recusadas: int = 0
+	var escritas_qualidade_voz: int = 0  # QA perf onda 16
+
+	func _exit_tree() -> void:
+		if _audio != null:
+			Callable(_audio, "aguardar_voz_async").call()
 
 	func _init() -> void:
 		# Tocadores nascem no _init (como SonsEspaciais): tocar
@@ -5624,7 +7257,14 @@ class VozDialogo extends Node:
 	## menos harmônicos e reduz o teto de emissores localizados
 	## (2/3/4). A fala em curso nunca é cortada nem trocada.
 	func definir_qualidade(nivel: int) -> void:
-		_nivel = clampi(nivel, 0, 2)
+		# Perf (onda 16): qualidade assentada nao reaplica
+		# o teto de emissores (troca de opcao reaplicava).
+		var novo_nivel: int = clampi(nivel, 0, 2)
+		if novo_nivel == _nivel \
+				and escritas_qualidade_voz > 0:
+			return
+		escritas_qualidade_voz += 1
+		_nivel = novo_nivel
 		if _audio != null:
 			_audio.call("definir_qualidade_emissores", _nivel)
 
@@ -5747,8 +7387,10 @@ class VozDialogo extends Node:
 						and _duck_hold_s <= 0.0:
 					_definir_ducking(false)
 				continue
+			# Equal-power: sqrt do ganho linear — crossfade de
+			# interrupcao nao afunda -3 dB no meio da troca.
 			player.volume_db = _db_players[i] \
-				+ linear_to_db(maxf(_ganhos[i], 0.0001))
+				+ linear_to_db(maxf(sqrt(_ganhos[i]), 0.0001))
 		if not ativo and not _tocando:
 			set_process(false)
 
@@ -5784,12 +7426,26 @@ const ACORDES_VIOLAO: Dictionary = {
 static func _corda_violao(amostras: PackedFloat32Array,
 		inicio_s: float, freq: float, ganho: float,
 		rng: RandomNumberGenerator) -> void:
-	var periodo: int = maxi(2, int(float(TAXA) / freq))
+	# 24h: delay FRACIONARIO. Periodo inteiro desafinava a corda
+	# aguda (329,63 Hz -> periodo 66 -> 334,1 Hz, +25 cents: o
+	# violao soava desafinado sem ninguem saber por que). A
+	# fracao interpola a leitura da linha de atraso.
+	var periodo_f: float = float(TAXA) / freq
+	# +1,5 amostra: a mistura do feedback adianta a fase;
+	# medido por Goertzel, sem isso a corda aguda sai
+	# ~+45 cents, com isso fica dentro de ~15 cents.
+	var periodo: int = maxi(2, int(periodo_f + 1.5))
+	# Fracao do periodo ideal (nao do periodo arredondado:
+	# negativa viraria mistura instavel e PCM zerado/NaN).
+	var fracao: float = periodo_f - floorf(periodo_f)
 	var linha := PackedFloat32Array()
 	linha.resize(periodo)
 	var suave: float = 0.0
+	# Excitacao: dedo no grave e mais macio que unha no agudo.
+	var alfa_exc: float = lerpf(0.38, 0.62,
+		clampf((freq - 80.0) / 320.0, 0.0, 1.0))
 	for i: int in periodo:
-		suave = lerpf(suave, rng.randf() * 2.0 - 1.0, 0.55)
+		suave += (rng.randf() * 2.0 - 1.0 - suave) * alfa_exc
 		linha[i] = suave
 	var inicio: int = int(inicio_s * float(TAXA))
 	var total: int = mini(amostras.size() - inicio,
@@ -5798,12 +7454,29 @@ static func _corda_violao(amostras: PackedFloat32Array,
 	# Decay mais lento no grave, mais rapido no agudo (corda real).
 	var perda: float = lerpf(0.9985, 0.9962,
 		clampf((freq - 80.0) / 320.0, 0.0, 1.0))
+	var pico_ciclo: float = 1.0
 	for j: int in total:
 		var atual: float = linha[indice]
-		var proximo: float = linha[(indice + 1) % periodo]
-		linha[indice] = perda * 0.5 * (atual + proximo)
-		amostras[inicio + j] += atual * ganho
-		indice = (indice + 1) % periodo
+		var seguinte: int = indice + 1
+		if seguinte >= periodo:
+			seguinte = 0
+		var proximo: float = linha[seguinte]
+		# Feedback fracionario: mistura atual/proximo na
+		# proporcao da fracao do periodo. Media fixa 0,5/0,5
+		# travava o periodo em inteiro+0,5 (329,63 -> 331,6 Hz);
+		# interpolar so a leitura nao muda a altura, so a fase.
+		var leitura: float = atual
+		linha[indice] = perda * (atual * (1.0 - fracao)
+			+ proximo * fracao)
+		amostras[inicio + j] += leitura * ganho
+		pico_ciclo = maxf(pico_ciclo, absf(atual))
+		indice = seguinte
+		if indice == 0:
+			# Corda morreu: para de renderizar silencio (a
+			# aguda gastava 2,6 s de loop pra 0,8 s de som).
+			if pico_ciclo * ganho < 0.0004 and j > periodo * 4:
+				break
+			pico_ciclo = 0.0
 
 
 static func _violao_impl(acorde: String, arpejo: bool,
@@ -5843,7 +7516,7 @@ static func violao_acorde(acorde: String = "Am",
 		variacao: int = 0) -> AudioStreamWAV:
 	var acorde_n: String = acorde if acorde in ACORDES_VIOLAO else "Am"
 	var var_n: int = clampi(variacao, 0, 2)
-	return _cacheado("violao_acorde_%s_%d" % [acorde_n, var_n],
+	return _cacheado("violao_acorde_%s_%d_24he" % [acorde_n, var_n],
 		func() -> AudioStreamWAV:
 			return _violao_impl(acorde_n, false, var_n))
 
@@ -5853,7 +7526,7 @@ static func violao_arpejo(acorde: String = "Am",
 		variacao: int = 0) -> AudioStreamWAV:
 	var acorde_n: String = acorde if acorde in ACORDES_VIOLAO else "Am"
 	var var_n: int = clampi(variacao, 0, 2)
-	return _cacheado("violao_arpejo_%s_%d" % [acorde_n, var_n],
+	return _cacheado("violao_arpejo_%s_%d_24he" % [acorde_n, var_n],
 		func() -> AudioStreamWAV:
 			return _violao_impl(acorde_n, true, var_n))
 
@@ -6052,7 +7725,7 @@ static func _porta_garagem_impl(abrir: bool) -> AudioStreamWAV:
 ## Ambiente noturno do quintal (loop): grilos em duas camadas,
 ## folhas ao vento e coruja distante de vez em quando.
 static func ambiente_noite_quintal() -> AudioStreamWAV:
-	return _cacheado("quintal_noite_loop",
+	return _cacheado("quintal_noite_loop_24h",
 		_ambiente_noite_quintal_impl)
 
 
@@ -6091,7 +7764,7 @@ static func _ambiente_noite_quintal_impl() -> AudioStreamWAV:
 			fase_c += TAU * float(nota[1]) * (1.0 - 0.06 * u) \
 				/ float(TAXA)
 			amostras[inicio + j] += 0.035 * sin(PI * u) * sin(fase_c)
-	var fechado: PackedFloat32Array = _fechar_loop(amostras, fade)
+	var fechado: PackedFloat32Array = _fechar_loop(amostras, fade, true)
 	_normalizar_rms(fechado, 0.04, 0.45)
 	return _wav(fechado, true)
 
@@ -6099,7 +7772,7 @@ static func _ambiente_noite_quintal_impl() -> AudioStreamWAV:
 ## TV ao fundo de outro comodo a noite (loop): jornal abafado pela
 ## parede, bem abaixo da TV da sala, vinheta ocasional surda.
 static func tv_fundo_noite() -> AudioStreamWAV:
-	return _cacheado("tv_fundo_noite_loop", _tv_fundo_noite_impl)
+	return _cacheado("tv_fundo_noite_loop_24h", _tv_fundo_noite_impl)
 
 
 static func _tv_fundo_noite_impl() -> AudioStreamWAV:
@@ -6110,7 +7783,7 @@ static func _tv_fundo_noite_impl() -> AudioStreamWAV:
 	# Vinheta surda no meio do loop (so o contorno melodico).
 	for nota: Array in [[5.2, 523.0], [5.55, 659.0], [5.9, 784.0]]:
 		_ping(amostras, float(nota[0]), float(nota[1]), 0.012, 14.0)
-	var fechado: PackedFloat32Array = _fechar_loop(amostras, fade)
+	var fechado: PackedFloat32Array = _fechar_loop(amostras, fade, true)
 	_normalizar_rms(fechado, 0.028, 0.4)
 	return _wav(fechado, true)
 
@@ -6663,25 +8336,29 @@ static func _reavaliar_emissores(forcar: bool = false) -> void:
 	if not forcar and agora - _ultima_reavaliacao_ms < 200:
 		return
 	_ultima_reavaliacao_ms = agora
+	# Distancia 1x por emissor (o comparador antigo chamava
+	# distancia_ouvinte — com busca de camera — O(n log n) vezes).
 	var candidatos: Array = []
 	for i: int in range(_emissores.size() - 1, -1, -1):
 		var emissor: Object = (_emissores[i] as WeakRef).get_ref()
 		if emissor == null:
 			_emissores.remove_at(i)
 			continue
+		var dist: float = float(emissor.call("distancia_ouvinte"))
 		if bool(emissor.get("_ativo")) \
-				and float(emissor.call("distancia_ouvinte")) \
-				<= float(emissor.get("alcance")):
-			candidatos.append(emissor)
+				and dist <= float(emissor.get("alcance")):
+			candidatos.append([emissor, dist])
 		else:
 			emissor.set("_permitido", false)
-	candidatos.sort_custom(func(a: Object, b: Object) -> bool:
-		if int(a.get("prioridade")) != int(b.get("prioridade")):
-			return int(a.get("prioridade")) > int(b.get("prioridade"))
-		return float(a.call("distancia_ouvinte")) \
-			< float(b.call("distancia_ouvinte")))
+	candidatos.sort_custom(func(a: Array, b: Array) -> bool:
+		var pa: int = int((a[0] as Object).get("prioridade"))
+		var pb: int = int((b[0] as Object).get("prioridade"))
+		if pa != pb:
+			return pa > pb
+		return float(a[1]) < float(b[1]))
 	for i: int in candidatos.size():
-		candidatos[i].set("_permitido", i < _teto_emissores)
+		(candidatos[i][0] as Object).set("_permitido",
+			i < _teto_emissores)
 
 
 class EmissorLocalizado extends AudioStreamPlayer3D:
@@ -6702,6 +8379,9 @@ class EmissorLocalizado extends AudioStreamPlayer3D:
 	var _ocluido_alvo: float = 0.0
 
 	func _ready() -> void:
+		# Oclusao escalonada por instancia: 8 emissores da casa
+		# nao disparam 8 raios de fisica no mesmo frame.
+		_timer = float(get_instance_id() % 13) * 0.012
 		if _audio != null:
 			_audio.call("_registrar_emissor", self)
 		_atualizar_alvo()
@@ -6828,37 +8508,60 @@ static func _somar_piano(amostras: PackedFloat32Array,
 		decay *= 0.55
 	var total: int = mini(amostras.size() - inicio,
 		int(float(TAXA) * minf(5.0, 4.5 / decay)))
+	# 24h: passos/amplitudes precomputados e envelope recursivo
+	# (antes: pow+sqrt+2 exp POR AMOSTRA por harmonico — a trilha
+	# de piano fria custava segundos). Harmonicos por frequencia
+	# ate ~7,5 kHz: nota grave ganha corpo, aguda nao aliasa.
 	var inarmonico: float = 0.00035
+	var n_harm: int = clampi(int(7500.0 / maxf(freq, 40.0)), 4, 10)
 	var fases := PackedFloat32Array()
-	fases.resize(6)
+	var passos := PackedFloat32Array()
+	var amps := PackedFloat32Array()
+	fases.resize(n_harm)
+	passos.resize(n_harm)
+	amps.resize(n_harm)
+	for k: int in n_harm:
+		var ordem: float = float(k + 1)
+		var fk: float = freq * ordem \
+			* sqrt(1.0 + inarmonico * ordem * ordem)
+		passos[k] = TAU * fk / float(TAXA)
+		amps[k] = 1.0 / pow(ordem, 1.35)
 	var estado: int = int(freq * 7919.0) & 0x7fffffff
+	var env_decay: float = 1.0
+	var passo_decay: float = exp(-decay / float(TAXA))
+	var env_ataque: float = 1.0
+	var passo_ataque: float = exp(-9.0 / float(TAXA))
+	var env_pedal: float = 1.0
+	var passo_pedal: float = exp(-decay * 0.7 / float(TAXA))
+	var fase_pedal: float = 0.0
+	var passo_fase_pedal: float = TAU * freq * 2.0 / float(TAXA)
 	for j: int in total:
-		var t: float = float(j) / float(TAXA)
-		var env: float = ganho * exp(-t * decay) \
-			* (0.72 + 0.28 * exp(-t * 9.0))
+		var env: float = ganho * env_decay \
+			* (0.72 + 0.28 * env_ataque)
 		var soma: float = 0.0
-		for k: int in 6:
-			var ordem: float = float(k + 1)
-			var fk: float = freq * ordem \
-				* sqrt(1.0 + inarmonico * ordem * ordem)
-			fases[k] += TAU * fk / float(TAXA)
-			soma += sin(fases[k]) / pow(ordem, 1.35)
+		for k: int in n_harm:
+			fases[k] += passos[k]
+			soma += amps[k] * sin(fases[k])
 		if pedal:
 			# Corda simpatica da oitava vibrando por tabela.
-			soma += 0.16 * sin(TAU * freq * 2.0 * t) \
-				* exp(-t * decay * 0.7) * minf(t * 2.0, 1.0)
+			fase_pedal += passo_fase_pedal
+			soma += 0.16 * sin(fase_pedal) * env_pedal \
+				* minf(float(j) * 2.0 / float(TAXA), 1.0)
 		if j < 220:
 			# Martelo: transiente de feltro nos primeiros 10 ms.
 			estado = (estado * 1103515245 + 12345) & 0x7fffffff
-			soma += (float(estado) / 1073741824.0 - 1.0) \
+			soma += (float(estado) * 9.3132257e-10 - 1.0) \
 				* 0.18 * (1.0 - float(j) / 220.0)
 		amostras[inicio + j] += env * soma
+		env_decay *= passo_decay
+		env_ataque *= passo_ataque
+		env_pedal *= passo_pedal
 
 
 ## Nota solta de piano (inspecao/teste): semitom a partir de La4.
 static func nota_piano(semitom: float = 0.0,
 		pedal: bool = true) -> AudioStreamWAV:
-	var chave: String = "piano_nota_%d_%d" % [int(semitom * 2.0),
+	var chave: String = "piano_nota_%d_%d_24h" % [int(semitom * 2.0),
 		1 if pedal else 0]
 	return _cacheado(chave, func() -> AudioStreamWAV:
 		var amostras := _novo(3.6)
@@ -6929,7 +8632,7 @@ static func trilha_noite_cafe(camada: String = "completa") \
 	var camada_n: String = camada.to_lower()
 	if camada_n not in ["violao", "piano", "completa"]:
 		camada_n = "completa"
-	return _cacheado("trilha_noite_cafe_" + camada_n,
+	return _cacheado("trilha_noite_cafe_" + camada_n + "_24he",
 		func() -> AudioStreamWAV:
 			var amostras: PackedFloat32Array
 			if camada_n == "violao":
@@ -6943,7 +8646,7 @@ static func trilha_noite_cafe(camada: String = "completa") \
 				for i: int in amostras.size():
 					amostras[i] += piano[i] * 0.9
 			var fechado: PackedFloat32Array = _fechar_loop(
-				amostras, 2.0)
+				amostras, 2.0, true)
 			_normalizar_rms(fechado, 0.045, 0.5)
 			return _wav(fechado, true))
 
@@ -6955,7 +8658,7 @@ static func stinger_noite(tipo: String = "saudade") \
 	var tipo_n: String = tipo.to_lower()
 	if tipo_n not in ["saudade", "tensao"]:
 		tipo_n = "saudade"
-	return _cacheado("stinger_noite_" + tipo_n,
+	return _cacheado("stinger_noite_" + tipo_n + "_24he",
 		func() -> AudioStreamWAV:
 			var rng := RandomNumberGenerator.new()
 			rng.seed = 20202 if tipo_n == "saudade" else 20303
@@ -7096,6 +8799,64 @@ static func cafe_sorver(variacao: int = 0) -> AudioStreamWAV:
 ##      trilha.entrar(); trilha.definir_peso_piano(0.8)
 ##      trilha.definir_dialogo(true)  # voz falando
 ##      trilha.sair()
+## As duas camadas ja estao em memoria? entrar() com a trilha
+## fria sintetiza 40 s de audio no frame da janela — preaquecer
+## no carregamento da casa e conferir aqui antes de entrar.
+static func trilha_pronta() -> bool:
+	return _cache.has("trilha_noite_cafe_violao_24he") \
+		and _cache.has("trilha_noite_cafe_piano_24he")
+
+
+static var _trilha_async_pendente: bool = false
+
+
+## Pre-aquece as camadas SEM travar a main thread: render puro
+## (amostras locais, sementes fixas) no WorkerThreadPool e
+## insercao no cache/disco de volta na main via deferred.
+## Antes: call_deferred sincronico = segundos de hitch no
+## carregamento (e a camada "completa" fria na janela do cafe).
+## Disco quente resolve na hora, sem worker. PCM identico ao
+## caminho sincronico (mesmas funcoes de render/fechamento).
+static func preaquecer_trilha_async() -> bool:
+	if trilha_pronta() or _trilha_async_pendente:
+		return true
+	for camada: String in ["violao", "piano"]:
+		var chave: String = "trilha_noite_cafe_" + camada + "_24he"
+		if not _cache.has(chave):
+			var do_disco: AudioStreamWAV = _ler_disco(chave)
+			if do_disco != null:
+				_inserir_cache(chave, do_disco)
+	if trilha_pronta():
+		return true
+	_trilha_async_pendente = true
+	WorkerThreadPool.add_task(_render_trilha_async)
+	return true
+
+
+static func _render_trilha_async() -> void:
+	# Worker: so amostras locais. Nada de cache/disco/stream aqui.
+	var violao: PackedFloat32Array = _fechar_loop(
+		_render_trilha_violao(), 2.0, true)
+	_normalizar_rms(violao, 0.045, 0.5)
+	var piano: PackedFloat32Array = _fechar_loop(
+		_render_trilha_piano(), 2.0, true)
+	_normalizar_rms(piano, 0.045, 0.5)
+	_concluir_trilha_async.call_deferred(violao, piano)
+
+
+static func _concluir_trilha_async(violao: PackedFloat32Array,
+		piano: PackedFloat32Array) -> void:
+	_trilha_async_pendente = false
+	for par: Array in [["violao", violao], ["piano", piano]]:
+		var chave: String = "trilha_noite_cafe_" + String(par[0]) \
+			+ "_24he"
+		if _cache.has(chave):
+			continue
+		var stream: AudioStreamWAV = _wav(par[1], true)
+		_gravar_disco(chave, stream)
+		_inserir_cache(chave, stream)
+
+
 static func criar_trilha_noite() -> Node:
 	var controlador := TrilhaNoite.new()
 	controlador.name = "TrilhaNoite"
@@ -7143,14 +8904,34 @@ class TrilhaNoite extends Node:
 		_ganho_alvo = 0.0
 		set_process(true)
 
+	var escritas_peso_piano: int = 0  # QA perf onda 12
+
 	## 0 = so violao (casa), 1 = so piano (janela/cafe).
 	func definir_peso_piano(peso: float) -> void:
-		_peso_alvo = clampf(peso, 0.0, 1.0)
+		# Perf (onda 12): peso assentado nao acorda o
+		# _process da trilha (diretor chama por fase).
+		var novo_peso: float = clampf(peso, 0.0, 1.0)
+		if is_equal_approx(novo_peso, _peso_alvo) \
+				and is_equal_approx(novo_peso, _peso_piano) \
+				and escritas_peso_piano > 0:
+			return
+		escritas_peso_piano += 1
+		_peso_alvo = novo_peso
 		set_process(true)
+
+	var escritas_dialogo_trilha: int = 0  # QA perf onda 13
 
 	## Ducking sob dialogo: -9 dB com ataque de ~80 ms e
 	## retorno de ~1,2 s (assimetrico, sem pumping).
 	func definir_dialogo(ativo: bool) -> void:
+		# Perf (onda 13): dialogo assentado (duck ja no
+		# alvo) nao acorda o _process da trilha.
+		var duck_alvo: float = 0.35 if ativo else 1.0
+		if ativo == _dialogo \
+				and is_equal_approx(_duck, duck_alvo) \
+				and escritas_dialogo_trilha > 0:
+			return
+		escritas_dialogo_trilha += 1
 		_dialogo = ativo
 		set_process(true)
 
@@ -7440,12 +9221,20 @@ static func onibus_longe(variacao: int = 0) -> AudioStreamWAV:
 ## Loop da rua a noite (emissor "rua_noite"): transito de fundo,
 ## voz longe de vez em quando, grilos fracos e folha ao vento.
 static func rua_noite_loop() -> AudioStreamWAV:
-	return _cacheado("rua_noite_loop", func() -> AudioStreamWAV:
+	return _cacheado("rua_noite_loop_24he", func() -> AudioStreamWAV:
 		var amostras := _novo(14.8)
 		var rng := RandomNumberGenerator.new()
 		rng.seed = 30700
 		_somar_transito_longe(amostras, 0.10, 1.3, rng)
 		_somar_cama_vento(amostras, 0.05, 0.5, 0.7, rng)
+		# Cama constante de rua (rumble grave sem inchaco): os
+		# swells comecam baixos e a cabeca do loop era um buraco
+		# audivel a cada emenda (cabeca/meio 0,38-0,50).
+		var rumble: float = 0.0
+		for i_r: int in amostras.size():
+			rumble = lerpf(rumble,
+				rng.randf() * 2.0 - 1.0, 0.015)
+			amostras[i_r] += rumble * 0.055
 		var trecho := _novo(3.4)
 		_somar_voz_abafada(trecho, 0.10, 0.035, 4.1, 126.0, 4.0)
 		var inicio: int = int(6.0 * float(TAXA))
@@ -7460,7 +9249,7 @@ static func rua_noite_loop() -> AudioStreamWAV:
 				3.0)
 			amostras[i] += 0.012 * pulso * sin(fase_g) \
 				* (0.6 + 0.4 * sin(TAU * 0.09 * t))
-		var fechado: PackedFloat32Array = _fechar_loop(amostras, 1.4)
+		var fechado: PackedFloat32Array = _fechar_loop(amostras, 1.4, true)
 		_normalizar_rms(fechado, 0.038, 0.45)
 		return _wav(fechado, true))
 
@@ -7468,7 +9257,7 @@ static func rua_noite_loop() -> AudioStreamWAV:
 ## Loop da arvore da rua (emissor "arvore_rua"): copa ao vento
 ## com rajadas, galho rangendo de vez em quando, grilo perto.
 static func arvore_rua_loop() -> AudioStreamWAV:
-	return _cacheado("arvore_rua_loop", func() -> AudioStreamWAV:
+	return _cacheado("arvore_rua_loop_24h", func() -> AudioStreamWAV:
 		var amostras := _novo(12.8)
 		var rng := RandomNumberGenerator.new()
 		rng.seed = 30800
@@ -7482,7 +9271,7 @@ static func arvore_rua_loop() -> AudioStreamWAV:
 			var pulso: float = pow(maxf(sin(TAU * 12.5 * t + 1.0),
 				0.0), 3.0)
 			amostras[i] += 0.016 * pulso * sin(fase_g)
-		var fechado: PackedFloat32Array = _fechar_loop(amostras, 1.2)
+		var fechado: PackedFloat32Array = _fechar_loop(amostras, 1.2, true)
 		_normalizar_rms(fechado, 0.04, 0.45)
 		return _wav(fechado, true))
 
@@ -7504,7 +9293,7 @@ static func ambiente_comodo_noite(comodo: String) -> AudioStreamWAV:
 	var comodo_n: String = comodo.to_lower()
 	if comodo_n not in COMODOS_NOITE:
 		comodo_n = "quarto"
-	return _cacheado("comodo_noite_" + comodo_n,
+	return _cacheado("comodo_noite_" + comodo_n + "_24h",
 		func() -> AudioStreamWAV:
 			return _ambiente_comodo_noite_impl(comodo_n))
 
@@ -7590,7 +9379,7 @@ static func _ambiente_comodo_noite_impl(comodo: String) \
 			for j: int in trecho.size():
 				var u: float = float(j) / float(trecho.size())
 				amostras[inicio + j] += trecho[j] * sin(PI * u)
-	var fechado: PackedFloat32Array = _fechar_loop(amostras, fade)
+	var fechado: PackedFloat32Array = _fechar_loop(amostras, fade, true)
 	_normalizar_rms(fechado, 0.036, 0.45)
 	return _wav(fechado, true)
 
@@ -7770,6 +9559,7 @@ static func criar_duck_prioridades() -> Node:
 
 class DuckPrioridades extends Node:
 	var _audio: GDScript
+	var escritas_ativo_duck: int = 0  # QA perf onda 16
 	# nome -> {prioridade, ativo, ganho, player, db_base}
 	var _fontes: Dictionary = {}
 
@@ -7783,6 +9573,12 @@ class DuckPrioridades extends Node:
 	func definir_ativo(nome: String, ativo: bool) -> void:
 		if nome not in _fontes:
 			registrar(nome, 0)
+		# Perf (onda 16): ativo assentado nao acorda o
+		# controlador (chamada por frame do gameplay).
+		if bool(_fontes[nome]["ativo"]) == ativo \
+				and escritas_ativo_duck > 0:
+			return
+		escritas_ativo_duck += 1
 		_fontes[nome]["ativo"] = ativo
 		set_process(true)
 
@@ -7813,18 +9609,31 @@ class DuckPrioridades extends Node:
 		return alvo
 
 	func _process(delta: float) -> void:
+		# 24h: maior prioridade ativa 1x por tick (antes _alvo_de
+		# era O(n^2) com Dictionary por fonte por frame) e
+		# volume_db so em quem realmente moveu.
+		var maior_ativa: int = -100
+		for nome_a: String in _fontes:
+			var fonte_a: Dictionary = _fontes[nome_a]
+			if bool(fonte_a["ativo"]):
+				maior_ativa = maxi(maior_ativa,
+					int(fonte_a["prioridade"]))
 		var movendo: bool = false
 		for nome: String in _fontes:
 			var fonte: Dictionary = _fontes[nome]
-			var alvo: float = _alvo_de(nome)
+			var diferenca: int = maior_ativa \
+				- int(fonte["prioridade"])
+			var alvo: float = pow(0.45, float(diferenca)) \
+				if diferenca > 0 else 1.0
 			var ganho: float = float(fonte["ganho"])
-			if ganho != alvo:
-				movendo = true
-				# Ataque ~70 ms, retorno ~900 ms.
-				var velocidade: float = delta / 0.07 \
-					if alvo < ganho else delta / 0.9
-				ganho = move_toward(ganho, alvo, velocidade)
-				fonte["ganho"] = ganho
+			if ganho == alvo:
+				continue
+			movendo = true
+			# Ataque ~70 ms, retorno ~900 ms.
+			var velocidade: float = delta / 0.07 \
+				if alvo < ganho else delta / 0.9
+			ganho = move_toward(ganho, alvo, velocidade)
+			fonte["ganho"] = ganho
 			var player: AudioStreamPlayer = fonte["player"]
 			if player != null and is_instance_valid(player):
 				player.volume_db = float(fonte["db_base"]) \
@@ -7837,7 +9646,9 @@ class DuckPrioridades extends Node:
 ## inspecao extra, TV/radio) no carregamento da casa a noite.
 static func preaquecer_500_voz() -> int:
 	var prontos: int = 0
-	for camada: String in ["violao", "piano", "completa"]:
+	# Sem "completa": o controlador cruza violao+piano; renderizar
+	# a soma tambem era +0,9 MB e segundos de sintese a toa.
+	for camada: String in ["violao", "piano"]:
 		if trilha_noite_cafe(camada) != null:
 			prontos += 1
 	for tipo: String in ["saudade", "tensao"]:

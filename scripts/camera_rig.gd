@@ -18,6 +18,7 @@ extends Node3D
 ##    posicionada dentro de geometria. Em espaço livre nada muda:
 ##    mesmo braço, mesma altura, mesmo FOV.
 
+const Otimizacao := preload("res://scripts/otimizacao.gd")
 const COMPRIMENTO_BRACO: float = 2.15
 const RAIO_ESFERA: float = 0.24  # volume da câmera na varredura
 const COMPRIMENTO_MINIMO: float = 0.2
@@ -54,6 +55,7 @@ var _tempo_tremor: float = 0.0
 # aprovada exata. Reduzir tremor (Config) zera a respiracao.
 var _cine_ativo: bool = false
 var _cine_lado: float = 1.0
+var _cine_lado_atual: float = 1.0  # desliza pro alvo (onda 3)
 var _cine_peso: float = 0.0
 var _tempo_cine: float = 0.0
 const CINE_DESLOCAMENTO: float = 0.28
@@ -64,6 +66,24 @@ var _teto_y: float = -INF
 var _piso_y: float = INF  # chao do comodo/garagem (camera nao entra)
 var _encurtamentos: int = 0
 var _tam_viewport_cache: Vector2 = Vector2.ZERO
+var _vp_check_t: float = 0.0  # throttle do rect (onda 7)
+var escritas_camera: int = 0  # QA perf: transforms escritos
+var escritas_foco_inspecao: int = 0  # QA perf onda 9
+var escritas_foco_suave: int = 0  # QA perf onda 10
+var escritas_postura: int = 0  # QA perf onda 10
+var escritas_janela: int = 0  # QA perf onda 11
+var escritas_limites_pitch: int = 0  # QA perf onda 11
+var escritas_cine: int = 0  # QA perf onda 12
+var escritas_limites_comodo: int = 0  # QA perf onda 12
+var escritas_inspecao_cam: int = 0  # QA perf onda 13
+var escritas_inspecao_tamanho: int = 0  # QA perf onda 13
+var escritas_alvo_cam: int = 0  # QA perf onda 14
+var escritas_teto_cam: int = 0  # QA perf onda 14
+var escritas_piso_cam: int = 0  # QA perf onda 14
+var escritas_andar_cam: int = 0  # QA perf onda 15
+var escritas_yaw_cam: int = 0  # QA perf onda 16
+var _insp_raio_visto: float = -1.0
+var _nivel_far_cache: int = -1  # far so escreve na troca
 # Micro-cutscene de inspecao (foto/violao/papagaio/quadros): peso
 # 0..1 com ease, foco em mundo, distancia e giro orbital. So
 # apresentacao: nao trava gameplay, nao muda ancora/yaw aprovados;
@@ -88,6 +108,12 @@ var _excluido_varredura: RID
 ## espaco livre assentado (cast_motion e o custo fixo do rig).
 var varreduras_feitas: int = 0
 var varreduras_evitadas: int = 0
+# Onda 4: ultima varredura livre (de/para) — pose parada de
+# dialogo/cutscene nao paga cast_motion todo frame de novo.
+var _varredura_livre_de: Vector3 = Vector3.INF
+var _varredura_livre_para: Vector3 = Vector3.INF
+var _tempo_rig: float = 0.0
+var _varredura_livre_t: float = -10.0
 # Onda 500 (426-437): andar/escada, janela do cafe, inspecao
 # vertical/tamanho, pitch por contexto, postura, lead, near continuo,
 # anti-bombeamento do braco, multitouch, arraste fino e foco suave.
@@ -109,6 +135,22 @@ var _toque_camera_id: int = -1
 var _foco_suave: Vector3 = Vector3.ZERO
 var _foco_suave_peso: float = 0.0
 var _foco_suave_max: float = 0.0
+# Transicao cutscene->gameplay (Frente C 24h): a camera do rig nasce
+# EXATAMENTE na pose da camera dirigida (posicao/basis/FOV) e desliza
+# pra pose aprovada em ~1,1s smootherstep — sem corte seco na saida
+# da cutscene nem salto de enquadramento. So apresentacao: ancora,
+# yaw/pitch e braco aprovados nao mudam; no fim o peso e 1 exato e
+# nada resta da transicao. definir_yaw (teleporte/restore) cancela.
+var _trans_ativa: bool = false
+var _trans_t: float = 1.0
+var _trans_dur: float = 1.1
+var _trans_de_pos: Vector3 = Vector3.ZERO
+var _trans_de_basis: Basis = Basis.IDENTITY
+var _trans_de_fov: float = 46.0
+# Foco da inspecao persegue o objeto (pegar levanta a peca): alvo
+# novo desliza, nao teleporta o olhar no meio da micro-cutscene.
+var _insp_foco_alvo: Vector3 = Vector3.ZERO
+var _tempo_respiro_cam: float = 0.0
 
 
 func montar() -> void:
@@ -152,10 +194,28 @@ func montar() -> void:
 ## primeiro frame se precisar — nunca nasce dentro da geometria
 ## porque a varredura final roda antes de desenhar).
 func definir_yaw(yaw: float) -> void:
+	# Perf (onda 16): snap assentado (mesmo yaw, sem transicao
+	# nem lead, rig ja na ancora do alvo) nao reescreve
+	# transform/rotacao — diretor reaplica no corte repetido.
+	if escritas_yaw_cam > 0 and is_equal_approx(yaw, _yaw) \
+			and is_equal_approx(yaw, _yaw_alvo) \
+			and not _trans_ativa and _lead == Vector3.ZERO \
+			and alvo != null and is_instance_valid(alvo) \
+			and _braco != null \
+			and global_position.distance_squared_to(
+				alvo.global_position
+				+ Vector3.UP * altura_ancora) < 0.0001 \
+			and is_equal_approx(rotation.y, yaw):
+		return
+	escritas_yaw_cam += 1
 	_yaw = yaw
 	_yaw_alvo = yaw
 	_pitch_alvo = _pitch
 	_arrastando_mouse = false
+	_lead = Vector3.ZERO  # teleporte nao herda lead de corrida
+	_pos_alvo_anterior = Vector3.INF
+	_trans_ativa = false  # teleporte/restore: sem deslize herdado
+	_trans_t = 1.0
 	if alvo != null and is_instance_valid(alvo) and _braco != null:
 		global_position = alvo.global_position \
 			+ Vector3.UP * altura_ancora
@@ -168,8 +228,16 @@ func definir_yaw(yaw: float) -> void:
 ## cutscene/dialogo chama (true, lado) ao entrar e (false) ao sair.
 func definir_enquadramento_cinematografico(ativo: bool,
 		lado: float = 1.0) -> void:
+	# Perf (onda 12): enquadramento assentado (mesmo
+	# ativo/lado, diretor chama por fala) nao reescreve.
+	var novo_lado_cine: float = -1.0 if lado < 0.0 else 1.0
+	if ativo == _cine_ativo \
+			and is_equal_approx(novo_lado_cine, _cine_lado) \
+			and escritas_cine > 0:
+		return
+	escritas_cine += 1
 	_cine_ativo = ativo
-	_cine_lado = -1.0 if lado < 0.0 else 1.0
+	_cine_lado = novo_lado_cine
 
 
 func peso_cinematografico() -> float:
@@ -180,7 +248,13 @@ func peso_cinematografico() -> float:
 ## Com teto baixo o pitch que levantaria a camera pra dentro do
 ## forro e limitado e a posicao final nunca passa de teto-folga.
 func definir_teto(y_mundo: float) -> void:
-	_teto_y = y_mundo if is_finite(y_mundo) else -INF
+	# Perf (onda 14): teto assentado nao reescreve
+	# (diretor chama por comodo/cena).
+	var novo_teto: float = y_mundo if is_finite(y_mundo) else -INF
+	if novo_teto == _teto_y and escritas_teto_cam > 0:
+		return
+	escritas_teto_cam += 1
+	_teto_y = novo_teto
 
 
 ## Piso do comodo (Y de mundo); INF limpa. Simetrico ao teto:
@@ -188,13 +262,29 @@ func definir_teto(y_mundo: float) -> void:
 ## limitado e a posicao final nunca desce de piso+folga. Vale
 ## garagem/quintal/vala, onde o chao sobe em relacao a ancora.
 func definir_piso(y_mundo: float) -> void:
-	_piso_y = y_mundo if is_finite(y_mundo) else INF
+	# Perf (onda 14): piso assentado nao reescreve.
+	var novo_piso: float = y_mundo if is_finite(y_mundo) else INF
+	if novo_piso == _piso_y and escritas_piso_cam > 0:
+		return
+	escritas_piso_cam += 1
+	_piso_y = novo_piso
 
 
 ## Limites do comodo atual de uma vez (casa maior: quarto baixo,
 ## garagem com teto proprio, quintal sem teto). INF/-INF = livre.
 ## Integracao: diretor/encenacao chama ao trocar de comodo.
 func definir_limites_comodo(teto_y: float, piso_y: float) -> void:
+	# Perf (onda 12): limites assentados nao reescrevem
+	# teto/piso (diretor chama a cada troca de cena);
+	# com transicao de andar em curso, o instantaneo
+	# continua mandando como antes.
+	var teto_novo_c: float = teto_y if is_finite(teto_y) else -INF
+	var piso_novo_c: float = piso_y if is_finite(piso_y) else INF
+	if not _transicao_andar and escritas_limites_comodo > 0 \
+			and teto_novo_c == _teto_y \
+			and piso_novo_c == _piso_y:
+		return
+	escritas_limites_comodo += 1
 	_transicao_andar = false
 	definir_teto(teto_y)
 	definir_piso(piso_y)
@@ -205,6 +295,12 @@ func definir_limites_comodo(teto_y: float, piso_y: float) -> void:
 ## (a colisao encurta no 1o frame). Atribuir `alvo` direto continua
 ## valendo pro montar inicial.
 func definir_alvo(novo: Node3D) -> void:
+	# Perf (onda 14): alvo assentado nao re-exclui o
+	# corpo da varredura nem limpa o conhecido
+	# (diretor chama por cena; so a troca escreve).
+	if novo == alvo and escritas_alvo_cam > 0:
+		return
+	escritas_alvo_cam += 1
 	if _braco != null and alvo is CollisionObject3D \
 			and alvo != novo:
 		_braco.remove_excluded_object(
@@ -239,12 +335,75 @@ static func fov_para_aspecto(aspecto: float) -> float:
 ## Girar: hud sinal inspecao_girar -> girar_inspecao(0.6).
 func definir_inspecao(ativo: bool, foco_global: Vector3 = Vector3.ZERO,
 		distancia: float = 0.55) -> void:
+	# Perf (onda 13): inspecao assentada (mesmo ativo/
+	# foco/distancia, giro/pitch ja no padrao) nao
+	# reescreve o alvo; objeto novo ou giro em curso
+	# continua resetando como antes.
+	if ativo == _insp_ativo and escritas_inspecao_cam > 0 \
+			and (not ativo or (foco_global == _insp_foco_alvo
+				and is_equal_approx(
+					clampf(distancia, 0.3, 1.2), _insp_distancia)
+				and is_equal_approx(_insp_giro, 0.0)
+				and is_equal_approx(_insp_pitch, 0.12))):
+		return
+	escritas_inspecao_cam += 1
 	_insp_ativo = ativo
 	if ativo:
 		_insp_foco = foco_global
+		_insp_foco_alvo = foco_global
 		_insp_distancia = clampf(distancia, 0.3, 1.2)
 		_insp_giro = 0.0
 		_insp_pitch = 0.12
+
+
+## Objeto inspecionado mudou de lugar (pegar/devolver): o foco
+## desliza atras dele em vez de estalar o olhar.
+func atualizar_foco_inspecao(foco_global: Vector3) -> void:
+	# Perf (onda 9): foco assentado (peca parada na mao)
+	# nao reescreve o alvo todo frame.
+	if _insp_ativo and foco_global != _insp_foco_alvo:
+		_insp_foco_alvo = foco_global
+		escritas_foco_inspecao += 1
+
+
+## Entrada suave cutscene->gameplay: captura a pose da camera
+## dirigida e mistura pra pose aprovada. Chamar DEPOIS de
+## definir_yaw e de tornar a camera do rig a atual.
+var escritas_transicao_cam: int = 0  # QA perf onda 17
+func transicao_de_pose(pos_global: Vector3, basis_global: Basis,
+		fov: float, duracao: float = 1.1) -> void:
+	# Perf (onda 17): mesma pose de origem com a transicao
+	# ja em curso nao rearma o relogio (diretor reaplicava
+	# no corte e a entrada recomecava do zero).
+	if _trans_ativa and pos_global == _trans_de_pos \
+			and basis_global.orthonormalized() == _trans_de_basis \
+			and is_equal_approx(clampf(fov, 30.0, 70.0),
+				_trans_de_fov) \
+			and is_equal_approx(clampf(duracao, 0.2, 3.0),
+				_trans_dur):
+		return
+	escritas_transicao_cam += 1
+	_trans_de_pos = pos_global
+	_trans_de_basis = basis_global.orthonormalized()
+	_trans_de_fov = clampf(fov, 30.0, 70.0)
+	_trans_dur = clampf(duracao, 0.2, 3.0)
+	_trans_t = 0.0
+	_trans_ativa = true
+
+
+func cancelar_transicao() -> void:
+	# Perf (onda 17): cancelar ja cancelado nao conta.
+	if not _trans_ativa and is_equal_approx(_trans_t, 1.0) \
+			and escritas_transicao_cam > 0:
+		return
+	escritas_transicao_cam += 1
+	_trans_ativa = false
+	_trans_t = 1.0
+
+
+## 0 = ainda na pose da cutscene, 1 = pose aprovada exata (QA).
+func peso_transicao() -> float:
+	return _trans_t if _trans_ativa else 1.0
 
 
 func girar_inspecao(delta_yaw: float) -> void:
@@ -267,6 +426,8 @@ func estado_camera() -> Dictionary:
 		"far": _camera.far if _camera != null else 0.0,
 		"fov": _camera.fov if _camera != null else 0.0,
 		"inspecao_peso": _insp_peso, "janela_peso": _janela_peso,
+		"transicao_peso": peso_transicao(),
+		"insp_foco": _insp_foco, "insp_distancia": _insp_distancia,
 		"altura_ancora": altura_ancora, "lead": _lead,
 		"foco_suave_peso": _foco_suave_peso}
 
@@ -276,8 +437,17 @@ func estado_camera() -> Dictionary:
 ## limite instantaneo antigo cortava o pitch de uma vez ao cruzar
 ## o patamar). definir_limites_comodo continua instantaneo.
 func definir_andar(teto_y: float, piso_y: float) -> void:
-	_limite_teto_alvo = teto_y if is_finite(teto_y) else -INF
-	_limite_piso_alvo = piso_y if is_finite(piso_y) else INF
+	var teto_novo: float = teto_y if is_finite(teto_y) else -INF
+	var piso_novo: float = piso_y if is_finite(piso_y) else INF
+	# Perf (onda 9): mesmo andar de novo nao rearma a
+	# transicao de limites (exploracao chama por scan).
+	if teto_novo == _limite_teto_alvo \
+			and piso_novo == _limite_piso_alvo \
+			and escritas_andar_cam > 0:
+		return
+	escritas_andar_cam += 1
+	_limite_teto_alvo = teto_novo
+	_limite_piso_alvo = piso_novo
 	_transicao_andar = true
 
 
@@ -287,10 +457,18 @@ func definir_andar(teto_y: float, piso_y: float) -> void:
 ## aprovado nao muda (sem zoom manual). Desligar devolve exato.
 func definir_janela(ativo: bool, foco_global: Vector3 = Vector3.ZERO,
 		lado: float = 1.0) -> void:
+	# Perf (onda 11): janela assentada (mesmo foco/lado,
+	# diretor chama por fase) nao reescreve o alvo.
+	var novo_lado: float = -1.0 if lado < 0.0 else 1.0
+	if ativo == _janela_ativo and escritas_janela > 0 \
+			and (not ativo or (foco_global == _janela_foco \
+				and is_equal_approx(novo_lado, _janela_lado))):
+		return
+	escritas_janela += 1
 	_janela_ativo = ativo
 	if ativo:
 		_janela_foco = foco_global
-		_janela_lado = -1.0 if lado < 0.0 else 1.0
+		_janela_lado = novo_lado
 
 
 func peso_janela() -> float:
@@ -308,6 +486,14 @@ func girar_inspecao_vertical(delta_pitch: float) -> void:
 ## chega perto (0,38m), violao/papagaio recuam (ate 1,05m) sem
 ## cortar a peca no quadro. Raio em metros do objeto.
 func definir_inspecao_tamanho(raio_objeto_m: float) -> float:
+	# Perf (onda 13): tamanho assentado (mesmo raio,
+	# diretor chama por objeto) nao reescreve a
+	# distancia de inspecao.
+	if is_equal_approx(raio_objeto_m, _insp_raio_visto) \
+			and escritas_inspecao_tamanho > 0:
+		return _insp_distancia
+	_insp_raio_visto = raio_objeto_m
+	escritas_inspecao_tamanho += 1
 	_insp_distancia = clampf(0.34 + maxf(raio_objeto_m, 0.0) * 2.4,
 		0.36, 1.05)
 	return _insp_distancia
@@ -317,25 +503,37 @@ func definir_inspecao_tamanho(raio_objeto_m: float) -> float:
 ## enfiar a camera no teto; janela: nao olhar pro chao). Padrao =
 ## faixa aprovada de sempre; (INF,-INF) restaura.
 func definir_limites_pitch(minimo: float, maximo: float) -> void:
-	if not is_finite(minimo) or not is_finite(maximo):
-		_pitch_min_ctx = -0.85
-		_pitch_max_ctx = 0.65
+	var novo_min: float = -0.85
+	var novo_max: float = 0.65
+	if is_finite(minimo) and is_finite(maximo):
+		novo_min = clampf(minf(minimo, maximo), -0.85, 0.65)
+		novo_max = clampf(maxf(minimo, maximo), -0.85, 0.65)
+	# Perf (onda 11): limites assentados nao reescrevem
+	# nem reclampam o alvo (exploracao chama por andar).
+	if is_equal_approx(novo_min, _pitch_min_ctx) \
+			and is_equal_approx(novo_max, _pitch_max_ctx) \
+			and escritas_limites_pitch > 0:
 		return
-	_pitch_min_ctx = clampf(minf(minimo, maximo), -0.85, 0.65)
-	_pitch_max_ctx = clampf(maxf(minimo, maximo), -0.85, 0.65)
+	escritas_limites_pitch += 1
+	_pitch_min_ctx = novo_min
+	_pitch_max_ctx = novo_max
 	_pitch_alvo = clampf(_pitch_alvo, _pitch_min_ctx, _pitch_max_ctx)
 
 
 ## 431: altura da ancora por postura (sofa/mesa sentado, agachado
 ## examinando, em pe aprovado 1,55): desliza, nao teleporta.
 func definir_postura(postura: String) -> float:
+	var nova_altura: float = 1.55
 	match postura:
 		"sentado":
-			_altura_alvo = 1.08
+			nova_altura = 1.08
 		"agachado":
-			_altura_alvo = 1.24
-		_:
-			_altura_alvo = 1.55
+			nova_altura = 1.24
+	# Perf (onda 10): postura assentada nao reescreve
+	# a altura alvo (diretor chama por cena/frame).
+	if not is_equal_approx(nova_altura, _altura_alvo):
+		_altura_alvo = nova_altura
+		escritas_postura += 1
 	return _altura_alvo
 
 
@@ -349,8 +547,20 @@ static func near_para_comprimento(comprimento: float) -> float:
 ## 437: foco suave de conversa: olhar mistura pro interlocutor sem
 ## mover a camera nem roubar o arraste (peso maximo 0..0,65).
 func definir_foco_suave(foco_global: Vector3, peso_max: float) -> void:
-	_foco_suave = foco_global
-	_foco_suave_max = clampf(peso_max, 0.0, 0.65)
+	# Desligar (peso 0) mantem o ponto: quem chama passa
+	# Vector3.ZERO e o olhar varria pra origem do mundo
+	# enquanto o peso decaia na saida da cutscene (onda 3).
+	# Perf (onda 10): foco suave assentado (mesmo ponto
+	# e peso, dialogo parado) nao reescreve o alvo.
+	var novo_peso: float = clampf(peso_max, 0.0, 0.65)
+	if is_equal_approx(novo_peso, _foco_suave_max) \
+			and (peso_max <= 0.0
+				or foco_global == _foco_suave):
+		return
+	if peso_max > 0.0:
+		_foco_suave = foco_global
+	_foco_suave_max = novo_peso
+	escritas_foco_suave += 1
 
 
 func _unhandled_input(event: InputEvent) -> void:
@@ -417,9 +627,26 @@ func _girar(relativo: Vector2) -> void:
 		_yaw += volta
 
 
+## Perf (onda 8): transform assentado nao reescreve a
+## camera todo frame (inspecao/janela/foco parados);
+## so escreve se origem ou base mudaram de verdade.
+func _escrever_transform_camera(gt: Transform3D) -> void:
+	if _camera == null:
+		return
+	var atual: Transform3D = _camera.global_transform
+	if atual.origin.distance_squared_to(gt.origin) < 1e-8 \
+			and atual.basis.x.distance_squared_to(gt.basis.x) < 1e-8 \
+			and atual.basis.y.distance_squared_to(gt.basis.y) < 1e-8 \
+			and atual.basis.z.distance_squared_to(gt.basis.z) < 1e-8:
+		return
+	escritas_camera += 1
+	_camera.global_transform = gt
+
+
 func _process(delta: float) -> void:
 	if alvo == null or not is_instance_valid(alvo) or _braco == null:
 		return
+	_tempo_rig += delta
 	# 426: limites do andar deslizam (escada/patamar sem estalo).
 	if _transicao_andar:
 		var passo: float = delta * 4.5
@@ -438,8 +665,12 @@ func _process(delta: float) -> void:
 	# 432: lead horizontal limitado (correr nao deixa a camera
 	# atrasada; parado o lead zera, enquadramento aprovado exato).
 	if _pos_alvo_anterior != Vector3.INF and delta > 0.001:
-		var vel: Vector3 = (alvo.global_position \
-			- _pos_alvo_anterior) / delta
+		var salto: Vector3 = alvo.global_position \
+			- _pos_alvo_anterior
+		if salto.length() > 0.35:
+			_lead = Vector3.ZERO  # teleporte curto nao e corrida
+			salto = Vector3.ZERO
+		var vel: Vector3 = salto / delta
 		vel.y = 0.0
 		var lead_alvo: Vector3 = (vel * 0.055).limit_length(0.18) \
 			if vel.length() < 8.0 else Vector3.ZERO
@@ -477,14 +708,14 @@ func _process(delta: float) -> void:
 		var sobra: float = (_teto_y - TETO_FOLGA) - global_position.y
 		var pitch_min: float = -asin(clampf(
 			sobra / maxf(_comprimento, 0.2), -1.0, 1.0))
+		# So o pitch ATUAL cede ao teto: comer o alvo fazia a
+		# camera nunca voltar a olhar pra cima ao sair do comodo.
 		_pitch = maxf(_pitch, pitch_min)
-		_pitch_alvo = maxf(_pitch_alvo, pitch_min)
 	if _piso_y < INF:
 		var sobra_piso: float = global_position.y - (_piso_y + TETO_FOLGA)
 		var pitch_max: float = asin(clampf(
 			sobra_piso / maxf(_comprimento, 0.2), -1.0, 1.0))
-		_pitch = minf(_pitch, pitch_max)
-		_pitch_alvo = minf(_pitch_alvo, pitch_max)
+		_pitch = minf(_pitch, pitch_max)  # alvo preservado (idem)
 	rotation = Vector3(_pitch, _yaw, 0.0)
 	# Peso cinematografico entra/sai em ~0,8 s, sem salto de posicao.
 	var cine_alvo: float = 1.0 if _cine_ativo else 0.0
@@ -495,8 +726,8 @@ func _process(delta: float) -> void:
 	# (recuperação sem estalo quando sai do canto).
 	var desejado: float = clampf(_braco.get_hit_length(),
 		COMPRIMENTO_MINIMO, COMPRIMENTO_BRACO)
-	if desejado < _comprimento - 0.01:
-		_encurtamentos += 1
+	if desejado < _comprimento - 0.01 and _segura_braco_s <= 0.0:
+		_encurtamentos += 1  # eventos, nao frames encurtando
 	if desejado < _comprimento - 0.01:
 		_segura_braco_s = 0.25  # 434: segura antes de alongar
 	else:
@@ -513,11 +744,16 @@ func _process(delta: float) -> void:
 		# teto antigo de 18ms deixá-la ~3x mais lenta (slow-motion).
 		_comprimento = lerpf(_comprimento, desejado,
 			1.0 - exp(-minf(delta, 0.05) * 3.2))
+	# Lado dos tercos desliza (~0,45s): inverter o sinal de uma
+	# vez saltava a camera 0,56m lateral a cada troca de fala
+	# (plano/contraplano virava corte seco, onda 3).
+	_cine_lado_atual = move_toward(_cine_lado_atual, _cine_lado,
+		delta * 4.4)
 	var respiro: float = 0.0
 	if _cine_peso > 0.001 and not Config.reduzir_tremor:
 		respiro = sin(_tempo_cine * TAU * 0.22) * CINE_RESPIRACAO
 	_camera.position = Vector3(
-		CINE_DESLOCAMENTO * _cine_lado * _cine_peso,
+		CINE_DESLOCAMENTO * _cine_lado_atual * _cine_peso,
 		respiro * _cine_peso, _comprimento)
 	# 427: janela do cafe entra/sai em ~1,4s (contemplacao, nao
 	# corte): desloca lado/altura e o olhar mistura pro foco.
@@ -550,14 +786,33 @@ func _process(delta: float) -> void:
 	# Far por qualidade: Baixa nao desenha alem da neblina (150m
 	# cobre rua/farol); Alta mantem o fundo. Menos profundidade =
 	# menos overdraw de predio distante no tile GPU.
-	var far_alvo: float = [150.0, 190.0, 230.0][Config.nivel_atual()]
-	if not is_equal_approx(_camera.far, far_alvo):
-		_camera.far = far_alvo
-	# FOV por aspecto (so quando a janela muda de tamanho).
-	var tam_vp: Vector2 = get_viewport().get_visible_rect().size
-	if tam_vp != _tam_viewport_cache and tam_vp.y > 0.0:
-		_tam_viewport_cache = tam_vp
-		_camera.fov = fov_para_aspecto(tam_vp.x / tam_vp.y)
+	# Perf (onda 7): nivel lido 1x e far so escreve quando o
+	# nivel muda (array novo + escrita todo frame, nao).
+	var nivel_cam: int = Config.nivel_atual()
+	if nivel_cam != _nivel_far_cache:
+		_nivel_far_cache = nivel_cam
+		_camera.far = [150.0, 190.0, 230.0][nivel_cam]
+	# FOV por aspecto + foco cinematografico: inspecao estreita
+	# ~4 graus (peca ganha presenca) e janela ~2 (contemplacao),
+	# sempre pelo peso — desligado volta o FOV aprovado exato.
+	# Perf (onda 7): rect do viewport conferido na taxa do
+	# nivel (resize/rotacao e raro); entre conferencias o
+	# cache manda e o FOV nao muda.
+	_vp_check_t -= delta
+	if _vp_check_t <= 0.0 or _tam_viewport_cache == Vector2.ZERO:
+		_vp_check_t = Otimizacao.intervalo_viewport_camera(
+			nivel_cam)
+		var tam_vp: Vector2 = get_viewport().get_visible_rect().size
+		if tam_vp.y > 0.0:
+			_tam_viewport_cache = tam_vp
+	var tam_vp: Vector2 = _tam_viewport_cache
+	var fov_base: float = fov_para_aspecto(tam_vp.x / tam_vp.y) \
+		if tam_vp.y > 0.0 else 46.0
+	var fov_alvo: float = fov_base - 4.0 * _insp_peso \
+		- 2.0 * _janela_peso * (1.0 - _insp_peso)
+	if not is_equal_approx(_camera.fov, fov_alvo) \
+			and not _trans_ativa:
+		_camera.fov = fov_alvo
 	_aplicar_tremor(delta)
 	# Inspecao: peso entra/sai em ~0,9s com smoothstep; posicao
 	# mistura da aprovada pra perto do foco (orbita pelo giro) e o
@@ -565,6 +820,12 @@ func _process(delta: float) -> void:
 	var insp_alvo: float = 1.0 if _insp_ativo else 0.0
 	if _insp_peso != insp_alvo:
 		_insp_peso = move_toward(_insp_peso, insp_alvo, delta / 0.9)
+	if _insp_ativo and _insp_foco != _insp_foco_alvo:
+		_insp_foco = _insp_foco.lerp(_insp_foco_alvo,
+			1.0 - exp(-delta * 7.0))
+		if _insp_foco.distance_squared_to(_insp_foco_alvo) < 0.000004:
+			_insp_foco = _insp_foco_alvo
+	_tempo_respiro_cam += delta
 	if _insp_peso > 0.001:
 		var t_insp: float = _insp_peso * _insp_peso \
 			* (3.0 - 2.0 * _insp_peso)
@@ -573,6 +834,12 @@ func _process(delta: float) -> void:
 			sin(_insp_pitch),
 			cos(_insp_giro) * cos(_insp_pitch)) * _insp_distancia
 		var pos_insp: Vector3 = foco_local + recuo
+		# Respiracao de mao segurando (6mm, lenta): close vivo sem
+		# enjoo; reduzir_tremor zera.
+		if not Config.reduzir_tremor:
+			pos_insp.y += sin(_tempo_respiro_cam * TAU * 0.18) * 0.006
+			pos_insp.x += sin(_tempo_respiro_cam * TAU * 0.13 + 1.3) \
+				* 0.004
 		_camera.position = _camera.position.lerp(pos_insp, t_insp)
 		var dir_olhar: Vector3 = _insp_foco - _camera.global_position
 		if dir_olhar.length() > 0.01:
@@ -580,7 +847,7 @@ func _process(delta: float) -> void:
 				dir_olhar.normalized(), Vector3.UP)
 			var gt: Transform3D = _camera.global_transform
 			gt.basis = gt.basis.slerp(base_alvo, t_insp)
-			_camera.global_transform = gt
+			_escrever_transform_camera(gt)
 	if _janela_peso > 0.001 and _insp_peso < 0.001:
 		var tj2: float = _janela_peso * _janela_peso \
 			* (3.0 - 2.0 * _janela_peso)
@@ -589,7 +856,7 @@ func _process(delta: float) -> void:
 			var gt_j: Transform3D = _camera.global_transform
 			gt_j.basis = gt_j.basis.slerp(Basis.looking_at(
 				dir_j.normalized(), Vector3.UP), tj2 * 0.85)
-			_camera.global_transform = gt_j
+			_escrever_transform_camera(gt_j)
 	# 437: foco suave de conversa (so olhar, peso limitado).
 	_foco_suave_peso = move_toward(_foco_suave_peso,
 		_foco_suave_max, delta * 1.8)
@@ -600,12 +867,33 @@ func _process(delta: float) -> void:
 			var gt_f: Transform3D = _camera.global_transform
 			gt_f.basis = gt_f.basis.slerp(Basis.looking_at(
 				dir_f.normalized(), Vector3.UP), _foco_suave_peso)
-			_camera.global_transform = gt_f
+			_escrever_transform_camera(gt_f)
+	# Transicao cutscene->gameplay por cima de tudo: mistura a pose
+	# capturada da camera dirigida com a pose aprovada calculada
+	# neste frame (smootherstep: velocidade zero nas duas pontas).
+	if _trans_ativa:
+		_trans_t = minf(1.0, _trans_t + delta / _trans_dur)
+		var kt: float = _trans_t
+		var suave_t: float = kt * kt * kt * (kt * (kt * 6.0 - 15.0) \
+			+ 10.0)
+		var gt_t: Transform3D = _camera.global_transform
+		gt_t.origin = _trans_de_pos.lerp(gt_t.origin, suave_t)
+		gt_t.basis = _trans_de_basis.slerp(
+			gt_t.basis.orthonormalized(), suave_t)
+		_escrever_transform_camera(gt_t)
+		_camera.fov = lerpf(_trans_de_fov, fov_alvo, suave_t)
+		if _trans_t >= 1.0:
+			_trans_ativa = false
+			_camera.fov = fov_alvo
 	# Espaco livre comprovado pelo braco (hit = braco cheio) com a
 	# ancora assentada no alvo: a esfera ja varreu esse caminho,
 	# cast_motion de novo e custo fixo sem informacao nova. Qualquer
 	# duvida (parede perto, ancora atrasada, encurtando) varre.
-	if desejado >= COMPRIMENTO_BRACO - 0.001 \
+	if _trans_ativa:
+		# Pose da cutscene ja era segura e a aprovada tambem; varrer
+		# o caminho entre elas deformava o deslize (x/y escalados).
+		varreduras_evitadas += 1
+	elif desejado >= COMPRIMENTO_BRACO - 0.001 \
 			and _comprimento >= COMPRIMENTO_BRACO - 0.001 \
 			and _cine_peso < 0.001 and _janela_peso < 0.001 \
 			and global_position.distance_squared_to(destino) < 0.0004:
@@ -649,6 +937,26 @@ func _varredura_final() -> void:
 	var movimento: Vector3 = para - de
 	if movimento.length() < 0.05:
 		return
+	# Mesma pose da ultima varredura livre (dialogo parado,
+	# respiro de mm): o caminho ja foi comprovado, nao varre.
+	# Tolerancia por nivel (onda 5): Baixa 3cm, Media/Alta 2cm.
+	var tol_cache: float = Otimizacao.tolerancia_cache_camera(
+		Config.nivel_atual())
+	# Onda 6: dentro do intervalo do nivel a tolerancia dobra
+	# (dialogo assentado com respiro de mm nao paga cast_motion
+	# a 60Hz na Baixa/Media; Alta mantem a tolerancia de sempre
+	# todo frame). Passado o intervalo, varre e renova o cache.
+	var intervalo_var: float = \
+		Otimizacao.intervalo_varredura_camera(
+			Config.nivel_atual())
+	if intervalo_var > 0.0 \
+			and _tempo_rig - _varredura_livre_t < intervalo_var:
+		tol_cache *= 2.0
+	if de.distance_squared_to(_varredura_livre_de) < tol_cache * tol_cache \
+			and para.distance_squared_to(_varredura_livre_para) \
+				< tol_cache * tol_cache:
+		varreduras_evitadas += 1
+		return
 	if _params_varredura == null:
 		_params_varredura = PhysicsShapeQueryParameters3D.new()
 		_params_varredura.shape = _esfera
@@ -667,13 +975,28 @@ func _varredura_final() -> void:
 	var fracoes: PackedFloat32Array = get_world_3d().direct_space_state \
 		.cast_motion(_params_varredura)
 	if fracoes.is_empty() or fracoes[0] >= 1.0:
+		_varredura_livre_de = de
+		_varredura_livre_para = para
+		_varredura_livre_t = _tempo_rig
 		return
-	# fracoes[0] = até onde a esfera vai sem tocar; encosta sem entrar.
-	var segura: float = maxf(fracoes[0] * movimento.length(), COMPRIMENTO_MINIMO * 0.5)
+	_varredura_livre_de = Vector3.INF
+	_varredura_livre_para = Vector3.INF
+	# fracoes[0] = até onde a esfera vai sem tocar; encosta sem
+	# entrar. Sem piso artificial: o max(...,0,1) antigo EMPURRAVA
+	# a camera pra dentro da parede quando ela estava a <10cm.
+	var segura: float = fracoes[0] * movimento.length()
 	_comprimento = minf(_comprimento, segura)
-	# Escala x/y junto: so encurtar z deixava o deslocamento
-	# cinematografico lateral dentro da parede do lado.
+	# Escala a posicao local inteira: direcao preservada (so
+	# encurtar z deformava o deslocamento cine/inspecao e o
+	# olhar calculado antes apontava pra outro lugar).
 	var fracao: float = segura / maxf(movimento.length(), 0.001)
-	_camera.position.x *= fracao
-	_camera.position.y *= fracao
-	_camera.position.z = _comprimento
+	_camera.position *= fracao
+	if _insp_peso > 0.001:
+		var dir_i: Vector3 = _insp_foco - _camera.global_position
+		if dir_i.length() > 0.01:
+			var gt_i: Transform3D = _camera.global_transform
+			gt_i.basis = gt_i.basis.slerp(Basis.looking_at(
+				dir_i.normalized(), Vector3.UP),
+				_insp_peso * _insp_peso
+				* (3.0 - 2.0 * _insp_peso))
+			_camera.global_transform = gt_i

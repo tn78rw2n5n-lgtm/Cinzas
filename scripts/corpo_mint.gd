@@ -90,8 +90,8 @@ vec4 cor_da_zona(float z, vec3 tex) {
 	float forca = pele_z ? 1.0 : 0.96;
 	// Pele: variacao da textura apertada e dessaturada — a razao
 	// colorida larga desenhava mancha marrom/verde no braco/rosto.
-	vec3 lim_lo = pele_z ? vec3(0.965) : vec3(0.72);
-	vec3 lim_hi = pele_z ? vec3(1.045) : vec3(1.28);
+	vec3 lim_lo = pele_z ? vec3(0.978) : vec3(0.72);
+	vec3 lim_hi = pele_z ? vec3(1.030) : vec3(1.28);
 	vec3 razao = clamp(tex / max(base, vec3(0.04)), lim_lo, lim_hi);
 	if (pele_z) {
 		float lum_r = dot(razao, vec3(0.299, 0.587, 0.114));
@@ -118,7 +118,7 @@ void fragment() {
 	vec3 tex = texture(textura_difusa, UV).rgb;
 	vec4 c1 = cor_da_zona(zona, tex);
 	vec4 c2 = cor_da_zona(zona2, tex);
-	vec4 cz = mix(c1, c2, clamp(mistura, 0.0, 0.55));
+	vec4 cz = mix(c1, c2, clamp(mistura * 2.4, 0.0, 0.50));  // 24h: transicao completa dentro do anel de fronteira
 	vec3 cor = cz.rgb;
 	vec3 orm = texture(textura_orm, UV).rgb;
 	float pele_f = zona < 0.5 ? 1.0 : 0.0;
@@ -134,18 +134,29 @@ void fragment() {
 		float m = 0.0;
 		if (barba_tipo == 1) {
 			// Amaric cheia: mandibula + costeleta + bigode fechado.
-			float lim_mand = min(1.638 + 0.38 * axb, 1.670);
-			float mand = smoothstep(1.600, 1.616, yb)
-				* (1.0 - smoothstep(lim_mand - 0.010, lim_mand + 0.010, yb))
+			// Onda 17: borda superior segue a mandibula
+			// (alta na costeleta, baixa no queixo) com
+			// irregularidade de fio — a reta horizontal
+			// lia retangulo colado na bochecha no perfil.
+			float lim_mand = min(1.634 + 0.34 * axb
+				- 0.06 * max(pos_local.z - 0.03, 0.0), 1.668)
+				+ 0.004 * sin(axb * 420.0 + yb * 90.0);
+			// Onda 17: nao envolve o pescoco — na lateral
+			// (z baixo) a faixa sobe e some antes da nuca.
+			float fundo_mand = 1.600
+				+ 0.40 * max(0.03 - pos_local.z, 0.0);
+			float mand = smoothstep(fundo_mand, fundo_mand + 0.016, yb)
+				* (1.0 - smoothstep(lim_mand - 0.016, lim_mand + 0.016, yb))
 				* (1.0 - smoothstep(0.082, 0.094, axb))
-				* smoothstep(-0.020, 0.025, pos_local.z);
+				* smoothstep(0.0, 0.040, pos_local.z);
 			float cost = smoothstep(0.054, 0.066, axb)
 				* (1.0 - smoothstep(0.080, 0.090, axb))
 				* smoothstep(1.655, 1.678, yb)
 				* (1.0 - smoothstep(1.688, 1.704, yb)) * frente_b;
-			float big = (1.0 - smoothstep(0.028, 0.036, axb))
+			float big = (1.0 - smoothstep(0.028, 0.038, axb))
 				* smoothstep(1.660, 1.668, yb)
-				* (1.0 - smoothstep(1.678, 1.686, yb)) * frente_b;
+				* (1.0 - smoothstep(1.678 - 0.35 * axb,
+					1.688 - 0.35 * axb, yb)) * frente_b;
 			m = max(max(mand, cost), big);
 		} else if (barba_tipo == 2) {
 			// Josias rala: faixa estreita queixo/mandibula.
@@ -154,17 +165,11 @@ void fragment() {
 				* (1.0 - smoothstep(0.062, 0.076, axb))
 				* smoothstep(-0.02, 0.02, pos_local.z);
 		} else if (barba_tipo == 3) {
-			// Marley: faixa vertical sob o labio + queixo + bigode fino.
-			float faixa = (1.0 - smoothstep(0.016, 0.023, axb))
-				* smoothstep(1.610, 1.622, yb)
-				* (1.0 - smoothstep(1.632, 1.642, yb)) * frente_b;
-			float queixo_b = (1.0 - smoothstep(0.026, 0.036, axb))
-				* smoothstep(1.606, 1.618, yb)
-				* (1.0 - smoothstep(1.628, 1.640, yb)) * frente_b;
-			float big3 = (1.0 - smoothstep(0.014, 0.020, axb))
-				* smoothstep(1.670, 1.674, yb)
-				* (1.0 - smoothstep(1.676, 1.680, yb)) * frente_b;
-			m = max(max(faixa, queixo_b), big3);
+			// Marley 24h: SO o queixo (print: faixa+bigode viravam
+			// mancha). Patch pequeno, borda larga e suave.
+			m = (1.0 - smoothstep(0.020, 0.034, axb))
+				* smoothstep(1.604, 1.620, yb)
+				* (1.0 - smoothstep(1.630, 1.646, yb)) * frente_b;
 		} else {
 			// Kaick fechado: cavanhaque largo ligando no bigode.
 			float cav = (1.0 - smoothstep(0.030, 0.040, axb))
@@ -181,12 +186,14 @@ void fragment() {
 		}
 		m *= boca_fora;
 		// Fio: quebra a borda com a variacao da textura.
-		float fio_m = 0.90 + 0.20 * clamp(
+		float fio_m = 0.96 + 0.08 * clamp(
 			dot(tex / max(base0, vec3(0.04)), vec3(0.333)), 0.0, 1.2);
 		// Frente 200: fio da barba desce (listras verticais finas)
 		// e o grisalho concentra no queixo (Amaric/Josias).
-		float fio_dir = 0.92 + 0.08 * sin(pos_local.x * 900.0
-			+ pos_local.y * 160.0);
+		// Onda 17: listra fina demais lia codigo de barras
+		// no perfil; fio diagonal suave.
+		float fio_dir = 0.965 + 0.035 * sin(pos_local.x * 520.0
+			+ pos_local.y * 260.0);
 		float gris_queixo = (1.0 - smoothstep(1.618, 1.652, yb))
 			* (1.0 - smoothstep(0.020, 0.045, axb));
 		vec3 cor_b = mix(cor_barba.rgb, vec3(0.68, 0.67, 0.65),
@@ -194,19 +201,19 @@ void fragment() {
 				dot(tex / max(base0, vec3(0.04)), vec3(0.333))) * 0.5
 				+ gris_queixo * (0.18 + 0.30 * idade_pele), 0.0, 0.8))
 			* fio_dir;
-		cor = mix(cor, cor_b, clamp(m * barba_forca * fio_m, 0.0, 0.88));
+		cor = mix(cor, cor_b, clamp(m * barba_forca * fio_m, 0.0, 0.84));
 	}
 	// Fill de rosto: print no celular lia rosto escuro/sem leitura
 	// em luz de casa. Levanta so a faixa do rosto (pele), sem
 	// clarear roupa nem lavar o tom; sujeira quase some no rosto.
 	// Fecha o V de pele entre gola e camisa (fronteira de zona
 	// serrilhada no peito/nuca) pintando a faixa da gola de camisa.
-	if (zona < 1.5 && pos_local.y > 1.38 && pos_local.y < 1.545) {
-		float mg = smoothstep(1.380, 1.425, pos_local.y)
+	if (zona < 1.5 && pos_local.y > 1.42 && pos_local.y < 1.545) {
+		float mg = smoothstep(1.42, 1.465, pos_local.y)
 			* (1.0 - smoothstep(1.505, 1.545, pos_local.y))
-			* (1.0 - smoothstep(0.10, 0.22, abs(pos_local.x)))
+			* (1.0 - smoothstep(0.10, 0.20, abs(pos_local.x)))
 			* smoothstep(0.015, 0.05, pos_local.z);
-		cor = mix(cor, cor_camisa.rgb, mg * 0.92);
+		cor = mix(cor, cor_camisa.rgb, mg * 0.90);
 	}
 	float rosto = smoothstep(1.50, 1.60, pos_local.y)
 		* smoothstep(-0.03, 0.04, pos_local.z);
@@ -398,7 +405,7 @@ void fragment() {
 	// Normal map do Mint finalmente ligado (tangentes calculadas na
 	// montagem): nariz/bochecha/labio ganham forma na luz rasante.
 	NORMAL_MAP = texture(textura_normal, UV).rgb;
-	NORMAL_MAP_DEPTH = 0.26;
+	NORMAL_MAP_DEPTH = pele_f > 0.5 ? 0.08 : 0.22;  // 24h: normal forte arranhava braco/rosto
 	ROUGHNESS = clamp(cz.a * (0.82 + 0.36 * orm.g), 0.32, 1.0);
 	METALLIC = 0.0;
 	SPECULAR = zona < 0.5 ? 0.38 : (zona > 2.5 && zona < 3.5 ? 0.32 : 0.24);
@@ -671,7 +678,7 @@ static func _cores(op: Dictionary) -> Dictionary:
 			labio_cor = Color(0.56, 0.32, 0.28)
 			sobr_cor = Color(0.07, 0.05, 0.04)
 			cabelo_claro = Color(0.30, 0.22, 0.14)  # mechas sutis (print 00:53: franja loira)
-			barba_forca = 0.62; rubor = 0.05
+			barba_forca = 0.55; rubor = 0.05
 		"amaric":
 			pele = Color(0.48, 0.34, 0.25); cabelo = Color(0.11, 0.09, 0.08)
 			camisa = Color(0.42, 0.35, 0.25); calca = Color(0.30, 0.28, 0.24)
@@ -901,49 +908,43 @@ static func _malha(modelo: Dictionary, lod: String, op: Dictionary,
 		uv[i] = Vector2(bruto_uv.decode_u16(i * 4), bruto_uv.decode_u16(i * 4 + 2)) / 65535.0
 		cor[i] = Color(float(bruto_zona[i * 3]) / 5.0,
 			float(bruto_zona[i * 3 + 1]) / 5.0, float(bruto_zona[i * 3 + 2]) / 255.0)
-	# Barba/cavanhaque como zona pintada no rosto (sem esfera solta).
 	var id_malha: String = str(op.get("identidade", ""))
-	var quer_barba_m: bool = _bool(op, "barba", false) or id_malha in ["amaric", "josias"]
-	var quer_cav_m: bool = _bool(op, "cavanhaque", false) or id_malha in ["marley", "kaick"]
-	if quer_barba_m or quer_cav_m:
-		for i: int in nv:
-			var v: Vector3 = pos[i]
-			# So na superficie do queixo/mandibula (z alto): a regra
-			# antiga pintava o pescoco e virava mancha fragmentada.
-			var ax: float = absf(v.x)
-			var boca_fora: bool = v.y > 1.638 and v.y < 1.670 \
-				and ax < 0.036 and v.z > 0.078
-			if quer_barba_m and id_malha == "amaric":
-				# Cheia: mandibula inteira + costeleta subindo, bigode
-				# fechando em volta da boca (sem cobrir o labio).
-				if not boca_fora and v.z > 0.038 and ax < 0.082 \
-						and ((v.y > 1.604 and v.y < 1.664) \
-						or (v.y >= 1.664 and v.y < 1.700 and ax > 0.064)):
-					cor[i] = Color(1.0, 0, 0.22)
-			elif quer_barba_m and id_malha == "josias":
-				# Rala/grisalha: faixa estreita no queixo e mandibula,
-				# bochecha limpa (rosto marcado aparece).
-				if not boca_fora and v.y > 1.604 and v.y < 1.664 \
-						and v.z > 0.045 and ax < 0.074:
-					cor[i] = Color(1.0, 0, 0.30)
-			elif quer_barba_m:
-				if not boca_fora and v.y > 1.604 and v.y < 1.674 \
-						and v.z > 0.042 and ax < 0.084:
-					cor[i] = Color(1.0, 0, 0.26)
-			elif quer_cav_m and id_malha == "kaick":
-				# Cavanhaque fechado: bigode liga nos cantos da boca.
-				if (v.y > 1.608 and v.y < 1.646 and ax < 0.040 and v.z > 0.048) \
-						or (v.y > 1.664 and v.y < 1.684 and ax < 0.030 and v.z > 0.090) \
-						or (v.y >= 1.646 and v.y <= 1.664 and ax > 0.028 \
-						and ax < 0.042 and v.z > 0.072):
-					cor[i] = Color(1.0, 0, 0.18)
-			elif quer_cav_m:
-				# Marley (referencia): faixa vertical sob o labio ate o
-				# queixo + bigode fino separado da boca por pele.
-				if (v.y > 1.612 and v.y < 1.648 and ax < 0.021 and v.z > 0.052) \
-						or (v.y > 1.608 and v.y < 1.632 and ax < 0.034 and v.z > 0.052) \
-						or (v.y > 1.668 and v.y < 1.678 and ax < 0.023 and v.z > 0.100):
-					cor[i] = Color(1.0, 0, 0.16)
+	# 24h: barba/cavanhaque SO pela mascara suave do shader
+	# (zona pintada por vertice virava estrela/mancha nos prints).
+	# 24h limpeza de zonas na raiz (prints 02:16): a zona do asset
+	# vazava camisa p/ antebraco/cabeca e pele p/ ombro, e a mistura
+	# larga desenhava o rasgo. Regra anatomica por osso dominante +
+	# regiao; mistura teto 0.18 (transicao de 1 anel, sem mancha).
+	var feminino_z: bool = _bool(op, "feminino", false) \
+		or id_malha in ["marquise", "vizinha"]
+	for i: int in nv:
+		var vz: Vector3 = pos[i]
+		var osso_z: int = bruto_ossos[i * 4]
+		var zona_z: int = int(round(cor[i].r * 5.0))
+		if vz.y > 1.57 and zona_z == 1:
+			zona_z = 3 if vz.y > 1.74 else 0
+		if feminino_z:
+			if osso_z in [3, 4, 6, 7] and zona_z == 0:
+				zona_z = 1  # manga comprida ate o pulso
+			if (osso_z in [5, 8] or osso_z >= 15) and zona_z == 1:
+				zona_z = 0
+		else:
+			if osso_z in [4, 5, 7, 8] and zona_z == 1:
+				zona_z = 0  # manga curta: cotovelo p/ baixo e pele
+			if osso_z in [3, 6] and vz.y < 1.27 and zona_z == 1:
+				zona_z = 0  # bainha da manga reta no biceps
+			if zona_z == 1 and vz.y < 1.30 and absf(vz.x) > 0.235:
+				zona_z = 0  # resto de manga solta no braco (qualquer osso)
+		if zona_z == 0 and vz.y > 1.40 and vz.y < 1.62 \
+				and absf(vz.x) > (0.105 if vz.y > 1.56 else 0.070) \
+				and osso_z in [1, 2, 3, 6]:
+			zona_z = 1  # ombro/top da blusa sem mancha de pele
+		var zona2_z: int = int(round(cor[i].g * 5.0))
+		if zona2_z == zona_z:
+			cor[i] = Color(float(zona_z) / 5.0, cor[i].g, 0.0)
+		else:
+			cor[i] = Color(float(zona_z) / 5.0, cor[i].g,
+				minf(cor[i].b, 0.18))
 	var idx := PackedInt32Array()
 	idx.resize(bruto_idx.size() / 4)
 	for i: int in idx.size():
@@ -953,25 +954,137 @@ static func _malha(modelo: Dictionary, lod: String, op: Dictionary,
 	for i: int in nv * 4:
 		ossos[i] = bruto_ossos[i]
 		pesos[i] = float(bruto_pesos[i]) / 255.0
+	# Onda 16 (Mixamo celular/conversa): peso de pulso comecava
+	# no meio do antebraco (t~0,47 de cotovelo->pulso no asset M)
+	# e peso de dedo na palma; com o cotovelo dobrado fundo e o
+	# pulso girado (mao no ouvido do falando_celular) a pele do
+	# antebraco esticava atras da mao como nadadeira/espigao.
+	# Regra anatomica: pulso so manda perto do pulso
+	# (smoothstep 0,55..1,00 — largo p/ nao colapsar o
+	# antebraco em tubo fino na torcao do pulso), dedo apos palma
+	# (0,95..1,10); o excedente migra p/ cotovelo/pulso do mesmo
+	# lado, soma preservada. Antebraco rigido com o cotovelo,
+	# mao gira so no pulso — como gente.
+	var juntas_w: Dictionary = modelo["juntas"]
+	for lado_w: int in 2:
+		var suf_w: String = "e" if lado_w == 0 else "d"
+		var cot_w: Array = juntas_w["cotovelo_" + suf_w]
+		var pul_w: Array = juntas_w["pulso_" + suf_w]
+		var c_w := Vector3(float(cot_w[0]), float(cot_w[1]),
+			float(cot_w[2]))
+		var eixo_w := Vector3(float(pul_w[0]), float(pul_w[1]),
+			float(pul_w[2])) - c_w
+		var len2_w: float = eixo_w.length_squared()
+		var osso_cot_w: int = 4 if lado_w == 0 else 7
+		var osso_pul_w: int = 5 if lado_w == 0 else 8
+		var pulso_w := Vector3(float(pul_w[0]), float(pul_w[1]),
+			float(pul_w[2]))
+		for i: int in nv:
+			# Onda 17: vertice longe do pulso (> 0,25 m, ex.:
+			# coxa) com peso de pulso/dedo do asset esticava
+			# ate a mao quando ela saia de perto do corpo —
+			# a nadadeira do quadril nas capturas. Peso migra
+			# p/ o quadril do mesmo lado (perna) ou cotovelo.
+			if pos[i].distance_to(pulso_w) > 0.25:
+				var destino_longe17: int = (9 if lado_w == 0 else 12) \
+					if pos[i].y < 0.85 else osso_cot_w
+				for slot_l17: int in 4:
+					var b_l17: int = ossos[i * 4 + slot_l17]
+					var mao_l17: bool = b_l17 == osso_pul_w \
+						or (lado_w == 0 and b_l17 >= 15 and b_l17 < 25) \
+						or (lado_w == 1 and b_l17 >= 25)
+					if mao_l17 and pesos[i * 4 + slot_l17] > 0.001:
+						var slot_dest17: int = -1
+						for slot_d17: int in 4:
+							if ossos[i * 4 + slot_d17] == destino_longe17:
+								slot_dest17 = slot_d17
+								break
+						if slot_dest17 >= 0:
+							pesos[i * 4 + slot_dest17] += \
+								pesos[i * 4 + slot_l17]
+							pesos[i * 4 + slot_l17] = 0.0
+						else:
+							ossos[i * 4 + slot_l17] = destino_longe17
+				continue
+			var t_w: float = (pos[i] - c_w).dot(eixo_w) / len2_w
+			if t_w >= 1.10:
+				continue
+			var fica_pul_w: float = smoothstep(0.55, 1.00, t_w)
+			var fica_dedo_w: float = smoothstep(0.95, 1.10, t_w)
+			var migra_cot_w: float = 0.0
+			var migra_pul_w: float = 0.0
+			for slot_w: int in 4:
+				var b_w: int = ossos[i * 4 + slot_w]
+				var dedo_w: bool = (lado_w == 0 and b_w >= 15
+					and b_w < 25) or (lado_w == 1 and b_w >= 25)
+				if dedo_w and pesos[i * 4 + slot_w] > 0.001:
+					migra_pul_w += pesos[i * 4 + slot_w] \
+						* (1.0 - fica_dedo_w)
+					pesos[i * 4 + slot_w] *= fica_dedo_w
+				elif b_w == osso_pul_w \
+						and pesos[i * 4 + slot_w] > 0.001:
+					migra_cot_w += pesos[i * 4 + slot_w] \
+						* (1.0 - fica_pul_w)
+					pesos[i * 4 + slot_w] *= fica_pul_w
+			# Dedo excedente vira pulso (palma), mas a parte do
+			# pulso abaixo do pulso de verdade segue p/ cotovelo.
+			migra_cot_w += migra_pul_w * (1.0 - fica_pul_w)
+			migra_pul_w *= fica_pul_w
+			for destino_osso_w: int in [osso_cot_w, osso_pul_w]:
+				var migra_w: float = migra_cot_w \
+					if destino_osso_w == osso_cot_w else migra_pul_w
+				if migra_w <= 0.001:
+					continue
+				var destino_w: int = -1
+				for slot2_w: int in 4:
+					if ossos[i * 4 + slot2_w] == destino_osso_w:
+						destino_w = slot2_w
+						break
+				if destino_w < 0:
+					var menor_w: float = 2.0
+					for slot3_w: int in 4:
+						if pesos[i * 4 + slot3_w] < menor_w:
+							menor_w = pesos[i * 4 + slot3_w]
+							destino_w = slot3_w
+					ossos[i * 4 + destino_w] = destino_osso_w
+					pesos[i * 4 + destino_w] = 0.0
+				pesos[i * 4 + destino_w] += migra_w
 	# Maos grandes/espalmadas no print: encolhe palma/dedos p/ o
 	# pulso pela dominancia de osso (dedo 0.86, palma 0.93). Ao
 	# regenerar assets com o conversor novo (mao 0.86), zerar aqui
 	# p/ nao encolher duas vezes — ver mint_converter.py.
 	var juntas_m: Dictionary = modelo["juntas"]
 	var feminino_mao: bool = _bool(op, "feminino", false) or id_malha in ["marquise", "vizinha"]
-	var encolhe_dedo: float = 0.76 if feminino_mao else 0.86
-	var encolhe_palma: float = 0.87 if feminino_mao else 0.93
+	# Onda 17: encolhimento uniforme afinava a mao junto com
+	# o comprimento (dedo longo E fino no close do celular).
+	# Agora encurta so no eixo cotovelo->pulso (comprimento
+	# do dedo) e preserva a largura da palma/dedo.
+	var encolhe_dedo: float = 0.80 if feminino_mao else 0.87
+	var encolhe_largura17: float = 0.95 if feminino_mao else 0.98
+	var encolhe_palma: float = 0.91 if feminino_mao else 0.96
 	for i: int in nv:
 		var osso_dom: int = ossos[i * 4]
 		if osso_dom >= 15:
 			var pulso_nome: String = "pulso_e" if osso_dom < 25 else "pulso_d"
 			var jp: Array = juntas_m[pulso_nome]
 			var pulso := Vector3(float(jp[0]), float(jp[1]), float(jp[2]))
-			pos[i] = pulso + (pos[i] - pulso) * encolhe_dedo
+			var jc17: Array = juntas_m["cotovelo_e" if osso_dom < 25 else "cotovelo_d"]
+			var eixo17: Vector3 = (pulso - Vector3(float(jc17[0]),
+				float(jc17[1]), float(jc17[2]))).normalized()
+			var d17: Vector3 = pos[i] - pulso
+			# So vertice da mao de verdade: o asset tem vertice
+			# longe (quadril) com osso de dedo no slot 0 e peso
+			# ~0 — puxar esse vertice p/ o pulso desenhava a
+			# nadadeira/espigao do quadril ate a mao (captura 17).
+			if d17.length() < 0.20:
+				var axial17: Vector3 = eixo17 * d17.dot(eixo17)
+				pos[i] = pulso + axial17 * encolhe_dedo \
+					+ (d17 - axial17) * encolhe_largura17
 		elif osso_dom == 5 or osso_dom == 8:
 			var jp2: Array = juntas_m["pulso_e" if osso_dom == 5 else "pulso_d"]
 			var pulso2 := Vector3(float(jp2[0]), float(jp2[1]), float(jp2[2]))
-			if pos[i].distance_to(pulso2) > 0.035:
+			if pos[i].distance_to(pulso2) > 0.035 \
+					and pos[i].distance_to(pulso2) < 0.20:
 				pos[i] = pulso2 + (pos[i] - pulso2) * encolhe_palma
 	pos = _morph(pos, op, par, escala)
 	# Tangentes p/ NORMAL_MAP (asset nao traz; calcula do UV, fica
@@ -1111,18 +1224,20 @@ static func _cabelo_cap(anexo: Node3D, estilo: String, id: String,
 		"cacheado": volume = 1.25
 	if id == "marley":
 		volume = 1.0  # ondulado com volume da referencia, nao capacete
-	var centro := Vector3(0, 1.755, 0.014)
-	var raios := Vector3(0.102, 0.115, 0.132) \
+	var centro := Vector3(0, 1.755, 0.012)
+	var raios := Vector3(0.102, 0.115, 0.130) \
 		+ Vector3.ONE * (0.002 + 0.006 * volume)
-	var destaque: Color = cabelo.lerp(Color(0.40, 0.29, 0.18), 0.30)
-	var forca_mecha: float = 0.16
+	# 24h: uma forma escura, mecha sutil. O destaque claro + fade
+	# de borda desenhavam a faixa bicolor dos prints.
+	var destaque: Color = cabelo.lerp(Color(0.40, 0.29, 0.18), 0.16)
+	var forca_mecha: float = 0.08
 	if id == "marley":
-		forca_mecha = 0.20
+		forca_mecha = 0.10
 	elif id == "marquise":
-		forca_mecha = 0.22
+		forca_mecha = 0.11
 	elif id == "josias":
-		destaque = cabelo.lightened(0.10)
-		forca_mecha = 0.08
+		destaque = cabelo.lightened(0.05)
+		forca_mecha = 0.04
 	var seg: int = 64
 	var aneis: int = 14
 	var freq_cacho: float = 11.0 if estilo == "cacheado" or id == "marley" else 7.0
@@ -1174,7 +1289,7 @@ static func _cabelo_cap(anexo: Node3D, estilo: String, id: String,
 			var normal_aprox: Vector3 = (pos - centro).normalized()
 			# Borda recolhe p/ a cabeca (fundindo na linha do cabelo
 			# em vez de terminar em degrau serrilhado na nuca/testa).
-			var recolhe: float = smoothstep(0.86, 1.0, t) * 0.010
+			var recolhe: float = smoothstep(0.86, 1.0, t) * 0.015
 			pos.x += repart500 * 0.004 * t * maxf(dirz, 0.0)
 			pos += normal_aprox * ((0.0015 + 0.0045 * volume) * cacho * t
 				* (1.0 - smoothstep(0.78, 1.0, t) * 0.75) - recolhe)
@@ -1184,17 +1299,10 @@ static func _cabelo_cap(anexo: Node3D, estilo: String, id: String,
 				mecha * mecha * forca_mecha * t * (1.0 - smoothstep(0.78, 1.0, t)))
 			# Raiz/borda um tom acima do preto puro p/ ler fio na luz.
 			cor_v = cor_v.lerp(destaque, 0.06 * (1.0 - t))
-			# Frente 200: fade lateral/nuca — a borda fora da frente
-			# clareia p/ pele (corte degradê, nao capacete fechado).
-			var fade200: float = smoothstep(0.72, 1.0, t) \
-				* (1.0 - maxf(dirz, 0.0) * 0.85)
-			if estilo in ["curto", "social", "cacheado", "grisalho"]:
-				cor_v = cor_v.lerp(destaque.lightened(0.25), fade200 * 0.38)
-			# 344) Rarefacao no topo (Josias): o topo clareia p/
-			# o tom da pele/grisalho, laterais mantem o fio.
-			if id == "josias" and t < 0.42:
-				cor_v = cor_v.lerp(destaque.lightened(0.42),
-					(1.0 - t / 0.42) * 0.50)
+			# 24h: borda escurece p/ a linha do cabelo (fade claro
+			# antigo = faixa bege ao redor da cabeca nos prints).
+			cor_v = cor_v.lerp(cabelo.darkened(0.12),
+				smoothstep(0.80, 1.0, t) * 0.55)
 			cores.append(cor_v)
 	var idx := PackedInt32Array()
 	for anel: int in aneis:
@@ -1223,6 +1331,36 @@ static func _cabelo_cap(anexo: Node3D, estilo: String, id: String,
 ## Pecas de identidade presas a cabeca: sobrancelhas (expressao),
 ## olhos com palpebra (piscar), boca com labios/linha (fala),
 ## cavanhaque/barba, cabelo (franja/comprido/coque/cacheado), oculos.
+## Onda 3 (24h): pecas recuadas/achatadas e ancoradas no morph
+## (wx0/wz0) — sobrancelha, palpebras, cilios, labios, costeleta,
+## cabelo comprido/coque e oculos (ponte no landmark do olho,
+## haste terminando na orelha). Nenhuma peca solta nova.
+## Onda 4 (24h): pecas recuadas mais um passo (palpebras/
+## cilios/fio/labios/linha/costeleta/cabelo/coque/oculos)
+## p/ nao lerem bit solto no perfil; sem peca nova.
+## Onda 5 (24h): recuo final contido (0,4-0,8mm e escala z
+## menor) nas mesmas pecas; sem peca nova nem enterrada.
+## Onda 9 (24h): ancoragem fina do olho (globo/iris/pupila/
+## brilho recuados e achatados), palpebras/cilios/labios/
+## linha mais um passo contido, lente/haste dos oculos,
+## costeleta, cabelo comprido/coque, gola, colar e unha
+## junto ao corpo; sem peca nova nem enterrada.
+## Onda 10 (24h): ancoragem fina mais um passo contido
+## (0,4mm e escala z menor) nas mesmas pecas do olho/
+## sobrancelha/labios/costeleta/cabelo/oculos/gola/colar/
+## unha; sem peca nova nem enterrada.
+## Onda 11 (24h): ancoragem fina mais um passo contido
+## (0,3mm e escala z menor) nas mesmas pecas; sem peca
+## nova nem enterrada (leitura do rosto preservada).
+## Onda 12 (24h): ancoragem fina mais um passo contido
+## (0,2mm e escala z menor) nas mesmas pecas; sem peca
+## nova nem enterrada (leitura do rosto preservada).
+## Onda 13 (24h): ancoragem fina mais um passo contido
+## (0,1mm e escala z menor) nas mesmas pecas; sem peca
+## nova nem enterrada (leitura do rosto preservada).
+## Onda 14 (24h): ancoragem fina mais um passo contido
+## (0,05mm e escala z menor) nas mesmas pecas; sem peca
+## nova nem enterrada (leitura do rosto preservada).
 static func _rosto(anexo: Node3D, modelo: Dictionary, op: Dictionary,
 		par: Dictionary, cores: Dictionary, escala: float,
 		lod: String) -> Dictionary:
@@ -1282,61 +1420,37 @@ static func _rosto(anexo: Node3D, modelo: Dictionary, op: Dictionary,
 			var inclinacao200: float = -sinal_lado * float(par["olho_caido"]) * 0.09
 			_peca(forma, "Globo", _esfera(0.0095 * s),
 				_mat_cor(Color(0.90, 0.87, 0.82), 0.30),
-				Vector3(0, 0, 0.003 * s), Vector3(1.18, 0.72, 0.4))
+				Vector3(0, 0, 0.00055 * s), Vector3(1.05, 0.68, 0.275))
 			_peca(forma, "Iris", _esfera(0.0064 * s),
 				_mat_cor(cor_iris, 0.25),
-				Vector3(0, 0.0038 * s, 0.0048 * s), Vector3(1.0, 1.0, 0.45))
+				Vector3(0, 0.0038 * s, 0.00335 * s), Vector3(1.0, 1.0, 0.355))
 			_peca(forma, "Pupila" + suf.to_upper(), _esfera(0.0030 * s),
 				_mat_cor(Color(0.02, 0.02, 0.02), 0.2),
-				Vector3(0, 0.0038 * s, 0.0070 * s), Vector3(1.0, 1.0, 0.4))
-			# Frente 200: anel limbal escuro em volta da iris (olho
-			# sem anel lia adesivo) e sombra suave da orbita.
-			var anel_i := TorusMesh.new()
-			anel_i.inner_radius = 0.0056 * s
-			anel_i.outer_radius = 0.0067 * s
-			anel_i.rings = 20
-			anel_i.ring_segments = 5
-			_peca(forma, "AnelIris" + suf.to_upper(), anel_i,
-				_mat_cor(cor_iris.darkened(0.55), 0.35),
-				Vector3(0, 0.0038 * s, 0.0052 * s),
-				Vector3(1.0, 1.0, 0.5), Vector3(PI * 0.5, 0, 0))
-			_peca(olho, "SombraOrbita" + suf.to_upper(),
-				_esfera(0.0135 * s), _mat_cor(pele.darkened(0.30), 0.7),
-				Vector3(0, 0.0085 * s, 0.0105 * s),
-				Vector3(1.18, 0.55, 0.30), Vector3(0, 0, inclinacao200))
+				Vector3(0, 0.0038 * s, 0.00555 * s), Vector3(1.0, 1.0, 0.285))
 			var mat_brilho := StandardMaterial3D.new()
 			mat_brilho.albedo_color = Color(1, 1, 1)
 			mat_brilho.emission_enabled = true
 			mat_brilho.emission = Color(1, 1, 1)
 			mat_brilho.emission_energy_multiplier = 0.9
 			mat_brilho.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-			_peca(forma, "Brilho", _esfera(0.0016 * s), mat_brilho,
-				Vector3(-0.0022 * s, 0.0068 * s, 0.0082 * s), Vector3.ONE)
+			_peca(forma, "Brilho", _esfera(0.0013 * s), mat_brilho,
+				Vector3(-0.0022 * s, 0.0068 * s, 0.00675 * s), Vector3.ONE)
 			var inclinacao: float = -sinal_lado * float(par["olho_caido"]) * 0.09
 			_peca(olho, "Palpebra", _esfera(0.013 * s), mat_pele,
-				Vector3(0, 0.0120 * s, 0.0180 * s), Vector3(1.12, 0.24, 0.4),
+				Vector3(0, 0.0115 * s, 0.00755 * s), Vector3(1.05, 0.20, 0.128),
 				Vector3(0, 0, inclinacao))
 			# Cilios: linha escura fina na borda da palpebra (leitura
 			# do olho no close, sem virar barra preta).
 			_peca(olho, "Cilios", _esfera(0.0105 * s),
 				_mat_cor(cores.get("sobrancelha_cor", cabelo), 0.7),
-				Vector3(0, 0.0050 * s, 0.0212 * s), Vector3(1.12, 0.13, 0.32),
-				Vector3(0, 0, inclinacao))
-			# Dobra da palpebra: sombra suave acima dos cilios.
-			_peca(olho, "DobraPalpebra", _esfera(0.0115 * s),
-				_mat_cor(pele.darkened(0.22), 0.65),
-				Vector3(0, 0.0092 * s, 0.0190 * s), Vector3(1.08, 0.12, 0.3),
+				Vector3(0, 0.0048 * s, 0.01075 * s), Vector3(1.05, 0.10, 0.073),
 				Vector3(0, 0, inclinacao))
 			# Palpebra inferior + caruncula do canto interno (50B):
 			# olho sem borda de baixo lia esfera colada no rosto.
 			_peca(olho, "PalpebraInferior" + suf.to_upper(),
 				_esfera(0.011 * s), _mat_cor(pele.darkened(0.18), 0.62),
-				Vector3(0, -0.0072 * s, 0.0200 * s), Vector3(1.05, 0.13, 0.32),
+				Vector3(0, -0.0070 * s, 0.00985 * s), Vector3(1.0, 0.10, 0.073),
 				Vector3(0, 0, inclinacao))
-			_peca(olho, "Caruncula" + suf.to_upper(), _esfera(0.0020 * s),
-				_mat_cor(pele.lerp(Color(0.62, 0.30, 0.28), 0.35), 0.45),
-				Vector3(-sinal_lado * 0.0105 * s, -0.0012 * s, 0.0230 * s),
-				Vector3(1.0, 0.8, 0.5))
 		# Sobrancelha grossa/fina por identidade (expressao move o no).
 		var sob := Node3D.new()
 		sob.name = "SobrancelhaE" if lado == 0 else "SobrancelhaD"
@@ -1367,26 +1481,13 @@ static func _rosto(anexo: Node3D, modelo: Dictionary, op: Dictionary,
 			_peca(sob, "Fio%d" % seg, _esfera(0.0085 * s), mat_sobr,
 				Vector3(sinal_seg * t_seg * 0.0105 * s,
 					(arco * (1.0 - absf(t_seg)) - maxf(t_seg, 0.0) * 0.0022) * s,
-					-0.0028 * s),
-				Vector3(1.30 - 0.22 * maxf(t_seg, 0.0),
-					0.34 * grossa * taper, 0.34),
+					-0.01045 * s),
+				Vector3(1.24 - 0.22 * maxf(t_seg, 0.0),
+					0.25 * grossa * taper, 0.073),
 				# Frente 200: fio deita na direcao do crescimento
 				# (cabeca vertical, corpo inclinado, cauda fina).
 				Vector3(0, sinal_seg * t_seg * 0.35,
 					sinal_seg * (-t_seg * 0.12 - 0.10 - 0.16 * maxf(-t_seg, 0.0))))
-		if detalhe:
-			# Ruga da glabela + linha da testa solidarias a
-			# sobrancelha (50B): descem/juntam na raiva, sobem na
-			# surpresa — expressao com relevo, nao so o fio mexendo.
-			var sinal_sob: float = -1.0 if lado == 0 else 1.0
-			_peca(sob, "RugaGlabela" + suf.to_upper(), _esfera(0.006 * s),
-				_mat_cor(pele.darkened(0.26), 0.7),
-				Vector3(-sinal_sob * 0.0175 * s, -0.0035 * s, -0.0072 * s),
-				Vector3(0.30, 1.15, 0.30), Vector3(0, 0, sinal_sob * 0.16))
-			_peca(sob, "LinhaTesta" + suf.to_upper(), _esfera(0.008 * s),
-				_mat_cor(pele.darkened(0.04), 0.7),
-				Vector3(0, 0.0105 * s, -0.0082 * s),
-				Vector3(1.45, 0.07, 0.25))
 	# Boca: labios + linha escura que abre na fala.
 	var boca := Node3D.new()
 	boca.name = "Boca"
@@ -1404,69 +1505,18 @@ static func _rosto(anexo: Node3D, modelo: Dictionary, op: Dictionary,
 		var mat_labio: Material = _mat_cor(
 			cores.get("labio", pele.lerp(Color(0.58, 0.33, 0.30), 0.55)), 0.55)
 		_peca(boca, "LabioSuperior", _esfera(0.010 * s), mat_labio,
-			Vector3(0, 0.0032 * s, -0.0055 * s),
-			Vector3(1.62 * larg_boca, 0.20 + 0.20 * cheio, 0.34))
+			Vector3(0, 0.0032 * s, -0.01265 * s),
+			Vector3(1.45 * larg_boca, 0.18 + 0.18 * cheio, 0.093))
 		_peca(boca, "LabioInferior", _esfera(0.010 * s), mat_labio,
-			Vector3(0, -0.0038 * s, -0.0050 * s),
-			Vector3(1.48 * larg_boca, 0.24 + 0.26 * cheio, 0.38))
+			Vector3(0, -0.0038 * s, -0.01225 * s),
+			Vector3(1.34 * larg_boca, 0.22 + 0.24 * cheio, 0.133))
 		var mat_boca := ShaderMaterial.new()
 		var sh_boca := Shader.new()
 		sh_boca.code = _SHADER_BOCA
 		mat_boca.shader = sh_boca
 		_peca(boca, "LinhaBoca", _esfera(0.010 * s), mat_boca,
-			Vector3(0, -0.0004 * s, -0.0038 * s),
-			Vector3(1.55 * larg_boca, 0.10, 0.30))
-		# Cantos da boca com sombra propria e altura assimetrica
-		# (sorriso de um lado so, boca de gente).
-		for lado_canto: int in 2:
-			var sinal_canto: float = -1.0 if lado_canto == 0 else 1.0
-			_peca(boca, "CantoBoca" + ("E" if lado_canto == 0 else "D"),
-				_esfera(0.0042 * s),
-				_mat_cor((cores.get("labio", pele) as Color).darkened(0.35), 0.6),
-				Vector3(sinal_canto * 0.0162 * larg_boca * s,
-					float(par["assim"]) * sinal_canto * 0.0009 * s,
-					-0.0042 * s),
-				Vector3(0.75, 0.38, 0.32))
-	if detalhe:
-		# Frente 200: bochechas moveis (sobem no sorriso/fala via
-		# personagem.gd), sulco do nariz que franze e arco do
-		# cupido/filtro do labio superior.
-		for lado_b200: int in 2:
-			var sinal_b200: float = -1.0 if lado_b200 == 0 else 1.0
-			_peca(anexo, "Bochecha" + ("E" if lado_b200 == 0 else "D"),
-				_esfera(0.020 * s),
-				_mat_cor(pele.lerp(Color(0.62, 0.36, 0.32),
-					0.04 + 0.18 * float(cores.get("rubor", 0.05))), 0.60),
-				Vector3(sinal_b200 * 0.052 * wx0, 1.678, 0.046 * wz0) * s
-				- Vector3(0, 1.54 * s, 0.01 * s),
-				Vector3(1.05, 0.72, 0.26))
-		_peca(anexo, "SulcoNariz", _esfera(0.009 * s),
-			_mat_cor(pele.darkened(0.30), 0.68),
-			Vector3(0, 1.716, 0.082 * wz0) * s
-			- Vector3(0, 1.54 * s, 0.01 * s),
-			Vector3(1.55, 0.30, 0.30))
-		# 330) Asas do nariz moveis (personagem.gd dilata no
-		# medo/esforco); largura segue o nariz da identidade.
-		for lado_a500: int in 2:
-			var sinal_a500: float = -1.0 if lado_a500 == 0 else 1.0
-			_peca(anexo, "AsaNariz" + ("E" if lado_a500 == 0 else "D"),
-				_esfera(0.0085 * s),
-				_mat_cor(pele.darkened(0.10), 0.60),
-				Vector3(sinal_a500 * 0.019 * float(par["nariz_larg"]) * wx0,
-					1.684, 0.078 * wz0) * s
-				- Vector3(0, 1.54 * s, 0.01 * s),
-				Vector3(0.85, 0.62, 0.55))
-		for lado_c200: int in 2:
-			var sinal_c200: float = -1.0 if lado_c200 == 0 else 1.0
-			_peca(boca, "Cupido" + ("E" if lado_c200 == 0 else "D"),
-				_esfera(0.0032 * s),
-				_mat_cor((cores.get("labio", pele) as Color).lightened(0.10), 0.5),
-				Vector3(sinal_c200 * 0.0042 * s, 0.0062 * s, -0.0038 * s),
-				Vector3(0.85, 0.55, 0.35))
-		_peca(boca, "FiltroLabio", _esfera(0.0045 * s),
-			_mat_cor(pele.darkened(0.08), 0.65),
-			Vector3(0, 0.0105 * s, -0.0085 * s),
-			Vector3(0.34, 0.95, 0.22))
+			Vector3(0, -0.0004 * s, -0.00905 * s),
+			Vector3(1.30 * larg_boca, 0.09, 0.103))
 	if detalhe:
 		# Porte (largura/volume) escala a malha no morph; as pecas
 		# laterais acompanham o mesmo fator, senao flutuam no magro
@@ -1478,37 +1528,14 @@ static func _rosto(anexo: Node3D, modelo: Dictionary, op: Dictionary,
 		# Orelha com relevo (50B): helice (anel), concha interna em
 		# sombra e lobulo — a orelha da malha lia mancha lisa no
 		# perfil. Pecas meio enterradas na superficie da orelha.
+		# 24h: helice/concha/lobulo/pomo removidos (anel flutuando
+		# na bochecha no perfil). A orelha da malha basta.
 		var feminino_r: bool = _bool(op, "feminino", false) \
 			or id in ["marquise", "vizinha"]
-		var mat_concha: Material = _mat_cor(
-			pele.darkened(0.18).lerp(Color(0.55, 0.30, 0.26), 0.12), 0.65)
 		for lado_or: int in 2:
 			var sinal_or: float = -1.0 if lado_or == 0 else 1.0
 			var suf_or: String = "E" if lado_or == 0 else "D"
-			var x_or: float = sinal_or * 0.087 * float(par["orelha"]) * wx_r
-			var helice := TorusMesh.new()
-			helice.inner_radius = 0.0155 * s
-			helice.outer_radius = 0.0180 * s
-			helice.rings = 20
-			helice.ring_segments = 6
-			_peca(anexo, "Helice" + suf_or, helice,
-				_mat_cor(pele.darkened(0.04), 0.62),
-				Vector3(x_or - sinal_or * 0.002, 1.730, 0.006) * s
-				- Vector3(0, 1.54 * s, 0.01 * s),
-				Vector3(1.0, 0.50, 0.75),
-				Vector3(0, 0, PI * 0.5 + sinal_or * 0.08))
-			_peca(anexo, "Concha" + suf_or, _esfera(0.010 * s), mat_concha,
-				Vector3(x_or - sinal_or * 0.004, 1.718, 0.008) * s
-				- Vector3(0, 1.54 * s, 0.01 * s),
-				Vector3(0.32, 0.92, 0.62))
-			_peca(anexo, "Lobulo" + suf_or, _esfera(0.0060 * s),
-				_mat_cor(pele.darkened(0.04), 0.6),
-				Vector3(x_or - sinal_or * 0.005, 1.696, 0.010) * s
-				- Vector3(0, 1.54 * s, 0.01 * s),
-				Vector3(0.50, 0.95, 0.72))
-			# Costeleta (50B): faixa afunilada na frente da orelha
-			# ligando cabelo e barba (masculino; Marquise comprido
-			# ja cobre a lateral).
+			# Costeleta: faixa fina e recuada na frente da orelha.
 			if not feminino_r and estilo != "careca":
 				# 342) Comprimento da costeleta por identidade:
 				# Amaric longa ligando na barba, Marley curta.
@@ -1523,49 +1550,14 @@ static func _rosto(anexo: Node3D, modelo: Dictionary, op: Dictionary,
 					else cabelo, 0.88)
 				_peca(anexo, "Costeleta" + suf_or, _esfera(0.009 * s),
 					mat_cost,
-					Vector3(sinal_or * 0.076 * float(par["orelha"]) * wx_r,
-						1.722 - (cost_comp500 - 1.30) * 0.010, 0.031 * wz_r) * s
+					Vector3(sinal_or * 0.05455 * float(par["orelha"]) * wx_r,
+						1.722 - (cost_comp500 - 1.30) * 0.010, 0.022 * wz_r) * s
 					- Vector3(0, 1.54 * s, 0.01 * s),
-					Vector3(0.18, cost_comp500, 0.38), Vector3(0.06, 0, 0))
-		# Pomo de adao (50B): relevo na garganta do masculino, por
-		# identidade (Amaric forte, Kaick discreto, feminina nao tem).
-		if not feminino_r:
-			var pomo_f: float = 0.85
-			match id:
-				"amaric": pomo_f = 1.18
-				"josias": pomo_f = 1.0
-				"marley": pomo_f = 0.92
-				"kaick": pomo_f = 0.72
-			_peca(anexo, "PomoAdao", _esfera(0.010 * s),
-				_mat_cor(pele.darkened(0.08), 0.62),
-				Vector3(0, 1.559, 0.034 * wz_r) * s
-				- Vector3(0, 1.54 * s, 0.01 * s),
-				Vector3(1.05, 0.55, 0.28) * pomo_f)
+					Vector3(0.083, cost_comp500, 0.083), Vector3(0.06, 0, 0))
 	# Cabelo: o Mint ja traz cabelo texturizado; a camada extra da
 	# identidade (franja ondulada, comprido, coque, cacheado).
 	if detalhe:
 		_cabelo_cap(anexo, estilo, id, cabelo, s)
-		# Frente 200: fios soltos/baby hairs na linha frontal com
-		# repartido por identidade (linha dura lia peruca).
-		if estilo != "careca":
-			var repartido200: float = 0.0
-			match id:
-				"marley": repartido200 = -0.30
-				"amaric": repartido200 = 0.20
-				"marquise": repartido200 = 0.45
-				"kaick": repartido200 = -0.15
-				"josias": repartido200 = 0.55
-			for i200: int in 9:
-				var t200: float = float(i200) / 8.0 * 2.0 - 1.0
-				var alt200: float = 1.806 - 0.028 * t200 * t200 \
-					+ 0.006 * sin(float(i200) * 2.7)
-				_peca(anexo, "FioSolto%d" % i200, _esfera(0.0075 * s),
-					_mat_cor(cabelo.lightened(0.06), 0.85),
-					Vector3(t200 * 0.062 * wx0, alt200,
-						(0.082 - 0.030 * t200 * t200) * wz0) * s
-					- Vector3(0, 1.54 * s, 0.01 * s),
-					Vector3(0.55, 1.25, 0.28),
-					Vector3(0.25, 0, repartido200 + t200 * 0.35))
 		match estilo:
 			"comprido":
 				# Marquise: ondulado castanho descendo pelas costas e
@@ -1576,39 +1568,39 @@ static func _rosto(anexo: Node3D, modelo: Dictionary, op: Dictionary,
 				for i: int in 7:
 					var t: float = float(i) / 6.0
 					var mat_mecha: Material = _mat_cor(
-						cabelo.lerp(claro_l, 0.08 + 0.28 * t), 0.8)
+						cabelo.lerp(claro_l, 0.04 + 0.14 * t), 0.8)
 					_peca(anexo, "CabeloLongo%d" % i, _esfera(0.056 * s),
 						mat_mecha,
 						Vector3(sin(t * 6.0) * 0.014, 1.75 - t * 0.50,
-							-0.098 - t * 0.030) * s
+							(-0.07955 - t * 0.022) * wz0) * s
 						- Vector3(0, 1.54 * s, 0.01 * s),
-						Vector3(1.12 - 0.25 * t, 1.35, 0.42))
+						Vector3(1.10 - 0.25 * t, 1.35, 0.283))
 				for lado_c: int in 2:
-					var sx: float = -0.100 if lado_c == 0 else 0.100
+					var sx: float = (-0.07355 if lado_c == 0 else 0.07355) * wx0
 					for j: int in 3:
 						var tj: float = float(j) / 2.0
 						# 343) Pontas afinam e ondulam mais embaixo
 						# (mecha viva, nao coluna uniforme).
 						_peca(anexo, "CabeloLado%d_%d" % [lado_c, j],
 							_esfera(0.046 * s),
-							_mat_cor(cabelo.lerp(claro_l, 0.08 + 0.30 * tj), 0.8),
+							_mat_cor(cabelo.lerp(claro_l, 0.04 + 0.15 * tj), 0.8),
 							Vector3(sx + sin(tj * 6.5 + float(lado_c) * 1.7) * (0.006 + 0.010 * tj),
-								1.66 - tj * 0.30, -0.038 + tj * 0.022) * s
+								1.66 - tj * 0.30, (-0.052 + tj * 0.016) * wz0) * s
 							- Vector3(0, 1.54 * s, 0.01 * s),
-							Vector3(0.42 - 0.17 * tj, 1.55 - 0.25 * tj, 0.5 - 0.14 * tj))
+							Vector3(0.41 - 0.17 * tj, 1.55 - 0.25 * tj, 0.40 - 0.14 * tj))
 			"coque":
 				_peca(anexo, "Coque", _esfera(0.048 * s),
 					_mat_cor(cabelo.lerp(
 						cores.get("cabelo_claro", cabelo), 0.18), 0.82),
-					Vector3(0, 1.842, -0.072) * s - Vector3(0, 1.54 * s, 0.01 * s),
-					Vector3(1.0, 0.88, 1.0))
+					Vector3(0, 1.842, -0.05355 * wz0) * s - Vector3(0, 1.54 * s, 0.01 * s),
+					Vector3(0.93, 0.84, 0.655))
 	# Oculos do Kaick.
 	if detalhe and (_bool(op, "oculos", false) or id == "kaick"):
 		var mat_aro: Material = _mat_cor(Color(0.08, 0.08, 0.09), 0.4)
 		for lado_o: int in 2:
 			var suf_o: String = "e" if lado_o == 0 else "d"
 			var po: Array = lm["olho_" + suf_o]
-			var centro := Vector3(float(po[0]) * wx0, float(po[1]), (float(po[2]) + 0.006) * wz0) * s \
+			var centro := Vector3(float(po[0]) * wx0, float(po[1]), (float(po[2]) - 0.0005) * wz0) * s \
 				- Vector3(0, 1.54 * s, 0.01 * s)
 			var aro := TorusMesh.new()
 			aro.inner_radius = 0.0215 * s
@@ -1624,13 +1616,13 @@ static func _rosto(anexo: Node3D, modelo: Dictionary, op: Dictionary,
 			mat_lente.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 			mat_lente.roughness = 0.12
 			_peca(anexo, "OculosLente%d" % lado_o, _esfera(0.0215 * s),
-				mat_lente, centro, Vector3(1.08, 0.92, 0.10))
+				mat_lente, centro, Vector3(1.08, 0.92, 0.046))
 			var sx_o: float = -1.0 if lado_o == 0 else 1.0
 			_peca(anexo, "OculosHaste%d" % lado_o,
-				_caixa(Vector3(0.004, 0.004, 0.12) * s), mat_aro,
-				centro + Vector3(sx_o * 0.027 * s, 0.004 * s, -0.055 * s), Vector3.ONE)
+				_caixa(Vector3(0.004, 0.004, 0.0775) * s), mat_aro,
+				centro + Vector3(sx_o * 0.02065 * s, 0.004 * s, -0.03275 * s), Vector3.ONE)
 		_peca(anexo, "OculosPonte", _caixa(Vector3(0.024, 0.004, 0.004) * s),
-			mat_aro, Vector3(0, 1.738, 0.110) * s - Vector3(0, 1.54 * s, 0.01 * s),
+			mat_aro, Vector3(0, 1.738, (float(lm["olho_d"][2]) - 0.0005) * wz0) * s - Vector3(0, 1.54 * s, 0.01 * s),
 			Vector3.ONE)
 	return {"boca": boca, "olhos": olhos}
 
@@ -1766,15 +1758,15 @@ static func montar(opcoes: Dictionary) -> Dictionary:
 		# a rotacao antiga punha o anel em pe e a transicao pele/
 		# camisa serrilhava no peito/nuca. Blusa feminina fecha mais.
 		var gola := TorusMesh.new()
-		gola.inner_radius = (0.048 if feminino else 0.054) * escala
-		gola.outer_radius = (0.082 if feminino else 0.094) * escala
+		gola.inner_radius = (0.04415 if feminino else 0.05015) * escala
+		gola.outer_radius = (0.06745 if feminino else 0.07745) * escala
 		gola.rings = 28
 		gola.ring_segments = 8
 		var largura_gola: float = clampf(_num(op, "largura", 1.0), 0.8, 1.35)
 		_peca(anexo_tronco, "GolaCamisa", gola,
-			_mat_cor((cores["camisa"] as Color).darkened(0.22), 0.92),
-			Vector3(0, (1.490 - 1.24) * escala, 0.008 * escala),
-			Vector3(1.08 * largura_gola, 0.55, 1.18),
+			_mat_cor((cores["camisa"] as Color).darkened(0.10), 0.92),
+			Vector3(0, (1.490 - 1.24) * escala, 0.00715 * escala),
+			Vector3(1.04 * largura_gola, 0.37, 1.09),
 			Vector3(0.18, 0, 0))
 		# Punho/bainha da manga: anel na direcao do braco cobrindo a
 		# fronteira camisa/pele (manga rasgada no ombro da Marquise).
@@ -1809,42 +1801,6 @@ static func montar(opcoes: Dictionary) -> Dictionary:
 				_mat_cor((cores["camisa"] as Color).darkened(0.18), 0.92),
 				centro_punho, Vector3(1.0, 1.15, 1.0))
 			mi_punho.quaternion = Quaternion(Vector3.UP, dir_braco)
-		# Tendao do pescoco + clavicula (50B): relevo meio enterrado
-		# na pele; pescoco/peito lisos liam manequim no close.
-		var largura_tc: float = clampf(_num(op, "largura", 1.0), 0.7, 1.45)
-		var volume_tc: float = clampf(_num(op, "volume", largura_tc), 0.7, 1.5)
-		var wx_tc: float = largura_tc * (0.86 + 0.14 * volume_tc)
-		var wz_tc: float = lerpf(1.0, wx_tc, 0.72)
-		for lado_tc: int in 2:
-			var sinal_tc: float = -1.0 if lado_tc == 0 else 1.0
-			var suf_tc: String = "E" if lado_tc == 0 else "D"
-			var de_t := Vector3(sinal_tc * 0.058 * wx_tc, 1.620, 0.000)
-			var ate_t := Vector3(sinal_tc * 0.021 * wx_tc, 1.492,
-				0.060 * wz_tc)
-			var tendao := CapsuleMesh.new()
-			tendao.radius = 0.0058 * escala
-			tendao.height = de_t.distance_to(ate_t) * escala
-			tendao.radial_segments = 8
-			var mi_tendao := _peca(anexo_tronco, "TendaoPescoco" + suf_tc,
-				tendao, _mat_cor((cores["pele"] as Color).darkened(0.13), 0.62),
-				((de_t + ate_t) * 0.5 - Vector3(0, 1.24, 0)) * escala,
-				Vector3.ONE)
-			mi_tendao.quaternion = Quaternion(Vector3.UP,
-				(ate_t - de_t).normalized())
-			var de_c := Vector3(sinal_tc * 0.018 * wx_tc, 1.515,
-				0.058 * wz_tc)
-			var ate_c := Vector3(sinal_tc * 0.135 * wx_tc, 1.500,
-				0.040 * wz_tc)
-			var clav := CapsuleMesh.new()
-			clav.radius = 0.0042 * escala
-			clav.height = de_c.distance_to(ate_c) * escala
-			clav.radial_segments = 8
-			var mi_clav := _peca(anexo_tronco, "Clavicula" + suf_tc, clav,
-				_mat_cor((cores["pele"] as Color).darkened(0.05), 0.58),
-				((de_c + ate_c) * 0.5 - Vector3(0, 1.24, 0)) * escala,
-				Vector3.ONE)
-			mi_clav.quaternion = Quaternion(Vector3.UP,
-				(ate_c - de_c).normalized())
 		# Unhas (50B): lamina palida sobre a ponta de cada dedo.
 		# As juntas dos dedos do conversor nao casam com a malha
 		# (dedos apontam p/ fora, juntas p/ baixo): a posicao vem da
@@ -1873,30 +1829,44 @@ static func montar(opcoes: Dictionary) -> Dictionary:
 					float(jb_unha[1]), float(jb_unha[2]))
 				var ponta: Vector3 = pontas_dedo[idx_unha] as Vector3
 				ponta.x *= sinal_unha
+				# 24h: a ponta medida e pre-encolhimento; aplicar o
+				# mesmo fator da malha (unha flutuava alem do dedo).
+				var jp_unha: Array = juntas_g["pulso_" + suf_unha]
+				var pulso_unha := Vector3(float(jp_unha[0]),
+					float(jp_unha[1]), float(jp_unha[2]))
+				# Onda 17: mesmo encurtamento axial da malha.
+				var jc_unha: Array = juntas_g["cotovelo_" + suf_unha]
+				var eixo_unha: Vector3 = (pulso_unha - Vector3(
+					float(jc_unha[0]), float(jc_unha[1]),
+					float(jc_unha[2]))).normalized()
+				var d_unha: Vector3 = ponta - pulso_unha
+				var axial_unha: Vector3 = eixo_unha \
+					* d_unha.dot(eixo_unha)
+				ponta = pulso_unha + axial_unha \
+					* (0.80 if feminino else 0.87) \
+					+ (d_unha - axial_unha) \
+					* (0.95 if feminino else 0.98)
+				ponta.y += 0.00225
 				# Frente 200: unha proporcional ao dedo (polegar
 				# larga, mindinho pequena), nao 10 clones.
 				var tam_unha: float = [1.25, 1.0, 1.08, 0.95, 0.78][idx_unha]
 				_peca(anexo_dedo,
 					"Unha" + dedo_unha.capitalize() + suf_unha.to_upper(),
-					_esfera(0.0055 * escala), mat_unha,
+					_esfera(0.0045 * escala), mat_unha,
 					(ponta - junta_base) * escala,
-					Vector3(1.15, 0.36, 0.85) * tam_unha)
+					Vector3(1.04, 0.205, 0.675) * tam_unha)
 		# Colar fino com pingente do Marley (referencia), sem logo:
 		# cordao inclinado acompanhando o peito, pingente encostado.
 		if id == "marley":
 			var mat_ouro: Material = _mat_cor(Color(0.74, 0.60, 0.32), 0.32)
 			var cordao := TorusMesh.new()
-			cordao.inner_radius = 0.068 * escala
-			cordao.outer_radius = 0.0715 * escala
+			cordao.inner_radius = 0.05265 * escala
+			cordao.outer_radius = 0.05525 * escala
 			cordao.rings = 32
 			cordao.ring_segments = 6
 			_peca(anexo_tronco, "Colar", cordao, mat_ouro,
-				Vector3(0, (1.478 - 1.24) * escala, 0.018 * escala),
-				Vector3(1.0, 1.0, 1.12), Vector3(0.38, 0, 0))
-			_peca(anexo_tronco, "Pingente", _esfera(0.0095 * escala),
-				mat_ouro,
-				Vector3(0, (1.398 - 1.24) * escala, 0.122 * escala),
-				Vector3(0.8, 1.15, 0.35))
+				Vector3(0, (1.492 - 1.24) * escala, 0.00915 * escala),
+				Vector3(0.99, 1.0, 1.05), Vector3(0.30, 0, 0))
 	return {
 		"raiz": raiz, "esqueleto": esqueleto, "ossos": ossos,
 		"malhas": malhas,

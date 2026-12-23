@@ -25,6 +25,7 @@ const Audio := preload("res://scripts/audio_sintetico.gd")
 const Prologo := preload("res://scripts/prologo.gd")
 const C := preload("res://scripts/construtor.gd")
 const Otimizacao := preload("res://scripts/otimizacao.gd")
+const Visual := preload("res://scripts/visual.gd")
 const CorpoHumano := preload("res://scripts/corpo_mint.gd")
 const Capitulo1 := preload("res://scripts/capitulo1.gd")
 # Integração (Frente H): IA/sistemas/core ligados de verdade no loop.
@@ -140,11 +141,98 @@ var _com_cafe: bool = false
 var _inspecao_t: float = 0.0
 var _inspecao_no: Node3D
 var _cafe_cutscene_t: float = 0.0
+# Micro-cutscene de inspecao em fases (Frente C 24h): pegar (mao
+# encontra a peca, ela desliza ate a frente do peito) -> examinar
+# (girar/devolver, tempo de leitura do texto) -> devolver (peca
+# volta ao transform original exato da meta). Pulavel em qualquer
+# fase, sem travar: devolver e curto e o 2o toque assenta ja.
+var _inspecao_fase: String = ""  # pegar/examinar/devolver
+var _inspecao_tipo: String = ""
+var _inspecao_pode_pegar: bool = false
+var _inspecao_giro_alvo: float = 0.0
+var _inspecao_de: Transform3D = Transform3D.IDENTITY
+var _inspecao_para: Transform3D = Transform3D.IDENTITY
+var _inspecao_centro_offset: Vector3 = Vector3.ZERO
+var _inspecao_centro_local: Vector3 = Vector3.ZERO
+var _inspecao_centro_alvo: Vector3 = Vector3.ZERO
+var _inspecao_giro_atual: float = 0.0
+var _inspecao_som_variacao: int = 0
+var _inspecao_vistos: Dictionary = {}  # nome -> vezes examinado
+var _inspecao_luz: OmniLight3D  # destaque quente na peca (onda 3)
+var _inspecionavel_atual: Node3D  # histerese do prompt
+var _janela_casa_no: Node3D  # cache: find_child por frame, nao
+var _virar_para_yaw: float = 0.0
+var _virar_para_t: float = 0.0
+var _cafe_fase: String = ""  # apoiar/beber (sequencial, nao junto)
+var _trilha_noite: Node  # controlador violao/piano (audio)
+var _cafe_trilha_pendente: bool = false
+var _saida_exploracao_t: float = -1.0  # fade de saida p/ cutscene
+var _andar_casa: int = -1  # 0 terreo, 1 escada, 2 segundo andar
+var _y_anterior_exploracao: float = 0.0
+var _escada_cafe_feita: bool = false
+var _escada_anim: String = ""  # subir/descer apoiado em curso
+var _escada_parado_t: float = 0.0  # idle no degrau (sentar)
+var _escada_sentado: bool = false
+var _patamar_feito: bool = false  # parar_patamar 1x por subida
+var _escada_yaw: float = 0.0
+# Onda 7: escada com corpo da onda 6 (escuta no degrau, sentar
+# de lado na segunda vez) e idle de exploracao (apoiar na
+# parede descansando depois de parado de verdade).
+var _escada_escuta_feita: bool = false
+var _escada_sentou_vezes: int = 0
+var _escada_sentado_lateral: bool = false
+var _exploracao_parado_t: float = 0.0
+var _exploracao_descanso_feito: bool = false
+var _andar_scan_t: float = 0.0  # throttle do andar da casa (perf)
+var _andar_scans: int = 0
+# Onda 8: caches de leitura da fala (expressao/gesto sao funcao
+# pura da legenda), grupo de inspecionaveis cacheado e throttle
+# do prompt da exploracao por nivel — contadores p/ QA medir.
+var _cache_expr_fala: Dictionary = {}
+var _cache_expr_fala_hits: int = 0
+var _cache_gesto_fala: Dictionary = {}
+var _cache_gesto_fala_hits: int = 0
+var _cache_emocao_acao: Dictionary = {}
+var _cache_emocao_acao_hits: int = 0
+var _celular_mao_t: float = 0.0  # perf onda 10: taxa por nivel
+var _celular_escritas: int = 0  # QA perf onda 10/11 (mao+mesa)
+var _celular_brilho_escritas: int = 0  # QA perf onda 12
+var _celular_brilho_t: float = 0.0
+var _celular_brilho_visto: float = -1.0
+var _celular_mesa_assentado: bool = false  # perf onda 11
+var _boca_escrita_t: float = 0.0  # perf onda 11: taxa por nivel
+var _boca_escritas: int = 0  # QA perf onda 11
+var _porta_pos_vista: Vector3 = Vector3.INF  # perf onda 10
+var _porta_yaw_visto: float = INF
+var _porta_escritas: int = 0  # QA perf onda 10
+var _luz_inspecao_t: float = 0.0
+var _luz_inspecao_escritas: int = 0
+var _duck_db_cache: float = 0.0
+var _duck_fator_cache: float = -1.0
+var _grupo_inspecao_cache: Array = []
+var _grupo_inspecao_scans: int = 0
+var _prompt_casa_t: float = 0.0
+var _prompt_casa_pos: Vector3 = Vector3.INF
+var _prompt_casa_scans: int = 0
+var _escritas_volume: int = 0  # QA perf: escritas de volume_db
+var _item_uso_seq: int = 0  # timer de item nao vaza pro proximo
+var _dialogo_cine: bool = false  # letterbox/cine do _dizer cutscene
+var _respiro_cam_t: float = 0.0
 var _gestos: Array = []
 var _agendadas: Array = []
 var _fade_vel: float = 0.55
+var _fade_de: float = 0.0
+var _fade_t: float = 1.0
+var _fade_dur: float = 0.0
+var _fade_alvo_visto: float = 0.0
+var _fade_vel_vista: float = 0.55
 var _flash_espera: float = 0.0
 var _tv_flicker_t: float = 0.0
+var _tv_flicker_escritas: int = 0  # QA perf onda 13
+var _luz_rosto_escrita_t: float = 0.0  # perf onda 14
+var _luz_rosto_escritas: int = 0  # QA perf onda 14
+var _lanterna_alcance_escritas: int = 0  # QA perf onda 15
+var _tv_flicker_escrita_t: float = 0.0
 # Encenação (correção visual): celular fino com tela acesa preso à mão
 # direita do Marley (osso pulso_d) ou pousado na mesa do jantar;
 # animações nomeadas com fallback p/ gesto.
@@ -156,7 +244,50 @@ var _celular_transicao: float = 1.0
 var _celular_de: Transform3D
 var _esqueleto_marley: Skeleton3D
 var _gesto_celular_t: float = 0.0
-var _anim_parar_em: Dictionary = {}  # ator -> s restantes p/ parar_animacao()
+var _anim_parar_em: Dictionary = {}
+# Onda 18: info_animacao monta Dictionary novo (contato/giro
+# duplicados) a cada chamada; o diretor chama por encenacao e
+# a def e a mesma p/ todo corpo — cache por nome, sem alocacao
+# repetida no frame da fala/inspecao. Sons no contato da onda
+# 17 contam p/ QA medir a sincronia sem ouvir.
+var _info_anim_cache: Dictionary = {}
+var _info_anim_cache_hits: int = 0
+var _sons_contato18: int = 0
+var _virar180_t: float = -1.0  # >=0: virar_180_mixamo em curso
+var _virar180_yaw0: float = 0.0
+var _virar180_sinal: float = 1.0
+var _virar180_giro: Array = []  # ator -> s restantes p/ parar_animacao()
+# Onda 16 Mixamo: contexto do assento por ator (mesa/sofa) pro
+# falante sentado conversar com o clipe certo; celular ambiente
+# da Marquise na exploracao; Kaick juntando/parando/virando.
+var _assento_contexto: Dictionary = {}
+var _celular_ambiente_t: float = 18.0
+var _kaick_modo_anterior: String = ""
+var _kaick_vel_anterior: float = 0.0
+var _kaick_juntar_cd: float = 0.0
+var _kaick_juntar_vezes: int = 0
+var _kaick_virar_t: float = -1.0
+var _kaick_virar_yaw0: float = 0.0
+var _kaick_virar_giro: Array = []
+var _kaick_virar_cd: float = 0.0
+# Onda 4 perf: ponto do cafe cacheado (grupo nao varre por frame)
+# e scan de inspecionavel com throttle no prompt da exploracao.
+var _ponto_cafe_cache: Vector3 = Vector3.INF
+var _inspecao_scan_t: float = 0.0
+var _inspecao_scans: int = 0
+var _inspecao_scan_pos: Vector3 = Vector3.INF
+var _inspecao_scan_yaw: float = 0.0
+# Onda 5: giro da inspecao conta p/ segunda acao por tipo;
+# throttles de CPU por nivel (scan de interacao/sistemas
+# lentos) com contadores pra QA medir sem chutar.
+var _inspecao_giros: int = 0
+var _interacao_scan_t: float = 0.0
+var _interacao_scans: int = 0
+var _interacao_scan_pos: Vector3 = Vector3.INF
+var _interacao_scan_chave: String = ""
+var _sistemas_lentos_t: float = 0.0
+var _sistemas_lentos_rodadas: int = 0
+var _kaick_subpassos_ultimo: int = 0
 const SENTADO_Y: float = 0.06  # compensa bacia sentada afundada no assento
 const CELULAR_MESA_POS := Vector3(2.8, 0.758, -12.92)
 # Animação nomeada (frente de personagens) -> gesto atual equivalente,
@@ -338,6 +469,14 @@ func _ready() -> void:
 	_hud.montar()
 	_hud.interagir_pressionado.connect(_interagir)
 	_hud.pausa_pressionado.connect(_alternar_pausa)
+	# Girar/Devolver da inspecao: os sinais existiam no HUD mas
+	# ninguem ouvia — os botoes eram decoracao.
+	if _hud.has_signal("inspecao_girar"):
+		_hud.inspecao_girar.connect(
+			func() -> void: _girar_inspecao(1.0))
+		_hud.inspecao_girar_esquerda.connect(
+			func() -> void: _girar_inspecao(-1.0))
+		_hud.inspecao_devolver.connect(_devolver_inspecao)
 	_montar_pausa()
 	_montar_audio()
 	_montar_marta()
@@ -352,6 +491,9 @@ func _ready() -> void:
 	_marley.pousou.connect(_ao_pousar)
 	_marley.escalada_evento.connect(_ao_evento_escalada)
 	Config.aplicar_qualidade()
+	# Trilha noite/cafe pre-aquecida no carregamento: entrar() na
+	# janela nao sintetiza 40 s de audio no frame da cutscene.
+	call_deferred("_preaquecer_trilha")
 	# Sons de movimento (passo/escalada/pouso) são do player (pool próprio,
 	# superfície e fase sincronizadas) — não duplicar aqui.
 	Config.qualidade_mudou.connect(_ao_mudar_qualidade)
@@ -384,6 +526,12 @@ func _ready() -> void:
 		_restaurar_checkpoint(salvo)
 	else:
 		_iniciar_prologo()
+
+
+func _preaquecer_trilha() -> void:
+	# Async (worker): o deferred sincronico travava segundos no
+	# carregamento; a camada "completa" fria travava na janela.
+	Audio.preaquecer_trilha_async()
 
 
 func _registrar_lod_personagem(corpo: Node, prioridade: int) -> void:
@@ -459,10 +607,38 @@ func _agendar_preaquecimento_personagens() -> void:
 
 ## Qualidade manda no LOD do Marley (perto >100k só com folga).
 func _ao_mudar_qualidade(nivel: int) -> void:
+	# Onda 15: alcance da lanterna acompanha o nivel na
+	# troca (antes so nascia com o nivel do montar; baixar
+	# pra Baixa no meio do capitulo mantinha o feixe da
+	# Alta). Assentado nao reescreve.
+	if _lanterna != null:
+		var alcance_novo: float = Otimizacao.alcance_lanterna(nivel)
+		if not is_equal_approx(alcance_novo, _lanterna.spot_range):
+			_lanterna.spot_range = alcance_novo
+			_lanterna_alcance_escritas += 1
 	if _corpo_marley != null and _corpo_marley.has_method("definir_lod"):
 		_corpo_marley.definir_lod("perto" if nivel >= 1 else "medio")
 	if _voz_dialogo != null:
 		_voz_dialogo.definir_qualidade(nivel)
+	# Trocar de nivel invalida o pre-aquecimento (a chave da voz
+	# carrega a qualidade): reagenda async as falas da fila e o
+	# proximo passo do prologo, senao a proxima fala sintetiza
+	# fria sincrona no frame da legenda (onda 3).
+	# Onda 17: mesmo teto do _dizer — trocar de nivel no
+	# meio de cutscene longa enfileirava a cena inteira no
+	# worker (disputa de CPU com o jogo); o intervalo entre
+	# falas pre-aquece a seguinte de qualquer forma.
+	var teto_qual: int = _teto_preaquecer_voz(nivel)
+	for i_qual: int in mini(teto_qual, _falas.size()):
+		var fala: Array = _falas[i_qual]
+		_preaquecer_voz_boca(String(fala[0]),
+			maxf(float(fala[1]),
+				Prologo.duracao_legenda(String(fala[0]))), "neutro")
+	if _etapa == Etapa.PROLOGO and _passo_i + 1 < _passos.size():
+		var proximo: Array = _passos[_passo_i + 1]
+		_preaquecer_voz_boca(String(proximo[1]),
+			Prologo.duracao_exibicao(proximo),
+			_emocao_da_acao(String(proximo[4])))
 
 
 func _montar_audio() -> void:
@@ -490,6 +666,13 @@ func _montar_audio() -> void:
 	# Ducking continua do gameplay.
 	_voz_dialogo = Audio.criar_voz_dialogo()
 	add_child(_voz_dialogo)
+	# Trilha da noite por camadas (violao na casa, piano assume
+	# na janela): controlador com fade/duck proprios. Antes o
+	# cafe tocava "completa" no _som_camada e o loop principal
+	# sobrescrevia o volume com _camada_db todo frame.
+	_trilha_noite = Audio.criar_trilha_noite()
+	_trilha_noite.volume_db = -17.0
+	add_child(_trilha_noite)
 	_voz_dialogo.definir_qualidade(Config.nivel_atual())
 	Audio.preaquecer_ambiente_cidade(true, "casa")
 	Audio.preaquecer_ambiente_cidade(false, "casa")
@@ -499,6 +682,25 @@ func _montar_audio() -> void:
 ## sem marcador, neutro aqui — quem toca infere do texto da legenda
 ## (_emocao_resolvida). Roteiro intacto: a voz interpreta, não edita.
 func _emocao_da_acao(acao: String) -> String:
+	# Perf (onda 9): leitura pura da acao cacheada por
+	# texto exato (teto 32, despeja metade) — a cadeia
+	# de ~70 "in" nao roda de novo a cada fala do passo.
+	if _cache_emocao_acao.has(acao):
+		_cache_emocao_acao_hits += 1
+		# Perf (onda 10): hit promove pra cauda (LRU).
+		var guardada_acao: String = String(_cache_emocao_acao[acao])
+		_cache_emocao_acao.erase(acao)
+		_cache_emocao_acao[acao] = guardada_acao
+		return guardada_acao
+	var resultado: String = _emocao_da_acao_sem_cache(acao)
+	if _cache_emocao_acao.size() >= 32:
+		for chave: String in _cache_emocao_acao.keys().slice(0, 16):
+			_cache_emocao_acao.erase(chave)
+	_cache_emocao_acao[acao] = resultado
+	return resultado
+
+
+func _emocao_da_acao_sem_cache(acao: String) -> String:
 	if "expr_medo" in acao:
 		return "medo"
 	if "expr_tristeza" in acao or "expr_sofrimento" in acao:
@@ -515,6 +717,228 @@ func _emocao_da_acao(acao: String) -> String:
 		return "cansaco"
 	if "expr_urgencia" in acao:
 		return "urgencia"
+	# Expressoes das ondas 2-3 viram emocao de voz propria
+	# (audio_sintetico EMOCOES_VOZ), nao caem no neutro.
+	if "expr_ansiedade" in acao:
+		return "ansiedade"
+	if "expr_panico" in acao:
+		return "panico"
+	if "expr_luto" in acao:
+		return "choro"
+	if "expr_culpa" in acao:
+		return "culpa"
+	if "expr_frustracao" in acao:
+		return "frustracao"
+	# Determinacao de estudo (onda 14) antes da generica:
+	# "expr_determinacao_estudo" contem "expr_determinacao".
+	if "expr_determinacao_estudo" in acao:
+		return "determinacao_estudo"
+	if "expr_determinacao" in acao or "expr_orgulho" in acao:
+		return "determinacao"
+	if "expr_esperanca" in acao:
+		return "esperanca"
+	if "expr_gratidao" in acao:
+		return "gratidao"
+	if "expr_ternura" in acao:
+		return "carinho"
+	if "expr_serenidade" in acao:
+		return "serenidade"
+	if "expr_curiosidade" in acao:
+		return "curiosidade"
+	if "expr_nojo" in acao:
+		return "nojo"
+	if "expr_tedio" in acao:
+		return "cansaco"
+	# Expressoes da onda 4 viram emocao de voz propria (onda 5).
+	if "expr_saudade" in acao:
+		return "saudade"
+	if "expr_desamparo" in acao:
+		return "desamparo"
+	if "expr_teimosia" in acao:
+		return "teimosia"
+	if "expr_impaciencia" in acao:
+		return "impaciencia"
+	if "expr_duvida" in acao:
+		return "duvida"
+	if "expr_confianca" in acao:
+		return "confianca"
+	# Sonolencia (onda 11) antes do sono: "expr_sonolencia"
+	# contem "expr_sono" como substring.
+	if "expr_sonolencia" in acao:
+		return "sonolencia"
+	if "expr_sono" in acao:
+		return "sono"
+	if "expr_frio" in acao:
+		return "frio"
+	# Expressoes da onda 5 viram emocao de voz propria (onda 6;
+	# carinho ja existia e esta acima).
+	if "expr_desespero" in acao:
+		return "desespero"
+	if "expr_coragem" in acao:
+		return "coragem"
+	if "expr_irritacao" in acao:
+		return "irritacao"
+	if "expr_alerta" in acao:
+		return "alerta"
+	if "expr_calor" in acao:
+		return "calor"
+	if "expr_fome" in acao:
+		return "fome"
+	if "expr_sede" in acao:
+		return "sede"
+	# Expressoes da onda 6 viram emocao de voz propria (onda 7).
+	if "expr_admiracao" in acao:
+		return "admiracao"
+	if "expr_desapontamento" in acao:
+		return "desapontamento"
+	if "expr_empolgacao" in acao:
+		return "empolgacao"
+	if "expr_constrangimento" in acao:
+		return "constrangimento"
+	if "expr_enjoo" in acao:
+		return "enjoo"
+	if "expr_pressa" in acao:
+		return "pressa"
+	if "expr_dor_contida" in acao:
+		return "dor_contida"
+	if "expr_vigilia" in acao:
+		return "vigilia"
+	# Expressoes da onda 7 viram emocao de voz propria (onda 8).
+	if "expr_melancolia" in acao:
+		return "melancolia"
+	if "expr_euforia" in acao:
+		return "euforia"
+	if "expr_timidez" in acao:
+		return "timidez"
+	if "expr_preocupacao" in acao:
+		return "preocupacao"
+	if "expr_assombro" in acao:
+		return "assombro"
+	if "expr_resignacao" in acao:
+		return "resignacao"
+	if "expr_saciedade" in acao:
+		return "saciedade"
+	if "expr_desdem" in acao:
+		return "desdem"
+	# Expressoes da onda 8 viram emocao de voz propria (onda 9).
+	if "expr_nostalgia" in acao:
+		return "nostalgia"
+	if "expr_encanto" in acao:
+		return "encanto"
+	if "expr_apreensao" in acao:
+		return "apreensao"
+	if "expr_contemplacao" in acao:
+		return "contemplacao"
+	if "expr_arrependimento" in acao:
+		return "arrependimento"
+	if "expr_incredulidade" in acao:
+		return "incredulidade"
+	if "expr_satisfacao" in acao:
+		return "satisfacao"
+	if "expr_acolhimento" in acao:
+		return "acolhimento"
+	# Expressoes da onda 9 viram emocao de voz propria (onda 10).
+	if "expr_entusiasmo" in acao:
+		return "entusiasmo"
+	if "expr_hesitacao" in acao:
+		return "hesitacao"
+	if "expr_protecao" in acao:
+		return "protecao"
+	if "expr_despedida" in acao:
+		return "despedida"
+	if "expr_reencontro" in acao:
+		return "reencontro"
+	if "expr_apetite" in acao:
+		return "apetite"
+	if "expr_descanso" in acao:
+		return "descanso"
+	if "expr_pertencimento" in acao:
+		return "pertencimento"
+	# Expressoes da onda 10 viram emocao de voz propria (onda 11).
+	if "expr_aconchego" in acao:
+		return "aconchego"
+	if "expr_inquietacao" in acao:
+		return "inquietacao"
+	if "expr_devaneio" in acao:
+		return "devaneio"
+	if "expr_cumplicidade" in acao:
+		return "cumplicidade"
+	if "expr_estranheza" in acao:
+		return "estranheza"
+	if "expr_mansidao" in acao:
+		return "mansidao"
+	if "expr_aperto_peito" in acao:
+		return "aperto_peito"
+	if "expr_leveza" in acao:
+		return "leveza"
+	# Expressoes da onda 11 viram emocao de voz propria (onda 12).
+	if "expr_abrigo" in acao:
+		return "abrigo"
+	if "expr_sobressalto" in acao:
+		return "sobressalto"
+	if "expr_intimidade" in acao:
+		return "intimidade"
+	if "expr_pudor" in acao:
+		return "pudor"
+	if "expr_desvelo" in acao:
+		return "desvelo"
+	if "expr_quietude" in acao:
+		return "quietude"
+	if "expr_aguardo" in acao:
+		return "aguardo"
+	# Expressoes da onda 12 viram emocao de voz propria
+	# (onda 13).
+	if "expr_realizacao" in acao:
+		return "realizacao"
+	if "expr_desafogo" in acao:
+		return "desafogo"
+	if "expr_empenho" in acao:
+		return "empenho"
+	if "expr_distracao" in acao:
+		return "distracao"
+	if "expr_perplexidade" in acao:
+		return "perplexidade"
+	if "expr_zelo" in acao:
+		return "zelo"
+	if "expr_afobacao" in acao:
+		return "afobacao"
+	if "expr_relaxamento" in acao:
+		return "relaxamento"
+	# Expressoes da onda 13 viram emocao de voz propria
+	# (onda 14).
+	if "expr_contentamento" in acao:
+		return "contentamento"
+	if "expr_sossego" in acao:
+		return "sossego"
+	if "expr_expectativa" in acao:
+		return "expectativa"
+	if "expr_cordialidade" in acao:
+		return "cordialidade"
+	if "expr_atencao" in acao:
+		return "atencao"
+	if "expr_receio" in acao:
+		return "receio"
+	if "expr_descontracao" in acao:
+		return "descontracao"
+	if "expr_apreco" in acao:
+		return "apreco"
+	# Expressoes da onda 14 viram emocao de voz propria
+	# (onda 15): rosto e voz dizem a mesma coisa.
+	if "expr_foco_estudo" in acao:
+		return "foco_estudo"
+	if "expr_interesse" in acao:
+		return "interesse"
+	if "expr_compreensao" in acao:
+		return "compreensao"
+	if "expr_confusao_estudo" in acao:
+		return "confusao_estudo"
+	if "expr_esforco_mental" in acao:
+		return "esforco_mental"
+	if "expr_alivio_estudo" in acao:
+		return "alivio_estudo"
+	if "expr_espanto_estudo" in acao:
+		return "espanto_estudo"
+	# determinacao_estudo lida antes da generica, acima.
 	return "neutro"
 
 
@@ -572,6 +996,11 @@ func _envelope_da_voz(legenda: String, duracao: float,
 	var chave: String = "%s|%.1f|%s|%d" % [legenda,
 		snappedf(duracao, 0.1), emocao, Config.nivel_atual()]
 	if _boca_cache.has(chave):
+		# Perf (onda 11): hit promove pra cauda (LRU) — o
+		# envelope da fala repetida da cena nao e despejado
+		# pela fala antiga so por ter nascido cedo.
+		_boca_cache_ordem.erase(chave)
+		_boca_cache_ordem.append(chave)
 		return _boca_cache[chave]
 	var envelope := PackedFloat32Array()
 	var stream: AudioStreamWAV = Audio.voz_fala("", legenda,
@@ -601,15 +1030,30 @@ func _envelope_da_voz(legenda: String, duracao: float,
 	return envelope
 
 
-## Pré-aquece voz + envelope no intervalo (custo fora do frame em
-## que a legenda entra, como a síntese já fazia).
+## Pre-aquece a voz no worker (onda 3): antes a sintese fria
+## sincrona de 124-177ms caia no frame do intervalo. O envelope
+## da boca nasce no tocar, varrendo o PCM ja em cache (stride 3,
+## ~1-3ms) — barato perto da sintese que saiu da main thread.
+## Quantas falas futuras pre-aquecer de uma vez por nivel
+## grafico: o worker e 1 por vez e disputa CPU com o jogo —
+## na Baixa (aparelho fraco) so as 2 proximas; o intervalo
+## entre falas pre-aquece a seguinte, nenhuma fala fica fria
+## por falta de fila, so nao enfileira a cena inteira.
+func _teto_preaquecer_voz(nivel: int) -> int:
+	match clampi(nivel, 0, 2):
+		0:
+			return 2
+		1:
+			return 4
+		_:
+			return 99
+
+
 func _preaquecer_voz_boca(legenda: String, duracao: float,
 		emocao: String) -> void:
 	emocao = _emocao_resolvida(legenda, emocao)
-	Audio.preaquecer_voz("", legenda, duracao, emocao,
+	Audio.preaquecer_voz_async("", legenda, duracao, emocao,
 		Config.nivel_atual())
-	if _corpo_falante(legenda) != null:
-		_envelope_da_voz(legenda, duracao, emocao)
 
 
 ## Toca a voz da legenda e liga a boca de quem fala no envelope
@@ -669,7 +1113,16 @@ func _atualizar_boca(delta: float) -> void:
 	if bin_i >= _boca_envelope.size():
 		_desligar_boca()
 		return
+	# Perf (onda 11): amplitude escrita na taxa do nivel
+	# (otimizacao fonte unica); o bin anda pelo relogio
+	# real, so a escrita respira na Baixa/Media.
+	_boca_escrita_t = maxf(0.0, _boca_escrita_t - delta)
+	if _boca_escrita_t > 0.0:
+		return
+	_boca_escrita_t = Otimizacao.intervalo_boca_amplitude(
+		Config.nivel_atual())
 	_boca_corpo.definir_fala_amplitude(_boca_envelope[bin_i])
+	_boca_escritas += 1
 
 
 ## Liga era/área do ambiente da cidade (só chama em mudança).
@@ -1003,11 +1456,25 @@ func _pegar_pickup(id: String) -> void:
 			"kit_incompleto":
 				aviso_loot = "Kit incompleto: álcool completa ele (pausa)."
 		_hud.mostrar_aviso(aviso_loot, 3.4, true)
+		_animacao("marley", "pegar_objeto")
 		_salvar_checkpoint()
 		return
 	pickup["pego"] = true
 	(pickup["no"] as Node3D).visible = false
 	_som_espacial(Audio.interagir_pegar(), _marley.global_position, -14.0)
+	# Corpo pega o que a mao pegou (ondas 2-3): kit pesado nas
+	# duas maos, espingarda acomodada nos bracos, resto examina.
+	match id:
+		"kit_medico":
+			_animacao("marley", "pegar_caixa_chao")
+		"espingarda":
+			_animacao("marley", "segurar_caixa")
+		"pistola":
+			_animacao("marley", "inspecionar_objeto")
+			if _corpo_marley != null:
+				_corpo_marley.set("gesto_pedido", "expr_ansiedade")
+		_:
+			_animacao("marley", "inspecionar_objeto")
 	match id:
 		"mascara":
 			_jog.inventario.adicionar("mascara", 1)
@@ -1054,7 +1521,9 @@ func _montar_lanterna_e_luz() -> void:
 	_lanterna.rotation.y = PI  # frente do personagem é +Z; spot mira -Z
 	_lanterna.light_color = Color(1.0, 0.92, 0.78)
 	_lanterna.light_energy = 2.4
-	_lanterna.spot_range = 15.0
+	# Alcance por nivel (onda 7): Baixa feixe mais curto.
+	_lanterna.spot_range = Otimizacao.alcance_lanterna(
+		Config.nivel_atual())
 	_lanterna.spot_angle = 40.0
 	_lanterna.spot_attenuation = 1.1
 	_lanterna.shadow_enabled = false
@@ -1081,6 +1550,21 @@ func _definir_lanterna(acesa: bool) -> void:
 	_lanterna_acesa = acesa
 	_lanterna.visible = acesa
 	_tocar_extra(Audio.lanterna_clique(), -14.0)
+	if _etapa != Etapa.PROLOGO and not _em_cutscene \
+			and _corpo_marley != null \
+			and String(_corpo_marley.get("animacao_atual")) == "":
+		# Onda 5: polegar no interruptor e feixe levantado;
+		# ao acender, varre os dois lados conferindo o escuro
+		# (loop curto pelo parar agendado do _animacao).
+		_animacao("marley",
+			"acender_lanterna" if acesa else "apagar_lanterna")
+		if acesa:
+			_rota_agendar(2.6, func() -> void:
+				if _lanterna_acesa and not _em_cutscene \
+						and _etapa != Etapa.PROLOGO \
+						and String(_corpo_marley.get(
+							"animacao_atual")) == "":
+					_animacao("marley", "varrer_lanterna"))
 
 
 # ------------------------------------------------- integração (Frente H)
@@ -1239,14 +1723,144 @@ func _registrar_interagiveis() -> void:
 		{"raio_m": 2.6, "prioridade": 3, "texto": "Ajudar a vizinha"})
 
 
-func _ao_item_usado(_item: String) -> void:
+func _ao_item_usado(item: String) -> void:
 	_tocar_extra(Audio.interagir_pegar(), -16.0)
+	# Usar item mora no corpo (onda 4): curativo enrola a
+	# atadura, agua abre a garrafa e fecha depois, comida
+	# corta o pao. So com o corpo livre e fora de cutscene —
+	# nunca rouba a animacao da cena.
+	if _etapa == Etapa.PROLOGO or _em_cutscene \
+			or _corpo_marley == null \
+			or String(_corpo_marley.get("animacao_atual")) != "":
+		return
+	# Sequencia do uso (onda 7): timer do item anterior
+	# (enxaguar a boca da agua) nao dispara no meio do
+	# proximo item (comer) se o jogador encadear usos.
+	_item_uso_seq += 1
+	var seq_uso: int = _item_uso_seq
+	match item:
+		"kit_medico", "bandagem":
+			# Tira o kit da mochila antes do curativo
+			# (onda 5); dor contida no rosto (onda 6).
+			_animacao("marley", "tirar_item_mochila")
+			if _corpo_marley != null:
+				_corpo_marley.set("gesto_pedido",
+					"expr_dor_contida")
+			_rota_agendar(2.8, func() -> void:
+				if seq_uso == _item_uso_seq and _etapa != Etapa.PROLOGO \
+						and not _em_cutscene \
+						and String(_corpo_marley.get(
+							"animacao_atual")) == "":
+					_animacao("marley", "fazer_curativo")
+					# Curativo feito: arrependimento do
+					# descuido (onda 8).
+					_corpo_marley.set("gesto_pedido",
+						"expr_arrependimento"))
+		"agua":
+			# Abre, bebe do cantil com a cabeca pra tras e
+			# fecha (onda 5) — sede no rosto durante o gole.
+			_animacao("marley", "abrir_garrafa")
+			if _corpo_marley != null:
+				_corpo_marley.set("gesto_pedido", "expr_sede")
+			_rota_agendar(2.2, func() -> void:
+				if seq_uso == _item_uso_seq and _etapa != Etapa.PROLOGO \
+						and not _em_cutscene \
+						and String(_corpo_marley.get(
+							"animacao_atual")) == "":
+					_animacao("marley", "beber_cantil"))
+			# Fecha depois do gole (loop do cantil para ~8,2s;
+			# fechar aos 6,4s era barrado pelo corpo ocupado).
+			_rota_agendar(8.6, func() -> void:
+				if seq_uso == _item_uso_seq and _etapa != Etapa.PROLOGO \
+						and not _em_cutscene \
+						and String(_corpo_marley.get(
+							"animacao_atual")) in ["",
+							"beber_cantil"]:
+					_animacao("marley", "fechar_garrafa"))
+			# Enxagua a boca depois do gole (onda 6):
+			# poeira de cinza sai da garganta.
+			_rota_agendar(11.4, func() -> void:
+				if seq_uso == _item_uso_seq and _etapa != Etapa.PROLOGO \
+						and not _em_cutscene \
+						and String(_corpo_marley.get(
+							"animacao_atual")) == "":
+					_animacao("marley", "enxaguar_boca")
+					# Sede matada: satisfacao (onda 8).
+					_corpo_marley.set("gesto_pedido",
+						"expr_satisfacao"))
+			# Boca limpa de cinza: leveza (onda 10) depois
+			# da satisfacao, guardada pela sequencia do item.
+			_rota_agendar(14.4, func() -> void:
+				if seq_uso == _item_uso_seq and _etapa != Etapa.PROLOGO \
+						and not _em_cutscene \
+						and _corpo_marley != null:
+					_corpo_marley.set("gesto_pedido",
+						"expr_leveza"))
+			# Garganta limpa assenta: quietude (onda 11)
+			# depois da leveza, guardada pela sequencia.
+			_rota_agendar(20.4, func() -> void:
+				if seq_uso == _item_uso_seq and _etapa != Etapa.PROLOGO \
+						and not _em_cutscene \
+						and _corpo_marley != null:
+					_corpo_marley.set("gesto_pedido",
+						"expr_quietude"))
+			# Corpo solta de vez: relaxamento (onda 12)
+			# depois da quietude, guardado pela sequencia.
+			_rota_agendar(26.4, func() -> void:
+				if seq_uso == _item_uso_seq and _etapa != Etapa.PROLOGO \
+						and not _em_cutscene \
+						and _corpo_marley != null:
+					_corpo_marley.set("gesto_pedido",
+						"expr_relaxamento"))
+			# Garganta limpa: sossego (onda 13) depois
+			# do relaxamento, guardado pela sequencia.
+			_rota_agendar(32.4, func() -> void:
+				if seq_uso == _item_uso_seq and _etapa != Etapa.PROLOGO \
+						and not _em_cutscene \
+						and _corpo_marley != null:
+					_corpo_marley.set("gesto_pedido",
+						"expr_sossego"))
+			# Corpo solta: alivio de estudo (onda 14)
+			# depois do sossego, guardado pela sequencia.
+			_rota_agendar(38.4, func() -> void:
+				if seq_uso == _item_uso_seq and _etapa != Etapa.PROLOGO \
+						and not _em_cutscene \
+						and _corpo_marley != null:
+					_corpo_marley.set("gesto_pedido",
+						"expr_alivio_estudo"))
+		"comida":
+			# Abre a lata na pinca antes de comer (onda 5);
+			# comer_lata nasce sentado, entao em pe ele corta
+			# o pao como antes — fome no rosto na abertura.
+			_animacao("marley", "abrir_lata")
+			if _corpo_marley != null:
+				_corpo_marley.set("gesto_pedido", "expr_fome")
+			_rota_agendar(2.8, func() -> void:
+				if seq_uso == _item_uso_seq and _etapa != Etapa.PROLOGO \
+						and not _em_cutscene \
+						and String(_corpo_marley.get(
+							"animacao_atual")) == "":
+					_animacao("marley", "cortar_pao")
+					# Comeu: satisfacao (onda 8), nao fome.
+					_corpo_marley.set("gesto_pedido",
+						"expr_satisfacao"))
+			# Cheiro da comida: apetite (onda 9) antes do
+			# proximo gole/mordida, guardado pela sequencia.
+			_rota_agendar(5.8, func() -> void:
+				if seq_uso == _item_uso_seq and _etapa != Etapa.PROLOGO \
+						and not _em_cutscene \
+						and _corpo_marley != null:
+					_corpo_marley.set("gesto_pedido",
+						"expr_apetite"))
 
 
 func _ao_sangramento_mudou(ativo: bool, _taxa: float) -> void:
 	if _hud == null:
 		return
 	if ativo:
+		if _corpo_marley != null and not _em_cutscene:
+			_corpo_marley.set("gesto_pedido",
+				"expr_dor_contida")
 		_hud.mostrar_aviso(
 			"Sangrando — bandagem ou kit estanca (pausa).", 3.6, false)
 	else:
@@ -1257,6 +1871,10 @@ func _ao_efeito_interrompido(fonte: String) -> void:
 	if _hud == null:
 		return
 	var nome: String = "comida" if fonte == "comida" else "água"
+	if _corpo_marley != null and not _em_cutscene:
+		# Golpe cortou o efeito: arrependimento (onda 8).
+		_corpo_marley.set("gesto_pedido",
+			"expr_arrependimento")
 	_hud.mostrar_aviso(
 		"O golpe cortou o efeito da %s." % nome, 3.0, false)
 
@@ -1266,12 +1884,63 @@ func _ao_sintomas_mudaram(sintomas: Dictionary) -> void:
 		return
 	match String(sintomas.get("faixa", "")):
 		"exposto":
+			if _corpo_marley != null and not _em_cutscene:
+				# Ar pesado: apreensao (onda 8); mao
+				# protege a boca em seguida (onda 9).
+				_corpo_marley.set("gesto_pedido",
+					"expr_apreensao")
+				_rota_agendar(3.0, func() -> void:
+					if not _em_cutscene \
+							and _corpo_marley != null:
+						_corpo_marley.set("gesto_pedido",
+							"expr_protecao"))
+				# Ar pesado nao solta: aperto no peito
+				# (onda 10) depois da protecao.
+				_rota_agendar(6.0, func() -> void:
+					if not _em_cutscene \
+							and _corpo_marley != null:
+						_corpo_marley.set("gesto_pedido",
+							"expr_aperto_peito"))
+				# Espera o ar limpar: aguardo (onda 11)
+				# depois do aperto no peito.
+				_rota_agendar(9.0, func() -> void:
+					if not _em_cutscene \
+							and _corpo_marley != null:
+						_corpo_marley.set("gesto_pedido",
+							"expr_aguardo"))
+				# Olhar vaga esperando o ar: distracao
+				# (onda 12) depois do aguardo.
+				_rota_agendar(12.0, func() -> void:
+					if not _em_cutscene \
+							and _corpo_marley != null:
+						_corpo_marley.set("gesto_pedido",
+							"expr_distracao"))
+				# Ar nao limpa: receio (onda 13) depois
+				# da distracao, guardado pela cutscene.
+				_rota_agendar(15.0, func() -> void:
+					if not _em_cutscene \
+							and _corpo_marley != null:
+						_corpo_marley.set("gesto_pedido",
+							"expr_receio"))
+				# Forca o ar: esforco mental (onda 14)
+				# depois do receio, guardado pela cutscene.
+				_rota_agendar(18.0, func() -> void:
+					if not _em_cutscene \
+							and _corpo_marley != null:
+						_corpo_marley.set("gesto_pedido",
+							"expr_esforco_mental"))
 			_hud.mostrar_aviso(
 				"Ar pesado na garganta. Máscara ajuda.", 3.4, false)
 		"contaminado":
+			if _corpo_marley != null and not _em_cutscene:
+				_corpo_marley.set("gesto_pedido",
+					"expr_apreensao")
 			_hud.mostrar_aviso(
 				"Contaminação subindo — mira e passo pesam.", 3.6, false)
 		"critico":
+			if _corpo_marley != null and not _em_cutscene:
+				_corpo_marley.set("gesto_pedido",
+					"expr_enjoo")
 			_hud.mostrar_aviso(
 				"Contaminação crítica. Sai daqui e se trata.", 3.8, false)
 
@@ -1281,6 +1950,14 @@ func _ao_peso_mudou(_peso_kg: float, fracao: float) -> void:
 	# item); aliviar a mochila rearma o aviso.
 	if fracao > 1.0 and not _sobrecarregado_avisado:
 		_sobrecarregado_avisado = true
+		# Peso esquenta: enrola a manga e calor no rosto
+		# (onda 5), so com o corpo livre fora de cutscene.
+		if _etapa != Etapa.PROLOGO and not _em_cutscene \
+				and _corpo_marley != null \
+				and String(_corpo_marley.get(
+					"animacao_atual")) == "":
+			_animacao("marley", "enrolar_manga")
+			_corpo_marley.set("gesto_pedido", "expr_calor")
 		if _hud != null:
 			_hud.mostrar_aviso(
 				"Mochila pesada demais — o passo arrasta.", 3.4, false)
@@ -1330,6 +2007,9 @@ func _ao_ataque_contaminado(dano: float, no: Node3D) -> void:
 
 func _ao_contaminado_atacar(no: Node3D) -> void:
 	_som_espacial(Audio.contaminado_ataque(), no.global_position, -9.0)
+	# Susto do bote: assombro (onda 7), fora de cutscene.
+	if _corpo_marley != null and not _em_cutscene:
+		_corpo_marley.set("gesto_pedido", "expr_assombro")
 
 
 func _ao_contaminado_estado(_de: int, para: int, no: Node3D) -> void:
@@ -1739,19 +2419,49 @@ func _montar_celular() -> void:
 func _corpo_de(nome: String) -> Node:
 	if nome == "marley":
 		return _corpo_marley
+	if nome == "kaick":
+		# Kaick nao mora em _atores (montado na rota do Farol):
+		# sem isto _animacao("kaick", ...) era no-op silencioso.
+		return _kaick
 	return _atores.get(nome)
 
 
 ## Senta/levanta com o ajuste de altura do assento (bacia sentada do
 ## personagem fica em 0,46 e afundava no assento de 0,48/sofá 0,50;
 ## +6cm põe o quadril no assento sem flutuar o pé de forma visível).
-func _sentar_ator(nome: String, sentado: bool) -> void:
+func _sentar_ator(nome: String, sentado: bool,
+		contexto: String = "") -> void:
 	var corpo: Node = _corpo_de(nome)
 	if corpo != null:
 		corpo.set("sentado", sentado)
 	var ator: Node3D = _marley if nome == "marley" else _atores.get(nome)
 	if ator != null:
 		ator.position.y = SENTADO_Y if sentado else 0.0
+	# Onda 16: onde o ator sentou (mesa da janta x sofa) decide
+	# o clipe de conversa do falante; levantar limpa o contexto.
+	if sentado and contexto != "":
+		_assento_contexto[nome] = contexto
+	elif not sentado:
+		_assento_contexto.erase(nome)
+
+
+## Contexto do assento: declarado pelo diretor; sem declaracao,
+## a posicao real decide (mesa 3,1/-13,4, sofa -2,6/-9,3) — QA e
+## qualquer sentada fora do roteiro caem no clipe certo igual.
+func _contexto_assento(nome: String) -> String:
+	var declarado: String = String(_assento_contexto.get(nome, ""))
+	if declarado != "":
+		return declarado
+	var ator: Node3D = _marley if nome == "marley" \
+		else _atores.get(nome)
+	if ator == null:
+		return ""
+	var pos: Vector3 = ator.global_position
+	if Vector2(pos.x - 3.1, pos.z + 13.4).length() < 2.3:
+		return "mesa"
+	if Vector2(pos.x + 2.6, pos.z + 9.3).length() < 1.7:
+		return "sofa"
+	return ""
 
 
 ## Animação nomeada da cutscene (API da frente de personagens:
@@ -1760,36 +2470,626 @@ func _sentar_ator(nome: String, sentado: bool) -> void:
 ## gesto equivalente de hoje — nunca quebra nem congela o ator.
 ## Cíclicas (comer/digitar) e transições que seguram pose ganham
 ## parar_animacao() agendado pra pose voltar ao estado do diretor.
+## Integracao Mixamo (onda 1/24h): toca o clipe convertido e, se o
+## JSON nao estiver no repo/clipe ausente, cai no gesto procedural
+## equivalente — nunca congela nem quebra a encenacao. parar_em
+## agenda parar_animacao() (loop/segura voltam a pose do diretor).
+func _animacao_mixamo(nome: String, clipe: String, fallback: String,
+		parar_em: float = 0.0) -> bool:
+	var corpo: Node = _corpo_de(nome)
+	if corpo != null and String(corpo.get("animacao_atual")) == clipe \
+			and not bool(corpo.get("_anim_saindo")):
+		# Mesmo clipe ja tocando: so estende o parar, sem
+		# reiniciar a pose no meio do gesto.
+		if parar_em > 0.0:
+			_anim_parar_em[nome] = parar_em
+		return true
+	if corpo != null and corpo.has_method("tocar_animacao") \
+			and bool(corpo.tocar_animacao(clipe)):
+		# Integracao onda 16/17: reafirmar loop durante a
+		# saida (parar_animacao) mantem a fase no corpo, mas
+		# quem parou limpou animacao_atual (diretor/QA) e o
+		# estado publico ficava "" com o clipe tocando — a
+		# troca de falante nao parava a conversa, o ambiente
+		# da Marquise via corpo livre e o QA16 caiu 41/42 na
+		# arvore assentada. Diretor confere a pos-condicao.
+		if String(corpo.get("animacao_atual")) != clipe:
+			corpo.set("animacao_atual", clipe)
+		if parar_em > 0.0:
+			_anim_parar_em[nome] = parar_em
+		return true
+	if fallback != "":
+		_animacao(nome, fallback)
+	return false
+
+
+## Remap do diretor pras animacoes das ondas 2-3: a acao do
+## roteiro/encenacao nao muda (roteiro intacto), quem muda e o
+## corpo que executa — digitar vira celular nas duas maos,
+## comer sentado vira colher, abraco vira abraco forte etc.
+func _anim_remap(nome: String, anim: String, corpo: Node) -> String:
+	match anim:
+		"digitar":
+			return "celular_duas_maos"
+		"mexer_celular":
+			return "celular_uma_mao"
+		"comer":
+			return "comer_colher" if corpo != null \
+				and bool(corpo.get("sentado")) else anim
+		"abracar":
+			return "abracar_forte"
+		"proteger_rosto":
+			return "cobrir_rosto"
+		# Onda 5: acao antiga do roteiro, corpo da onda 4 —
+		# beijo na cabeca vira beijo na testa segurando os
+		# ombros, tossir vira tossir no cotovelo, servir a mesa
+		# despeja em circulos, lavar louca esfrega em circulos
+		# na pia, controle da TV fica numa mao so.
+		"beijar_cabeca":
+			return "beijar_testa"
+		"tossir":
+			return "tossir_cotovelo"
+		"servir_mesa":
+			# Onda 7: servir a mesa e pegar a panela com as
+			# duas maos (passar_cafe e coador, nao jantar).
+			return "pegar_panela"
+		"lavar_louca":
+			# Onda 7: lavar louca na pia e lavar_prato
+			# (limpar_janela era o pano generico).
+			return "lavar_prato"
+		"pegar_controle":
+			# Onda 9: controle da TV aponta e aperta
+			# (corpo da onda 8), nao celular generico.
+			return "apontar_controle_tv"
+		# Onda 6: acao antiga, corpo da onda 5 — luz vira
+		# lanterna com polegar no interruptor, procurar no
+		# bolso vira abrir a mochila no ziper, oculos do
+		# Josias limpa/coloca com as duas maos.
+		"acender_luz":
+			return "acender_lanterna"
+		"apagar_luz":
+			return "apagar_lanterna"
+		"procurar_bolso":
+			return "abrir_mochila"
+		"limpar_oculos_velho":
+			return "limpar_oculos"
+		# Onda 7: acao antiga, corpo da onda 6 — levantar do
+		# sofa deitado empurra com as duas maos e senta;
+		# verificar a febre e a mao na testa do outro.
+		"levantar_sofa":
+			return "levantar_sofa_deitado"
+		"verificar_febre":
+			return "medir_temperatura_outro"
+		# Onda 8: acao antiga, corpo da onda 7 — violao sai
+		# do suporte e pousa com cuidado, foto emoldurada
+		# pega com as duas maos, janela a noite e maos no
+		# peitoril olhando longe (nao espiar generico).
+		"pegar_violao":
+			return "tirar_violao_suporte"
+		"guardar_violao":
+			return "pousar_violao"
+		"pegar_retrato":
+			return "pegar_foto_moldura"
+		"espiar_janela":
+			return "olhar_janela_noite"
+		# Onda 9: acao antiga, corpo da onda 8 — travessa
+		# pega/poe com as duas maos, mala agacha e trava,
+		# espelho inclina olhando o reflexo.
+		"pegar_travessa":
+			return "pegar_travessa_mesa"
+		"por_travessa":
+			return "por_travessa_mesa"
+		"abrir_bolsa":
+			return "abrir_mala"
+		"fechar_bolsa":
+			return "fechar_mala"
+		"olhar_no_espelho":
+			return "olhar_espelho"
+		# Onda 10: acao antiga, corpo da onda 9 — prato
+		# sai do armario alto, caixa de papelao abre/
+		# carrega/pousa com o peso no corpo.
+		"pegar_prato":
+			return "pegar_prato_armario"
+		"procurar_caixa":
+			return "abrir_caixa_papelao"
+		"segurar_caixa":
+			return "carregar_caixa_papelao"
+		"pegar_caixa_chao":
+			return "pegar_caixa_papelao"
+		"colocar_caixa_chao":
+			return "pousar_caixa_papelao"
+		# Onda 11: acao antiga, corpo da onda 10 — sacola
+		# de mercado agacha com peso, compras vao pra
+		# geladeira, cafe coa no pano, ceu da noite segura
+		# o olhar, cachorro chama batendo na coxa.
+		"pegar_sacola":
+			return "pegar_sacola_mercado"
+		"guardar_compras":
+			return "guardar_compras_geladeira"
+		"fazer_cafe":
+			return "coar_cafe_pano"
+		"olhar_ceu":
+			return "olhar_ceu_noite"
+		"chamar_cachorro":
+			return "chamar_cachorro_quintal"
+		# Onda 12: acao antiga, corpo da onda 11 — porta do
+		# quarto empurra/fecha devagar sem bater (a do
+		# prologo), janela vira sentar/levantar do peitoril,
+		# espelho penteia e alisa a camisa olhando o reflexo.
+		"abrir_porta":
+			return "abrir_porta_quarto_devagar"
+		"fechar_porta":
+			return "fechar_porta_quarto_devagar"
+		"sentar_janela":
+			return "sentar_peitoril_janela"
+		"levantar_janela":
+			return "levantar_peitoril_janela"
+		"pentear_cabelo":
+			return "pentear_cabelo_espelho"
+		"ajeitar_camisa":
+			return "ajeitar_camisa_espelho"
+		# Onda 13: acao antiga, corpo da onda 12 — garagem
+		# empurra/puxa a porta manual pra cima/baixo, carro
+		# abre/fecha a porta lateral e senta/levanta do
+		# banco com o peso no corpo.
+		"abrir_garagem":
+			return "abrir_porta_garagem_manual"
+		"fechar_garagem":
+			return "fechar_porta_garagem_manual"
+		"abrir_carro":
+			return "abrir_porta_carro_garagem"
+		"fechar_carro":
+			return "fechar_porta_carro_garagem"
+		"sentar_carro":
+			return "sentar_banco_carro"
+		"levantar_carro":
+			return "levantar_banco_carro"
+		# Onda 14: acao antiga, corpo da onda 13 — portao
+		# da saida do capitulo empurra/fecha como portao
+		# de pedestre, cadeira/rede da varanda senta/
+		# levanta com o peso no corpo, correio sai da
+		# caixa na pinca.
+		"abrir_portao":
+			return "abrir_portao_pedestre"
+		"fechar_portao":
+			return "fechar_portao_pedestre"
+		"sentar_cadeira":
+			return "sentar_cadeira_varanda"
+		"levantar_cadeira":
+			return "levantar_cadeira_varanda"
+		"sentar_rede":
+			return "sentar_rede_varanda"
+		"levantar_rede":
+			return "levantar_rede_varanda"
+		"pegar_correio":
+			return "pegar_correio_caixa"
+		# Onda 15: acao antiga, corpo da onda 14 — canto
+		# de estudo senta/levanta da cadeira com o peso
+		# no corpo, notebook abre/fecha com as maos,
+		# fone poe/tira com as duas maos, mochila sai
+		# de lado da cadeira.
+		"sentar_estudo":
+			return "sentar_cadeira_estudo"
+		"levantar_estudo":
+			return "levantar_cadeira_estudo"
+		"abrir_notebook":
+			return "abrir_notebook_mesa"
+		"fechar_notebook":
+			return "fechar_notebook_mesa"
+		"por_fone":
+			return "por_fone_ouvido_estudo"
+		"tirar_fone":
+			return "tirar_fone_ouvido_estudo"
+		"pegar_mochila":
+			return "pegar_mochila_cadeira_estudo"
+	return anim
+
+
 func _animacao(nome: String, anim: String) -> void:
 	var corpo: Node = _corpo_de(nome)
+	anim = _anim_remap(nome, anim, corpo)
 	if corpo != null and corpo.has_method("tocar_animacao"):
-		if bool(corpo.tocar_animacao(anim)):
-			var dur: float = 4.0
-			match anim:
-				"comer":
-					# Dois ciclos completos de 3,15s: a animação termina
-					# na pose neutra, nunca no meio da mão indo à boca.
-					dur = 6.3
-				"beber":
-					# Dois ciclos completos de 3,4s, incluindo gole,
-					# pausa e descida do copo.
-					dur = 6.8
-				"mexer_celular":
-					# Um ciclo inteiro; evita cortar o gesto no meio.
-					dur = 4.0
-				"digitar":
-					dur = 3.0
-				"servir_mesa":
-					dur = 2.35
-				"pegar_prato":
-					dur = 1.9
-				"sentar_mesa", "levantar_mesa", "sentar_sofa", "levantar_sofa":
-					dur = 3.0
-				"abracar":
-					# A animacao segura o contato ate o fim da saida;
-					# nao interromper 0,1s antes do ultimo keyframe.
-					dur = 3.25
+		# Info real da animacao (dur/loop/segura): parar no fim
+		# do ciclo, nao num 4,0s generico que cortava loop no
+		# meio ou segurava pose alem da cena.
+		var info: Dictionary = {}
+		if _info_anim_cache.has(anim):
+			_info_anim_cache_hits += 1
+			info = _info_anim_cache[anim]
+		elif corpo.has_method("info_animacao"):
+			info = corpo.info_animacao(anim)
+			if not info.is_empty():
+				_info_anim_cache[anim] = info
+		var dur_info: float = float(info.get("dur", 0.0))
+		var eh_loop: bool = bool(info.get("loop", false))
+		var eh_segura: bool = bool(info.get("segura", false))
+		var dur: float = 4.0
+		if dur_info > 0.0:
+			if eh_loop:
+				dur = clampf(dur_info * 2.0, 3.0, 7.0)
+			elif eh_segura:
+				dur = dur_info + 1.2
+			else:
+				dur = dur_info + 0.15
+		match anim:
+			"comer":
+				# Dois ciclos completos de 3,15s: a animação termina
+				# na pose neutra, nunca no meio da mão indo à boca.
+				dur = 6.3
+			"beber":
+				# Dois ciclos completos de 3,4s, incluindo gole,
+				# pausa e descida do copo.
+				dur = 6.8
+			"celular_duas_maos":
+				# WhatsApp: dois ciclos de polegar; a renovacao
+				# do diretor estende sem reiniciar (abaixo).
+				dur = 5.6
+			"abracar_forte":
+				# Segura o contato; quem solta e soltar_abraco
+				# ou o parar agendado, nunca um corte no meio.
+				dur = 4.6
+		if String(corpo.get("animacao_atual")) == anim \
+				and not bool(corpo.get("_anim_saindo")):
+			# Ja tocando (loop renovado pelo diretor/inspecao):
+			# estende o parar, pose continua de onde esta.
 			_anim_parar_em[nome] = dur
+			return
+		if bool(corpo.tocar_animacao(anim)):
+			# Idem _animacao_mixamo: loop reafirmado na
+			# saida nao pode deixar animacao_atual "".
+			if String(corpo.get("animacao_atual")) != anim:
+				corpo.set("animacao_atual", anim)
+			_anim_parar_em[nome] = dur
+			# Cozinha da Marquise em sequencia (onda 6):
+			# lavou o prato, seca; pegou a panela, tampa.
+			# Guardado pelo prologo: nao vaza pra exploracao.
+			if nome == "marquise" and anim == "lavar_prato":
+				_rota_agendar(4.5, func() -> void:
+					if _etapa == Etapa.PROLOGO \
+							and not _explorando_casa:
+						_animacao("marquise",
+							"secar_prato"))
+			elif nome == "marquise" and anim == "pegar_panela":
+				_rota_agendar(4.2, func() -> void:
+					if _etapa == Etapa.PROLOGO \
+							and not _explorando_casa:
+						_animacao("marquise",
+							"tampar_panela"))
+			# Cozinha em sequencia (onda 7): secou o prato,
+			# corta os legumes; tampou, prova o tempero e
+			# serve o prato — guardado pelo prologo e pelo
+			# corpo em pe (sentada a mesa nao cozinha).
+			elif nome == "marquise" and anim == "secar_prato":
+				_rota_agendar(4.0, func() -> void:
+					if _etapa == Etapa.PROLOGO \
+							and not _explorando_casa \
+							and not bool(_corpo_de(
+								"marquise").get("sentado")):
+						_animacao("marquise",
+							"cortar_legumes"))
+			elif nome == "marquise" and anim == "tampar_panela":
+				_rota_agendar(3.6, func() -> void:
+					if _etapa == Etapa.PROLOGO \
+							and not _explorando_casa \
+							and not bool(_corpo_de(
+								"marquise").get("sentado")):
+						_animacao("marquise",
+							"provar_tempero"))
+			# Cozinha em sequencia (onda 8): cortou os
+			# legumes, abre a gaveta e escolhe o talher na
+			# pinca; serviu o prato, passa o prato e pousa
+			# a travessa — mesmo guarda do prologo/em pe.
+			elif nome == "marquise" and anim == "cortar_legumes":
+				_rota_agendar(4.4, func() -> void:
+					if _etapa == Etapa.PROLOGO \
+							and not _explorando_casa \
+							and not bool(_corpo_de(
+								"marquise").get("sentado")):
+						_animacao("marquise",
+								"abrir_gaveta_talheres"))
+			elif nome == "marquise" \
+					and anim == "abrir_gaveta_talheres":
+				_rota_agendar(3.4, func() -> void:
+					if _etapa == Etapa.PROLOGO \
+							and not _explorando_casa \
+							and not bool(_corpo_de(
+								"marquise").get("sentado")):
+						_animacao("marquise",
+								"pegar_talher_gaveta"))
+			elif nome == "marquise" and anim == "servir_prato":
+				_rota_agendar(3.6, func() -> void:
+					if _etapa == Etapa.PROLOGO \
+							and not _explorando_casa \
+							and not bool(_corpo_de(
+								"marquise").get("sentado")):
+						_animacao("marquise",
+								"passar_prato_mesa"))
+			elif nome == "marquise" \
+					and anim == "passar_prato_mesa":
+				_rota_agendar(3.4, func() -> void:
+					if _etapa == Etapa.PROLOGO \
+							and not _explorando_casa \
+							and not bool(_corpo_de(
+								"marquise").get("sentado")):
+						_animacao("marquise",
+								"por_travessa_mesa"))
+			elif nome == "marquise" and anim == "provar_tempero":
+				_rota_agendar(3.4, func() -> void:
+					if _etapa == Etapa.PROLOGO \
+							and not _explorando_casa \
+							and not bool(_corpo_de(
+								"marquise").get("sentado")):
+						_animacao("marquise",
+							"servir_prato"))
+			# Cozinha em sequencia (onda 9): escolheu o
+			# talher, volta pra panela de arroz e prova;
+			# pousou a travessa, serve a sopa, passa a
+			# tigela, abre o suco e serve o copo — mesmo
+			# guarda do prologo/em pe, timers nao vazam.
+			elif nome == "marquise" \
+					and anim == "pegar_talher_gaveta":
+				_rota_agendar(3.4, func() -> void:
+					if _etapa == Etapa.PROLOGO \
+							and not _explorando_casa \
+							and not bool(_corpo_de(
+								"marquise").get("sentado")) \
+							and String(_corpo_de("marquise").get(
+								"animacao_atual")) in ["pegar_talher_gaveta", ""]:
+						_animacao("marquise",
+							"mexer_arroz_panela"))
+			elif nome == "marquise" \
+					and anim == "mexer_arroz_panela":
+				_rota_agendar(4.4, func() -> void:
+					if _etapa == Etapa.PROLOGO \
+							and not _explorando_casa \
+							and not bool(_corpo_de(
+								"marquise").get("sentado")) \
+							and String(_corpo_de("marquise").get(
+								"animacao_atual")) in ["mexer_arroz_panela", ""]:
+						_animacao("marquise",
+							"provar_arroz_colher"))
+			elif nome == "marquise" \
+					and anim == "por_travessa_mesa":
+				_rota_agendar(3.4, func() -> void:
+					if _etapa == Etapa.PROLOGO \
+							and not _explorando_casa \
+							and not bool(_corpo_de(
+								"marquise").get("sentado")) \
+							and String(_corpo_de("marquise").get(
+								"animacao_atual")) in ["por_travessa_mesa", ""]:
+						_animacao("marquise",
+							"servir_sopa_tigela"))
+			elif nome == "marquise" \
+					and anim == "servir_sopa_tigela":
+				_rota_agendar(4.0, func() -> void:
+					if _etapa == Etapa.PROLOGO \
+							and not _explorando_casa \
+							and not bool(_corpo_de(
+								"marquise").get("sentado")) \
+							and String(_corpo_de("marquise").get(
+								"animacao_atual")) in ["servir_sopa_tigela", ""]:
+						_animacao("marquise",
+							"passar_tigela_mesa"))
+			elif nome == "marquise" \
+					and anim == "passar_tigela_mesa":
+				_rota_agendar(3.4, func() -> void:
+					if _etapa == Etapa.PROLOGO \
+							and not _explorando_casa \
+							and not bool(_corpo_de(
+								"marquise").get("sentado")) \
+							and String(_corpo_de("marquise").get(
+								"animacao_atual")) in ["passar_tigela_mesa", ""]:
+						_animacao("marquise",
+							"abrir_garrafa_suco"))
+			elif nome == "marquise" \
+					and anim == "abrir_garrafa_suco":
+				_rota_agendar(3.2, func() -> void:
+					if _etapa == Etapa.PROLOGO \
+							and not _explorando_casa \
+							and not bool(_corpo_de(
+								"marquise").get("sentado")) \
+							and String(_corpo_de("marquise").get(
+								"animacao_atual")) in ["abrir_garrafa_suco", ""]:
+						_animacao("marquise",
+							"servir_suco_copo"))
+			# Cozinha em sequencia (onda 11): serviu o
+			# suco, esquenta o leite, coa o cafe no pano,
+			# poe o acucar e sopra a xicara — mesmo guarda
+			# do prologo/em pe/predecessora, timer nao vaza.
+			elif nome == "marquise" \
+					and anim == "servir_suco_copo":
+				_rota_agendar(3.6, func() -> void:
+					if _etapa == Etapa.PROLOGO \
+							and not _explorando_casa \
+							and not bool(_corpo_de(
+								"marquise").get("sentado")) \
+							and String(_corpo_de("marquise").get(
+								"animacao_atual")) in ["servir_suco_copo", ""]:
+						_animacao("marquise",
+							"esquentar_leite_fogao"))
+			elif nome == "marquise" \
+					and anim == "esquentar_leite_fogao":
+				_rota_agendar(4.4, func() -> void:
+					if _etapa == Etapa.PROLOGO \
+							and not _explorando_casa \
+							and not bool(_corpo_de(
+								"marquise").get("sentado")) \
+							and String(_corpo_de("marquise").get(
+								"animacao_atual")) in ["esquentar_leite_fogao", ""]:
+						_animacao("marquise",
+							"coar_cafe_pano"))
+			elif nome == "marquise" \
+					and anim == "coar_cafe_pano":
+				_rota_agendar(4.4, func() -> void:
+					if _etapa == Etapa.PROLOGO \
+							and not _explorando_casa \
+							and not bool(_corpo_de(
+								"marquise").get("sentado")) \
+							and String(_corpo_de("marquise").get(
+								"animacao_atual")) in ["coar_cafe_pano", ""]:
+						_animacao("marquise",
+							"por_acucar_cafe"))
+			elif nome == "marquise" \
+					and anim == "por_acucar_cafe":
+				_rota_agendar(3.2, func() -> void:
+					if _etapa == Etapa.PROLOGO \
+							and not _explorando_casa \
+							and not bool(_corpo_de(
+								"marquise").get("sentado")) \
+							and String(_corpo_de("marquise").get(
+								"animacao_atual")) in ["por_acucar_cafe", ""]:
+						_animacao("marquise",
+							"soprar_cafe_xicara"))
+			# Cozinha em sequencia (onda 12): soprou a xicara,
+			# poe o copo de volta e confere a hora no relogio
+			# (corpo da onda 11), mesmo guarda da cadeia.
+			elif nome == "marquise" \
+					and anim == "soprar_cafe_xicara":
+				_rota_agendar(3.2, func() -> void:
+					if _etapa == Etapa.PROLOGO \
+							and not _explorando_casa \
+							and not bool(_corpo_de(
+								"marquise").get("sentado")) \
+							and String(_corpo_de("marquise").get(
+								"animacao_atual")) in ["soprar_cafe_xicara", ""]:
+						_animacao("marquise",
+							"por_copo_criado_mudo"))
+			elif nome == "marquise" \
+					and anim == "por_copo_criado_mudo":
+				_rota_agendar(3.0, func() -> void:
+					if _etapa == Etapa.PROLOGO \
+							and not _explorando_casa \
+							and not bool(_corpo_de(
+								"marquise").get("sentado")) \
+							and String(_corpo_de("marquise").get(
+								"animacao_atual")) in ["por_copo_criado_mudo", ""]:
+						_animacao("marquise",
+							"conferir_hora_relogio"))
+			# Casa em sequencia (onda 13): conferiu a hora,
+			# limpa as maos no pano e dobra o lencol da
+			# lavanderia (corpo da onda 12), mesmo guarda.
+			elif nome == "marquise" \
+					and anim == "conferir_hora_relogio":
+				_rota_agendar(3.0, func() -> void:
+					if _etapa == Etapa.PROLOGO \
+							and not _explorando_casa \
+							and not bool(_corpo_de(
+								"marquise").get("sentado")) \
+							and String(_corpo_de("marquise").get(
+								"animacao_atual")) in ["conferir_hora_relogio", ""]:
+						_animacao("marquise",
+							"limpar_maos_pano_garagem"))
+			elif nome == "marquise" \
+					and anim == "limpar_maos_pano_garagem":
+				_rota_agendar(3.4, func() -> void:
+					if _etapa == Etapa.PROLOGO \
+							and not _explorando_casa \
+							and not bool(_corpo_de(
+								"marquise").get("sentado")) \
+							and String(_corpo_de("marquise").get(
+								"animacao_atual")) in ["limpar_maos_pano_garagem", ""]:
+						_animacao("marquise",
+							"dobrar_lencol_lavanderia"))
+			# Casa em sequencia (onda 14): dobrou o lencol,
+			# rega o vaso da varanda e limpa a mesa de fora
+			# (corpo da onda 13), mesmo guarda do prologo.
+			elif nome == "marquise" \
+					and anim == "dobrar_lencol_lavanderia":
+				_rota_agendar(3.4, func() -> void:
+					if _etapa == Etapa.PROLOGO \
+							and not _explorando_casa \
+							and not bool(_corpo_de(
+								"marquise").get("sentado")) \
+							and String(_corpo_de("marquise").get(
+								"animacao_atual")) in ["dobrar_lencol_lavanderia", ""]:
+						_animacao("marquise",
+							"regar_vaso_varanda"))
+			elif nome == "marquise" \
+					and anim == "regar_vaso_varanda":
+				_rota_agendar(3.6, func() -> void:
+					if _etapa == Etapa.PROLOGO \
+							and not _explorando_casa \
+							and not bool(_corpo_de(
+								"marquise").get("sentado")) \
+							and String(_corpo_de("marquise").get(
+								"animacao_atual")) in ["regar_vaso_varanda", ""]:
+						_animacao("marquise",
+							"limpar_mesa_varanda_pano"))
+			# Casa em sequencia (onda 15): limpou a mesa da
+			# varanda, arruma a mesa de estudo com o pano e
+			# cola o post-it na parede (corpo da onda 14),
+			# mesmo guarda do prologo/em pe/predecessora.
+			elif nome == "marquise" \
+					and anim == "limpar_mesa_varanda_pano":
+				_rota_agendar(3.8, func() -> void:
+					if _etapa == Etapa.PROLOGO \
+							and not _explorando_casa \
+							and not bool(_corpo_de(
+								"marquise").get("sentado")) \
+							and String(_corpo_de("marquise").get(
+								"animacao_atual")) in ["limpar_mesa_varanda_pano", ""]:
+						_animacao("marquise",
+							"arrumar_mesa_estudo_pano"))
+			elif nome == "marquise" \
+					and anim == "arrumar_mesa_estudo_pano":
+				_rota_agendar(3.8, func() -> void:
+					if _etapa == Etapa.PROLOGO \
+							and not _explorando_casa \
+							and not bool(_corpo_de(
+								"marquise").get("sentado")) \
+							and String(_corpo_de("marquise").get(
+								"animacao_atual")) in ["arrumar_mesa_estudo_pano", ""]:
+						_animacao("marquise",
+							"colar_postit_parede_estudo"))
+			# Cozinha em sequencia (onda 18, corpo da onda 17):
+			# colou o post-it, enche o copo na torneira, lava
+			# as maos na pia, seca na toalha e apaga a luz do
+			# interruptor ao sair — mesmo guarda do prologo/
+			# em pe/predecessora, timer nao vaza pra exploracao.
+			elif nome == "marquise" \
+					and anim == "colar_postit_parede_estudo":
+				_rota_agendar(3.2, func() -> void:
+					if _etapa == Etapa.PROLOGO \
+							and not _explorando_casa \
+							and not bool(_corpo_de(
+								"marquise").get("sentado")) \
+							and String(_corpo_de("marquise").get(
+								"animacao_atual")) in ["colar_postit_parede_estudo", ""]:
+						_animacao("marquise",
+								"encher_copo_torneira"))
+			elif nome == "marquise" \
+					and anim == "encher_copo_torneira":
+				_rota_agendar(3.0, func() -> void:
+					if _etapa == Etapa.PROLOGO \
+							and not _explorando_casa \
+							and not bool(_corpo_de(
+								"marquise").get("sentado")) \
+							and String(_corpo_de("marquise").get(
+								"animacao_atual")) in ["encher_copo_torneira", ""]:
+						_animacao("marquise",
+								"lavar_maos_pia"))
+			elif nome == "marquise" \
+					and anim == "lavar_maos_pia":
+				_rota_agendar(4.2, func() -> void:
+					if _etapa == Etapa.PROLOGO \
+							and not _explorando_casa \
+							and not bool(_corpo_de(
+								"marquise").get("sentado")) \
+							and String(_corpo_de("marquise").get(
+								"animacao_atual")) in ["lavar_maos_pia", ""]:
+						_animacao("marquise",
+								"secar_maos_toalha"))
+			elif nome == "marquise" \
+					and anim == "secar_maos_toalha":
+				_rota_agendar(2.8, func() -> void:
+					if _etapa == Etapa.PROLOGO \
+							and not _explorando_casa \
+							and not bool(_corpo_de(
+								"marquise").get("sentado")) \
+							and String(_corpo_de("marquise").get(
+								"animacao_atual")) in ["secar_maos_toalha", ""]:
+						_animacao("marquise",
+								"apagar_luz_interruptor"))
 			# Sons do gesto na casa (50b): rangido do móvel ao
 			# sentar/levantar e colher no prato ao comer, na
 			# posição de quem faz o gesto.
@@ -1802,13 +3102,54 @@ func _animacao(nome: String, anim: String) -> void:
 				"levantar_sofa", "levantar_mesa":
 					_som_espacial(Audio.rangido_movel(false,
 						randi() % 3), pos_som, -16.0)
-				"comer":
+				"comer", "comer_colher":
 					_som_espacial(Audio.colher_prato(randi() % 3),
 						pos_som, -18.0)
+				# Onda 18: som no CONTATO da animacao nova
+				# (fase de info_animacao x dur), nao no disparo
+				# — clique do interruptor, xicara pousando e
+				# celular no bolso soam quando a mao encosta.
+				"apagar_luz_interruptor":
+					_som_no_contato(nome, anim,
+						Audio.lanterna_clique(), pos_som, -17.0)
+				"pousar_xicara_mesa":
+					_som_no_contato(nome, anim,
+						Audio.cafe_som("pousar", randi() % 3),
+						pos_som, -15.0)
+				"guardar_celular_bolso", "tirar_celular_bolso":
+					_som_no_contato(nome, anim,
+						Audio.inspecao_som("pegar", "tecido",
+							randi() % 3), pos_som, -19.0)
+				"encher_copo_torneira":
+					_som_no_contato(nome, anim,
+						Audio.inspecao_som("pegar", "vidro",
+							randi() % 3), pos_som, -18.0)
 			return
 	var gesto: String = String(ANIM_FALLBACK.get(anim, ""))
 	if gesto != "":
 		_gesto(nome, gesto, 2.4 if gesto == "celular" else 1.6)
+
+
+## Som agendado na fase de contato da animacao (onda 18):
+## le contato.fase/dur de info_animacao (cache do diretor);
+## se outra animacao tomou o corpo antes do contato, o som
+## nao toca — nunca clique de interruptor com a mao longe.
+func _som_no_contato(nome: String, anim: String,
+		stream: AudioStream, pos: Vector3, vol: float) -> void:
+	var info: Dictionary = _info_anim_cache.get(anim, {})
+	var contato: Dictionary = info.get("contato", {})
+	var fase: float = float(contato.get("fase", -1.0))
+	var dur: float = float(info.get("dur", 0.0))
+	if fase < 0.0 or dur <= 0.0:
+		_som_espacial(stream, pos, vol)
+		_sons_contato18 += 1
+		return
+	_rota_agendar(fase * dur, func() -> void:
+		var corpo_c: Node = _corpo_de(nome)
+		if corpo_c != null and String(corpo_c.get(
+				"animacao_atual")) == anim:
+			_som_espacial(stream, pos, vol)
+			_sons_contato18 += 1)
 
 
 ## Celular acompanha a mão direita de verdade: origem do pulso +
@@ -1819,17 +3160,47 @@ func _atualizar_celular(delta: float) -> void:
 	if _celular == null or not _celular.visible:
 		return
 	_celular_brilho = maxf(0.0, _celular_brilho - delta * 1.4)
-	if _celular_tela_mat != null:
-		_celular_tela_mat.emission_energy_multiplier = 1.15 + _celular_brilho * 1.6
+	# Perf (onda 12): emissao da tela escrita na taxa do
+	# nivel (otimizacao fonte unica) — o brilho decai pelo
+	# relogio real, so a escrita no material respira; o
+	# valor final assentado escreve uma vez e para.
+	_celular_brilho_t = maxf(0.0, _celular_brilho_t - delta)
+	var brilho_alvo: float = 1.15 + _celular_brilho * 1.6
+	if _celular_tela_mat != null \
+			and not is_equal_approx(brilho_alvo,
+				_celular_brilho_visto) \
+			and (_celular_brilho_t <= 0.0
+				or _celular_brilho <= 0.0):
+		_celular_brilho_t = Otimizacao.intervalo_brilho_celular(
+			Config.nivel_atual())
+		_celular_brilho_visto = brilho_alvo
+		_celular_tela_mat.emission_energy_multiplier = brilho_alvo
+		_celular_brilho_escritas += 1
+	# Perf (onda 10): transform na mao na taxa do nivel
+	# (otimizacao fonte unica) — brilho/transicao pra
+	# mesa seguem todo frame, so a leitura dos ossos
+	# da mao respira na Baixa/Media.
+	if _celular_modo == "mao":
+		_celular_mao_t = maxf(0.0, _celular_mao_t - delta)
+		if _celular_mao_t > 0.0:
+			return
+		_celular_mao_t = Otimizacao.intervalo_celular_mao(
+			Config.nivel_atual())
 	if _celular_modo == "mesa":
 		var alvo := Transform3D(Basis.from_euler(Vector3(-PI * 0.5, 0.0, 0.35)), CELULAR_MESA_POS)
 		if _celular_transicao < 1.0:
+			_celular_mesa_assentado = false
 			_celular_transicao = minf(1.0, _celular_transicao + delta / 0.45)
 			var k: float = _celular_transicao
 			k = k * k * (3.0 - 2.0 * k)
 			_celular.global_transform = _celular_de.interpolate_with(alvo, k)
-		else:
+			_celular_escritas += 1
+		elif not _celular_mesa_assentado:
+			# Perf (onda 11): celular pousado na mesa nao
+			# reescreve o transform todo frame do jantar.
+			_celular_mesa_assentado = true
 			_celular.global_transform = alvo
+			_celular_escritas += 1
 		return
 	var corpo: Node = _corpo_de("marley")
 	if corpo == null:
@@ -1867,6 +3238,7 @@ func _atualizar_celular(delta: float) -> void:
 	_celular.global_transform = Transform3D(
 		Basis(eixo_x, cima, normal),
 		p_pulso + cima * 0.034 + normal * 0.011)
+	_celular_escritas += 1
 
 
 func _iniciar_prologo() -> void:
@@ -1920,6 +3292,16 @@ func _iniciar_prologo() -> void:
 	_som_camada.stop()
 	_gestos.clear()
 	_agendadas.clear()
+	# Primeiras falas pre-aquecidas no worker ja na abertura:
+	# a primeira legenda nao paga sintese fria sincrona.
+	var passos_pre: Array = Prologo.passos()
+	for i_pre: int in mini(mini(3,
+			_teto_preaquecer_voz(Config.nivel_atual())),
+			passos_pre.size()):
+		var passo_pre: Array = passos_pre[i_pre]
+		_preaquecer_voz_boca(String(passo_pre[1]),
+			Prologo.duracao_exibicao(passo_pre),
+			_emocao_da_acao(String(passo_pre[4])))
 	_fade_vel = 0.32
 	_flash_espera = 0.0
 	_tv_flicker_t = 0.0
@@ -2032,6 +3414,18 @@ func _atualizar_falante(legenda: String, acao: String = "",
 		if corpo == null:
 			continue
 		corpo.set("falando", nome == falante)
+		# Onda 16: conversa sentada Mixamo e de quem fala; troca
+		# de falante/intervalo/risada coletiva param o clipe de
+		# quem nao fala (boca "falando" nao vaza pro ouvinte) e
+		# liberam o repertorio de ouvinte no mesmo passo.
+		if nome != falante and String(corpo.get(
+				"animacao_atual")) in [
+				"sentado_conversando_mesa_mixamo",
+				"sentado_conversando_sofa_mixamo"]:
+			if corpo.has_method("parar_animacao"):
+				corpo.parar_animacao()
+			_anim_parar_em.erase(nome)
+			corpo.set("animacao_atual", "")
 		# Marley também gesticula falando — menos sentado no sofá com
 		# o celular na mão (aí o gesto celular manda nos braços).
 		var marley_sentado: bool = nome == "marley" and bool(corpo.get("sentado"))
@@ -2048,8 +3442,260 @@ func _atualizar_falante(legenda: String, acao: String = "",
 					esta_movendo = true
 					break
 			if not acao_explicita and not esta_movendo:
-				corpo.set("gesto_pedido", "escuta")
+				# Escuta com repertorio (ondas 2-3): mao na
+				# orelha, palmas juntas ou escuta classica,
+				# deterministico pela fala (sem sorteio novo
+				# a cada frame — _atualizar_falante roda 1x/passo).
+				# Onda 7: ouvinte tambem pede um pouco,
+				# chega mais e abaixa a cabeca ouvindo.
+				# Onda 8: ouvinte tambem olha pra tras,
+				# fica quieto, pede fala baixa e desvia
+				# o olhar (gestos da onda 7).
+				var escutas: Array = ["escuta", "escuta_so",
+					"por_favor", "escuta_isso", "espera_um_pouco",
+					"chega_mais", "abaixa_cabeca", "olha_atras",
+					"fica_quieto", "fala_baixo", "nao_olha"]
+				corpo.set("gesto_pedido", escutas[
+					abs(hash(texto + nome)) % escutas.size()])
+				# Ouvinte sentado sem animacao em curso ganha
+				# corpo de mesa (onda 4): tamborila, apoia o
+				# queixo ou espreguica — deterministico pela
+				# fala, nunca pisa em comer/beber/rir.
+				if bool(corpo.get("sentado")) \
+						and String(corpo.get("animacao_atual")) == "":
+					# Onda 7: sentado a mesa tambem mexe
+					# o cafe na xicara (loop sentado).
+					# Onda 8: sentado a mesa tambem descasca
+					# fruta devagar (loop sentado da onda 7).
+					var mesa: Array = ["tamborilar_mesa",
+						"apoiar_queixo_mesa", "cruzar_pernas_sentado",
+						"mexer_cafe_xicara", "espreguicar_sentado",
+						"sentar_sofa_perna_cruzada",
+						"descascar_fruta",
+						# Onda 9: sentado a mesa tambem le a
+						# carta na pinca (loop sentado onda 8).
+						"ler_carta_sentado",
+						# Onda 10: sentado a mesa tambem
+						# come a sopa de colher (loop onda 9).
+						"comer_sopa_sentado",
+						# Onda 11: sentado a mesa tambem
+						# come o bolo na pinca (loop onda 10).
+					"comer_bolo_sentado",
+						# Onda 12: sentado a mesa tambem bebe
+						# agua do copo (corpo da onda 11).
+						"beber_agua_criado_mudo",
+						# Onda 14: sentado tambem balanca a
+						# cadeira da varanda (loop onda 13).
+						"balancar_cadeira_varanda",
+						# Onda 15: sentado tambem gira a
+						# cadeira e apoia o queixo pensando
+						# (loop/segura da onda 14).
+						"girar_cadeira_estudo",
+						"apoiar_queixo_estudo",
+						# Onda 18: ouvinte sentado tambem encolhe
+						# os ombros ("nao sei") e ajeita a
+						# camiseta ouvindo (corpo da onda 17).
+						"encolher_ombros",
+						"ajustar_camiseta"]
+					if nome == "josias":
+						# Josias limpa/coloca os oculos ouvindo
+						# a conversa da mesa (onda 5); onda 8:
+						# folheia e fecha o livro na pinca.
+						mesa = ["limpar_oculos", "tamborilar_mesa",
+							"colocar_oculos", "apoiar_queixo_mesa",
+							"tirar_oculos", "folhear_livro",
+							"fechar_livro",
+							# Onda 9: Josias le a carta e
+							# escreve no diario ouvindo.
+							"ler_carta_sentado",
+							"escrever_diario",
+							# Onda 10: Josias le a receita e
+							# anota a lista de compras ouvindo.
+							"ler_receita_sentado",
+							"anotar_lista_compras",
+					# Onda 11: Josias le o jornal
+					# sentado ouvindo (loop onda 10).
+					"ler_jornal_sentado",
+						# Onda 12: Josias guarda os oculos
+							# ouvindo a conversa (onda 11).
+							"guardar_oculos_criado_mudo",
+							# Onda 14: Josias le a carta da
+							# varanda ouvindo (segura onda 13).
+							"ler_carta_varanda",
+							# Onda 15: Josias le o livro de
+							# estudo e anota no caderno
+							# ouvindo (segura/loop onda 14).
+							"ler_livro_estudo_mesa",
+							"anotar_caderno_estudo"]
+					_animacao(nome, String(mesa[
+						abs(hash(nome + texto)) % mesa.size()]))
+		# Marquise em pe ouvindo prende/solta o cabelo entre
+		# falas (onda 5), deterministico e sem pisar em acao.
+		if falante != "" and nome == "marquise" \
+				and nome != falante \
+				and not bool(corpo.get("sentado")) \
+				and String(corpo.get("animacao_atual")) == "" \
+				and ("anim:marquise:") not in acao:
+			# Onda 8: em pe na cozinha ouvindo, as vezes
+			# mexe a sopa na panela (loop da onda 7);
+			# senao prende/solta o cabelo como antes.
+			# Onda 9: em pe na cozinha tambem fatia o
+			# bolo, enche a jarra e arruma a mesa (loops
+			# da onda 8), deterministico pela fala.
+			# Onda 10: em pe na cozinha tambem tira a
+			# assadeira do forno, corta a cebola e
+			# tempera a salada (loops da onda 9).
+			if abs(hash(texto)) % 19 == 0:
+				_animacao(nome, "fatiar_bolo")
+			elif abs(hash(texto)) % 19 == 1:
+				_animacao(nome, "encher_jarra_agua")
+			elif abs(hash(texto)) % 19 == 2:
+				_animacao(nome, "arrumar_mesa_jantar")
+			elif abs(hash(texto)) % 19 == 3:
+				_animacao(nome, "tirar_assadeira_forno")
+			elif abs(hash(texto)) % 19 == 4:
+				_animacao(nome, "cortar_cebola")
+			elif abs(hash(texto)) % 19 == 5:
+				_animacao(nome, "temperar_salada")
+			# Onda 11: em pe na cozinha tambem lava a
+			# xicara na pia, seca no pano e guarda no
+			# armario alto (loops da onda 10).
+			elif abs(hash(texto)) % 19 == 6:
+				_animacao(nome, "lavar_xicara_pia")
+			elif abs(hash(texto)) % 19 == 7:
+				_animacao(nome, "secar_xicara_pano")
+			elif abs(hash(texto)) % 19 == 8:
+				_animacao(nome, "guardar_xicara_armario")
+			# Onda 12: em pe ouvindo tambem ajusta o
+			# ventilador de mesa, confere a hora e poe o
+			# celular pra carregar (corpo da onda 11).
+			elif abs(hash(texto)) % 19 == 9:
+				_animacao(nome, "ajustar_ventilador_mesa")
+			elif abs(hash(texto)) % 19 == 10:
+				_animacao(nome, "conferir_hora_relogio")
+			elif abs(hash(texto)) % 19 == 11:
+				_animacao(nome, "carregar_celular_tomada")
+			# Onda 13: em pe ouvindo tambem torce o pano
+			# no balde, sacode o lencol e prende o
+			# prendedor no varal (corpo da onda 12).
+			elif abs(hash(texto)) % 19 == 12:
+				_animacao(nome, "torcer_pano_balde")
+			elif abs(hash(texto)) % 19 == 13:
+				_animacao(nome, "sacudir_lencol_varal")
+			elif abs(hash(texto)) % 19 == 14:
+				_animacao(nome, "prender_prendedor_varal")
+			# Onda 14: em pe ouvindo tambem rega o vaso,
+			# limpa a mesa da varanda e acaricia o gato
+			# (loops da onda 13; slots livres do % 19).
+			elif abs(hash(texto)) % 19 == 15:
+				_animacao(nome, "regar_vaso_varanda")
+			elif abs(hash(texto)) % 19 == 16:
+				_animacao(nome, "limpar_mesa_varanda_pano")
+			elif abs(hash(texto)) % 19 == 17:
+				_animacao(nome, "acariciar_gato_varanda")
+			# Onda 15: ultimo slot livre do % 19, dividido
+			# com o fallback — em pe ouvindo as vezes
+			# arruma a mesa de estudo com o pano (loop da
+			# onda 14); na outra metade a sopa/cabelo de
+			# sempre continuam (regressoes 6/8 mediram).
+			elif abs(hash(texto)) % 19 == 18 \
+					and abs(hash(texto + "mesa_estudo")) % 2 == 0:
+				_animacao(nome, "arrumar_mesa_estudo_pano")
+			elif abs(hash(texto)) % 5 == 0:
+				_animacao(nome, "mexer_sopa_panela")
+			elif abs(hash(texto)) % 3 == 0:
+				_animacao(nome, "prender_cabelo"
+					if abs(hash(nome + texto)) % 2 == 0
+					else "soltar_cabelo")
 		corpo.set("rindo", todos_riem or (("RI]" in texto_maiusculo or "RI DA PRÓPRIA" in texto_maiusculo) and nome == "amaric"))
+		# Risada coletiva sentado a mesa: loop Mixamo sentar_rindo
+		# (nao pisa em comer/beber em curso); parar devolve a pose
+		# sentada do diretor. Sem o clipe, so o rindo procedural.
+		if todos_riem and bool(corpo.get("sentado")) \
+				and String(corpo.get("animacao_atual")) not in \
+				["comer", "beber", "sentar_rindo_mesa_mixamo"]:
+			# Sem o clipe Mixamo, rir_mesa (onda 3) segura a
+			# risada sentado em vez de nada acontecer.
+			_animacao_mixamo(nome, "sentar_rindo_mesa_mixamo",
+				"rir_mesa", 5.0)
+		if nome == falante and falante != "":
+			if ("expr_" not in acao or ("gesto:" + nome + ":expr_")
+					not in acao):
+				corpo.set("gesto_pedido",
+					_expressao_da_fala(texto))
+			var gesto_fala: String = _gesto_da_fala(texto)
+			var explicito_fala: bool = ("gesto:" + nome + ":") in acao \
+				or ("anim:" + nome + ":") in acao
+			if gesto_fala != "" and not explicito_fala \
+					and not bool(corpo.get("sentado")):
+				if gesto_fala == "falar_celular_gesto":
+					# Onda 16: fala de telefone vira o clipe
+					# Mixamo falando no celular (38,8s loop,
+					# parar devolve a pose; sem clipe, o
+					# celular de uma mao de sempre).
+					_animacao_mixamo(nome,
+						"falando_celular_mixamo",
+						"celular_uma_mao", 6.5)
+				else:
+					corpo.set("gesto_pedido", gesto_fala)
+			# Onda 16: falante sentado conversa com o corpo
+			# Mixamo (44s loop, boca falando) — mesa na janta,
+			# sofa na sala. Nao pisa em anim explicita do
+			# roteiro, comer/beber/deitar/digitar em curso nem
+			# deslocamento; repertorio de ouvinte cede pra fala.
+			# Mesmo falante na fala seguinte estende sem
+			# reiniciar (_animacao_mixamo); troca para acima.
+			var anim_falante: String = String(corpo.get(
+				"animacao_atual"))
+			var movendo_falante: bool = false
+			for movimento_f: Array in movimentos_passo:
+				if String(movimento_f[0]) == nome:
+					movendo_falante = true
+					break
+			if bool(corpo.get("sentado")) and not todos_riem \
+					and not movendo_falante \
+					and ("anim:" + nome + ":") not in acao \
+					and anim_falante in ["",
+						"sentado_conversando_mesa_mixamo",
+						"sentado_conversando_sofa_mixamo",
+						"sentar_rindo_mesa_mixamo",
+						"sentar_rindo_sofa_mixamo",
+						"tamborilar_mesa", "apoiar_queixo_mesa",
+						"cruzar_pernas_sentado",
+						"mexer_cafe_xicara",
+						"espreguicar_sentado",
+						"sentar_sofa_perna_cruzada",
+						"descascar_fruta", "ler_carta_sentado",
+						"comer_sopa_sentado",
+						"comer_bolo_sentado",
+						"beber_agua_criado_mudo",
+						"balancar_cadeira_varanda",
+						"girar_cadeira_estudo",
+						"apoiar_queixo_estudo",
+						"limpar_oculos", "colocar_oculos",
+						"tirar_oculos", "folhear_livro",
+						"fechar_livro", "escrever_diario",
+						"ler_receita_sentado",
+						"anotar_lista_compras",
+						"ler_jornal_sentado",
+						"guardar_oculos_criado_mudo",
+						"ler_carta_varanda",
+						"ler_livro_estudo_mesa",
+						"anotar_caderno_estudo",
+						# Onda 18: encolher/ajustar de ouvinte cede
+						# pra conversa Mixamo quando ele fala.
+						"encolher_ombros",
+						"ajustar_camiseta"]:
+				var contexto_assento: String = \
+					_contexto_assento(nome)
+				if contexto_assento == "mesa":
+					_animacao_mixamo(nome,
+						"sentado_conversando_mesa_mixamo",
+						"", 6.5)
+				elif contexto_assento == "sofa":
+					_animacao_mixamo(nome,
+						"sentado_conversando_sofa_mixamo",
+						"", 6.5)
 		corpo.set("gestos_idle", nome != "josias")
 		# Olhos e cabeça miram a altura real do rosto do interlocutor,
 		# não apenas o yaw do tronco. Isso evita que personagens sentados
@@ -2103,9 +3749,9 @@ func _acao_prologo(acao: String) -> void:
 			# Família já posta: Amaric/Josias sentados à mesa nas
 			# cadeiras deles, Marquise servindo em pé a oeste da mesa
 			# (longe da geladeira), Marley no sofá. Fade lento.
-			_sentar_ator("marley", true)
-			_sentar_ator("amaric", true)
-			_sentar_ator("josias", true)
+			_sentar_ator("marley", true, "sofa")
+			_sentar_ator("amaric", true, "mesa")
+			_sentar_ator("josias", true, "mesa")
 			_sentar_ator("marquise", false)
 			_fade_vel = 0.32
 			_fade_alvo = 0.0
@@ -2120,17 +3766,22 @@ func _acao_prologo(acao: String) -> void:
 			_som_ambiente.stream = Audio.jantar()
 			_som_ambiente.volume_db = -9.0
 			_som_ambiente.play()
-			_sentar_ator("amaric", true)
-			_sentar_ator("josias", true)
+			_sentar_ator("amaric", true, "mesa")
+			_sentar_ator("josias", true, "mesa")
 			# Marley senta ao chegar na cadeira, não andando agachado;
 			# o celular pousa na mesa ao lado do prato no mesmo instante.
 			_agendar(2.75, "anim_marley_sentar_mesa")
 			_agendar(2.9, "sentar_marley_cadeira")
 			_agendar(2.9, "celular_mesa")
 		"anim_marley_sentar_mesa":
-			_animacao("marley", "sentar_mesa")
+			# Onda 16: senta na cadeira da janta com o clipe
+			# Mixamo (2,23s, raiz desce/recua pra cadeira;
+			# parar devolve a pose sentada do diretor pra
+			# conversa Mixamo assumir na fala seguinte).
+			_animacao_mixamo("marley",
+				"sentar_cadeira_mixamo", "sentar_mesa", 2.4)
 		"sentar_marley_cadeira":
-			_sentar_ator("marley", true)
+			_sentar_ator("marley", true, "mesa")
 		"celular_mesa":
 			if _celular != null:
 				_celular_de = _celular.global_transform
@@ -2139,31 +3790,50 @@ func _acao_prologo(acao: String) -> void:
 		"marquise_senta_logo":
 			_agendar(1.35, "marquise_sentar")
 		"marquise_sentar":
-			_animacao("marquise", "sentar_mesa")
-			_sentar_ator("marquise", true)
+			_animacao_mixamo("marquise",
+				"sentar_cadeira_mixamo", "sentar_mesa", 2.4)
+			_sentar_ator("marquise", true, "mesa")
 		"marquise_levantar":
-			_animacao("marquise", "levantar_mesa")
+			# Onda 16: levanta da cadeira com o par Mixamo
+			# invertido (mesma raiz, peso empurrando a mesa).
+			_animacao_mixamo("marquise",
+				"levantar_cadeira_mixamo",
+				"levantar_mesa", 2.4)
 			_sentar_ator("marquise", false)
 		"amaric_senta_logo":
 			_agendar(1.45, "amaric_sentar_sofa")
 		"amaric_sentar_sofa":
 			_animacao("amaric", "sentar_sofa")
-			_sentar_ator("amaric", true)
+			_sentar_ator("amaric", true, "sofa")
 		"cena_sofa":
 			# Corte com fade: Marley já deitado no sofá, TV qualquer +
 			# ventilador + grilos. Família fica na cozinha (fora de quadro).
 			_marley.position = Vector3(-2.6, SENTADO_Y, -9.3)
 			_marley.rotation = Vector3(0.0, 0.15, 0.0)
-			_sentar_ator("marley", true)
+			_sentar_ator("marley", true, "sofa")
 			_celular_modo = "mao"
 			_celular_transicao = 1.0
 			_atualizar_celular(0.016)
-			_animacao("marley", "deitar_sofa")
+			# Ajeita a almofada e so entao deita de lado
+			# (onda 6) — deitar direto era pop de pose.
+			_animacao("marley", "ajeitar_almofada")
+			_agendar(1.9, "marley_deitar_sofa")
 			_fade_vel = 0.7
 			_fade_alvo = 0.0
 			_som_ambiente.stream = Audio.ambiente_sala()
 			_som_ambiente.volume_db = -11.0
 			_som_ambiente.play()
+		"marley_deitar_sofa":
+			_animacao("marley", "deitar_sofa")
+			# TV num programa qualquer (roteiro): pega o
+			# controle ao lado e troca de canal (onda 6)
+			# ate o celular vibrar e mandar na cena.
+			_agendar(2.6, "marley_controle_tv")
+		"marley_controle_tv":
+			_animacao("marley", "pegar_controle_tv")
+			_agendar(2.4, "marley_trocar_canal")
+		"marley_trocar_canal":
+			_animacao("marley", "trocar_canal_tv")
 		"fade_meio":
 			_fade_vel = 0.8
 			_fade_alvo = 0.55
@@ -2195,8 +3865,14 @@ func _acao_prologo(acao: String) -> void:
 			amaric.rotation.y = PI
 			amaric.set("agachado", false)
 			_sentar_ator("amaric", false)
-			_animacao("amaric", "abrir_porta")
+			_animacao_mixamo("amaric", "abrir_porta_mixamo",
+				"abrir_porta", 5.25)
+			# Entrou em casa: pendura a chave no gancho
+			# (onda 6) antes de ir pra sala.
+			_agendar(3.4, "amaric_chave")
 			_som_camada.volume_db = -27.0
+		"amaric_chave":
+			_animacao("amaric", "pendurar_chave")
 		"passos_casa":
 			_tocar_extra(Audio.passos_casa(), -14.0)
 		"levantar_todos":
@@ -2295,7 +3971,8 @@ func _agendar(segundos: float, acao: String) -> void:
 func _gesto(nome: String, tipo: String, duracao: float = 1.6) -> void:
 	if tipo == "celular":
 		duracao = maxf(duracao, 2.8)  # segura o celular a fala inteira
-	var ator: Node3D = _marley if nome == "marley" else _atores.get(nome)
+	var ator: Node3D = _marley if nome == "marley" \
+		else (_kaick if nome == "kaick" else _atores.get(nome))
 	if ator == null:
 		return
 	var corpo: Node = _corpo_marley if nome == "marley" else ator
@@ -2362,8 +4039,12 @@ func _gestos_aplicar(delta: float) -> void:
 				var segurar: float = clampf(minf(k / 0.18, (1.0 - k) / 0.18), 0.0, 1.0)
 				rot.x = 0.2 * segurar
 				pos.y = -0.02 * segurar
-		ator.position += pos
-		ator.rotation += rot
+		# Remove o offset do frame anterior antes de aplicar o
+		# novo: na exploracao _gestos_aplicar roda sem o
+		# _gestos_remover do diretor e o gesto acumulava posicao/
+		# rotacao frame a frame (desvio permanente, onda 3).
+		ator.position += pos - gesto[4]
+		ator.rotation += rot - gesto[5]
 		gesto[4] = pos
 		gesto[5] = rot
 		if k >= 1.0:
@@ -2381,9 +4062,15 @@ func _processar_tv_flicker(delta: float) -> void:
 	if _tv_malha == null:
 		var tela: Node = _mundo.get_node_or_null("TVLigada/TelaTV")
 		if tela != null:
-			for no: Node in tela.find_children("*", "MeshInstance3D", true, false):
-				_tv_malha = no as MeshInstance3D
-				break
+			# Onda 13: TelaTV E a malha (plano de imagem);
+			# find_children nao inclui o proprio no e o
+			# flicker nunca achava a tela pra piscar.
+			if tela is MeshInstance3D:
+				_tv_malha = tela as MeshInstance3D
+			else:
+				for no: Node in tela.find_children("*", "MeshInstance3D", true, false):
+					_tv_malha = no as MeshInstance3D
+					break
 		if _tv_malha != null and _tv_malha.material_override != null:
 			_tv_material_original = _tv_malha.material_override
 			_tv_malha.material_override = _tv_material_original.duplicate()
@@ -2395,6 +4082,18 @@ func _processar_tv_flicker(delta: float) -> void:
 		return
 	var mat := _tv_malha.material_override as StandardMaterial3D
 	if mat != null:
+		# Perf (onda 13): escrita do material do flicker
+		# na taxa do nivel (otimizacao fonte unica) — o
+		# tempo do flicker anda pelo relogio real, so a
+		# escrita respira na Baixa/Media (20/40 Hz leem
+		# como interferencia igual).
+		_tv_flicker_escrita_t = maxf(0.0,
+			_tv_flicker_escrita_t - delta)
+		if _tv_flicker_escrita_t > 0.0:
+			return
+		_tv_flicker_escrita_t = Otimizacao.intervalo_flicker_tv(
+			Config.nivel_atual())
+		_tv_flicker_escritas += 1
 		mat.emission_enabled = true
 		mat.emission_energy_multiplier = randf_range(0.12, 2.3)
 		mat.albedo_color = Color(0.25, 0.45, 0.7).lerp(Color(0.75, 0.78, 0.8), randf())
@@ -2431,7 +4130,11 @@ func _processar_prologo(delta: float) -> void:
 	if _passo_i < 0 or _passo_i >= _passos.size():
 		return
 	# Ações agendadas (sentar ao chegar, explosão após o silêncio).
+	# inspecao_* e da exploracao: o diretor nao decreta nem
+	# executa (onda 3, filas cruzadas nao se comem).
 	for i: int in range(_agendadas.size() - 1, -1, -1):
+		if String(_agendadas[i][1]).begins_with("inspecao_"):
+			continue
 		_agendadas[i][0] = float(_agendadas[i][0]) - delta
 		if float(_agendadas[i][0]) <= 0.0:
 			var acao: String = String(_agendadas[i][1])
@@ -2452,6 +4155,15 @@ func _processar_prologo(delta: float) -> void:
 	var alvo: Vector3 = _alvo_de.lerp(_alvo_para, suave) + _alvo_deriva_atual * k
 	if pos.distance_squared_to(alvo) > 0.01:
 		_cam_cut.look_at(alvo, Vector3.UP)
+	# Respiracao de camera na mao (8mm, lenta) por cima do plano:
+	# plano dirigido vivo sem deriva nova nem atravessar parede.
+	# reduzir_tremor zera; explosao tem tremor proprio por cima.
+	_respiro_cam_t += delta
+	if not Config.reduzir_tremor and _tremor < 0.001:
+		_cam_cut.global_position += Vector3(
+			sin(_respiro_cam_t * TAU * 0.11) * 0.008,
+			sin(_respiro_cam_t * TAU * 0.14 + 0.7) * 0.006,
+			sin(_respiro_cam_t * TAU * 0.09 + 1.9) * 0.008)
 	# Tremor cinematográfico contínuo: frequências sobrepostas e
 	# decaimento suave. Aleatoriedade por frame parecia vibração digital
 	# e mudava de direção a cada FPS; a fase contínua mantém coerência.
@@ -2498,16 +4210,9 @@ func _processar_prologo(delta: float) -> void:
 				corpo_parado.set("velocidade_visual", 0.0)
 	_gestos_aplicar(delta)
 	_atualizar_celular(delta)
-	# WhatsApp: mantém as duas mãos no celular entre uma mensagem e
-	# outra (o gesto do personagem dura 1,7s; sem renovar, os braços
-	# caíam no meio da conversa e o celular ficava solto na mão).
-	for nome_anim: String in _anim_parar_em.keys():
-		_anim_parar_em[nome_anim] = float(_anim_parar_em[nome_anim]) - delta
-		if float(_anim_parar_em[nome_anim]) <= 0.0:
-			_anim_parar_em.erase(nome_anim)
-			var corpo_anim: Node = _corpo_de(nome_anim)
-			if corpo_anim != null and corpo_anim.has_method("parar_animacao"):
-				corpo_anim.parar_animacao()
+	# Parar animacao/virar180 andam em _process (todos os
+	# contextos), nao so aqui: loop da exploracao/inspecao/
+	# capitulo nunca parava e o virar180 da inspecao travava.
 	_gesto_celular_t -= delta
 	# Renovação do digitar só em passo de RESPONDER (a ação do passo
 	# declara anim:marley:digitar); no passo de "ler" (gesto celular)
@@ -2537,6 +4242,14 @@ func _processar_prologo(delta: float) -> void:
 			_preaquecer_voz_boca(legenda_proxima,
 				Prologo.duracao_exibicao(passo_proximo),
 				_emocao_da_acao(String(passo_proximo[4])))
+			# E a seguinte tambem: fila async de 1 worker anda
+			# durante exibicao+intervalo, nunca na main.
+			if _passo_i + 2 < _passos.size() \
+					and Config.nivel_atual() >= 1:
+				var passo_seguinte: Array = _passos[_passo_i + 2]
+				_preaquecer_voz_boca(String(passo_seguinte[1]),
+					Prologo.duracao_exibicao(passo_seguinte),
+					_emocao_da_acao(String(passo_seguinte[4])))
 		# Saindo do celular: o painel desliza pra fora durante o
 		# intervalo, não junto com a próxima fala.
 		if Prologo.eh_whatsapp(legenda_atual) and not Prologo.eh_whatsapp(legenda_proxima):
@@ -2557,12 +4270,41 @@ func _processar_prologo(delta: float) -> void:
 
 
 ## --- Exploracao livre da casa (antes do jantar / pos-janta) ---
+## Entrada sem corte seco: a camera do rig nasce na pose exata do
+## plano dirigido e desliza pra pose aprovada (transicao_de_pose),
+## o letterbox sai animado e o fade clareia (o fade_meio pos-janta
+## deixava a exploracao meio preta). Saida idem ao contrario: fade
+## curto + letterbox entrando escondem o reposicionamento que o
+## roteiro pede, e o plano seguinte abre em fade-in.
 func _iniciar_exploracao(pos_janta: bool) -> void:
 	_explorando_casa = true
 	_pos_janta = pos_janta
+	_saida_exploracao_t = -1.0
+	_andar_casa = -1
+	_y_anterior_exploracao = _marley.global_position.y
+	_escada_cafe_feita = false
+	_escada_anim = ""
+	_escada_parado_t = 0.0
+	_escada_sentado = false
+	_patamar_feito = false
+	_escada_escuta_feita = false
+	_escada_sentou_vezes = 0
+	_escada_sentado_lateral = false
+	_exploracao_parado_t = 0.0
+	_exploracao_descanso_feito = false
+	_andar_scan_t = 0.0
 	_hud.mostrar_legenda("")
 	_hud.definir_letterbox(false)
+	_hud.mostrar_interagir("")
 	_definir_cutscene_otim(false)
+	_fade_vel = 0.45
+	_fade_alvo = 0.0
+	if pos_janta:
+		# Levanta da mesa animado, nao pop de sentado pra em pe.
+		# Onda 16: clipe Mixamo levantar da cadeira (fallback
+		# procedural sem o JSON).
+		_animacao_mixamo("marley",
+			"levantar_cadeira_mixamo", "levantar_mesa", 2.4)
 	_sentar_ator("marley", false)
 	_marley.set_physics_process(true)
 	_marley.set("controle_ativo", true)
@@ -2571,154 +4313,1838 @@ func _iniciar_exploracao(pos_janta: bool) -> void:
 		_corpo_marley.set("explorando", true)
 		_corpo_marley.set("falando", false)
 		_corpo_marley.set("gesticulando", false)
+		_corpo_marley.set("gesto_pedido", "expr_neutro")
+	# Pose do plano dirigido ANTES de trocar a camera atual.
+	var pose_de_pos: Vector3 = Vector3.ZERO
+	var pose_de_basis: Basis = Basis.IDENTITY
+	var pose_de_fov: float = 46.0
+	var tinha_pose: bool = _cam_cut != null
+	if tinha_pose:
+		pose_de_pos = _cam_cut.global_position
+		pose_de_basis = _cam_cut.global_transform.basis
+		pose_de_fov = _cam_cut.fov
 	_rig.definir_yaw(_marley.rotation.y + PI)
 	for no_cam: Node in _rig.find_children("*", "Camera3D", true, false):
 		(no_cam as Camera3D).current = true
+	if tinha_pose and _rig.has_method("transicao_de_pose"):
+		_rig.transicao_de_pose(pose_de_pos, pose_de_basis,
+			pose_de_fov, 1.15)
+	_rig.definir_enquadramento_cinematografico(false)
+	_rig.definir_foco_suave(Vector3.ZERO, 0.0)
+	_rig.definir_postura("em_pe")
+	_atualizar_andar_casa(true)
 	if pos_janta:
 		_definir_objetivo("Pega um cafe na cozinha e sobe pra ver a noite da janela.")
 	else:
 		_definir_objetivo("A comida ta na mesa. Explora a casa ou vai jantar.")
 
 
+## Saida suave pra cutscene: fade curto com letterbox entrando;
+## toque de novo assenta na hora (pulavel, nunca trava).
+func _pedir_saida_exploracao() -> void:
+	if _saida_exploracao_t > 0.0:
+		_saida_exploracao_t = 0.01
+		return
+	_saida_exploracao_t = 0.55
+	_marley.set("controle_ativo", false)
+	_marley.velocity = Vector3.ZERO
+	_hud.mostrar_interagir("")
+	_hud.definir_letterbox(true)
+	_fade_vel = 2.0
+	_fade_alvo = 1.0
+
+
 func _terminar_exploracao() -> void:
 	_explorando_casa = false
+	_saida_exploracao_t = -1.0
+	_cafe_fase = ""
+	_cafe_cutscene_t = 0.0
+	_cafe_trilha_pendente = false
+	if _trilha_noite != null:
+		_trilha_noite.sair()  # fade de saida, sem corte
+	_restaurar_objeto_inspecao()
+	_apagar_luz_inspecao()
+	for i_ag: int in range(_agendadas.size() - 1, -1, -1):
+		if String(_agendadas[i_ag][1]).begins_with("inspecao_"):
+			_agendadas.remove_at(i_ag)
+	_inspecao_fase = ""
 	_inspecao_t = 0.0
 	_inspecao_no = null
+	_rig.definir_inspecao(false)
+	_rig.definir_janela(false)
+	_rig.definir_enquadramento_cinematografico(false)
+	_rig.definir_foco_suave(Vector3.ZERO, 0.0)
+	_rig.definir_limites_pitch(INF, -INF)
+	_rig.definir_limites_comodo(INF, -INF)
+	_rig.definir_postura("em_pe")
+	_hud.definir_inspecao("")
 	if _corpo_marley != null:
 		_corpo_marley.set("explorando", false)
+		_corpo_marley.set("gesto_pedido", "expr_neutro")
 	_marley.set_physics_process(false)
 	_marley.set("controle_ativo", false)
 	_marley.velocity = Vector3.ZERO
 	_hud.mostrar_interagir("")
+	_hud.mostrar_legenda("")
 	_definir_objetivo("")
 	_hud.definir_letterbox(true)
 	if _cam_cut != null:
 		_cam_cut.current = true
 	_definir_cutscene_otim(true, _corpo_marley)
 	if not _pos_janta:
-		# Volta pro ponto exato de onde o roteiro continua.
+		# Volta pro ponto exato de onde o roteiro continua (sob o
+		# fade da saida, sem pop visivel).
 		_marley.position = Vector3(0.15, 0, -10.15)
 		_marley.rotation.y = 2.55
+	# Fade-in do plano seguinte; a acao do passo sobrescreve se
+	# tiver fade proprio (cena_sofa, abertura...).
+	_fade_vel = 0.85
+	_fade_alvo = 0.0
 	_proximo_passo()
 
 
-func _inspecionavel_perto() -> Node3D:
+## Andar da casa pela altura do Marley, com teto/piso derivados da
+## janela do 2o andar (no nomeado da frente casa — nenhuma
+## coordenada nova): terreo, escada (pitch contido) e 2o andar,
+## limites deslizando via definir_andar.
+func _janela_casa() -> Node3D:
+	if _janela_casa_no == null or not is_instance_valid(_janela_casa_no):
+		_janela_casa_no = _mundo.find_child(
+			"JanelaAmplaSegundoAndar", true, false) as Node3D
+	return _janela_casa_no
+
+
+func _atualizar_andar_casa(forcar: bool = false,
+		delta: float = 0.0) -> void:
+	# Perf (onda 7): no terreo/2o andar assentado, varrer o
+	# andar todo frame era custo fixo da exploracao; na escada
+	# (andar 1) e ao mudar de altura de verdade varre ja —
+	# limite de pitch nunca atrasa na subida.
+	_andar_scan_t = maxf(0.0, _andar_scan_t - delta)
+	if not forcar and _andar_casa in [0, 2] \
+			and _andar_scan_t > 0.0 \
+			and absf(_marley.global_position.y
+				- _y_anterior_exploracao) < 0.05:
+		return
+	_andar_scan_t = Otimizacao.intervalo_andar_casa(
+		Config.nivel_atual())
+	_andar_scans += 1
+	var janela: Node3D = _janela_casa()
+	var piso2: float = 3.1
+	if janela != null:
+		piso2 = janela.global_position.y - 1.6
+	var y: float = _marley.global_position.y
+	# Histerese nas soleiras: sem ela o andar piscava no degrau
+	# da fronteira e os limites de pitch ligavam/desligavam.
+	var andar: int = _andar_casa
+	if y > piso2 - 0.35:
+		andar = 2
+	elif _andar_casa == 2 and y > piso2 - 0.65:
+		andar = 2
+	elif y > 0.55:
+		andar = 1
+	elif _andar_casa == 1 and y > 0.35:
+		andar = 1
+	else:
+		andar = 0
+	if andar == 1:
+		# Escada: teto/piso acompanham a subida CONTINUAMENTE
+		# (congelados na entrada, o teto empurrava a camera pra
+		# baixo perto do topo e o piso soltava o pitch no degrau).
+		_rig.definir_andar(y + 2.6, maxf(y - 0.4, 0.0))
+	if andar == _andar_casa and not forcar:
+		return
+	_andar_casa = andar
+	match andar:
+		0:
+			_rig.definir_andar(piso2 - 0.05, 0.0)
+			_rig.definir_limites_pitch(INF, -INF)
+		1:
+			_rig.definir_limites_pitch(-0.45, 0.5)
+		2:
+			_rig.definir_andar(piso2 + 2.85, piso2)
+			_rig.definir_limites_pitch(INF, -INF)
+
+
+func _inspecionavel_perto(forcar: bool = false) -> Node3D:
+	# Histerese: o objeto do prompt segura ate 1,9m (dois objetos
+	# vizinhos nao alternam o botao a cada passo); objeto atras
+	# da camera so entra colado (<0,75m), senao o prompt promete
+	# examinar o que o jogador nem esta vendo.
+	if _inspecionavel_atual != null \
+			and is_instance_valid(_inspecionavel_atual) \
+			and _inspecionavel_atual.is_visible_in_tree() \
+			and _marley.global_position.distance_to(
+				_inspecionavel_atual.global_position) < 1.9:
+		return _inspecionavel_atual
+	# Throttle do prompt: sem objeto segurado, varrer o grupo
+	# todo frame era custo fixo da exploracao; 8x/s basta pro
+	# botao aparecer (interagir forca a varredura na hora).
+	# Moveu/virou de verdade desde o ultimo scan: varre ja
+	# (prompt nao espera o throttle ao chegar num objeto).
+	if not forcar and _inspecao_scan_t > 0.0 \
+			and _marley.global_position.distance_squared_to(
+				_inspecao_scan_pos) < 0.1225 \
+			and absf(angle_difference(_marley.rotation.y,
+				_inspecao_scan_yaw)) < 0.5:
+		return null
+	_inspecao_scan_t = Otimizacao.intervalo_scan_inspecao(
+		Config.nivel_atual())
+	_inspecao_scans += 1
+	_inspecao_scan_pos = _marley.global_position
+	_inspecao_scan_yaw = _marley.rotation.y
 	var melhor: Node3D = null
 	var melhor_d: float = 1.7
-	for no: Node in get_tree().get_nodes_in_group("inspecionaveis_casa"):
+	var cam: Camera3D = get_viewport().get_camera_3d()
+	var frente_cam: Vector3 = -cam.global_basis.z \
+		if cam != null else _marley.global_basis.z
+	frente_cam.y = 0.0
+	frente_cam = frente_cam.normalized()
+	# Perf (onda 8): grupo cacheado na primeira varredura —
+	# get_nodes_in_group alocava array novo a cada scan do
+	# prompt; curadoria/era so mudam visibilidade, que a
+	# varredura ja confere no a no.
+	if _grupo_inspecao_cache.is_empty():
+		_grupo_inspecao_scans += 1
+		_grupo_inspecao_cache = get_tree() \
+			.get_nodes_in_group("inspecionaveis_casa")
+	for no: Node in _grupo_inspecao_cache:
 		var n3 := no as Node3D
-		if n3 == null or not n3.visible:
+		if n3 == null or not is_instance_valid(n3) \
+				or not n3.is_visible_in_tree():
 			continue
-		var d: float = _marley.global_position.distance_to(n3.global_position)
+		# Porta abre por proximidade (frente casa); examinar porta
+		# roubava o botao de quem so queria passar.
+		if String(n3.get_meta("tipo_inspecao", "")) == "porta":
+			continue
+		var d: float = _marley.global_position.distance_to(
+			n3.global_position)
+		if d >= 0.75:
+			var dir: Vector3 = n3.global_position \
+				- _marley.global_position
+			dir.y = 0.0
+			if dir.length() > 0.05 \
+					and frente_cam.dot(dir.normalized()) < -0.35:
+				continue
 		if d < melhor_d:
 			melhor_d = d
 			melhor = n3
+	_inspecionavel_atual = melhor
 	return melhor
 
 
+## Ponto do cafe pela meta (xicara no terreo, se a frente casa a
+## pousar na cozinha); xicara da sacada nao serve de pickup —
+## fallback e o ponto da mesa de sempre, sem coordenada nova.
+func _ponto_cafe() -> Vector3:
+	# Cacheado: era chamado por frame na exploracao pos-janta
+	# varrendo o grupo inteiro atras da xicara do terreo.
+	if _ponto_cafe_cache != Vector3.INF:
+		return _ponto_cafe_cache
+	for no: Node in get_tree().get_nodes_in_group("inspecionaveis_casa"):
+		var n3 := no as Node3D
+		if n3 != null and n3.is_visible_in_tree() \
+				and String(n3.get_meta("tipo_inspecao", "")) \
+					== "xicara" \
+				and n3.global_position.y < 2.0:
+			_ponto_cafe_cache = n3.global_position
+			return _ponto_cafe_cache
+	_ponto_cafe_cache = Vector3(3.1, 0, -13.4)
+	return _ponto_cafe_cache
+
+
 func _processar_exploracao(delta: float) -> void:
-	_gestos_aplicar(delta)
-	if _cafe_cutscene_t > 0.0:
-		_cafe_cutscene_t -= delta
-		if _cafe_cutscene_t <= 0.0:
-			_hud.definir_letterbox(false)
+	# Gestos de raiz: _process aplica (sem dobrar aqui).
+	_inspecao_scan_t = maxf(0.0, _inspecao_scan_t - delta)
+	# Onda 16: vida ambiente pre-janta — Marquise em pe na
+	# cozinha falando no celular (clipe Mixamo) enquanto o
+	# Marley explora longe; perto dele ela nao rouba a cena,
+	# e o timer longo nao vira loop de ligacao eterna.
+	if not _pos_janta and _inspecao_fase == "" \
+			and _cafe_fase == "":
+		_celular_ambiente_t -= delta
+		if _celular_ambiente_t <= 0.0:
+			_celular_ambiente_t = 45.0
+			var corpo_mq: Node = _corpo_de("marquise")
+			var ator_mq: Node3D = _atores.get("marquise")
+			if corpo_mq != null and ator_mq != null \
+					and ator_mq.visible \
+					and not bool(corpo_mq.get("sentado")) \
+					and String(corpo_mq.get(
+						"animacao_atual")) == "" \
+					and _marley.global_position.distance_to(
+						ator_mq.global_position) > 4.0:
+				_animacao_mixamo("marquise",
+					"falando_celular_mixamo",
+					"celular_uma_mao", 12.0)
+				# Onda 18: ligacao ambiente tem comeco/fim no
+				# bolso (corpo da onda 17) — guarda o celular
+				# quando o clipe para e tira do bolso logo
+				# antes do proximo ciclo, mesmos guardas de
+				# longe/em pe/livre; perto do Marley nao rouba
+				# a cena nem o timer vira loop eterno.
+				_rota_agendar(12.4, func() -> void:
+					if _explorando_casa and not _pos_janta \
+							and _inspecao_fase == "" \
+							and _cafe_fase == "":
+						var corpo_g: Node = _corpo_de("marquise")
+						if corpo_g != null \
+								and not bool(corpo_g.get("sentado")) \
+								and String(corpo_g.get(
+									"animacao_atual")) in ["falando_celular_mixamo", ""]:
+							_animacao("marquise",
+									"guardar_celular_bolso"))
+				_rota_agendar(43.6, func() -> void:
+					if _explorando_casa and not _pos_janta \
+							and _inspecao_fase == "" \
+							and _cafe_fase == "":
+						var corpo_t: Node = _corpo_de("marquise")
+						var ator_t: Node3D = _atores.get("marquise")
+						if corpo_t != null and ator_t != null \
+								and ator_t.visible \
+								and not bool(corpo_t.get("sentado")) \
+								and String(corpo_t.get(
+									"animacao_atual")) == "" \
+								and _marley.global_position.distance_to(
+									ator_t.global_position) > 4.0:
+							_animacao("marquise",
+									"tirar_celular_bolso"))
+	if _virar_para_t > 0.0:
+		_virar_para_t -= delta
+		_marley.rotation.y = lerp_angle(_marley.rotation.y,
+			_virar_para_yaw, clampf(delta * 7.0, 0.0, 1.0))
+	if _saida_exploracao_t > 0.0:
+		_saida_exploracao_t -= delta
+		if _saida_exploracao_t <= 0.0:
 			_terminar_exploracao()
 		return
-	if _inspecao_t > 0.0:
-		_inspecao_t -= delta
-		if _inspecao_t <= 0.0:
-			_encerrar_inspecao()
+	if _cafe_fase != "":
+		_processar_cafe(delta)
 		return
+	if _inspecao_fase != "":
+		_processar_inspecao(delta)
+		return
+	_atualizar_andar_casa(false, delta)
+	# Escada com a xicara na mao (onda 7): sobe/desce de
+	# maos ocupadas olhando o degrau, sem travar o controle;
+	# parado no degrau segura a xicara na janela do patamar.
+	var y_agora: float = _marley.global_position.y
+	var dy_cafe: float = y_agora - _y_anterior_exploracao
+	if _pos_janta and _com_cafe and _andar_casa == 1 \
+			and _corpo_marley != null:
+		var anim_cafe: String = String(
+			_corpo_marley.get("animacao_atual"))
+		if dy_cafe > 0.002 and anim_cafe \
+				!= "subir_escada_maos_ocupadas":
+			_escada_parado_t = 0.0
+			_escada_escuta_feita = false
+			_animacao("marley",
+				"subir_escada_maos_ocupadas")
+		elif dy_cafe < -0.002 and anim_cafe \
+				!= "descer_escada_maos_ocupadas":
+			_escada_parado_t = 0.0
+			_escada_escuta_feita = false
+			_animacao("marley",
+				"descer_escada_maos_ocupadas")
+		elif absf(dy_cafe) <= 0.002:
+			_escada_parado_t += delta
+			if _escada_parado_t > 2.0 \
+					and not _escada_escuta_feita \
+					and anim_cafe in ["",
+						"subir_escada_maos_ocupadas",
+						"descer_escada_maos_ocupadas"]:
+				_escada_escuta_feita = true
+				_animacao("marley",
+					"segurar_xicara_janela")
+				# Parado no degrau olhando a noite:
+				# contemplacao (onda 8), nao preocupacao.
+				_corpo_marley.set("gesto_pedido",
+					"expr_contemplacao")
+	if y_agora < 0.4:
+		_escada_cafe_feita = false
+	var vel_xz: Vector3 = _marley.velocity
+	vel_xz.y = 0.0
+	# Parado de verdade na exploracao (onda 6): ombro na
+	# parede descansando, uma vez por parada; andar rearma.
+	# Na escada quem manda e a maquina do degrau, nao isto.
+	if vel_xz.length() < 0.1 and _andar_casa != 1:
+		_exploracao_parado_t += delta
+		if _exploracao_parado_t > 8.0 \
+				and not _exploracao_descanso_feito \
+				and _corpo_marley != null \
+				and String(_corpo_marley.get(
+					"animacao_atual")) == "":
+			_exploracao_descanso_feito = true
+			_animacao("marley", "apoiar_parede_descanso")
+			# Pos-janta o descanso e nostalgia da casa
+			# (onda 8); antes, apreensao com a noite.
+			_corpo_marley.set("gesto_pedido",
+				"expr_nostalgia" if _pos_janta
+				else "expr_apreensao")
+			# Ombro assentou: descanso (onda 9) depois
+			# da nostalgia/apreensao, guardado pela
+			# exploracao e pela animacao em curso.
+			_rota_agendar(3.6, func() -> void:
+				if _explorando_casa and _cafe_fase == "" \
+						and _inspecao_fase == "" \
+						and _corpo_marley != null \
+						and String(_corpo_marley.get(
+							"animacao_atual")) \
+							== "apoiar_parede_descanso":
+					_corpo_marley.set("gesto_pedido",
+						"expr_descanso"))
+			# Ombro assentou de vez: aconchego da casa
+			# (onda 10) depois do descanso, mesmo guarda.
+			_rota_agendar(7.2, func() -> void:
+				if _explorando_casa and _cafe_fase == "" \
+						and _inspecao_fase == "" \
+						and _corpo_marley != null \
+						and String(_corpo_marley.get(
+							"animacao_atual")) \
+							== "apoiar_parede_descanso":
+					_corpo_marley.set("gesto_pedido",
+						"expr_aconchego"))
+			# Ombro assentou de vez: sonolencia (onda 11)
+			# depois do aconchego, mesmo guarda.
+			_rota_agendar(10.8, func() -> void:
+				if _explorando_casa and _cafe_fase == "" \
+						and _inspecao_fase == "" \
+						and _corpo_marley != null \
+						and String(_corpo_marley.get(
+							"animacao_atual")) \
+							== "apoiar_parede_descanso":
+					_corpo_marley.set("gesto_pedido",
+						"expr_sonolencia"))
+			# Ombro soltou de vez: relaxamento (onda 12)
+			# depois da sonolencia, mesmo guarda.
+			_rota_agendar(14.4, func() -> void:
+				if _explorando_casa and _cafe_fase == "" \
+						and _inspecao_fase == "" \
+						and _corpo_marley != null \
+						and String(_corpo_marley.get(
+							"animacao_atual")) \
+							== "apoiar_parede_descanso":
+					_corpo_marley.set("gesto_pedido",
+						"expr_relaxamento"))
+			# Descanso vira descontracao (onda 13) com o
+			# ombro solto na parede, mesmo guarda.
+			_rota_agendar(18.0, func() -> void:
+				if _explorando_casa and _cafe_fase == "" \
+						and _inspecao_fase == "" \
+						and _corpo_marley != null \
+						and String(_corpo_marley.get(
+							"animacao_atual")) \
+							== "apoiar_parede_descanso":
+					_corpo_marley.set("gesto_pedido",
+						"expr_descontracao"))
+			# Ombro solto de vez: alivio (onda 14) depois
+			# da descontracao, mesmo guarda.
+			_rota_agendar(21.6, func() -> void:
+				if _explorando_casa and _cafe_fase == "" \
+						and _inspecao_fase == "" \
+						and _corpo_marley != null \
+						and String(_corpo_marley.get(
+							"animacao_atual")) \
+							== "apoiar_parede_descanso":
+					_corpo_marley.set("gesto_pedido",
+						"expr_alivio_estudo"))
+			# Parado tempo demais (onda 18): amarra o cadarco
+			# e ajeita a camiseta ao levantar (corpo da onda
+			# 17) — so parado de verdade, fora da escada/cafe/
+			# inspecao; andar cancela pelo guarda de velocidade.
+			_rota_agendar(25.2, func() -> void:
+				if _explorando_casa and _cafe_fase == "" \
+						and _inspecao_fase == "" \
+						and _andar_casa != 1 \
+						and _marley.velocity.length() < 0.1 \
+						and _corpo_marley != null \
+						and String(_corpo_marley.get(
+							"animacao_atual")) in ["apoiar_parede_descanso", ""]:
+					_animacao("marley", "amarrar_cadarco"))
+			_rota_agendar(28.6, func() -> void:
+				if _explorando_casa and _cafe_fase == "" \
+						and _inspecao_fase == "" \
+						and _andar_casa != 1 \
+						and _marley.velocity.length() < 0.1 \
+						and _corpo_marley != null \
+						and String(_corpo_marley.get(
+							"animacao_atual")) in ["amarrar_cadarco", ""]:
+					_animacao("marley", "ajustar_camiseta"))
+	elif vel_xz.length() >= 0.35:
+		_exploracao_parado_t = 0.0
+		_exploracao_descanso_feito = false
+	_atualizar_escada_exploracao(delta,
+		y_agora - _y_anterior_exploracao, vel_xz.length())
+	_y_anterior_exploracao = y_agora
+	if _pos_janta and not _com_cafe and y_agora > 2.4:
+		_definir_objetivo("O cafe ta na cozinha. Pega uma xicara e sobe.")
+	# Perf (onda 8): prompt recalculado na taxa do nivel
+	# (otimizacao fonte unica); moveu de verdade, recalcula
+	# ja — o botao nunca atrasa ao chegar num objeto.
+	_prompt_casa_t = maxf(0.0, _prompt_casa_t - delta)
+	if _prompt_casa_t > 0.0 and _marley.global_position \
+			.distance_squared_to(_prompt_casa_pos) < 0.1225:
+		return
+	_prompt_casa_t = Otimizacao.intervalo_prompt_casa(
+		Config.nivel_atual())
+	_prompt_casa_pos = _marley.global_position
+	_prompt_casa_scans += 1
 	var perto: Node3D = _inspecionavel_perto()
 	var pos: Vector3 = _marley.global_position
 	if not _pos_janta and pos.distance_to(Vector3(2.3, 0, -12.55)) < 1.5:
 		_hud.mostrar_interagir("Sentar pra jantar")
-	elif _pos_janta and not _com_cafe and pos.distance_to(Vector3(3.1, 0, -13.4)) < 1.8:
+	elif _pos_janta and not _com_cafe \
+			and pos.distance_to(_ponto_cafe()) < 1.8:
 		_hud.mostrar_interagir("Pegar cafe")
 	elif _pos_janta and _com_cafe and _perto_janela_ampla():
 		_hud.mostrar_interagir("Ver a noite")
 	elif perto != null:
-		_hud.mostrar_interagir("Examinar " + String(perto.get_meta("nome_exibicao", "objeto")))
+		_hud.mostrar_interagir("Examinar " \
+			+ String(perto.get_meta("nome_exibicao", "objeto")))
 	else:
 		_hud.mostrar_interagir("")
 
 
+## Escada da casa com o corpo da onda 5: subir/descer apoiado
+## (mao procura o corrimao, olhar no degrau), parar no patamar
+## ao chegar no 2o andar, virar no patamar ao girar o corpo e
+## sentar no degrau se ficar parado ali (levantar ao andar).
+## Com xicara na mao manda subir_escada_xicara (existente).
+func _atualizar_escada_exploracao(delta: float, dy: float,
+		vel_xz: float) -> void:
+	if _pos_janta and _com_cafe:
+		return
+	if _corpo_marley == null:
+		return
+	var anim_atual: String = String(
+		_corpo_marley.get("animacao_atual"))
+	if _escada_sentado:
+		if vel_xz > 0.35:
+			_escada_sentado = false
+			_escada_parado_t = 0.0
+			_escada_escuta_feita = false
+			# Levanta do jeito que sentou (onda 6): de
+			# lado empurra de lado, de frente como antes.
+			_animacao("marley", "levantar_degrau_lateral"
+				if _escada_sentado_lateral
+				else "levantar_escada")
+			_escada_sentado_lateral = false
+		return
+	if _andar_casa == 1:
+		if absf(angle_difference(_marley.rotation.y,
+				_escada_yaw)) > 1.2 and anim_atual == "" \
+				and vel_xz < 0.35:
+			_escada_yaw = _marley.rotation.y
+			_animacao("marley", "virar_patamar")
+			return
+		_escada_yaw = _marley.rotation.y
+		# Depois da janta a escada pesa (onda 6): tronco
+		# dobra e a mao procura o corrimao cansado; antes
+		# do jantar, apoiado como sempre.
+		var anim_subir: String = "subir_escada_cansado" \
+			if _pos_janta else "subir_escada_apoiado"
+		var anim_descer: String = "descer_escada_cansado" \
+			if _pos_janta else "descer_escada_apoiado"
+		if dy > 0.002:
+			_escada_parado_t = 0.0
+			_escada_escuta_feita = false
+			if _escada_anim != anim_subir:
+				_escada_anim = anim_subir
+				_animacao("marley", _escada_anim)
+		elif dy < -0.002:
+			_escada_parado_t = 0.0
+			_escada_escuta_feita = false
+			if _escada_anim != anim_descer:
+				_escada_anim = anim_descer
+				_animacao("marley", _escada_anim)
+		else:
+			_escada_parado_t += delta
+			# Parou no degrau: escuta a casa (onda 6)
+			# antes de decidir sentar; sentar tem
+			# prioridade e cede a escuta em curso.
+			if _escada_parado_t > 5.0 and anim_atual in [
+					"", "parar_degrau_escuta"]:
+				_escada_sentado = true
+				_escada_anim = ""
+				_escada_sentou_vezes += 1
+				# Segunda sentada no degrau e de lado
+				# (onda 6), nao a mesma pose de novo.
+				_escada_sentado_lateral = \
+					_escada_sentou_vezes >= 2
+				_animacao("marley", "sentar_degrau_lateral"
+					if _escada_sentado_lateral
+					else "sentar_escada")
+			elif _escada_parado_t > 1.8 \
+					and not _escada_escuta_feita \
+					and anim_atual == "":
+				_escada_escuta_feita = true
+				_escada_anim = ""
+				_animacao("marley", "parar_degrau_escuta")
+			elif _escada_anim != "" \
+					and _escada_parado_t > 0.6:
+				_escada_anim = ""
+				_corpo_marley.parar_animacao()
+				_anim_parar_em.erase("marley")
+	elif _andar_casa == 2:
+		if _escada_anim in ["subir_escada_apoiado",
+				"subir_escada_cansado"] \
+				and not _patamar_feito:
+			_patamar_feito = true
+			_escada_anim = ""
+			_animacao("marley", "parar_patamar")
+	elif _andar_casa == 0:
+		_patamar_feito = false
+		if _escada_anim in ["descer_escada_apoiado",
+				"descer_escada_cansado"]:
+			_escada_anim = ""
+			_animacao("marley", "parar_patamar")
+
+
 func _perto_janela_ampla() -> bool:
-	var janela: Node = _mundo.find_child("JanelaAmplaSegundoAndar", true, false)
-	if janela is Node3D:
-		return _marley.global_position.distance_to((janela as Node3D).global_position) < 2.2
+	var janela: Node3D = _janela_casa()
+	if janela != null:
+		return _marley.global_position.distance_to(
+			janela.global_position) < 2.2
 	return _marley.global_position.y > 2.4
 
 
 func _interagir_exploracao() -> void:
-	if _cafe_cutscene_t > 0.0:
-		_cafe_cutscene_t = 0.01  # pulavel
+	if _saida_exploracao_t > 0.0:
+		_saida_exploracao_t = 0.01  # pulavel
 		return
-	if _inspecao_t > 0.0:
-		_encerrar_inspecao()  # devolver/pular
+	if _cafe_fase != "":
+		# Pular a cutscene do cafe = fade curto de saida, sem corte.
+		_cafe_fase = ""
+		_cafe_trilha_pendente = false
+		if _trilha_noite != null:
+			_trilha_noite.sair()
+		_rig.definir_janela(false)
+		_rig.definir_enquadramento_cinematografico(false)
+		_pedir_saida_exploracao()
+		return
+	if _inspecao_fase != "":
+		_devolver_inspecao()  # devolver/pular
 		return
 	var pos: Vector3 = _marley.global_position
 	if not _pos_janta and pos.distance_to(Vector3(2.3, 0, -12.55)) < 1.5:
-		_terminar_exploracao()
+		_pedir_saida_exploracao()
 		return
-	if _pos_janta and not _com_cafe and pos.distance_to(Vector3(3.1, 0, -13.4)) < 1.8:
+	if _pos_janta and not _com_cafe \
+			and pos.distance_to(_ponto_cafe()) < 1.8:
 		_com_cafe = true
-		_animacao("marley", "pegar_xicara")
+		# Passa o cafe (onda 4: despeja em circulos no coador) e
+		# so entao pega a xicara — antes ele pegava cafe pronto
+		# do nada. Timer guardado: sair da exploracao cancela.
+		_encarar_suave(_ponto_cafe())
+		# Pega a xicara no armario (onda 6), passa o cafe
+		# e so entao pega a xicara cheia — antes o cafe
+		# nascia pronto na mao.
+		# Onda 9: abre o armario da cozinha (corpo da
+		# onda 8) antes de pegar a xicara; os timers
+		# guardados pelo corpo livre nao atropelam.
+		_animacao("marley", "abrir_armario_cozinha")
+		_rota_agendar(1.6, func() -> void:
+			if _explorando_casa and _com_cafe \
+					and _cafe_fase == "" \
+					and String(_corpo_marley.get(
+						"animacao_atual")) == "":
+				_animacao("marley", "pegar_copo_armario"))
+		_rota_agendar(2.4, func() -> void:
+			if _explorando_casa and _com_cafe \
+					and _cafe_fase == "" \
+					and String(_corpo_marley.get(
+						"animacao_atual")) == "":
+				_animacao("marley", "passar_cafe"))
+		_rota_agendar(5.6, func() -> void:
+			if _explorando_casa and _com_cafe \
+					and _cafe_fase == "" \
+					and String(_corpo_marley.get(
+						"animacao_atual")) == "passar_cafe":
+				_animacao("marley", "pegar_xicara")
+				_tocar_extra(Audio.cafe_som("pegar",
+					randi() % 3), -13.0))
+		# Onda 18: pegou a xicara, serve o cafe da garrafa
+		# nela (corpo da onda 17) antes de subir — so se
+		# ainda estiver parado na cozinha; quem ja saiu
+		# andando nao serve cafe no ar no meio da escada.
+		_rota_agendar(7.4, func() -> void:
+			if _explorando_casa and _com_cafe \
+					and _cafe_fase == "" \
+					and _inspecao_fase == "" \
+					and _marley.velocity.length() < 0.1 \
+					and String(_corpo_marley.get(
+						"animacao_atual")) in ["pegar_xicara", ""]:
+				_animacao("marley", "servir_cafe_garrafa"))
 		_definir_objetivo("Sobe pro segundo andar, ate a janela.")
 		return
 	if _pos_janta and _com_cafe and _perto_janela_ampla():
-		# Cutscene do cafe: so comeca aqui, na janela.
-		_cafe_cutscene_t = 7.0
-		_marley.set("controle_ativo", false)
-		_hud.definir_letterbox(true)
-		_hud.mostrar_interagir("Pular")
-		_definir_objetivo("")
-		_animacao("marley", "janela_apoiar")
-		_animacao("marley", "beber_cafe_paisagem")
+		_iniciar_cafe_janela()
 		return
-	var perto: Node3D = _inspecionavel_perto()
+	var perto: Node3D = _inspecionavel_perto(true)
 	if perto != null:
 		_iniciar_inspecao(perto)
 
 
-func _iniciar_inspecao(no: Node3D) -> void:
-	_inspecao_no = no
-	_inspecao_t = 3.2
+## Marley encara um ponto (yaw da frente +Z do personagem).
+func _encarar(ponto: Vector3) -> void:
+	var dir: Vector3 = ponto - _marley.global_position
+	dir.y = 0.0
+	if dir.length() > 0.05:
+		_marley.rotation.y = atan2(dir.x, dir.z)
+
+
+## Encarar sem pop: o giro desliza em _processar_exploracao.
+func _encarar_suave(ponto: Vector3) -> void:
+	var dir: Vector3 = ponto - _marley.global_position
+	dir.y = 0.0
+	if dir.length() > 0.05:
+		_virar_para_yaw = atan2(dir.x, dir.z)
+		_virar_para_t = 0.6
+
+
+## Cutscene do cafe na janela: so comeca aqui. Apoiar -> beber em
+## sequencia (antes as duas animacoes disparavam juntas e uma
+## apagava a outra), camera de janela com foco na noite la fora,
+## trilha leve entrando em fade, letterbox e Pular visivel.
+func _iniciar_cafe_janela() -> void:
+	_cafe_fase = "apoiar"
+	_cafe_cutscene_t = 2.6
 	_marley.set("controle_ativo", false)
-	var tipo: String = String(no.get_meta("tipo_inspecao", "objeto"))
-	var nome: String = String(no.get_meta("nome_exibicao", "Objeto"))
-	if _rig.has_method("definir_inspecao"):
-		_rig.definir_inspecao(true, no.global_position + Vector3(0, 0.25, 0))
-	if _hud.has_method("definir_inspecao"):
-		_hud.definir_inspecao(nome)
-	match tipo:
-		"violao":
-			_animacao("marley", "pegar_violao")
-			_tocar_extra(Audio.tocar_violao("arpejo"), -12.0)
-		"papagaio":
-			_animacao("marley", "papagaio_mao")
-			_tocar_extra(Audio.papagaio_reagir("aproximar"), -12.0)
-		"quadro", "foto":
-			_animacao("marley", "examinar_quadro")
-			_tocar_extra(Audio.inspecao_som("pegar", "foto"), -16.0)
+	_marley.velocity = Vector3.ZERO
+	_hud.definir_letterbox(true)
+	_hud.mostrar_interagir("Pular")
+	_definir_objetivo("")
+	var janela: Node3D = _janela_casa()
+	var foco: Vector3 = _marley.global_position \
+		+ _marley.global_basis.z * 25.0
+	if janela != null:
+		var jp: Vector3 = janela.global_position
+		_encarar_suave(jp)
+		var fora: Vector3 = jp - _marley.global_position
+		fora.y = 0.0
+		if fora.length() > 0.05:
+			foco = jp + fora.normalized() * 25.0 \
+				+ Vector3(0, -2.0, 0)
+	_rig.definir_janela(true, foco, 1.0)
+	_rig.definir_enquadramento_cinematografico(true, 1.0)
+	_rig.definir_postura("em_pe")
+	# Abre a cortina (onda 4) e apoia na janela em seguida —
+	# a noite entra antes do primeiro gole.
+	_animacao("marley", "abrir_cortina")
+	_rota_agendar(1.9, func() -> void:
+		if _cafe_fase == "apoiar":
+			_animacao("marley", "janela_apoiar")
+			if _corpo_marley != null:
+				# A noite la fora: contemplacao (onda 8),
+				# olhar alto macio no farol longe.
+				_corpo_marley.set("gesto_pedido",
+					"expr_contemplacao"))
+	# Contemplacao vira devaneio (onda 10) com a noite
+	# assentada (1,9s do apoiar + 2,2s), guardado pela fase.
+	_rota_agendar(4.1, func() -> void:
+		if _cafe_fase == "apoiar" \
+				and _corpo_marley != null:
+			_corpo_marley.set("gesto_pedido",
+				"expr_devaneio"))
+	# Devaneio assenta em quietude (onda 11) com a
+	# noite parada la fora, guardado pela fase.
+	_rota_agendar(6.3, func() -> void:
+		if _cafe_fase == "apoiar" \
+				and _corpo_marley != null:
+			_corpo_marley.set("gesto_pedido",
+				"expr_quietude"))
+	# Quietude vaga: distracao (onda 12) com o olhar
+	# perdido na rua, guardado pela fase.
+	_rota_agendar(8.5, func() -> void:
+		if _cafe_fase == "apoiar" \
+				and _corpo_marley != null:
+			_corpo_marley.set("gesto_pedido",
+				"expr_distracao"))
+	# Olhar na rua vira expectativa (onda 13): espera
+	# a noite dizer alguma coisa, guardado pela fase.
+	_rota_agendar(10.7, func() -> void:
+		if _cafe_fase == "apoiar" \
+				and _corpo_marley != null:
+			_corpo_marley.set("gesto_pedido",
+				"expr_expectativa"))
+	# A rua prende o olhar: interesse (onda 14) depois
+	# da expectativa, guardado pela fase.
+	_rota_agendar(12.9, func() -> void:
+		if _cafe_fase == "apoiar" \
+				and _corpo_marley != null:
+			_corpo_marley.set("gesto_pedido",
+				"expr_interesse"))
+	if _corpo_marley != null:
+		_corpo_marley.set("gesto_pedido", "expr_neutro")
+		_corpo_marley.set("olhar_desvio", Vector2.ZERO)
+	_tocar_extra(Audio.cafe_som("pousar", randi() % 3), -16.0)
+	# Trilha por camadas pre-aquecidas (async no carregamento):
+	# violao manda no apoiar, piano assume no beber. Se ainda
+	# nao estiver pronta, entra quando ficar (nunca sintese
+	# fria sincrona no frame da cutscene).
+	if _trilha_noite != null and Audio.trilha_pronta():
+		_trilha_noite.entrar(0.35)
+		_cafe_trilha_pendente = false
+	else:
+		_cafe_trilha_pendente = true
+		Audio.preaquecer_trilha_async()
+
+
+func _processar_cafe(delta: float) -> void:
+	if _cafe_trilha_pendente and _trilha_noite != null \
+			and Audio.trilha_pronta():
+		_cafe_trilha_pendente = false
+		# Peso da fase ATUAL: trilha que so ficou pronta no
+		# beber entra com piano na frente, nao no meio-termo.
+		if _cafe_fase == "beber":
+			_trilha_noite.entrar(0.75)
+		elif _cafe_fase == "apoiar":
+			_trilha_noite.entrar(0.35)
+	_cafe_cutscene_t -= delta
+	if _cafe_cutscene_t > 0.0:
+		return
+	match _cafe_fase:
+		"apoiar":
+			_cafe_fase = "beber"
+			_cafe_cutscene_t = 5.6
+			if _trilha_noite != null:
+				_trilha_noite.definir_peso_piano(0.75)
+			_animacao_mixamo("marley", "beber_cafe_mixamo",
+				"beber_cafe_paisagem", 5.6)
+			if _corpo_marley != null:
+				# Gole na janela: satisfacao calma (onda 8).
+				_corpo_marley.set("gesto_pedido", "expr_satisfacao")
+			# Gole assentou: relaxamento (onda 12)
+			# depois da satisfacao, guardado pela fase.
+			_rota_agendar(3.0, func() -> void:
+				if _cafe_fase == "beber" \
+						and _corpo_marley != null:
+					_corpo_marley.set("gesto_pedido",
+						"expr_relaxamento"))
+			# Cafe na janela: contentamento (onda 13)
+			# depois do relaxamento, guardado pela fase.
+			_rota_agendar(4.6, func() -> void:
+				if _cafe_fase == "beber" \
+						and _corpo_marley != null:
+					_corpo_marley.set("gesto_pedido",
+						"expr_contentamento"))
+			# Gole assentou a noite: compreensao (onda 14)
+			# depois do contentamento, guardado pela fase.
+			_rota_agendar(5.4, func() -> void:
+				if _cafe_fase == "beber" \
+						and _corpo_marley != null:
+					_corpo_marley.set("gesto_pedido",
+						"expr_compreensao"))
+			_tocar_extra(Audio.cafe_som("colher", randi() % 3),
+				-18.0)
+		"beber":
+			# Apoia a xicara no peitoril (onda 7) antes
+			# do frio: a mao livre esfrega o braco depois.
+			_animacao("marley", "apoiar_xicara_peitoril")
+			if _corpo_marley != null:
+				# Peitoril: nostalgia da noite (onda 8).
+				_corpo_marley.set("gesto_pedido",
+					"expr_nostalgia")
+			_cafe_fase = "peitoril"
+			_cafe_cutscene_t = 1.8
+		"peitoril":
+			# Vento da noite na janela: esfrega os bracos de
+			# frio (onda 4) antes de sair da contemplacao.
+			_animacao("marley", "esfregar_bracos_frio")
+			if _corpo_marley != null:
+				_corpo_marley.set("gesto_pedido", "expr_frio")
+			_cafe_fase = "frio"
+			_cafe_cutscene_t = 2.2
+		"frio":
+			# Veste o casaco contra o vento da janela
+			# (onda 5) antes do bocejo de saida.
+			_animacao("marley", "vestir_casaco")
+			if _corpo_marley != null:
+				# Casaco da casa: pertencimento (onda 9).
+				_corpo_marley.set("gesto_pedido",
+					"expr_pertencimento")
+			# Casaco assentou: aconchego (onda 10)
+			# depois do pertencimento, guardado pela fase.
+			_rota_agendar(1.6, func() -> void:
+				if _cafe_fase == "casaco" \
+						and _corpo_marley != null:
+					_corpo_marley.set("gesto_pedido",
+						"expr_aconchego"))
+			# Casaco fechado: abrigo (onda 11)
+			# depois do aconchego, guardado pela fase.
+			_rota_agendar(2.2, func() -> void:
+				if _cafe_fase == "casaco" \
+						and _corpo_marley != null:
+					_corpo_marley.set("gesto_pedido",
+						"expr_abrigo"))
+			_cafe_fase = "casaco"
+
+			_cafe_cutscene_t = 2.4
+		"casaco":
+			# Fecha a persiana (onda 7) com resignacao:
+			# a noite fica la fora, ele volta pra dentro.
+			_animacao("marley", "fechar_persiana")
+			if _corpo_marley != null:
+				# Persiana: arrependimento de sair da
+				# janela (onda 8), nao so resignacao.
+				_corpo_marley.set("gesto_pedido",
+					"expr_arrependimento")
+			_cafe_fase = "persiana"
+			_cafe_cutscene_t = 1.8
+		"persiana":
+			# Noite longa: bocejo com sono antes de sair.
+			_animacao("marley", "bocejar")
+			_cafe_fase = "sair"
+			_cafe_cutscene_t = 0.9
+			if _trilha_noite != null:
+				_trilha_noite.sair()
+			_rig.definir_janela(false)
+			_rig.definir_enquadramento_cinematografico(false)
+			if _corpo_marley != null:
+				_corpo_marley.set("gesto_pedido", "expr_sono")
 		_:
-			_animacao("marley", "inspecionar_objeto")
-			_tocar_extra(Audio.inspecao_som("pegar", "madeira"), -16.0)
+			_cafe_fase = ""
+			_pedir_saida_exploracao()
+
+
+## Centro/raio reais da peca pelas malhas filhas (foco e distancia
+## da camera pelo tamanho, sem coordenada chutada por objeto).
+func _centro_e_raio(no: Node3D) -> Array:
+	var caixa: AABB
+	var tem: bool = false
+	for filho: Node in no.find_children("*", "MeshInstance3D",
+			true, false):
+		var mi := filho as MeshInstance3D
+		if mi == null or not mi.is_visible_in_tree():
+			continue
+		var aabb: AABB = mi.global_transform * mi.get_aabb()
+		caixa = aabb if not tem else caixa.merge(aabb)
+		tem = true
+	if not tem:
+		return [no.global_position + Vector3(0, 0.25, 0), 0.18]
+	return [caixa.get_center(),
+		clampf(caixa.size.length() * 0.5, 0.05, 1.1)]
+
+
+func _material_inspecao(tipo: String) -> String:
+	match tipo:
+		"foto":
+			return "foto"
+		"quadro", "mural":
+			return "quadro"
+		"xicara", "adega":
+			return "ceramica" if tipo == "xicara" else "vidro"
+		"janela":
+			return "vidro"
+		"vitrola", "ventilador", "relogio":
+			return "metal"
+		"planta", "rede", "animal", "gato":
+			return "tecido"
+		"caderno", "desenho":
+			return "papel"
+		_:
+			return "madeira"
+
+
+func _expressao_inspecao(tipo: String) -> String:
+	match tipo:
+		# Onda 9: foto da familia e janela a noite sao
+		# nostalgia (onda 8), nao melancolia generica.
+		"foto", "janela":
+			return "expr_nostalgia"
+		"gato", "casinha":
+			return "expr_ternura"
+		"instrumento":
+			# Violao da sala: encanto (onda 8).
+			return "expr_encanto"
+		"animal":
+			# Papagaio: encanto de quem aproxima devagar.
+			return "expr_encanto"
+		"xicara":
+			# Gole na sacada: satisfacao calma (onda 8).
+			return "expr_satisfacao"
+		"planta", "rede":
+			return "expr_serenidade"
+		"caderno", "desenho":
+			# Desenho dele: contemplacao (onda 8).
+			return "expr_contemplacao"
+		"mural":
+			# O que ficou no mural: nostalgia (onda 8).
+			return "expr_nostalgia"
+		"relogio":
+			# Cuco bate: incredulidade leve (onda 8).
+			return "expr_incredulidade"
+		"caixinha":
+			# Carta guardada: arrependimento (onda 8).
+			return "expr_arrependimento"
+		"mobile", "sino", "vitrola", "ventilador", "adega", "mesa", "churrasqueira":
+			return "expr_curiosidade"
+		"bancada":
+			# Garagem do pai: apreensao (onda 8).
+			return "expr_apreensao"
+		_:
+			return "expr_neutro"
+
+
+## Animacao da fase examinar por tipo (ondas 2-3): a peca pede
+## um corpo — folhear o caderno, abrir a caixinha, alimentar o
+## papagaio, espiar a janela. "" = mantem a animacao do pegar.
+func _anim_examinar_inspecao(tipo: String) -> String:
+	match tipo:
+		"caderno", "desenho":
+			# Segunda visita nao folheia de novo: escreve nele
+			# (onda 4). _inspecao_vistos ja contou esta visita.
+			var nome_visto: String = String(
+				_inspecao_no.get_meta("nome_exibicao", "")) \
+				if _inspecao_no != null else ""
+			if int(_inspecao_vistos.get(nome_visto, 1)) > 9:
+				# Decima visita: anota no caderno de
+				# estudo (loop onda 14), nao a carta.
+				return "anotar_caderno_estudo"
+			if int(_inspecao_vistos.get(nome_visto, 1)) > 8:
+				# Nona visita: le a carta da varanda
+				# (segura onda 13), nao o lencol de novo.
+				return "ler_carta_varanda"
+			if int(_inspecao_vistos.get(nome_visto, 1)) > 7:
+				# Oitava visita: dobra o lencol da
+				# lavanderia (loop onda 12), nao a
+				# hora de novo.
+				return "dobrar_lencol_lavanderia"
+			if int(_inspecao_vistos.get(nome_visto, 1)) > 6:
+				# Setima visita: confere a hora no
+				# relogio (segura onda 11), nao o
+				# jornal de novo.
+				return "conferir_hora_relogio"
+			if int(_inspecao_vistos.get(nome_visto, 1)) > 4:
+				# Quinta visita: le o jornal sentado
+				# (loop onda 10), nao a receita de novo.
+				return "ler_jornal_sentado"
+			if int(_inspecao_vistos.get(nome_visto, 1)) > 2:
+				# Terceira visita: le a receita sentado
+				# (loop onda 9), nao o diario de novo.
+				return "ler_receita_sentado"
+			if int(_inspecao_vistos.get(nome_visto, 1)) > 1:
+				# Segunda visita: escreve no diario
+				# sentado (loop onda 8).
+				return "escrever_diario"
+			return "folhear_caderno"
+		"xicara":
+			# Xicara da sacada: segura na janela (onda 7).
+			return "segurar_xicara_janela"
+		"caixinha":
+			return "abrir_caixinha"
+		"animal":
+			# Pinca oferece a semente (onda 7).
+			return "oferecer_semente_papagaio"
+		"janela":
+			return "olhar_janela_noite"
+		"instrumento":
+			# Dedilha sentado/em pe (loop onda 7).
+			return "dedilhar_violao"
+		"foto":
+			# Onda 18: segura a foto com as duas maos no
+			# peito (loop onda 17, maos a 0,27 m) em vez do
+			# olhar_fotografia de maos a 0,75 m.
+			return "segurar_fotografia"
+		"quadro", "mural":
+			return "pendurar_quadro"
+		_:
+			return ""
+
+
+## Micro-cutscene de inspecao. Tipo vem da meta REAL da frente
+## casa (instrumento/animal/foto/quadro/xicara/janela/...): antes
+## o match esperava "violao"/"papagaio" e os dois caiam no
+## generico. pode_pegar=false (quadro, papagaio, janela) examina
+## no lugar, com orbita de camera; pode_pegar=true a peca desliza
+## ate a mao (frente do peito) na fase pegar e volta exata ao
+## lugar na fase devolver.
+## Pegar da inspecao pelo clipe Mixamo conforme a altura real da
+## peca: baixa (<0,55 m do piso do Marley) dobra ate o chao
+## (pegar_chao), media pega em frente (pegar_objeto). Peca fixa
+## (pode_pegar=false) mantem o gesto procedural de examinar.
+func _pegar_inspecao_mixamo(centro: Vector3, fallback: String) -> void:
+	if not _inspecao_pode_pegar:
+		_animacao("marley", fallback)
+		return
+	var altura_rel: float = centro.y - _marley.global_position.y
+	if altura_rel < 0.55:
+		_animacao_mixamo("marley", "pegar_chao_mixamo", fallback, 4.8)
+	else:
+		_animacao_mixamo("marley", "pegar_objeto_mixamo", fallback, 3.45)
+
+
+func _apagar_luz_inspecao() -> void:
+	if _inspecao_luz != null and is_instance_valid(_inspecao_luz):
+		_inspecao_luz.queue_free()
+	_inspecao_luz = null
+
+
+func _iniciar_inspecao(no: Node3D) -> void:
+	# Agendada de inspecao anterior nao dispara nesta.
+	for i_ag: int in range(_agendadas.size() - 1, -1, -1):
+		if String(_agendadas[i_ag][1]).begins_with("inspecao_"):
+			_agendadas.remove_at(i_ag)
+	_inspecao_no = no
+	_inspecao_fase = "pegar"
+	_inspecao_t = 0.65
+	_inspecao_tipo = String(no.get_meta("tipo_inspecao", "objeto"))
+	_inspecao_pode_pegar = bool(no.get_meta("pode_pegar", false)) \
+		and _inspecao_tipo not in ["janela", "animal", "gato"]
+	_inspecao_giro_alvo = 0.0
+	_inspecao_giros = 0
+	_marley.set("controle_ativo", false)
+	_marley.velocity = Vector3.ZERO
+	_hud.mostrar_interagir("")
+	_hud.definir_letterbox(true)
+	var nome: String = String(no.get_meta("nome_exibicao", "Objeto"))
+	var vezes: int = int(_inspecao_vistos.get(nome, 0))
+	_inspecao_vistos[nome] = vezes + 1
+	# Objeto atras (>150 graus): vira com o clipe Mixamo e o perfil
+	# giro aplicado ao no; senao encara direto como antes.
+	var dir_obj: Vector3 = no.global_position - _marley.global_position
+	var yaw_obj: float = atan2(dir_obj.x, dir_obj.z)
+	var diff_yaw: float = wrapf(yaw_obj - _marley.rotation.y, -PI, PI)
+	if absf(diff_yaw) > deg_to_rad(150.0) and _corpo_marley != null \
+			and _corpo_marley.has_method("info_animacao"):
+		var info180: Dictionary = _corpo_marley.info_animacao(
+			"virar_180_mixamo")
+		if not info180.is_empty() and _animacao_mixamo("marley",
+				"virar_180_mixamo", "", 1.05):
+			_virar180_t = 0.0
+			_virar180_yaw0 = _marley.rotation.y
+			_virar180_sinal = signf(diff_yaw)
+			_virar180_giro = info180.get("giro", [])
+	# Sem _encarar instantaneo: o giro desliza na fase pegar
+	# (_processar_inspecao ja interpola o yaw pro objeto).
+	var centro_raio: Array = _centro_e_raio(no)
+	var centro: Vector3 = centro_raio[0]
+	_inspecao_centro_offset = centro - no.global_position
+	_inspecao_de = no.global_transform
+	_inspecao_para = _inspecao_de
+	_inspecao_centro_local = _inspecao_de.affine_inverse() * centro
+	_inspecao_giro_atual = 0.0
+	_inspecao_som_variacao = vezes % 3
+	if _inspecao_pode_pegar:
+		# Ponto da mao: frente do peito DEPOIS do giro (yaw_obj),
+		# nao a frente atual — com objeto atras (>150 graus) a
+		# peca pousava atras das costas enquanto ele virava.
+		# Centro local na base nova: offset cru girava errado
+		# em peca com rotacao propria.
+		var frente := Vector3(sin(yaw_obj), 0.0, cos(yaw_obj))
+		var ponto_mao: Vector3 = _marley.global_position \
+			+ frente * 0.42 + Vector3(0, 1.28, 0)
+		_inspecao_centro_alvo = ponto_mao
+		var basis_mao := Basis(Vector3.UP, yaw_obj + PI)
+		_inspecao_para = Transform3D(basis_mao,
+			ponto_mao - basis_mao * _inspecao_centro_local)
+	_rig.definir_inspecao(true, centro)
+	_rig.definir_inspecao_tamanho(float(centro_raio[1]))
+	# Luz de destaque quente na peca (existia no visual.gd sem
+	# ninguem ligar): close-up legivel na noite azulada da casa,
+	# sem sombra, some ao devolver. Baixa acende mais fraca.
+	_apagar_luz_inspecao()
+	# Energia/alcance/atenuacao por nivel vem do visual.gd
+	# (onda 6) — sem override solto aqui dessincronizando.
+	_inspecao_luz = Visual.luz_destaque(self,
+		centro + Vector3(0.0, 0.4, 0.0))
+	_hud.definir_inspecao(nome, false)  # girar so em examinar
+	if _corpo_marley != null:
+		_corpo_marley.set("gesto_pedido",
+			_expressao_inspecao(_inspecao_tipo))
+		if _corpo_marley.has_method("olhar_para"):
+			_corpo_marley.call("olhar_para", centro)
+	match _inspecao_tipo:
+		"caderno", "desenho":
+			_animacao("marley", "pegar_caderno")
+			_agendar(0.55, "inspecao_som_pegar")
+		"caixinha":
+			_animacao("marley", "pegar_caixinha")
+			_agendar(0.55, "inspecao_som_pegar")
+		"relogio":
+			# Fixo na parede: mao no queixo olhando o cuco.
+			_animacao("marley", "examinar_relogio")
+		"bancada":
+			# Peso nas duas maos na bancada da garagem.
+			_animacao("marley", "apoiar_bancada")
+		"foto":
+			_animacao("marley", "pegar_retrato")
+			_agendar(0.55, "inspecao_som_pegar")
+		"instrumento":
+			_animacao("marley", "pegar_violao")
+			_agendar(0.55, "inspecao_som_pegar")
+			# Arpejo quando a mao ja pegou (fim da fase pegar).
+			_agendar(0.7, "inspecao_violao")
+		"animal":
+			_animacao("marley", "papagaio_mao")
+			_tocar_extra(Audio.papagaio_reagir(
+				"aproximar" if vezes == 0 else "assobio",
+				vezes % 3), -12.0)
+		"gato":
+			_animacao("marley", "papagaio_mao")
+			_tocar_extra(Audio.inspecao_som("pegar", "tecido",
+				vezes % 3), -16.0)
+		"quadro", "mural":
+			_pegar_inspecao_mixamo(centro, "examinar_quadro")
+			_agendar(0.55, "inspecao_som_pegar")
+		"xicara":
+			_pegar_inspecao_mixamo(centro, "pegar_xicara")
+			_agendar(0.55, "inspecao_som_pegar")
+		"janela":
+			_animacao("marley", "abrir_janela")
+			_tocar_extra(Audio.inspecao_som("pegar", "vidro",
+				vezes % 3), -18.0)
+		_:
+			_pegar_inspecao_mixamo(centro, "inspecionar_objeto")
+			_agendar(0.55, "inspecao_som_pegar")
 	var texto: String = String(no.get_meta("texto_exame", ""))
 	if texto != "":
 		_hud.mostrar_legenda(texto)
 
 
-func _encerrar_inspecao() -> void:
+func _processar_inspecao(delta: float) -> void:
+	if _inspecao_no == null or not is_instance_valid(_inspecao_no):
+		_encerrar_inspecao(true)
+		return
+	# Acoes agendadas da inspecao (arpejo do violao) nao dependem
+	# do diretor do prologo, que esta pausado na exploracao.
+	for i: int in range(_agendadas.size() - 1, -1, -1):
+		# So as da inspecao: decrementar/expirar as do prologo
+		# aqui comia sentar/explosao agendados (onda 3).
+		if not String(_agendadas[i][1]).begins_with("inspecao_"):
+			continue
+		_agendadas[i][0] = float(_agendadas[i][0]) - delta
+		if float(_agendadas[i][0]) <= 0.0:
+			var acao: String = String(_agendadas[i][1])
+			_agendadas.remove_at(i)
+			if acao == "inspecao_violao" \
+					and _inspecao_fase == "examinar":
+				_tocar_extra(Audio.tocar_violao("arpejo", "Am",
+					randi() % 3), -12.0)
+			elif acao == "inspecao_som_pegar" \
+					and _inspecao_fase in ["pegar", "examinar"]:
+				# Contato mao-peca, nao o clique do prompt.
+				if _inspecao_tipo == "xicara":
+					_tocar_extra(Audio.cafe_som("pegar",
+						_inspecao_som_variacao), -14.0)
+				else:
+					_tocar_extra(Audio.inspecao_som("pegar",
+						_material_inspecao(_inspecao_tipo),
+						_inspecao_som_variacao), -16.0)
+	# Encarar suave durante pegar/devolver (sem giro seco do corpo).
+	if _inspecao_fase != "examinar" and _virar180_t < 0.0:
+		var dir: Vector3 = _inspecao_no.global_position \
+			- _marley.global_position
+		dir.y = 0.0
+		if dir.length() > 0.05:
+			_marley.rotation.y = lerp_angle(_marley.rotation.y,
+				atan2(dir.x, dir.z), clampf(delta * 6.0, 0.0, 1.0))
+	# Luz de destaque acompanha o centro real da peca.
+	# Perf (onda 9): na taxa do nivel (otimizacao fonte
+	# unica) — foco da camera continua todo frame, so a
+	# escrita da luz respira na Baixa/Media.
+	_luz_inspecao_t = maxf(0.0, _luz_inspecao_t - delta)
+	if _inspecao_luz != null and is_instance_valid(_inspecao_luz) \
+			and _luz_inspecao_t <= 0.0:
+		_luz_inspecao_t = Otimizacao.intervalo_luz_inspecao(
+			Config.nivel_atual())
+		var centro_luz: Vector3 = _inspecao_no.global_transform \
+			* _inspecao_centro_local
+		_inspecao_luz.global_position = centro_luz \
+			+ Vector3(0.0, 0.4, 0.0)
+		_luz_inspecao_escritas += 1
+	_inspecao_t -= delta
+	match _inspecao_fase:
+		"pegar":
+			var k: float = clampf(1.0 - _inspecao_t / 0.65, 0.0, 1.0)
+			var suave: float = k * k * (3.0 - 2.0 * k)
+			if _inspecao_pode_pegar:
+				_inspecao_no.global_transform = _inspecao_de \
+					.interpolate_with(_inspecao_para, suave)
+				_rig.atualizar_foco_inspecao(
+					_inspecao_no.global_transform
+					* _inspecao_centro_local)
+			if _inspecao_t <= 0.0:
+				_inspecao_fase = "examinar"
+				# Segunda fase, segundo corpo (ondas 2-3):
+				# folhear/abrir/alimentar/espiar/endireitar.
+				var anim_examinar: String = \
+					_anim_examinar_inspecao(_inspecao_tipo)
+				if anim_examinar != "":
+					_animacao("marley", anim_examinar)
+				# Onda 18: ofereceu a semente, acaricia o
+				# papagaio devagar (loop onda 17) se ainda
+				# estiver examinando o animal — devolver
+				# antes cancela pelo guarda de fase/tipo.
+				if _inspecao_tipo == "animal":
+					_rota_agendar(3.6, func() -> void:
+						if _inspecao_fase == "examinar" \
+								and _inspecao_tipo == "animal" \
+								and String(_corpo_marley.get(
+									"animacao_atual")) in ["oferecer_semente_papagaio", ""]:
+							_animacao("marley",
+									"acariciar_papagaio"))
+				_hud.definir_inspecao(String(
+					_inspecao_no.get_meta("nome_exibicao", "")),
+					true)
+				# Tempo de leitura do texto (repetido le mais
+				# rapido); girar renova. Devolver a qualquer hora.
+				var texto: String = String(
+					_inspecao_no.get_meta("texto_exame", ""))
+				var nome: String = String(_inspecao_no.get_meta(
+					"nome_exibicao", ""))
+				var repetido: bool = int(
+					_inspecao_vistos.get(nome, 1)) > 1
+				_inspecao_t = clampf(2.2 + texto.length() * 0.045,
+					4.0, 9.0) * (0.6 if repetido else 1.0)
+		"examinar":
+			# Giro da peca em torno do CENTRO dela (girar pelo
+			# rotation.y orbitava a peca em volta da origem do
+			# no — foto/caderno balancavam na mao).
+			if _inspecao_pode_pegar and not is_equal_approx(
+					_inspecao_giro_atual, _inspecao_giro_alvo):
+				_inspecao_giro_atual = lerp_angle(
+					_inspecao_giro_atual, _inspecao_giro_alvo,
+					clampf(delta * 7.0, 0.0, 1.0))
+				if absf(angle_difference(_inspecao_giro_atual,
+						_inspecao_giro_alvo)) < 0.001:
+					_inspecao_giro_atual = _inspecao_giro_alvo
+				var basis_giro: Basis = Basis(Vector3.UP,
+					_inspecao_giro_atual) * _inspecao_para.basis
+				_inspecao_no.global_transform = Transform3D(
+					basis_giro, _inspecao_centro_alvo
+					- basis_giro * _inspecao_centro_local)
+			if _inspecao_t <= 0.0:
+				_devolver_inspecao()
+		"devolver":
+			var k2: float = clampf(1.0 - _inspecao_t / 0.55,
+				0.0, 1.0)
+			var suave2: float = k2 * k2 * (3.0 - 2.0 * k2)
+			if _inspecao_pode_pegar:
+				_inspecao_no.global_transform = _inspecao_para \
+					.interpolate_with(_inspecao_de, suave2)
+				_rig.atualizar_foco_inspecao(
+					_inspecao_no.global_transform
+					* _inspecao_centro_local)
+			if _inspecao_t <= 0.0:
+				_encerrar_inspecao()
+
+
+## Botao Girar (HUD): peca na mao gira; peca fixa orbita a camera
+## e inclina de leve. Som do material e respiro de leitura.
+func _girar_inspecao(sentido: float) -> void:
+	if _inspecao_fase != "examinar" or _inspecao_no == null:
+		return
+	_inspecao_t = maxf(_inspecao_t, 4.0)
+	_inspecao_giros += 1
+	# Girar nao e so camera/peca: o corpo faz a segunda acao do
+	# objeto (onda 4) — cortina abre/fecha, vidro limpa, caderno
+	# escreve, mural anota, bancada esfrega, caixinha rosqueia.
+	match _inspecao_tipo:
+		"instrumento":
+			var ciclo_violao: Array = ["dedilhar_violao",
+				"afinar_violao",
+				# Terceiro giro: bate palma no ritmo
+				# sentado (loop onda 8).
+				"bater_palma_musica",
+				# Quarto giro: brinde a musica (onda 9).
+				"brindar_copo",
+				# Quinto giro: anota o recado (onda 10).
+				"anotar_recado_geladeira",
+				# Sexto giro: pendura a mochila no
+				# cabide do quarto (onda 11).
+				"pendurar_mochila_cabide_quarto",
+				# Limpa as maos no pano (onda 12).
+				"limpar_maos_pano_garagem",
+				# Arruma a cadeira da varanda (onda 13).
+				"arrumar_cadeira_varanda",
+				# Poe o fone pra ouvir (onda 14).
+				"por_fone_ouvido_estudo"]
+			_animacao("marley", String(ciclo_violao[
+				(_inspecao_giros - 1) % ciclo_violao.size()]))
+		"xicara":
+			# Apoia no peitoril e volta a segurar (onda 7).
+			var ciclo_xicara: Array = [
+				"apoiar_xicara_peitoril",
+				"segurar_xicara_janela",
+				# Sopra o quente e brinda (onda 9).
+				"soprar_sopa_quente", "brindar_copo",
+				# Sopra o cafe e lava a xicara (onda 10).
+				"soprar_cafe_xicara", "lavar_xicara_pia",
+				# Bebe a agua e poe o copo (onda 11).
+				"beber_agua_criado_mudo",
+				"por_copo_criado_mudo",
+				# Torce o pano no balde (onda 12).
+				"torcer_pano_balde",
+				# Limpa a mesa da varanda (onda 13).
+				"limpar_mesa_varanda_pano",
+				# Bebe agua da garrafa (onda 14).
+				"beber_agua_garrafa_estudo",
+				# Onda 18: pousa a xicara na mesa, serve o
+				# cafe da garrafa e enche o copo na
+				# torneira (onda 17).
+				"pousar_xicara_mesa",
+				"servir_cafe_garrafa",
+				"encher_copo_torneira"]
+			_animacao("marley", String(ciclo_xicara[
+				(_inspecao_giros - 1) % ciclo_xicara.size()]))
+		"janela":
+			var ciclo_janela: Array = ["abrir_cortina",
+				"fechar_persiana", "limpar_janela",
+				"olhar_janela_noite",
+				# Planta do peitoril borrifada (onda 9).
+				"borrifar_agua_planta",
+				# Luz do quintal e estrela (onda 10).
+				"acender_luz_quintal",
+				"apontar_estrela_ceu",
+				# Olha a rua e fecha a tranca (onda 11).
+				"olhar_rua_janela",
+				"fechar_tranca_janela",
+				# Lencol do varal sacode/prende (onda 12).
+				"sacudir_lencol_varal",
+				"prender_prendedor_varal",
+				# Mureta da varanda: olha a rua e apoia
+				# os cotovelos (segura onda 13).
+				"olhar_rua_mureta",
+				"apoiar_cotovelos_mureta",
+				# Luminaria da mesa acende/apaga (onda 14).
+				"acender_luminaria_mesa",
+				"apagar_luminaria_mesa",
+				# Onda 18: apaga a luz no interruptor e
+				# encolhe os ombros pra noite (onda 17).
+				"apagar_luz_interruptor",
+				"encolher_ombros"]
+			_animacao("marley", String(ciclo_janela[
+				(_inspecao_giros - 1) % ciclo_janela.size()]))
+		"caderno", "desenho":
+			# Escreve e dobra a carta (onda 7), em ciclo.
+			var ciclo_caderno: Array = ["escrever_caderno",
+				"dobrar_carta",
+				# Terceiro giro: diario sentado (onda 8).
+				"escrever_diario",
+				# Lista de compras: anota, confere e
+				# guarda no bolso (onda 9).
+				"anotar_lista_compras",
+				"conferir_lista_compras",
+				"guardar_lista_bolso",
+				# Recado anotado no caderno (onda 10).
+				"anotar_recado_geladeira",
+				# Procura a lanterna na gaveta (onda 11).
+				"procurar_lanterna_gaveta",
+				# Procura a chave de fenda (onda 12).
+				"procurar_chave_fenda_caixa",
+				# Abre o envelope na pinca (onda 13).
+				"abrir_envelope_varanda",
+				# Pagina vira e borracha apaga (onda 14).
+				"virar_pagina_caderno_estudo",
+				"apagar_borracha_caderno"]
+			_animacao("marley", String(ciclo_caderno[
+				(_inspecao_giros - 1) % ciclo_caderno.size()]))
+		"mural":
+			# Anota, endireita e dobra o recado (onda 7).
+			var ciclo_mural: Array = ["escrever_caderno",
+				"ajustar_quadro_parede", "dobrar_carta",
+				# Recado do mural lido sentado (onda 8).
+				"ler_carta_sentado",
+				# Receita do mural + lista (onda 9).
+				"ler_receita_sentado",
+				"anotar_lista_compras",
+				# Recado e jornal do mural (onda 10).
+				"anotar_recado_geladeira",
+				"ler_jornal_sentado",
+				# Confere a hora junto ao mural (onda 11).
+				"conferir_hora_relogio",
+				# Tira o prendedor do varal (onda 12).
+				"tirar_prendedor_varal",
+				# Pendura a lanterna da varanda (onda 13).
+				"pendurar_lanterna_varanda",
+				# Post-it cola e mapa aponta (onda 14).
+				"colar_postit_parede_estudo",
+				"apontar_mapa_parede_estudo"]
+			_animacao("marley", String(ciclo_mural[
+				(_inspecao_giros - 1) % ciclo_mural.size()]))
+		"bancada":
+			# Bancada da garagem: esfrega, revira a gaveta,
+			# confere o oleo e abre/fecha o capo do carro
+			# (onda 7), em ciclo.
+			var ciclo_bancada: Array = ["limpar_janela",
+				"procurar_gaveta", "verificar_oleo_carro",
+				"abrir_capo_carro", "fechar_capo_carro",
+				"trocar_lampada", "passar_pano_chao",
+				# Gaveta da bancada: abre e escolhe a
+				# ferramenta na pinca (onda 8).
+				"abrir_gaveta_talheres",
+				"pegar_talher_gaveta",
+				# Pote de tempero e casaco no cabide
+				# da garagem (onda 9).
+				"abrir_pote_tempero",
+				"fechar_pote_tempero",
+				"pendurar_casaco_cabide",
+				"tirar_casaco_cabide",
+				# Portao da garagem empurra/puxa (onda 10).
+				"empurrar_portao_garagem",
+				"puxar_portao_garagem",
+				# Tenis da prateleira pega/poe (onda 11).
+				"pegar_tenis_prateleira",
+				"por_tenis_prateleira",
+				# Bancada da garagem (onda 12): caixa de
+				# ferramentas, parafuso, prego, serra, lixa.
+				"pegar_caixa_ferramentas_bancada",
+				"apertar_parafuso_bancada",
+				"martelar_prego_bancada",
+				"serrar_madeira_bancada",
+				"lixar_madeira_bancada",
+				# Portao de pedestre tranca/destranca e
+				# calcada varre (onda 13).
+				"trancar_portao_pedestre",
+				"destrancar_portao_pedestre",
+				"varrer_calcada_frente",
+				# Gaveta de estudo abre/fecha e a
+				# calculadora trabalha (onda 14).
+				"abrir_gaveta_mesa_estudo",
+				"fechar_gaveta_mesa_estudo",
+				"usar_calculadora_mesa",
+				# Onda 18: amarra o cadarco na bancada/
+				# sapateira da garagem (onda 17).
+				"amarrar_cadarco"]
+			_animacao("marley", String(ciclo_bancada[
+				(_inspecao_giros - 1) % ciclo_bancada.size()]))
+		"caixinha":
+			# Carta guardada na caixinha: abre o envelope
+			# na pinca (onda 7), em ciclo.
+			var ciclo_caixa: Array = ["abrir_envelope",
+				"fechar_garrafa", "procurar_gaveta",
+				# Carta da caixinha lida sentado (onda 8).
+				"ler_carta_sentado",
+				# Caixa de papelao abre/fecha (onda 9).
+				"abrir_caixa_papelao",
+				"fechar_caixa_papelao",
+				# Toalha dobrada junto a caixa (onda 10).
+				"dobrar_toalha_mesa",
+				# Pijama dobrado na cama (onda 11).
+				"dobrar_pijama_cama",
+				# Caixa de ferramentas abre/fecha (onda 12).
+				"abrir_caixa_ferramentas",
+				"fechar_caixa_ferramentas",
+				# Carta dobra pro bolso e correio sai da
+				# caixa (onda 13).
+				"dobrar_carta_bolso",
+				"pegar_correio_caixa",
+				# Procura na gaveta e tira a
+				# calculadora na pinca (onda 14).
+				"procurar_gaveta_mesa_estudo",
+				"pegar_calculadora_gaveta",
+				# Onda 18: celular sai/volta pro bolso
+				# junto a caixinha (onda 17).
+				"tirar_celular_bolso",
+				"guardar_celular_bolso"]
+			_animacao("marley", String(ciclo_caixa[
+				(_inspecao_giros - 1) % ciclo_caixa.size()]))
+		"foto":
+			# Enxuga o rosto, olha a foto e endireita o
+			# retrato na parede (ondas 6-7), em ciclo.
+			var ciclo_foto: Array = ["enxugar_rosto",
+				"olhar_fotografia", "ajustar_quadro_parede",
+				# Flor junto ao retrato (onda 9).
+				"cheirar_flor",
+				# Ceu da noite junto ao retrato (onda 10).
+				"olhar_ceu_noite",
+				# Penteia o cabelo no espelho (onda 11).
+				"pentear_cabelo_espelho",
+				# Camisa no cabide da lavanderia (onda 12).
+				"pendurar_camisa_cabide_lavanderia",
+				# Le a carta da varanda (segura onda 13).
+				"ler_carta_varanda",
+				# Pendura o mapa na parede (onda 14).
+				"pendurar_mapa_parede_estudo",
+				# Onda 18: segura a foto, esfrega o rosto de
+				# cansaco e ajeita a camiseta (onda 17).
+				"segurar_fotografia",
+				"esfregar_rosto_cansaco",
+				"ajustar_camiseta"]
+			_animacao("marley", String(ciclo_foto[
+				(_inspecao_giros - 1) % ciclo_foto.size()]))
+		"quadro":
+			_animacao("marley", "ajustar_quadro_parede")
+		"animal":
+			# Fruta e semente pro papagaio (ondas 6-7).
+			var ciclo_papagaio: Array = ["colher_fruta",
+				"oferecer_semente_papagaio",
+				# Terceiro giro: assobia pro papagaio
+				# (segura onda 8).
+				"assobiar_papagaio",
+				# Lava a fruta pro papagaio (onda 9).
+				"lavar_fruta_torneira",
+				# Chama o bicho batendo na coxa (onda 10).
+				"chamar_cachorro_quintal",
+				# Acena da janela pra rua (onda 11).
+				"acenar_janela_rua",
+				# Enche o balde no tanque (onda 12).
+				"encher_balde_tanque",
+				# Chama e acaricia o gato (onda 13).
+				"chamar_gato_varanda",
+				"acariciar_gato_varanda",
+				# Ajeita o fone no ouvido (onda 14).
+				"ajustar_fone_ouvido_estudo",
+				# Onda 18: acaricia o papagaio e acena de
+				# despedida pra ele (onda 17).
+				"acariciar_papagaio", "acenar_despedida"]
+			_animacao("marley", String(ciclo_papagaio[
+				(_inspecao_giros - 1)
+				% ciclo_papagaio.size()]))
+		"relogio":
+			# Cuco alto: alcanca como quem troca a
+			# lampada e endireita o relogio (onda 6).
+			var ciclo_relogio: Array = ["trocar_lampada",
+				"ajustar_quadro_parede",
+				# Cuco da cozinha: fecha o armario
+				# conferindo o fecho (onda 8).
+				"fechar_armario_cozinha",
+				# Prato do armario da cozinha (onda 9).
+				"pegar_prato_armario",
+				"guardar_prato_armario",
+				# Xicara do armario da cozinha (onda 10).
+				"pegar_xicara_armario",
+				"guardar_xicara_armario",
+				# Despertador poe/desliga (onda 11).
+				"por_despertador_criado_mudo",
+				"desligar_despertador_criado_mudo",
+				# Maquina de lavar liga/desliga (onda 12).
+				"ligar_maquina_lavar",
+				"desligar_maquina_lavar",
+				# Lanterna da varanda acende/apaga
+				# (onda 13).
+				"acender_lanterna_varanda",
+				"apagar_lanterna_varanda",
+				# Luminaria ajusta e cadeira
+				# espreguica (onda 14).
+				"ajustar_luminaria_mesa",
+				"espreguicar_cadeira_estudo",
+				# Onda 18: lava as maos na pia da cozinha
+				# e seca na toalha (onda 17).
+				"lavar_maos_pia", "secar_maos_toalha"]
+			_animacao("marley", String(ciclo_relogio[
+				(_inspecao_giros - 1)
+				% ciclo_relogio.size()]))
+	if _inspecao_pode_pegar:
+		_inspecao_giro_alvo = wrapf(
+			_inspecao_giro_alvo + sentido * 0.65, -PI, PI)
+	else:
+		_rig.girar_inspecao(sentido * 0.55)
+		_rig.girar_inspecao_vertical(sentido * 0.08)
+	if _inspecao_tipo == "animal":
+		_tocar_extra(Audio.papagaio_reagir("falar", randi() % 3),
+			-13.0)
+	elif _inspecao_tipo == "instrumento":
+		_tocar_extra(Audio.tocar_violao("acorde", "C",
+			randi() % 3), -13.0)
+	else:
+		_tocar_extra(Audio.inspecao_som("girar",
+			_material_inspecao(_inspecao_tipo), randi() % 3),
+			-17.0)
+
+
+## Botao Devolver / toque / fim do tempo: fase devolver curta;
+## chamar de novo assenta ja (pulavel sem travar).
+func _devolver_inspecao() -> void:
+	if _inspecao_fase == "":
+		return
+	if _inspecao_fase == "devolver":
+		_encerrar_inspecao()
+		return
+	_inspecao_fase = "devolver"
+	_inspecao_t = 0.55
+	# Devolver com o corpo: estende e solta abrindo os dedos;
+	# janela fecha com o pulso na trava (ondas 2-3).
+	if _inspecao_tipo == "janela":
+		_animacao("marley", "fechar_janela")
+	elif _inspecao_tipo == "instrumento":
+		# Pousa o violao com cuidado (onda 7).
+		_animacao("marley", "pousar_violao")
+	elif _inspecao_tipo == "foto":
+		# Guarda a fotografia de volta (onda 7).
+		_animacao("marley", "guardar_fotografia")
+	elif _inspecao_tipo in ["caderno", "desenho"]:
+		# Caderno volta pra prateleira alcancando alto.
+		_animacao("marley", "guardar_livro_estante")
+	elif _inspecao_tipo == "xicara":
+		# Onda 18: pousa a xicara na mesa soltando os
+		# dedos no contato (onda 17), com o som da
+		# ceramica na fase do contato, nao no clique.
+		_animacao("marley", "pousar_xicara_mesa")
+	elif _inspecao_tipo == "animal":
+		# Despedida do papagaio: assobio (onda 8).
+		_animacao("marley", "assobiar_papagaio")
+	elif _inspecao_tipo == "relogio":
+		# Cuco conferido: fecha o armario da cozinha.
+		_animacao("marley", "fechar_armario_cozinha")
+	elif _inspecao_tipo == "caixinha":
+		# Fecha as abas da caixa com as palmas (onda 9).
+		_animacao("marley", "fechar_caixa_papelao")
+	elif _inspecao_tipo in ["quadro", "mural"]:
+		# Retrato/quadro volta pra parede endireitado
+		# com as duas maos (onda 6).
+		_animacao("marley", "ajustar_quadro_parede")
+	elif _inspecao_pode_pegar:
+		_animacao("marley", "devolver_objeto")
+	# Parte de onde a peca esta (giro incluido) pro lugar exato.
+	if _inspecao_no != null and _inspecao_pode_pegar:
+		_inspecao_para = _inspecao_no.global_transform
+	_hud.definir_inspecao("")
+	_hud.mostrar_legenda("")
+	_tocar_extra(Audio.inspecao_som("devolver",
+		_material_inspecao(_inspecao_tipo), randi() % 3), -17.0)
+
+
+## Objeto volta ao transform original da meta, exato — mesmo se a
+## inspecao for interrompida (saida, era, objeto liberado).
+func _restaurar_objeto_inspecao() -> void:
+	if _inspecao_no != null and is_instance_valid(_inspecao_no) \
+			and _inspecao_pode_pegar:
+		_inspecao_no.global_transform = _inspecao_de
+
+
+func _encerrar_inspecao(forcar: bool = false) -> void:
+	# Agendada da inspecao nao vaza pro diretor do prologo.
+	for i: int in range(_agendadas.size() - 1, -1, -1):
+		if String(_agendadas[i][1]).begins_with("inspecao_"):
+			_agendadas.remove_at(i)
+	_restaurar_objeto_inspecao()
+	_apagar_luz_inspecao()
+	_inspecao_fase = ""
 	_inspecao_t = 0.0
 	_inspecao_no = null
-	if _rig.has_method("definir_inspecao"):
-		_rig.definir_inspecao(false)
-	if _hud.has_method("definir_inspecao"):
-		_hud.definir_inspecao("")
+	_rig.definir_inspecao(false)
+	_hud.definir_inspecao("")
 	_hud.mostrar_legenda("")
-	_tocar_extra(Audio.inspecao_som("devolver", "madeira"), -18.0)
-	_marley.set("controle_ativo", true)
+	_hud.definir_letterbox(false)
+	if _corpo_marley != null:
+		_corpo_marley.set("gesto_pedido", "expr_neutro")
+		if _corpo_marley.has_method("limpar_olhar"):
+			_corpo_marley.call("limpar_olhar")
+		# Loop/segura da inspecao (folhear, apoiar, espiar...)
+		# para aqui; devolver_objeto curto termina sozinho.
+		if String(_corpo_marley.get("animacao_atual")) in [
+				"folhear_caderno", "abrir_caixinha",
+				"examinar_relogio", "apoiar_bancada",
+				"espiar_janela", "alimentar_papagaio",
+				"pendurar_quadro", "papagaio_mao",
+				"pegar_violao", "janela_apoiar",
+				"escrever_caderno", "beber_cafe_paisagem",
+				"abrir_cortina", "fechar_cortina",
+				"limpar_janela", "fechar_garrafa",
+				"enxugar_rosto", "procurar_gaveta",
+				"trocar_lampada", "varrer_lanterna",
+				"passar_pano_chao", "encher_cantil",
+				"limpar_oculos", "ajustar_quadro_parede",
+				"colher_fruta", "trocar_pilha_radio",
+				"parar_degrau_escuta",
+				"apoiar_parede_descanso",
+				"dedilhar_violao", "olhar_fotografia",
+				"segurar_xicara_janela",
+				"olhar_janela_noite",
+				"oferecer_semente_papagaio",
+				"apoiar_xicara_peitoril",
+				"tirar_violao_suporte", "pousar_violao",
+				"guardar_fotografia", "pegar_foto_moldura",
+				"fechar_persiana", "abrir_envelope",
+				"dobrar_carta", "verificar_oleo_carro",
+				"abrir_capo_carro", "fechar_capo_carro",
+				"subir_escada_maos_ocupadas",
+				"descer_escada_maos_ocupadas",
+				# Loops/segura da onda 8 nao vazam pra
+				# exploracao ao encerrar a inspecao.
+				"bater_palma_musica", "ler_carta_sentado",
+				"escrever_diario", "assobiar_papagaio",
+				"olhar_espelho", "fatiar_bolo",
+				"encher_jarra_agua", "arrumar_mesa_jantar",
+				"tirar_mesa_jantar", "dobrar_cobertor",
+				"guardar_roupa_gaveta", "dancar_devagar",
+				"girar_par_danca", "encher_regador",
+				"carregar_regador", "varrer_varanda",
+				"acariciar_cachorro",
+				"subir_escada_bandeja",
+				"descer_escada_bandeja",
+				"carregar_cesto_roupa",
+				# Loops/segura da onda 9 nao vazam pra
+				# exploracao ao encerrar a inspecao.
+				"mexer_arroz_panela", "temperar_salada",
+				"lavar_fruta_torneira", "cortar_cebola",
+				"descascar_alho", "servir_sopa_tigela",
+				"comer_sopa_sentado", "carregar_caixa_papelao",
+				"subir_escada_caixa", "descer_escada_caixa",
+				"dobrar_camisa_mesa", "passar_ferro_roupa",
+				"borrifar_agua_planta", "arranjar_flores_vaso",
+				"ler_receita_sentado", "anotar_lista_compras",
+				"soprar_sopa_quente", "cheirar_flor",
+				"conferir_lista_compras",
+				# Loops/segura da onda 10 nao vazam pra
+				# exploracao ao encerrar a inspecao.
+				"regar_planta_mangueira", "enrolar_mangueira",
+				"lavar_roupa_tanque", "carregar_sacola_mercado",
+				"subir_escada_sacola", "descer_escada_sacola",
+				"guardar_compras_geladeira",
+				"esquentar_leite_fogao", "coar_cafe_pano",
+				"comer_bolo_sentado", "lavar_xicara_pia",
+				"dobrar_toalha_mesa", "ler_jornal_sentado",
+				"olhar_ceu_noite", "soprar_cafe_xicara",
+				# Loops/segura da onda 11 nao vazam pra
+				# exploracao ao encerrar a inspecao.
+				"dobrar_pijama_cama", "estender_lencol_cama",
+				"ajustar_ventilador_mesa",
+				"procurar_lanterna_gaveta",
+				"molhar_rosto_pia", "enxaguar_escova_dentes",
+				"pentear_cabelo_espelho", "olhar_rua_janela",
+				"conferir_hora_relogio",
+				# Loops/segura da onda 12 nao vazam pra
+				# exploracao ao encerrar a inspecao.
+				"limpar_maos_pano_garagem", "torcer_pano_balde",
+				"dobrar_lencol_lavanderia",
+				"procurar_chave_fenda_caixa",
+				"apertar_parafuso_bancada",
+				"martelar_prego_bancada",
+				"serrar_madeira_bancada",
+				"lixar_madeira_bancada", "sacudir_lencol_varal",
+				"olhar_espelho_retrovisor_garagem",
+				# Loops/segura da onda 13 nao vazam pra
+				# exploracao ao encerrar a inspecao.
+				"regar_vaso_varanda", "podar_folha_vaso",
+				"varrer_calcada_frente",
+				"lavar_calcada_mangueira",
+				"acariciar_gato_varanda",
+				"balancar_rede_varanda_pe",
+				"limpar_mesa_varanda_pano",
+				"apoiar_cotovelos_mureta",
+				"olhar_rua_mureta", "ler_carta_varanda",
+				"balancar_cadeira_varanda",
+				# Loops/segura da onda 14 nao vazam pra
+				# exploracao ao encerrar a inspecao.
+				"girar_cadeira_estudo",
+				"apoiar_queixo_estudo",
+				"ler_livro_estudo_mesa",
+				"anotar_caderno_estudo",
+				"apagar_borracha_caderno",
+				"procurar_gaveta_mesa_estudo",
+				"usar_calculadora_mesa",
+				"arrumar_mesa_estudo_pano",
+				# Loops/curtas da onda 17 nao vazam pra
+				# exploracao ao encerrar a inspecao (onda
+				# 18); pousar_xicara_mesa fica fora de
+				# proposito: e o devolver, termina sozinha
+				# como o devolver_objeto de sempre.
+				"segurar_fotografia", "acariciar_papagaio",
+				"lavar_maos_pia", "secar_maos_toalha",
+				"encher_copo_torneira",
+				"apagar_luz_interruptor", "acenar_despedida",
+				"encolher_ombros", "esfregar_rosto_cansaco",
+				"ajustar_camiseta", "amarrar_cadarco",
+				"servir_cafe_garrafa",
+				"tirar_celular_bolso",
+				"guardar_celular_bolso"]:
+			_corpo_marley.parar_animacao()
+			_anim_parar_em.erase("marley")
+	if _explorando_casa and _saida_exploracao_t < 0.0:
+		_marley.set("controle_ativo", true)
 
 
 ## Pós-prólogo compartilhado (fim natural, Pular ou restauração de
@@ -2750,6 +6176,9 @@ func _preparar_pos_prologo(dados_capitulo: Dictionary = {},
 		if corpo_anim != null and corpo_anim.has_method("parar_animacao"):
 			corpo_anim.parar_animacao()
 	_parar_voz()
+	_cafe_trilha_pendente = false
+	if _trilha_noite != null:
+		_trilha_noite.sair()
 	_som_camada.stop()
 	_som_extra.stop()
 	_som_ambiente.stop()
@@ -2800,6 +6229,19 @@ func _preparar_pos_prologo(dados_capitulo: Dictionary = {},
 	_hud.mostrar_legenda("")
 	_hud.mostrar_interagir("")
 	_rig.definir_yaw(_marley.rotation.y + PI)
+	_rig.definir_inspecao(false)
+	_rig.definir_janela(false)
+	_rig.definir_enquadramento_cinematografico(false)
+	_rig.definir_foco_suave(Vector3.ZERO, 0.0)
+	_rig.definir_limites_pitch(INF, -INF)
+	_rig.definir_limites_comodo(INF, -INF)
+	_rig.definir_postura("em_pe")
+	_dialogo_cine = false
+	_explorando_casa = false
+	_restaurar_objeto_inspecao()
+	_inspecao_fase = ""
+	_cafe_fase = ""
+	_saida_exploracao_t = -1.0
 	# Câmera de gameplay volta a ser a atual (enquadramento aprovado).
 	for no: Node in _rig.find_children("*", "Camera3D", true, false):
 		(no as Camera3D).current = true
@@ -2840,7 +6282,23 @@ func _dizer(falas: Array, cutscene: bool = false) -> void:
 	# Toda fala entra no fim da fila: nada apaga nem encurta a fala
 	# que está na tela (nem cutscene nova, nem fala enfileirada no
 	# meio). O relógio da fala atual não é resetado aqui.
+	var ja_na_fila: int = _falas.size()
 	_falas.append_array(falas)
+	# Fila inteira pre-aquecida no worker ja no enfileirar:
+	# a primeira fala pode ainda cair no sincrono se tocar no
+	# mesmo frame, as seguintes chegam prontas (onda 3).
+	# Onda 17: a janela do teto conta da FRENTE da fila
+	# total — dialogo enfileirado atras de cutscene longa
+	# nao fura o teto nem rouba o worker das proximas falas.
+	var teto_pre: int = _teto_preaquecer_voz(Config.nivel_atual())
+	var janela_pre: int = clampi(teto_pre - ja_na_fila,
+		0, falas.size())
+	for i_pre2: int in janela_pre:
+		var fala_pre: Array = falas[i_pre2]
+		_preaquecer_voz_boca(String(fala_pre[0]),
+			maxf(float(fala_pre[1]),
+				Prologo.duracao_legenda(String(fala_pre[0]))),
+			"neutro")
 	# Diálogo (cutscene ou exploração) pede LOD de conversa: foco em
 	# quem fala; _processar_falas troca o foco e desliga ao esvaziar.
 	if not falas.is_empty():
@@ -2849,6 +6307,754 @@ func _dizer(falas: Array, cutscene: bool = false) -> void:
 		_em_cutscene = true
 		_marley.set("controle_ativo", false)
 		_hud.mostrar_interagir("Pular ▸")
+		# Cutscene de dialogo sem corte seco de apresentacao:
+		# letterbox entra animado, enquadramento terços e foco
+		# suave em quem fala; saida desfaz tudo animado tambem.
+		_dialogo_cine = true
+		_hud.definir_letterbox(true)
+		_rig.definir_enquadramento_cinematografico(true, 1.0)
+	if not falas.is_empty():
+		_foco_dialogo(String(falas[0][0]))
+
+
+## Foco/enquadramento do dialogo: olhar mistura pra quem fala
+## (peso contido, sem roubar arraste) e o lado dos tercos alterna
+## Marley x interlocutor, como plano/contraplano suave.
+func _foco_dialogo(legenda: String) -> void:
+	var foco: Node3D = _foco_da_fala(legenda)
+	if foco == null:
+		return
+	var ponto: Vector3 = foco.global_position + Vector3(0, 1.45, 0)
+	_rig.definir_foco_suave(ponto, 0.5 if _dialogo_cine else 0.35)
+	# Acessibilidade (onda 9): direcao de quem fala na
+	# tela (esquerda/frente/direita) lida da camera atual
+	# — o rotulo do HUD existia sem ninguem chamar.
+	if _hud != null:
+		var cam_atual: Camera3D = get_viewport() \
+			.get_camera_3d() if is_inside_tree() else null
+		if cam_atual != null:
+			var para_foco: Vector3 = foco.global_position \
+				- cam_atual.global_position
+			para_foco.y = 0.0
+			if para_foco.length() > 0.05:
+				_hud.definir_direcao_fala(clampf(
+					cam_atual.global_basis.x.normalized().dot(
+						para_foco.normalized()), -1.0, 1.0))
+	if _dialogo_cine:
+		_rig.definir_enquadramento_cinematografico(true,
+			1.0 if foco == _corpo_marley else -1.0)
+	# Expressao de quem fala lida da propria fala (texto intacto):
+	# rubrica/pontuacao mandam; padrao neutro nao congela o rosto.
+	var corpo_foco: Node = foco
+	if corpo_foco == _marley:
+		corpo_foco = _corpo_marley
+	if corpo_foco != null:
+		corpo_foco.set("gesto_pedido",
+			_expressao_da_fala(legenda))
+		# Gesto do conteudo (ondas 2-3) por cima da expressao:
+		# a expressao persiste no rosto, o gesto move o corpo.
+		# Sentado a mesa nao gesticula em pe (mao no prato manda).
+		var gesto_dialogo: String = _gesto_da_fala(legenda)
+		if gesto_dialogo != "" \
+				and not bool(corpo_foco.get("sentado")):
+			corpo_foco.set("gesto_pedido", gesto_dialogo)
+
+
+func _expressao_da_fala(legenda: String) -> String:
+	# Perf (onda 8): leitura pura da legenda cacheada por
+	# texto exato (teto 64, despeja metade) — pre-aquecer,
+	# falante e envelope nao revarrem a rubrica.
+	if _cache_expr_fala.has(legenda):
+		_cache_expr_fala_hits += 1
+		# Perf (onda 10): hit promove pra cauda (LRU).
+		var guardada_expr: String = String(_cache_expr_fala[legenda])
+		_cache_expr_fala.erase(legenda)
+		_cache_expr_fala[legenda] = guardada_expr
+		return guardada_expr
+	var resultado: String = _expressao_da_fala_sem_cache(legenda)
+	if _cache_expr_fala.size() >= 64:
+		for chave: String in _cache_expr_fala.keys().slice(0, 32):
+			_cache_expr_fala.erase(chave)
+	_cache_expr_fala[legenda] = resultado
+	return resultado
+
+
+func _expressao_da_fala_sem_cache(legenda: String) -> String:
+	# So a rubrica (parenteses/colchetes) manda no rosto: a
+	# palavra "medo" dentro da fala ("nao tenho medo") nao e a
+	# emocao de quem fala. Repertorio das ondas 2-3 incluido.
+	var t: String = ""
+	var dentro: int = 0
+	for i: int in legenda.length():
+		var c: int = legenda.unicode_at(i)
+		if c == 40 or c == 91:
+			dentro += 1
+		elif c == 41 or c == 93:
+			dentro = maxi(dentro - 1, 0)
+		elif dentro > 0:
+			t += String.chr(c).to_lower()
+	if "pânico" in t or "panico" in t:
+		return "expr_panico"
+	if "soluçando" in t or "solucando" in t or "de luto" in t:
+		return "expr_luto"
+	if "ansioso" in t or "ansiosa" in t or "nervoso" in t \
+			or "nervosa" in t:
+		return "expr_ansiedade"
+	if "grato" in t or "grata" in t or "agradec" in t:
+		return "expr_gratidao"
+	# Rubricas da onda 14 (onda 15), antes dos genericos
+	# que roubariam a frase ("determinado a estudar" nao
+	# e a determinacao generica, "aliviado do estudo" nao
+	# e o desafogo, "com foco" nao e alerta).
+	if "determinado a estudar" in t \
+			or "determinada a estudar" in t \
+			or "determinação no estudo" in t \
+			or "determinacao no estudo" in t:
+		return "expr_determinacao_estudo"
+	if "alívio do estudo" in t or "alivio do estudo" in t \
+			or "aliviado do estudo" in t \
+			or "aliviada do estudo" in t:
+		return "expr_alivio_estudo"
+	if "focado no estudo" in t or "focada no estudo" in t \
+			or "concentrado" in t or "concentrada" in t \
+			or "com foco" in t:
+		return "expr_foco_estudo"
+	if "interessado" in t or "interessada" in t \
+			or "com interesse" in t:
+		return "expr_interesse"
+	if "compreendendo" in t or "entendendo agora" in t \
+			or "com compreensão" in t or "com compreensao" in t:
+		return "expr_compreensao"
+	if "confuso com" in t or "confusa com" in t \
+			or "com confusão" in t or "com confusao" in t:
+		return "expr_confusao_estudo"
+	if "esforço mental" in t or "esforco mental" in t \
+			or "pensando forte" in t:
+		return "expr_esforco_mental"
+	if "espantado" in t or "espantada" in t \
+			or "com espanto" in t:
+		return "expr_espanto_estudo"
+	if "determinado" in t or "determinada" in t or "decidido" in t:
+		return "expr_determinacao"
+	if "esperanç" in t or "esperanc" in t:
+		return "expr_esperanca"
+	if "culpado" in t or "culpada" in t or "envergonhado" in t:
+		return "expr_culpa"
+	if "frustrado" in t or "frustrada" in t:
+		return "expr_frustracao"
+	if "irritado" in t or "irritada" in t:
+		return "expr_irritacao"
+	if "curioso" in t or "curiosa" in t or "intrigado" in t:
+		return "expr_curiosidade"
+	if "nojo" in t:
+		return "expr_nojo"
+	if "orgulhoso" in t or "orgulhosa" in t:
+		return "expr_orgulho"
+	if "ternura" in t or "carinhoso" in t or "carinhosa" in t:
+		return "expr_ternura"
+	if "sereno" in t or "serena" in t or "calmo" in t \
+			or "calma)" in t:
+		return "expr_serenidade"
+	if "com saudade" in t or "saudoso" in t or "saudosa" in t:
+		return "expr_saudade"
+	if "desamparado" in t or "desamparada" in t:
+		return "expr_desamparo"
+	if "teimoso" in t or "teimosa" in t:
+		return "expr_teimosia"
+	if "impaciente" in t:
+		return "expr_impaciencia"
+	if "em dúvida" in t or "em duvida" in t or "hesitando" in t:
+		return "expr_duvida"
+	if "confiante" in t:
+		return "expr_confianca"
+	if "com sono" in t or "sonolento" in t or "sonolenta" in t \
+			or "bocejando" in t:
+		return "expr_sono"
+	if "com frio" in t or "tremendo de frio" in t:
+		return "expr_frio"
+	# Rubricas da onda 5 (onda 6).
+	if "desesperado" in t or "desesperada" in t:
+		return "expr_desespero"
+	if "com coragem" in t or "corajoso" in t or "corajosa" in t:
+		return "expr_coragem"
+	if "com carinho" in t:
+		return "expr_carinho"
+	if "em alerta" in t or "atento" in t or "atenta" in t:
+		return "expr_alerta"
+	if "com calor" in t:
+		return "expr_calor"
+	if "com fome" in t:
+		return "expr_fome"
+	if "com sede" in t:
+		return "expr_sede"
+	# Rubricas da onda 6 (onda 7). Dor contida antes do
+	# sofrimento generico de ferido/gemendo abaixo.
+	if "admirado" in t or "admirada" in t \
+			or "com admiração" in t or "com admiracao" in t:
+		return "expr_admiracao"
+	if "desapontado" in t or "desapontada" in t:
+		return "expr_desapontamento"
+	if "empolgado" in t or "empolgada" in t:
+		return "expr_empolgacao"
+	if "constrangido" in t or "constrangida" in t \
+			or "sem graça" in t or "sem graca" in t:
+		return "expr_constrangimento"
+	if "enjoado" in t or "enjoada" in t or "com enjoo" in t:
+		return "expr_enjoo"
+	if "com pressa" in t or "apressado" in t \
+			or "apressada" in t:
+		return "expr_pressa"
+	if "com dor" in t or "segurando a dor" in t \
+			or "dor contida" in t:
+		return "expr_dor_contida"
+	if "de vigília" in t or "de vigilia" in t \
+			or "vigiando" in t:
+		return "expr_vigilia"
+	# Rubricas da onda 7 (onda 8).
+	if "melancólico" in t or "melancolico" in t \
+			or "melancólica" in t or "com melancolia" in t:
+		return "expr_melancolia"
+	if "eufórico" in t or "euforica" in t \
+			or "eufórica" in t or "em euforia" in t:
+		return "expr_euforia"
+	# Intimidade (onda 11) antes da timidez: "intimidade"
+	# contem "timida" como substring.
+	if "com intimidade" in t or "íntimo" in t or "intimo" in t \
+			or "íntima" in t:
+		return "expr_intimidade"
+	if "tímido" in t or "timida" in t or "tímida" in t \
+			or "com timidez" in t:
+		return "expr_timidez"
+	if "preocupado" in t or "preocupada" in t \
+			or "com preocupação" in t:
+		return "expr_preocupacao"
+	if "assombrado" in t or "assombrada" in t \
+			or "com assombro" in t:
+		return "expr_assombro"
+	if "resignado" in t or "resignada" in t \
+			or "com resignação" in t:
+		return "expr_resignacao"
+	if "satisfeito" in t or "satisfeita" in t \
+			or "de barriga cheia" in t:
+		return "expr_saciedade"
+	if "com desdém" in t or "com desdem" in t \
+			or "desdenhoso" in t or "desdenhosa" in t:
+		return "expr_desdem"
+	# Rubricas da onda 8 (onda 9). Apreensao antes do
+	# medo generico de sussurrando abaixo; satisfacao
+	# antes da saciedade ja lida acima (satisfeito).
+	if "nostálgico" in t or "nostalgico" in t \
+			or "nostálgica" in t or "com nostalgia" in t:
+		return "expr_nostalgia"
+	if "encantado" in t or "encantada" in t \
+			or "com encanto" in t:
+		return "expr_encanto"
+	if "apreensivo" in t or "apreensiva" in t \
+			or "com apreensão" in t or "com apreensao" in t:
+		return "expr_apreensao"
+	if "contemplando" in t or "contemplativo" in t \
+			or "em contemplação" in t:
+		return "expr_contemplacao"
+	if "arrependido" in t or "arrependida" in t \
+			or "com arrependimento" in t:
+		return "expr_arrependimento"
+	if "incrédulo" in t or "incredulo" in t \
+			or "incrédula" in t or "com incredulidade" in t:
+		return "expr_incredulidade"
+	if "satisfeito consigo" in t or "com satisfação" in t \
+			or "com satisfacao" in t:
+		return "expr_satisfacao"
+	if "acolhedor" in t or "acolhedora" in t \
+			or "com acolhimento" in t:
+		return "expr_acolhimento"
+	# Rubricas da onda 9 (onda 10). Hesitacao antes da
+	# duvida ja lida acima (hesitando); descanso antes
+	# do sono generico de bocejando abaixo.
+	if "entusiasmado" in t or "entusiasmada" in t \
+			or "com entusiasmo" in t:
+		return "expr_entusiasmo"
+	if "hesitante" in t or "com hesitação" in t \
+			or "com hesitacao" in t:
+		return "expr_hesitacao"
+	if "protetor" in t or "protetora" in t \
+			or "protegendo" in t:
+		return "expr_protecao"
+	if "se despedindo" in t or "de despedida" in t \
+			or "com despedida" in t:
+		return "expr_despedida"
+	if "de reencontro" in t or "reencontrando" in t \
+			or "com reencontro" in t:
+		return "expr_reencontro"
+	if "com apetite" in t or "apetitoso" in t \
+			or "apetitosa" in t:
+		return "expr_apetite"
+	if "descansado" in t or "descansada" in t \
+			or "em descanso" in t:
+		return "expr_descanso"
+	if "pertencente" in t or "com pertencimento" in t \
+			or "em casa" in t:
+		return "expr_pertencimento"
+	# Rubricas da onda 10 (onda 11). Aperto no peito antes
+	# do sofrimento generico; leveza antes da alegria.
+	if "aconchegado" in t or "aconchegada" in t \
+			or "com aconchego" in t:
+		return "expr_aconchego"
+	if "inquieto" in t or "inquieta" in t \
+			or "com inquietação" in t or "com inquietacao" in t:
+		return "expr_inquietacao"
+	if "devaneando" in t or "em devaneio" in t \
+			or "com devaneio" in t:
+		return "expr_devaneio"
+	if "cúmplice" in t or "cumplice" in t \
+			or "com cumplicidade" in t:
+		return "expr_cumplicidade"
+	if "estranhando" in t or "com estranheza" in t:
+		return "expr_estranheza"
+	if "manso" in t or "mansa" in t \
+			or "com mansidão" in t or "com mansidao" in t:
+		return "expr_mansidao"
+	if "aperto no peito" in t or "peito apertado" in t:
+		return "expr_aperto_peito"
+	if "com leveza" in t or t.strip_edges() == "leve":
+		return "expr_leveza"
+	# Rubricas da onda 11 (onda 12). Sonolencia com termo
+	# proprio (sonolento continua sono, lido acima);
+	# abrigo sem "abrigado" (que e obrigado).
+	if "em abrigo" in t or "procurando abrigo" in t \
+			or "se abrigando" in t:
+		return "expr_abrigo"
+	if "sobressalto" in t or "com sobressalto" in t:
+		return "expr_sobressalto"
+	if "com sonolência" in t or "com sonolencia" in t \
+			or "olhos pesados" in t:
+		return "expr_sonolencia"
+	if "com pudor" in t or t.strip_edges() == "pudor":
+		return "expr_pudor"
+	if "com desvelo" in t or "desvelado" in t \
+			or "desvelada" in t:
+		return "expr_desvelo"
+	if "em quietude" in t or "com quietude" in t:
+		return "expr_quietude"
+	if "em aguardo" in t or "aguardando" in t:
+		return "expr_aguardo"
+	# Rubricas da onda 12 (onda 13).
+	if "realizado" in t or "realizada" in t \
+			or "com realização" in t or "com realizacao" in t:
+		return "expr_realizacao"
+	if "desafogo" in t or "aliviado" in t or "aliviada" in t \
+			or "com alívio" in t or "com alivio" in t:
+		return "expr_desafogo"
+	if "empenhado" in t or "empenhada" in t \
+			or "com empenho" in t:
+		return "expr_empenho"
+	if "distraído" in t or "distraido" in t \
+			or "distraída" in t or "com distração" in t \
+			or "com distracao" in t:
+		return "expr_distracao"
+	if "perplexo" in t or "perplexa" in t \
+			or "com perplexidade" in t:
+		return "expr_perplexidade"
+	if "zeloso" in t or "zelosa" in t or "com zelo" in t:
+		return "expr_zelo"
+	if "afobado" in t or "afobada" in t \
+			or "com afobação" in t or "com afobacao" in t:
+		return "expr_afobacao"
+	if "relaxado" in t or "relaxada" in t \
+			or "em relaxamento" in t:
+		return "expr_relaxamento"
+	# Rubricas da onda 13 (onda 14). Atencao com termo
+	# proprio ("com atencao"): "atento" continua alerta,
+	# lido acima.
+	if "contente" in t or "com contentamento" in t \
+			or "contentamento" in t:
+		return "expr_contentamento"
+	if "sossegado" in t or "sossegada" in t \
+			or "em sossego" in t or "com sossego" in t:
+		return "expr_sossego"
+	if "na expectativa" in t or "com expectativa" in t \
+			or "expectativa" in t:
+		return "expr_expectativa"
+	if "cordial" in t or "com cordialidade" in t:
+		return "expr_cordialidade"
+	if "com atenção" in t or "com atencao" in t \
+			or "prestando atenção" in t:
+		return "expr_atencao"
+	if "com receio" in t or "receoso" in t \
+			or "receosa" in t:
+		return "expr_receio"
+	if "descontraído" in t or "descontraido" in t \
+			or "descontraída" in t \
+			or "com descontração" in t:
+		return "expr_descontracao"
+	if "com apreço" in t or "com apreco" in t \
+			or "apreço" in t:
+		return "expr_apreco"
+	if "entediado" in t or "entediada" in t:
+		return "expr_tedio"
+	if "tossindo" in t or "chorando" in t or "gemendo" in t \
+			or "ferido" in t:
+		return "expr_sofrimento"
+	if "rindo" in t or "todos riem" in t or t.strip_edges() == "ri":
+		return "expr_alegria"
+	if "gritando" in t or "assustado" in t or "?!" in legenda \
+			or legenda.count("!") >= 2:
+		return "expr_surpresa"
+	if "sussurrando" in t or "medo" in t:
+		return "expr_medo"
+	if "..." in legenda and legenda.count("...") >= 2:
+		return "expr_tristeza"
+	return "expr_neutro"
+
+
+## Gesto do diretor lido do conteudo da fala (ondas 2-3): so
+## quando a encenacao nao declarou gesto/animacao pro falante.
+## Texto intacto — o gesto interpreta, nao edita a fala.
+func _gesto_da_fala(legenda: String) -> String:
+	# Perf (onda 8): mesmo cache da expressao — gesto e
+	# funcao pura do conteudo da legenda.
+	if _cache_gesto_fala.has(legenda):
+		_cache_gesto_fala_hits += 1
+		# Perf (onda 10): hit promove pra cauda (LRU).
+		var guardado_gesto: String = String(_cache_gesto_fala[legenda])
+		_cache_gesto_fala.erase(legenda)
+		_cache_gesto_fala[legenda] = guardado_gesto
+		return guardado_gesto
+	var resultado: String = _gesto_da_fala_sem_cache(legenda)
+	if _cache_gesto_fala.size() >= 64:
+		for chave: String in _cache_gesto_fala.keys().slice(0, 32):
+			_cache_gesto_fala.erase(chave)
+	_cache_gesto_fala[legenda] = resultado
+	return resultado
+
+
+func _gesto_da_fala_sem_cache(legenda: String) -> String:
+	var fala: String = Audio.texto_da_fala(legenda).to_lower()
+	if fala == "":
+		return ""
+	# Onda 16: fala de telefone (nao carregar o celular, que
+	# segue poe_celular_carregar abaixo) vira o clipe Mixamo
+	# falando no celular no falante em pe.
+	if "me liga" in fala or "liga pra mim" in fala \
+			or "ligando pra" in fala or "no telefone" in fala \
+			or "falar no celular" in fala \
+			or "falando no celular" in fala \
+			or "atende o celular" in fala:
+		return "falar_celular_gesto"
+	# Gestos da onda 14 lidos do conteudo (onda 15), antes
+	# dos genericos que roubariam a frase ("vem pra mesa
+	# de estudo" nao e o senta_mesa, "senta pra estudar"
+	# nao e o senta_ai, "mostra o notebook" nao e o
+	# mostra_isso, "acende a luminaria" nao e acende_luz).
+	if "vem pra mesa de estudo" in fala \
+			or "vem para a mesa de estudo" in fala:
+		return "vem_mesa_estudo"
+	if "vem estudar" in fala or "vem pro estudo" in fala \
+			or "vem para o estudo" in fala:
+		return "vem_estudo"
+	if "senta pra estudar" in fala \
+			or "senta para estudar" in fala:
+		return "senta_estudo"
+	if "olha o mapa" in fala or "olha esse mapa" in fala:
+		return "olha_mapa"
+	if "traz o caderno" in fala or "pega o caderno" in fala:
+		return "traz_caderno"
+	if "acende a luminária" in fala \
+			or "acende a luminaria" in fala \
+			or "liga a luminária" in fala:
+		return "acende_luminaria_gesto"
+	if "põe o fone" in fala or "poe o fone" in fala \
+			or "coloca o fone" in fala:
+		return "poe_fone_gesto"
+	if "mostra o notebook" in fala \
+			or "mostra esse notebook" in fala:
+		return "mostra_notebook"
+	# Gestos da onda 13 lidos do conteudo (onda 14), antes
+	# dos genericos que roubariam a frase ("vem pra
+	# calcada" nao e o vem_ca, "senta na cadeira" nao e
+	# o senta_ai, "acende a lanterna" nao e o
+	# traz_lanterna; vem_varanda ja existia da onda 8).
+	if "vem pra calçada" in fala \
+			or "vem para a calçada" in fala \
+			or "vem pra calcada" in fala:
+		return "vem_calcada"
+	if "traz a carta" in fala or "pega a carta" in fala \
+			or "traz o correio" in fala:
+		return "traz_carta"
+	if "olha o portão" in fala or "olha o portao" in fala \
+			or "olha pro portão" in fala:
+		return "olha_portao"
+	if "chama o gato" in fala or "chama esse gato" in fala:
+		return "chama_gato_gesto"
+	if "senta na cadeira" in fala \
+			or "senta aqui na cadeira" in fala:
+		return "senta_cadeira_gesto"
+	if "rega o vaso" in fala or "rega a planta" in fala \
+			or "rega as plantas" in fala:
+		return "rega_vaso_gesto"
+	if "acende a lanterna" in fala \
+			or "liga a lanterna" in fala:
+		return "acende_lanterna_gesto"
+	# Gestos da onda 12 lidos do conteudo (onda 13), antes
+	# dos genericos que roubariam a frase ("vem pra
+	# garagem/lavanderia" nao e o vem_ca, "fecha a
+	# garagem" nao e o fecha_porta_gesto).
+	if "vem pra garagem" in fala \
+			or "vem para a garagem" in fala:
+		return "vem_garagem"
+	if "traz a ferramenta" in fala \
+			or "pega a ferramenta" in fala \
+			or "traz a chave de fenda" in fala:
+		return "traz_ferramenta"
+	if "segura a escada" in fala \
+			or "segura essa escada" in fala:
+		return "segura_escada"
+	if "olha o pneu" in fala or "olha esse pneu" in fala:
+		return "olha_pneu"
+	if "fecha a garagem" in fala \
+			or "fecha o portão da garagem" in fala \
+			or "fecha o portao da garagem" in fala:
+		return "fecha_garagem_gesto"
+	if "vem pra lavanderia" in fala \
+			or "vem para a lavanderia" in fala:
+		return "vem_lavanderia"
+	if "estende a roupa" in fala \
+			or "pendura a roupa no varal" in fala \
+			or "estende o lençol" in fala \
+			or "estende o lencol" in fala:
+		return "estende_roupa_gesto"
+	if "desliga a máquina" in fala \
+			or "desliga a maquina" in fala:
+		return "desliga_maquina_gesto"
+	# Gestos da onda 11 lidos do conteudo (onda 12), antes
+	# dos genericos que roubariam a frase ("vem pro
+	# quarto/banheiro" nao e o vem_ca, "senta no peitoril"
+	# nao e o senta_ai, "fecha a janela" nao e o
+	# fecha_porta_gesto).
+	if "vem pro quarto" in fala or "vem para o quarto" in fala:
+		return "vem_quarto"
+	if "olha a rua" in fala or "olha pra rua" in fala \
+			or "olha para a rua" in fala:
+		return "olha_rua"
+	if "traz a lanterna" in fala or "pega a lanterna" in fala:
+		return "traz_lanterna"
+	if "põe o celular pra carregar" in fala \
+			or "poe o celular pra carregar" in fala \
+			or "carrega o celular" in fala:
+		return "poe_celular_carregar"
+	if "senta no peitoril" in fala \
+			or "senta aqui no peitoril" in fala:
+		return "senta_peitoril"
+	if "fecha a janela" in fala or "tranca a janela" in fala:
+		return "fecha_janela_gesto"
+	if "acende a luz" in fala or "liga a luz" in fala:
+		return "acende_luz_gesto"
+	if "vem pro banheiro" in fala \
+			or "vem para o banheiro" in fala:
+		return "vem_banheiro"
+	# Gestos da onda 10 lidos do conteudo (onda 11), antes
+	# dos genericos que roubariam a frase ("senta no
+	# banco" nao e o senta_ai, "guarda as compras" nao e
+	# o guarda_isso, "olha o ceu" nao e o olha_cima).
+	if "vem pro banco" in fala or "vem para o banco" in fala \
+			or "banco do quintal" in fala:
+		return "vem_banco_quintal"
+	if "olha o céu" in fala or "olha o ceu" in fala \
+			or "olha pro céu" in fala or "olha pro ceu" in fala:
+		return "olha_ceu"
+	if "traz a sacola" in fala or "traz as sacolas" in fala \
+			or "pega a sacola" in fala:
+		return "traz_sacola"
+	if "guarda as compras" in fala or "guarda a compra" in fala:
+		return "guarda_compras"
+	if "faz um café" in fala or "faz um cafe" in fala \
+			or "faz o café" in fala or "faz o cafe" in fala:
+		return "faz_cafe"
+	if "senta no banco" in fala or "senta aqui no banco" in fala:
+		return "senta_banco"
+	if "chama o cachorro" in fala or "chama ele aqui" in fala:
+		return "chama_cachorro"
+	if "fecha o portão" in fala or "fecha o portao" in fala \
+			or "tranca o portão" in fala:
+		return "fecha_portao_gesto"
+	# Gestos da onda 9 lidos do conteudo (onda 10), antes
+	# dos genericos que roubariam a frase ("vem pra
+	# cozinha/quintal" nao e o vem_ca, "guarda a caixa"
+	# nao e o guarda_isso, "senta na cozinha" nao e o
+	# senta_ai).
+	if "vem pra cozinha" in fala or "vem para a cozinha" in fala \
+			or "vem cá pra cozinha" in fala:
+		return "vem_cozinha"
+	if "prova isso" in fala or "prova aqui" in fala \
+			or "experimenta isso" in fala:
+		return "prova_isso"
+	if "serve a sopa" in fala or "serve sopa" in fala \
+			or "põe a sopa" in fala:
+		return "serve_sopa"
+	if "brinda comigo" in fala or "um brinde" in fala \
+			or "brinde comigo" in fala:
+		return "brinda_comigo"
+	if "senta na cozinha" in fala \
+			or "senta aqui na cozinha" in fala:
+		return "senta_cozinha"
+	if "guarda a caixa" in fala or "guarda essa caixa" in fala \
+			or "fecha a caixa" in fala:
+		return "guarda_caixa"
+	if "vem pro quintal" in fala or "vem para o quintal" in fala \
+			or "vem pra fora" in fala:
+		return "vem_quintal"
+	if "olha a receita" in fala or "vê a receita" in fala \
+			or "le a receita" in fala:
+		return "olha_receita"
+	# Gestos da onda 8 lidos do conteudo (onda 9), antes
+	# dos genericos que roubariam a frase ("escuta o
+	# radio" nao e o escuta_so, "vem pra varanda" nao e
+	# o vem_ca, "senta na mesa" nao e o senta_ai).
+	if "vem jantar" in fala or " tá na mesa" in fala \
+			or " ta na mesa" in fala \
+			or "jantar tá pronto" in fala:
+		return "chama_jantar"
+	if "senta na mesa" in fala or "senta pra jantar" in fala:
+		return "senta_mesa"
+	if "passa isso" in fala or "me passa" in fala \
+			or "passa pra cá" in fala:
+		return "passa_isso"
+	if "olha a foto" in fala or "olha esse retrato" in fala:
+		return "olha_foto"
+	if "escuta o rádio" in fala or "escuta o radio" in fala \
+			or "ouve o rádio" in fala:
+		return "escuta_radio"
+	if "fecha a porta" in fala or "tranca a porta" in fala:
+		return "fecha_porta_gesto"
+	if "vem pra varanda" in fala or "vem para a varanda" in fala:
+		return "vem_varanda"
+	if "cuida do papagaio" in fala \
+			or "alimenta o papagaio" in fala:
+		return "cuida_papagaio"
+	# Gestos da onda 7 lidos do conteudo (onda 8), antes
+	# dos genericos que roubariam a frase ("nao olha" nao
+	# e o olha_ali, "fala baixo" nao e o silencio_dedo,
+	# "vem por aqui" nao e o vem_ca).
+	if "olha pra trás" in fala or "olha pra tras" in fala \
+			or "olha para trás" in fala:
+		return "olha_atras"
+	if "fica quieto" in fala or "fica quieta" in fala \
+			or "fica calado" in fala:
+		return "fica_quieto"
+	if "anda logo" in fala or "anda, logo" in fala:
+		return "anda_logo"
+	if "mostra as mãos" in fala or "mostra as maos" in fala \
+			or "mãos pra cima" in fala:
+		return "mostra_maos"
+	if "senta aí" in fala or "senta ai" in fala \
+			or "senta aqui" in fala:
+		return "senta_ai"
+	if "vem por aqui" in fala or "por aqui, vem" in fala:
+		return "vem_por_aqui"
+	if "fala baixo" in fala or "fala mais baixo" in fala:
+		return "fala_baixo"
+	if "não olha" in fala or "nao olha" in fala:
+		return "nao_olha"
+	# Gestos da onda 6 lidos do conteudo (onda 7), antes
+	# dos genericos que roubariam a frase ("espera um
+	# pouco" nao e o segura_ai, "abaixa a cabeca" nao e
+	# o abaixa_ai de se proteger).
+	if "olha pra cima" in fala or "olha para cima" in fala:
+		return "olha_cima"
+	if "abaixa a cabeça" in fala or "abaixa a cabeca" in fala:
+		return "abaixa_cabeca"
+	if "chega mais" in fala or "chega perto" in fala:
+		return "chega_mais"
+	if "espera um pouco" in fala or "espera um minuto" in fala:
+		return "espera_um_pouco"
+	if "mostra isso" in fala or "me mostra" in fala:
+		return "mostra_isso"
+	if "esconde isso" in fala:
+		return "esconde_isso"
+	if "segura firme" in fala:
+		return "segura_firme"
+	if "solta devagar" in fala or "solta aos poucos" in fala:
+		return "solta_devagar"
+	if "shhh" in fala or "shh" in fala or "faz silêncio" in fala \
+			or "faz silencio" in fala:
+		return "silencio_dedo"
+	if "espera aí" in fala or "espera ai" in fala \
+			or fala.begins_with("espera") or "segura aí" in fala \
+			or "segura ai" in fala:
+		return "segura_ai"
+	if "olha ali" in fala or "olha lá" in fala or "olha la" in fala \
+			or "tá vendo" in fala or "ta vendo" in fala:
+		return "olha_ali"
+	if "por favor" in fala:
+		return "por_favor"
+	if "desculpa" in fala or "perdão" in fala or "perdao" in fala \
+			or "me perdoa" in fala:
+		return "desculpa_maos"
+	if "calma" in fala and ("respira" in fala or "devagar" in fala):
+		return "acalmar_palma"
+	if "respira" in fala:
+		return "respira_fundo"
+	if "prometo" in fala or "juro" in fala:
+		return "mao_peito"
+	if "tanto faz" in fala:
+		return "tanto_faz"
+	if "primeiro" in fala and ("depois" in fala or "segundo" in fala):
+		return "contar_dedos"
+	if "escuta isso" in fala or "ouve isso" in fala:
+		return "escuta_isso"
+	if "escuta" in fala or "ouve" in fala:
+		return "escuta_so"
+	# Gestos da onda 5 lidos do conteudo (onda 6).
+	if "vem devagar" in fala or "devagar, vem" in fala:
+		return "vem_devagar"
+	if "para aí" in fala or "para ai" in fala \
+			or fala.begins_with("para "):
+		return "para_ai"
+	if "olha pro chão" in fala or "olha pro chao" in fala \
+			or "olha o chão" in fala or "olha o chao" in fala:
+		return "olha_chao"
+	if "pega isso" in fala:
+		return "pega_isso"
+	if "guarda isso" in fala:
+		return "guarda_isso"
+	if "fica perto" in fala or "fica junto" in fala:
+		return "fica_perto"
+	if "vai na frente" in fala or "vai primeiro" in fala:
+		return "vai_na_frente"
+	if "vem comigo" in fala or "vem junto" in fala \
+			or "me segue" in fala:
+		return "vem_comigo"
+	if "fica aqui" in fala or "fica aí" in fala \
+			or "fica ai" in fala or "não sai daí" in fala \
+			or "nao sai dai" in fala:
+		return "fica_aqui"
+	if "abaixa" in fala or "se abaixa" in fala:
+		return "abaixa_ai"
+	if "levanta aí" in fala or "levanta ai" in fala \
+			or fala.begins_with("levanta"):
+		return "levanta_ai"
+	if "olha pra mim" in fala or "olha para mim" in fala:
+		return "olha_pra_mim"
+	if "deixa comigo" in fala or "eu resolvo" in fala:
+		return "deixa_comigo"
+	if "confia em mim" in fala or fala.begins_with("confia"):
+		return "confia_em_mim"
+	if "sai da frente" in fala:
+		return "sai_da_frente"
+	if "vem cá" in fala or "vem ca" in fala:
+		return "vem_ca"
+	if fala.ends_with("?") and fala.length() < 60:
+		return "pergunta_palmas"
+	return ""
+
+
+## Fim/skip de dialogo: cine e foco saem animados (peso do rig),
+## letterbox so fecha se foi o dialogo que abriu.
+func _limpar_dialogo_cine() -> void:
+	_rig.definir_foco_suave(Vector3.ZERO, 0.0)
+	_rig.definir_enquadramento_cinematografico(false)
+	if _dialogo_cine:
+		_dialogo_cine = false
+		_hud.definir_letterbox(false)
 
 
 func _processar_falas(delta: float) -> void:
@@ -2864,6 +7070,7 @@ func _processar_falas(delta: float) -> void:
 			# Diálogo acabou: volta a política de gameplay antes do
 			# encadeamento (que pode abrir diálogo novo e religar).
 			_definir_cutscene_otim(false)
+			_limpar_dialogo_cine()
 			if _em_cutscene:
 				_em_cutscene = false
 				_ao_terminar_cutscene()
@@ -2876,6 +7083,7 @@ func _processar_falas(delta: float) -> void:
 		_fala_tempo = 0.0
 		_hud.mostrar_legenda(String(atual[0]))
 		_definir_cutscene_otim(true, _foco_da_fala(String(atual[0])))
+		_foco_dialogo(String(atual[0]))
 		# Mesma regra do prólogo: voz dentro da legenda, sem vazar
 		# pro intervalo; rubrica/WhatsApp/TV não vocalizam nem
 		# mexem boca. Quem fala (Marley/Kaick/Marta) ganha a boca
@@ -2930,12 +7138,25 @@ func _ao_terminar_cutscene() -> void:
 		Etapa.RECOMPOR:
 			_ir_etapa(Etapa.PORTA)
 			_corpo_marley.set("agachado", false)  # levantou (vale no Pular)
+			# Pular nao deixa sentado de perna cruzada andando.
+			_corpo_marley.set("sentado", false)
+			if String(_corpo_marley.get("animacao_atual")) \
+					== "sentar_chao_cruzado":
+				_corpo_marley.parar_animacao()
+				_anim_parar_em.erase("marley")
 			_marley.set("controle_ativo", true)
 			_definir_objetivo("Sai pra rua. Segue em direção ao farol — e depois, a Barra.")
 			_salvar_checkpoint()
 		Etapa.RESGATE:
 			# Vizinha de pé: checkpoint ANTES da escolha moral (Cena 4).
 			_marta.set("agachado", false)
+			# De pe, gratidao; Marley levanta do ajoelhado (onda
+			# 4) e segura a mao dela (onda 3).
+			_marta.set("gesto_pedido", "expr_gratidao")
+			_animacao("marley", "levantar_ajoelhado")
+			_rota_agendar(1.6, func() -> void:
+				if _etapa == Etapa.ESCOLHA:
+					_animacao("marley", "segurar_mao"))
 			_marley.set("ferido", false)
 			_marley.set("controle_ativo", true)
 			# Pular a cutscene não pode pular evento: rangeu antes de puxar.
@@ -2965,6 +7186,79 @@ func _iniciar_radio() -> void:
 		["[o rádio morre de vez. Só o chiado, depois nem isso.]", 3.6],
 		["MARLEY: Pai? ...Pai!", 3.2],
 	], true)
+	# Sintoniza o radio com a pinca (onda 4, loop) enquanto a
+	# voz fragmenta; duvida no rosto. Quando o radio morre,
+	# enxuga o rosto antes da recomposicao. Timers guardados
+	# pela etapa: pular a cutscene nao vaza animacao.
+	_animacao("marley", "sintonizar_radio")
+	if _corpo_marley != null:
+		# Apreensao (onda 8) sintonizando o pai.
+		_corpo_marley.set("gesto_pedido", "expr_apreensao")
+	# Gira a antena escutando (onda 6) entre as
+	# sintonias; quando o chiado aperta, troca a pilha
+	# na pinca antes de o radio morrer de vez.
+	_rota_agendar(7.0, func() -> void:
+		if _etapa == Etapa.RADIO and _em_cutscene:
+			_animacao("marley", "girar_antena_radio"))
+	_rota_agendar(10.5, func() -> void:
+		if _etapa == Etapa.RADIO and _em_cutscene \
+				and _corpo_marley != null:
+			# Entre sintonias: hesitacao (onda 9).
+			_corpo_marley.set("gesto_pedido",
+				"expr_hesitacao"))
+	_rota_agendar(12.5, func() -> void:
+		if _etapa == Etapa.RADIO and _em_cutscene \
+				and _corpo_marley != null:
+			# Chiado nao volta: inquietacao (onda 10)
+			# depois da hesitacao entre sintonias.
+			_corpo_marley.set("gesto_pedido",
+				"expr_inquietacao"))
+	_rota_agendar(16.0, func() -> void:
+		if _etapa == Etapa.RADIO and _em_cutscene \
+				and _corpo_marley != null:
+			# Espera a voz voltar: aguardo (onda 11)
+			# depois da inquietacao, antes do radio
+			# morrer de vez.
+			_corpo_marley.set("gesto_pedido",
+				"expr_aguardo"))
+	_rota_agendar(21.0, func() -> void:
+		if _etapa == Etapa.RADIO and _em_cutscene \
+				and _corpo_marley != null:
+			# Chiado sem resposta: perplexidade
+			# (onda 12) depois do aguardo, antes da
+			# nostalgia do radio morto.
+			_corpo_marley.set("gesto_pedido",
+				"expr_perplexidade"))
+	_rota_agendar(22.5, func() -> void:
+		if _etapa == Etapa.RADIO and _em_cutscene \
+				and _corpo_marley != null:
+			# Ainda espera a voz voltar: expectativa
+			# (onda 13) depois da perplexidade.
+			_corpo_marley.set("gesto_pedido",
+				"expr_expectativa"))
+	_rota_agendar(23.5, func() -> void:
+		if _etapa == Etapa.RADIO and _em_cutscene \
+				and _corpo_marley != null:
+			# Forca o ouvido no chiado: esforco mental
+			# (onda 14) depois da expectativa, antes
+			# da nostalgia do radio morto.
+			_corpo_marley.set("gesto_pedido",
+				"expr_esforco_mental"))
+	_rota_agendar(14.0, func() -> void:
+		if _etapa == Etapa.RADIO and _em_cutscene:
+			_animacao("marley", "sintonizar_radio"))
+	_rota_agendar(19.5, func() -> void:
+		if _etapa == Etapa.RADIO and _em_cutscene:
+			_animacao("marley", "trocar_pilha_radio"))
+	_rota_agendar(24.0, func() -> void:
+		if _etapa == Etapa.RADIO and _em_cutscene:
+			# Onda 18: esfrega o rosto de cansaco (onda 17)
+			# depois do radio morto, nao so enxuga.
+			_animacao("marley", "esfregar_rosto_cansaco")
+			if _corpo_marley != null:
+				# Radio morto: nostalgia (onda 8).
+				_corpo_marley.set("gesto_pedido",
+					"expr_nostalgia"))
 
 
 func _iniciar_recompor() -> void:
@@ -2972,17 +7266,110 @@ func _iniciar_recompor() -> void:
 	_ir_etapa(Etapa.RECOMPOR)
 	_tocar_extra(Audio.violino_recomposicao(), -15.0)
 	_corpo_marley.set("agachado", true)
-	_dizer([
+	# Corpo da recomposicao (ondas 2-3): senta de perna cruzada
+	# no chao, respira fundo, determinacao no rosto — nao e so
+	# agachado generico esperando a fila de falas acabar.
+	_animacao("marley", "sentar_chao_cruzado")
+	var falas_rec: Array = [
 		["MARLEY: Tá. Tá bom. Respira, Marley. Pensa.", 3.8],
 		["MARLEY: Eles saíram. Mãe, pai, vô... saíram achando que eu tinha morrido.", 4.6],
 		["MARLEY: 'Estou na Barra'. Barra dos Coqueiros. É pra lá que eles foram.", 4.4],
 		["MARLEY: E o Kaick... 'farol'. Foi o que deu pra ouvir.", 4.4],
 		["MARLEY: Primeiro o Kaick. Depois a Barra. Um passo de cada vez.", 4.2],
 		["[ele se levanta devagar, com a foto da família no bolso.]", 3.8],
-	], true)
+	]
+	_dizer(falas_rec, true)
+	if _corpo_marley != null:
+		_corpo_marley.set("gesto_pedido", "expr_determinacao")
+		_corpo_marley.set("gesto_pedido", "respira_fundo")
+	# Corpo entre as falas (onda 4): assoa o nariz depois do
+	# choro do radio e aquece as maos no sopro antes de montar
+	# o plano. Guardado pela etapa/cutscene (pular nao vaza).
+	_rota_agendar(7.0, func() -> void:
+		if _etapa == Etapa.RECOMPOR and _em_cutscene:
+			_animacao("marley", "assoar_nariz")
+			if _corpo_marley != null:
+				# Depois do choro: arrependimento (onda 8).
+				_corpo_marley.set("gesto_pedido",
+					"expr_arrependimento"))
+	# Sentado no chao, troca o curativo (onda 6; a
+	# animacao nasce sentada, aqui ele esta sentado).
+	_rota_agendar(10.5, func() -> void:
+		if _etapa == Etapa.RECOMPOR and _em_cutscene:
+			_animacao("marley", "trocar_curativo")
+			if _corpo_marley != null:
+				_corpo_marley.set("gesto_pedido",
+					"expr_dor_contida"))
+	_rota_agendar(16.5, func() -> void:
+		if _etapa == Etapa.RECOMPOR and _em_cutscene \
+				and _corpo_marley != null:
+			# Respiro assentado: descanso (onda 9)
+			# antes de montar o plano de pe.
+			_corpo_marley.set("gesto_pedido",
+				"expr_descanso"))
+	_rota_agendar(18.5, func() -> void:
+		if _etapa == Etapa.RECOMPOR and _em_cutscene \
+				and _corpo_marley != null:
+			# Plano assentou: mansidao (onda 10)
+			# depois do descanso, antes de levantar.
+			_corpo_marley.set("gesto_pedido",
+				"expr_mansidao"))
+	_rota_agendar(20.5, func() -> void:
+		if _etapa == Etapa.RECOMPOR and _em_cutscene \
+				and _corpo_marley != null:
+			# Plano fechado: quietude (onda 11)
+			# depois da mansidao, antes de levantar.
+			_corpo_marley.set("gesto_pedido",
+				"expr_quietude"))
+	_rota_agendar(21.5, func() -> void:
+		if _etapa == Etapa.RECOMPOR and _em_cutscene \
+				and _corpo_marley != null:
+			# Plano montado por ele: realizacao
+			# (onda 12) depois da quietude.
+			_corpo_marley.set("gesto_pedido",
+				"expr_realizacao"))
+	_rota_agendar(22.5, func() -> void:
+		if _etapa == Etapa.RECOMPOR and _em_cutscene \
+				and _corpo_marley != null:
+			# Plano na cabeca: contentamento (onda 13)
+			# depois da realizacao, antes de levantar.
+			_corpo_marley.set("gesto_pedido",
+				"expr_contentamento"))
+	_rota_agendar(23.5, func() -> void:
+		if _etapa == Etapa.RECOMPOR and _em_cutscene \
+				and _corpo_marley != null:
+			# Plano vira rumo: determinacao de estudo
+			# (onda 14) depois do contentamento.
+			_corpo_marley.set("gesto_pedido",
+				"expr_determinacao_estudo"))
+	_rota_agendar(14.0, func() -> void:
+		if _etapa == Etapa.RECOMPOR and _em_cutscene:
+			_animacao("marley", "aquecer_maos_sopro")
+			if _corpo_marley != null:
+				_corpo_marley.set("gesto_pedido",
+					"expr_frio"))
+	# Levanta na rubrica final pelo tempo REAL da fila (exibicao
+	# + intervalos), nao num 17s fixo que dessincronizava da
+	# legenda quando a formula de leitura mudava.
+	var tempo_rec: float = 0.0
+	for i_rec: int in falas_rec.size() - 1:
+		tempo_rec += _exibicao_fala(String(falas_rec[i_rec][0]),
+			float(falas_rec[i_rec][1]))
+		tempo_rec += Prologo.intervalo_entre(
+			String(falas_rec[i_rec][0]),
+			String(falas_rec[i_rec + 1][0]))
+	# Aperta o cadarco sentado antes de levantar pra rota
+	# (onda 5; levantar_chao limpa o sentado do ajuste).
+	_rota_agendar(maxf(tempo_rec - 3.2, 1.0), func() -> void:
+		if _etapa == Etapa.RECOMPOR and _em_cutscene:
+			_animacao("marley", "ajustar_tenis"))
 	var tween: Tween = create_tween()
-	tween.tween_interval(17.0)
-	tween.tween_callback(func() -> void: _corpo_marley.set("agachado", false))
+	tween.tween_interval(maxf(tempo_rec, 1.0))
+	tween.tween_callback(func() -> void:
+		_corpo_marley.set("agachado", false)
+		_animacao("marley", "levantar_chao")
+		# Levanta com coragem (onda 5): plano montado.
+		_corpo_marley.set("gesto_pedido", "expr_coragem"))
 
 
 # ---------------------------------------------------------------- interação
@@ -2991,9 +7378,36 @@ func _distancia_de(pos: Vector3) -> float:
 	return Vector2(a.x - pos.x, a.z - pos.z).length()
 
 
-func _atualizar_interacao() -> void:
+func _atualizar_interacao(forcar: bool = false) -> void:
 	if _em_cutscene:
+		_interacao_atual = ""
 		return
+	if _etapa == Etapa.PROLOGO:
+		# Prompt do prologo/exploracao e do diretor (Pular,
+		# Examinar, Sentar pra jantar, Pegar cafe, Ver a noite):
+		# este loop apagava o botao no frame seguinte ao de
+		# mostrar, e a exploracao ficava sem como interagir.
+		return
+	# Throttle por nivel (onda 5): varrer pickups/suprimentos/
+	# contaminados/escalada todo frame era custo fixo do
+	# capitulo. Baixa ~6x/s, Media ~12x/s, Alta todo frame;
+	# mover >0,35m, trocar etapa/evento do capitulo ou forcar
+	# (toque no botao) varre na hora — o prompt nao atrasa ao
+	# chegar, ao puzzle avancar parado, nem a acao ao tocar.
+	var chave_scan: String = str(_etapa)
+	if _capitulo1 != null and _etapa in [Etapa.ROTA, Etapa.FAROL,
+			Etapa.SUPRIMENTOS, Etapa.COOPERATIVO]:
+		chave_scan += ":" + _capitulo1.proximo_evento()
+	if not forcar and _interacao_scan_t > 0.0 \
+			and chave_scan == _interacao_scan_chave \
+			and _marley.global_position.distance_squared_to(
+				_interacao_scan_pos) < 0.1225:
+		return
+	_interacao_scan_t = Otimizacao.intervalo_scan_interacao(
+		Config.nivel_atual())
+	_interacao_scan_pos = _marley.global_position
+	_interacao_scan_chave = chave_scan
+	_interacao_scans += 1
 	_interacao_atual = ""
 	var texto: String = ""
 	match _etapa:
@@ -3159,7 +7573,15 @@ func _interagir() -> void:
 		return
 	if _em_cutscene:
 		# Pular: limpa fila e intervalo pendente de uma vez.
+		# Onda 17: quem falava nao continua conversando/
+		# gesticulando no gameplay, o WhatsApp da fala
+		# pulada fecha e a ultima fala registra p/ o
+		# intervalo da proxima nao nascer errado.
+		if _fala_ativa and not _falas.is_empty():
+			_ultima_fala_texto = String(_falas[0][0])
 		_parar_voz()
+		_atualizar_falante("")
+		_hud.fechar_whatsapp()
 		_falas.clear()
 		_fala_ativa = false
 		_em_intervalo_fala = false
@@ -3168,12 +7590,37 @@ func _interagir() -> void:
 		_hud.mostrar_interagir("")
 		_em_cutscene = false
 		_definir_cutscene_otim(false)
+		_limpar_dialogo_cine()
 		_ao_terminar_cutscene()
 		return
+	# Toque varre agora (onda 5): com scan em throttle a
+	# interacao guardada pode ser a anterior (corda no lugar da
+	# madeira da fenda — playthrough pegou); a acao e a do
+	# ponto onde o jogador esta, nao a do ultimo tick.
+	_atualizar_interacao(true)
 	match _interacao_atual:
 		"atacar":
 			_golpear()
 		"escombros":
+			_animacao("marley", "empurrar")
+			# Poeira dos escombros: espirro e tosse no cotovelo.
+			_rota_agendar(2.0, func() -> void:
+				_animacao("marley", "espirrar"))
+			_rota_agendar(4.2, func() -> void:
+				if _etapa == Etapa.PERTENCES:
+					_animacao("marley", "tossir_cotovelo"))
+			# Dois dias embaixo disso: dor contida e um
+			# descanso de ombro na parede (onda 6).
+			if _corpo_marley != null:
+				_corpo_marley.set("gesto_pedido",
+					"expr_dor_contida")
+			_rota_agendar(7.0, func() -> void:
+				if _etapa == Etapa.PERTENCES \
+						and not _em_cutscene \
+						and String(_corpo_marley.get(
+							"animacao_atual")) == "":
+					_animacao("marley",
+						"apoiar_parede_descanso"))
 			_som_espacial(Audio.interagir_empurrar(),
 				_marley.global_position, -10.0)
 			if _jog != null:
@@ -3188,6 +7635,8 @@ func _interagir() -> void:
 			_definir_objetivo("Pega o que der pra aproveitar na casa. Mochila, alguma coisa pra se defender, água.")
 			_dizer([["MARLEY: Ai... dois dias. Dois dias embaixo disso.", 3.4]])
 		"porta":
+			# Peso da porta acomoda nos bracos (onda 3).
+			_animacao("marley", "segurar_caixa")
 			_carregando_porta = true
 			_marley.set("carregando_porta", true)
 			_som_espacial(Audio.porta_madeira(),
@@ -3233,6 +7682,46 @@ func _pegar_item(id: String) -> void:
 		_capitulo1.adicionar_item("agua", 1)
 	var item: Node3D = _mundo.itens[id]
 	item.visible = false
+	# Cada pertence pede um corpo (ondas 2-3).
+	match id:
+		"mochila":
+			_animacao("marley", "pegar_mochila_chao")
+			# Abre no ziper, confere o que sobrou dentro e
+			# fecha (onda 5), guardado pela etapa.
+			_rota_agendar(3.0, func() -> void:
+				if _etapa in [Etapa.PERTENCES, Etapa.RADIO] \
+						and not _em_cutscene:
+					_animacao("marley", "abrir_mochila"))
+			_rota_agendar(6.2, func() -> void:
+				if _etapa in [Etapa.PERTENCES, Etapa.RADIO] \
+						and not _em_cutscene \
+						and String(_corpo_marley.get(
+							"animacao_atual")) == "":
+					_animacao("marley", "fechar_mochila"))
+		"foto":
+			_animacao("marley", "pegar_retrato")
+			if _corpo_marley != null:
+				_corpo_marley.set("gesto_pedido", "expr_carinho")
+		"garrafa":
+			_animacao("marley", "pegar_garrafa")
+			if _corpo_marley != null:
+				_corpo_marley.set("gesto_pedido", "expr_sede")
+			# Enxagua a boca de cinza (onda 6) depois
+			# de pegar a garrafa.
+			_rota_agendar(3.2, func() -> void:
+				if _etapa in [Etapa.PERTENCES, Etapa.RADIO] \
+						and not _em_cutscene \
+						and String(_corpo_marley.get(
+							"animacao_atual")) == "":
+					_animacao("marley", "enxaguar_boca"))
+		"faca":
+			_animacao("marley", "pegar_objeto")
+			if _corpo_marley != null:
+				# A faca do pai: admiracao (onda 6).
+				_corpo_marley.set("gesto_pedido",
+					"expr_admiracao")
+		_:
+			_animacao("marley", "pegar_objeto")
 	if id == "mochila":
 		# Dentro da mochila: comida + kit médico — é o que a escolha
 		# moral da Cena 4 pode entregar (sem isso ela não pesa).
@@ -3265,6 +7754,7 @@ func _pegar_item(id: String) -> void:
 
 
 func _apoiar_ponte() -> void:
+	_animacao("marley", "colocar_caixa_chao")
 	_carregando_porta = false
 	_marley.set("carregando_porta", false)
 	_ponte_pronta = true
@@ -3303,6 +7793,40 @@ func _iniciar_resgate() -> void:
 	_cap_evento("destrocos_retirados")
 	_tocar_dialogo_cap("cena4_resgate", true)
 	_tocar_dialogo_cap("cena4_pos_resgate")
+	# Corpo do resgate (ondas 3-4): ela desamparada sob a viga,
+	# ele ajoelha do lado, verifica o pulso, enxuga a lagrima
+	# dela, oferece a mao e puxa com o peso do corpo — sequencia
+	# encenada, nao dois bonecos esperando a fila de falas.
+	# Depois do _dizer: o foco da primeira fala nao apaga a
+	# expressao da cena. Timers guardados: pular nao vaza.
+	_animacao("marta", "chorar_contido")
+	# Sob a viga e dor contida (onda 6); o desespero
+	# vem quando ela percebe que nao sai sozinha.
+	_marta.set("gesto_pedido", "expr_dor_contida")
+	_rota_agendar(3.5, func() -> void:
+		if _etapa == Etapa.RESGATE and _em_cutscene:
+			_marta.set("gesto_pedido", "expr_desespero"))
+	_animacao("marley", "ajoelhar")
+	var tempo_resgate: float = _tempo_dialogo_cap(
+		"cena4_resgate") + _tempo_dialogo_cap("cena4_pos_resgate")
+	_rota_agendar(6.0, func() -> void:
+		if _etapa == Etapa.RESGATE and _em_cutscene:
+			_animacao("marley", "verificar_pulso"))
+	_rota_agendar(9.0, func() -> void:
+		if _etapa == Etapa.RESGATE and _em_cutscene:
+			_animacao("marley", "verificar_febre"))
+	_rota_agendar(12.0, func() -> void:
+		if _etapa == Etapa.RESGATE and _em_cutscene:
+			_animacao("marley", "enxugar_lagrima_outro")
+			if _corpo_marley != null:
+				_corpo_marley.set("gesto_pedido",
+					"expr_carinho"))
+	_rota_agendar(maxf(tempo_resgate - 7.0, 13.0), func() -> void:
+		if _etapa == Etapa.RESGATE and _em_cutscene:
+			_animacao("marley", "oferecer_mao_ajuda"))
+	_rota_agendar(maxf(tempo_resgate - 3.5, 14.0), func() -> void:
+		if _etapa == Etapa.RESGATE and _em_cutscene:
+			_animacao("marley", "puxar_pessoa_chao"))
 	_rota_agendar(6.0, func() -> void: _cap_evento("estrutura_rangeu"))
 	# Escombros saem do caminho durante a conversa.
 	var tween: Tween = create_tween()
@@ -3497,6 +8021,23 @@ func _ao_botao_sobrevivencia(id: String) -> void:
 				_capitulo1.adicionar_item("kit_medico", 1)
 		if id.begins_with("fabricar"):
 			_tocar_extra(Audio.interagir_pegar(), -16.0)
+			# Fabricar mora no corpo ao sair da pausa (a arvore
+			# pausada segura animacao e parar juntos): bandagem
+			# costura o pano, kit monta o curativo (onda 4).
+			if _corpo_marley != null and String(
+					_corpo_marley.get("animacao_atual")) == "":
+				# Tira o material da mochila e so entao
+				# costura/monta (onda 5; timers da rota andam
+				# ao sair da pausa, junto com o corpo).
+				_animacao("marley", "tirar_item_mochila")
+				_rota_agendar(2.8, func() -> void:
+					if _etapa != Etapa.PROLOGO \
+							and not _em_cutscene \
+							and String(_corpo_marley.get(
+								"animacao_atual")) == "":
+						_animacao("marley", "costurar"
+							if id == "fabricar_bandagem"
+							else "fazer_curativo"))
 	else:
 		# Falta exata quando o sistema a devolve; senão o motivo dele.
 		var motivo: String = _hud.motivo_falta(r.get("falta", {}))
@@ -3523,7 +8064,62 @@ func _alternar_pausa() -> void:
 		_atualizar_pausa_sobrevivencia()
 
 
+## Fade cinematografico: smootherstep entre o valor atual e o
+## alvo (velocidade zero nas pontas). O linear antigo comecava e
+## parava com estalo de velocidade — fade "seco" nas bordas.
+## Alvo/velocidade novos no meio recomecam do valor de agora.
+func _processar_fade(delta: float) -> void:
+	if not is_equal_approx(_fade_alvo, _fade_alvo_visto) \
+			or not is_equal_approx(_fade_vel, _fade_vel_vista) \
+			or (_fade_dur <= 0.0
+				and not is_equal_approx(_fade_atual, _fade_alvo)):
+		_fade_alvo_visto = _fade_alvo
+		_fade_vel_vista = _fade_vel
+		_fade_de = _fade_atual
+		_fade_dur = absf(_fade_alvo - _fade_de) \
+			/ maxf(_fade_vel, 0.01)
+		_fade_t = 0.0
+	if _fade_dur <= 0.0:
+		_fade_atual = _fade_alvo
+		return
+	_fade_t = minf(_fade_t + delta, _fade_dur)
+	var k: float = _fade_t / _fade_dur
+	var suave: float = k * k * k * (k * (k * 6.0 - 15.0) + 10.0)
+	_fade_atual = lerpf(_fade_de, _fade_alvo, suave)
+	if _fade_t >= _fade_dur:
+		_fade_atual = _fade_alvo
+		_fade_dur = 0.0
+
+
 # ---------------------------------------------------------------- loop
+## Relogio das animacoes nomeadas agendadas (parar_animacao) e
+## do virar_180 da inspecao. Roda em TODO contexto (prologo,
+## exploracao, cafe, inspecao, dialogo, capitulo): antes so o
+## diretor do prologo decrementava, entao loop/segura iniciado
+## fora dele (folhear, apoiar, janela, abraco) nunca parava e
+## o virar180 da inspecao ficava preso no meio do giro.
+func _processar_anim_agendadas(delta: float) -> void:
+	for nome_anim: String in _anim_parar_em.keys():
+		_anim_parar_em[nome_anim] = float(_anim_parar_em[nome_anim]) - delta
+		if float(_anim_parar_em[nome_anim]) <= 0.0:
+			_anim_parar_em.erase(nome_anim)
+			var corpo_anim: Node = _corpo_de(nome_anim)
+			if corpo_anim != null \
+					and corpo_anim.has_method("parar_animacao"):
+				corpo_anim.parar_animacao()
+	if _virar180_t >= 0.0:
+		_virar180_t += delta
+		var fase180: float = clampf(_virar180_t / 1.0, 0.0, 1.0)
+		var graus180: float = 180.0 * fase180
+		for par180: Array in _virar180_giro:
+			if float(par180[0]) <= fase180:
+				graus180 = float(par180[1])
+		_marley.rotation.y = _virar180_yaw0 \
+			+ _virar180_sinal * deg_to_rad(graus180)
+		if fase180 >= 1.0:
+			_virar180_t = -1.0
+
+
 func _process(delta: float) -> void:
 	# Relógio de cena (prólogo + falas) com teto por frame: um hitch
 	# (rebuild de LOD num corte, síntese de som) não pode comer o
@@ -3535,7 +8131,14 @@ func _process(delta: float) -> void:
 		_processar_exploracao(delta)
 	elif _etapa == Etapa.PROLOGO:
 		_processar_prologo(delta_cena)
-	_fade_atual = move_toward(_fade_atual, _fade_alvo, delta * _fade_vel)
+	# Animacoes agendadas e gestos de raiz andam fora do diretor
+	# tambem (exploracao/capitulo); no diretor o _processar_prologo
+	# ja aplica gestos entre remover/movimentos, sem dobrar.
+	_processar_anim_agendadas(delta_cena \
+		if _etapa == Etapa.PROLOGO and not _explorando_casa else delta)
+	if _etapa != Etapa.PROLOGO or _explorando_casa:
+		_gestos_aplicar(delta)
+	_processar_fade(delta)
 	_hud.definir_fade(_fade_atual)
 	if _flash_espera > 0.0:
 		_flash_espera -= delta
@@ -3544,14 +8147,25 @@ func _process(delta: float) -> void:
 	_hud.definir_flash(_flash_atual)
 	_processar_falas(delta_cena)
 	_atualizar_boca(delta)  # envelope da voz no falante (BQ)
+	_interacao_scan_t = maxf(0.0, _interacao_scan_t - delta)
 	_atualizar_interacao()
 	# Porta carregada acompanha a frente do Marley.
 	if _carregando_porta:
 		var frente: Vector3 = _marley.global_basis.z
 		frente.y = 0.0
 		frente = frente.normalized()
-		_mundo.porta.global_position = _marley.global_position + frente * 0.62 + Vector3(0, -0.12, 0)
-		_mundo.porta.rotation = Vector3(-0.12, _marley.rotation.y, 0.0)
+		var porta_pos: Vector3 = _marley.global_position \
+			+ frente * 0.62 + Vector3(0, -0.12, 0)
+		# Perf (onda 10): porta assentada (parado
+		# segurando) nao reescreve o transform.
+		if porta_pos != _porta_pos_vista \
+				or _marley.rotation.y != _porta_yaw_visto:
+			_porta_pos_vista = porta_pos
+			_porta_yaw_visto = _marley.rotation.y
+			_mundo.porta.global_position = porta_pos
+			_mundo.porta.rotation = Vector3(-0.12,
+				_marley.rotation.y, 0.0)
+			_porta_escritas += 1
 	# Ducking do ambiente sob diálogo: fala na tela abaixa a cidade,
 	# intervalo respira com ela de volta.
 	var dialogo_agora: bool = _fala_ativa or \
@@ -3560,22 +8174,37 @@ func _process(delta: float) -> void:
 		_dialogo_audio = dialogo_agora
 		if _ambiente_cidade != null:
 			_ambiente_cidade.definir_dialogo(dialogo_agora)
+		if _trilha_noite != null:
+			_trilha_noite.definir_dialogo(dialogo_agora)
 	# Ducking também no extra/camada (risada, avião, tensão): ataque
 	# rápido sob a fala, volta lenta no intervalo — mesmo desenho do
 	# ambiente da cidade, sem pisar na legenda.
 	var duck_alvo: float = 0.45 if dialogo_agora else 1.0
 	var taxa_duck: float = 5.0 if duck_alvo < _duck_fator else 1.6
 	_duck_fator = move_toward(_duck_fator, duck_alvo, taxa_duck * delta)
-	var duck_db: float = linear_to_db(maxf(_duck_fator, 0.001))
+	# Perf (onda 9): duck assentado nao recalcula o dB
+	# todo frame (linear_to_db so quando o fator muda).
+	if not is_equal_approx(_duck_fator, _duck_fator_cache):
+		_duck_fator_cache = _duck_fator
+		_duck_db_cache = linear_to_db(maxf(_duck_fator, 0.001))
+	var duck_db: float = _duck_db_cache
+	# Perf (onda 7): volume_db assentado nao reescreve o
+	# player todo frame (duck parado = escrita zero).
 	if _som_extra.playing:
 		# Explosão isenta (BI): mantém os −1 dB mesmo com a legenda
 		# na tela; todo o resto segue duckado como sempre.
-		_som_extra.volume_db = _extra_db if _extra_sem_duck \
+		var vol_extra: float = _extra_db if _extra_sem_duck \
 			else _extra_db + duck_db
+		if absf(_som_extra.volume_db - vol_extra) > 0.05:
+			_som_extra.volume_db = vol_extra
+			_escritas_volume += 1
 	elif _extra_sem_duck:
 		_extra_sem_duck = false  # estrondo acabou: isenção não vaza
 	if _som_camada.playing and _etapa == Etapa.PROLOGO:
-		_som_camada.volume_db = _camada_db + duck_db
+		var vol_camada: float = _camada_db + duck_db
+		if absf(_som_camada.volume_db - vol_camada) > 0.05:
+			_som_camada.volume_db = vol_camada
+			_escritas_volume += 1
 	# Gatilhos da sequência.
 	var pos: Vector3 = _marley.global_position
 	# Área do ambiente segue o Marley no pós-bomba (casa/rua/mercado/
@@ -3619,13 +8248,26 @@ func _atualizar_sistemas(delta: float, area: String) -> void:
 	# 1x/s (barato) e recria o anexo se a raiz antiga foi liberada.
 	_arma_mao_t -= delta
 	if _arma_mao_t <= 0.0:
-		_arma_mao_t = 1.0
+		_arma_mao_t = Otimizacao.intervalo_arma_mao(
+			Config.nivel_atual())
 		_sincronizar_arma_mao()
-	_jog.saude.atualizar(delta)
+	# Sistemas lentos (onda 5): saude gradual/contaminacao/
+	# necessidades acumulam o delta e rodam na taxa do nivel
+	# com o total exato — mesmo efeito, menos chamadas/frame.
+	# Inventario (efeitos com relogio proprio) segue por frame.
 	_jog.inventario.atualizar(delta)
-	if _capitulo1 != null:
-		_capitulo1.atualizar_contaminacao(delta,
-			area == "mercado", false)
+	_sistemas_lentos_t += delta
+	var intervalo_lento: float = \
+		Otimizacao.intervalo_sistemas_lentos(Config.nivel_atual())
+	if _sistemas_lentos_t >= intervalo_lento:
+		var delta_lento: float = _sistemas_lentos_t
+		_sistemas_lentos_t = 0.0
+		_sistemas_lentos_rodadas += 1
+		_jog.saude.atualizar(delta_lento)
+		if _capitulo1 != null:
+			_capitulo1.atualizar_contaminacao(delta_lento,
+				area == "mercado", false)
+		_jog.atualizar_necessidades(delta_lento)
 	# Luz de preenchimento do rosto: interior pede mais, rua menos —
 	# transição suave (olho adaptando), nunca rosto apagado.
 	var alvo_luz: float = 0.30
@@ -3633,10 +8275,23 @@ func _atualizar_sistemas(delta: float, area: String) -> void:
 		"casa": alvo_luz = 0.55
 		"mercado": alvo_luz = 0.45
 		"canal": alvo_luz = 0.22
-	_luz_rosto.light_energy = move_toward(_luz_rosto.light_energy,
-		alvo_luz, delta * 0.8)
-	# Necessidades decaem no loop (só agem se ativadas no ligar).
-	_jog.atualizar_necessidades(delta)
+	# Perf (onda 7): energia assentada nao reescreve a luz.
+	# Perf (onda 14): na transicao, a escrita da energia
+	# anda na taxa do nivel (otimizacao fonte unica) com
+	# o delta acumulado — o olho adapta igual, a luz so
+	# respira na Baixa/Media.
+	_luz_rosto_escrita_t += delta
+	var intervalo_luz: float = Otimizacao.intervalo_luz_rosto(
+		Config.nivel_atual())
+	if _luz_rosto_escrita_t >= intervalo_luz:
+		var energia_luz: float = move_toward(
+			_luz_rosto.light_energy, alvo_luz,
+			_luz_rosto_escrita_t * 0.8)
+		_luz_rosto_escrita_t = 0.0
+		if absf(energia_luz - _luz_rosto.light_energy) > 0.001:
+			_luz_rosto.light_energy = energia_luz
+			_luz_rosto_escritas += 1
+	# Necessidades decaem nos sistemas lentos acima (onda 5).
 	# Multiplicadores sintomas x carga x necessidades -> player
 	# (Frentes AF+AN), 5x/s (a transição suave é do player). O
 	# ferimento NÃO entra: player.ferido já cobra 0,72 + trava a
@@ -3644,7 +8299,8 @@ func _atualizar_sistemas(delta: float, area: String) -> void:
 	# vezes (decisão AN, docs/controle.md); tremor é só o de sintomas.
 	_mult_sistemas_t -= delta
 	if _mult_sistemas_t <= 0.0:
-		_mult_sistemas_t = 0.2
+		_mult_sistemas_t = Otimizacao.intervalo_mult_sistemas(
+			Config.nivel_atual())
 		var mult: Dictionary = _jog.multiplicadores()
 		_marley.definir_multiplicadores_sistemas(
 			float(mult["velocidade"]) / _jog.saude.velocidade_mult(),
@@ -3653,12 +8309,16 @@ func _atualizar_sistemas(delta: float, area: String) -> void:
 		# Fome/sede no fundo avisam uma vez (rearma ao repor).
 		if _jog.fome() < 25.0 and not _fome_avisada:
 			_fome_avisada = true
+			if _corpo_marley != null and not _em_cutscene:
+				_corpo_marley.set("gesto_pedido", "expr_fome")
 			_hud.mostrar_aviso(
 				"Fome apertando — comer ajuda (pausa).", 3.4, false)
 		elif _jog.fome() >= 30.0:
 			_fome_avisada = false
 		if _jog.sede() < 25.0 and not _sede_avisada:
 			_sede_avisada = true
+			if _corpo_marley != null and not _em_cutscene:
+				_corpo_marley.set("gesto_pedido", "expr_sede")
 			_hud.mostrar_aviso(
 				"Sede apertando — beber água ajuda (pausa).", 3.4, false)
 		elif _jog.sede() >= 30.0:
@@ -3699,8 +8359,12 @@ func _atualizar_sistemas(delta: float, area: String) -> void:
 		_som_camada.play()
 	_tensao_db = move_toward(_tensao_db, tensao_alvo, delta * 14.0)
 	if _som_camada.playing:
-		_som_camada.volume_db = _tensao_db \
-			+ linear_to_db(maxf(_duck_fator, 0.001))
+		# Perf (onda 9): tensao assentada nao reescreve
+		# o volume todo frame (mesma guarda do extra).
+		var vol_tensao: float = _tensao_db + _duck_db_cache
+		if absf(_som_camada.volume_db - vol_tensao) > 0.05:
+			_som_camada.volume_db = vol_tensao
+			_escritas_volume += 1
 		if _tensao_db <= -59.0 and not perseguindo:
 			_som_camada.stop()
 
@@ -3954,6 +8618,129 @@ func _escolher_vizinha_ui(opcao: String) -> void:
 	_marley.set("controle_ativo", true)
 	for dialogo_id: String in r.get("dialogos_escolha", []):
 		_tocar_dialogo_cap(dialogo_id)
+	# A escolha mora no corpo (ondas 2-4): ajudar faz o
+	# curativo com o kit entregue e ela agradece; recusar cruza
+	# os bracos com teimosia/culpa e ela fica desamparada.
+	if opcao == "ajudar":
+		_animacao("marley", "fazer_curativo")
+		_marta.set("gesto_pedido", "expr_gratidao")
+		_rota_agendar(4.5, func() -> void:
+			if _etapa == Etapa.MERCADO:
+				_animacao("marley", "consolar"))
+		# Confere a febre dela com a mao na testa
+		# (onda 6) antes de seguir pra avenida.
+		_rota_agendar(8.0, func() -> void:
+			if _etapa == Etapa.MERCADO \
+					and not _em_cutscene:
+				_animacao("marley",
+					"medir_temperatura_outro")
+				# Cuidada: acolhimento (onda 8), nao so
+				# timidez de pedir ajuda.
+				_marta.set("gesto_pedido", "expr_acolhimento"))
+		_rota_agendar(11.0, func() -> void:
+			if _etapa == Etapa.MERCADO and not _em_cutscene:
+				# Fica com a vizinhanca: pertencimento
+				# (onda 9) depois do acolhimento.
+				_marta.set("gesto_pedido",
+					"expr_pertencimento"))
+		_rota_agendar(14.0, func() -> void:
+			if _etapa == Etapa.MERCADO and not _em_cutscene:
+				# Segredo dividido: cumplicidade
+				# (onda 10) depois do pertencimento.
+				_marta.set("gesto_pedido",
+					"expr_cumplicidade"))
+		_rota_agendar(17.0, func() -> void:
+			if _etapa == Etapa.MERCADO and not _em_cutscene:
+				# Cuidada de verdade: desvelo (onda 11)
+				# depois da cumplicidade.
+				_marta.set("gesto_pedido",
+					"expr_desvelo"))
+		_rota_agendar(20.0, func() -> void:
+			if _etapa == Etapa.MERCADO and not _em_cutscene:
+				# Guardada com zelo (onda 12) depois
+				# do desvelo.
+				_marta.set("gesto_pedido",
+					"expr_zelo"))
+		_rota_agendar(23.0, func() -> void:
+			if _etapa == Etapa.MERCADO and not _em_cutscene:
+				# Apreco por quem ficou (onda 13)
+				# depois do zelo.
+				_marta.set("gesto_pedido",
+					"expr_apreco"))
+		_rota_agendar(26.0, func() -> void:
+			if _etapa == Etapa.MERCADO and not _em_cutscene:
+				# Olha pra quem ficou: interesse (onda 14)
+				# depois do apreco.
+				_marta.set("gesto_pedido",
+					"expr_interesse"))
+	else:
+		_animacao("marley", "cruzar_bracos")
+		if _corpo_marley != null:
+			_corpo_marley.set("gesto_pedido", "expr_teimosia")
+		# A teimosia nao segura: desdem (onda 7)
+		# quando ele vira as costas pra ela.
+		_rota_agendar(2.8, func() -> void:
+			if _etapa == Etapa.MERCADO \
+					and _corpo_marley != null:
+				_corpo_marley.set("gesto_pedido",
+					"expr_desdem"))
+		# O desdem nao segura: arrependimento (onda 8)
+		# quando o choro dela fica pra tras.
+		_rota_agendar(6.0, func() -> void:
+			if _etapa == Etapa.MERCADO \
+					and not _em_cutscene \
+					and _corpo_marley != null:
+				_corpo_marley.set("gesto_pedido",
+					"expr_arrependimento"))
+		_rota_agendar(9.0, func() -> void:
+			if _etapa == Etapa.MERCADO \
+					and not _em_cutscene \
+					and _corpo_marley != null:
+				# Despedida sem volta (onda 9).
+				_corpo_marley.set("gesto_pedido",
+					"expr_despedida"))
+		_rota_agendar(12.0, func() -> void:
+			if _etapa == Etapa.MERCADO \
+					and not _em_cutscene \
+					and _corpo_marley != null:
+				# Despedida aperta: aperto no peito
+				# (onda 10) depois da despedida.
+				_corpo_marley.set("gesto_pedido",
+					"expr_aperto_peito"))
+		_rota_agendar(15.0, func() -> void:
+			if _etapa == Etapa.MERCADO \
+					and not _em_cutscene \
+					and _corpo_marley != null:
+				# Vergonha de ter virado as costas:
+				# pudor (onda 11) depois do aperto.
+				_corpo_marley.set("gesto_pedido",
+					"expr_pudor"))
+		_rota_agendar(18.0, func() -> void:
+			if _etapa == Etapa.MERCADO \
+					and not _em_cutscene \
+					and _corpo_marley != null:
+				# Sai afobado pra nao olhar pra tras:
+				# afobacao (onda 12) depois do pudor.
+				_corpo_marley.set("gesto_pedido",
+					"expr_afobacao"))
+		_rota_agendar(21.0, func() -> void:
+			if _etapa == Etapa.MERCADO \
+					and not _em_cutscene \
+					and _corpo_marley != null:
+				# Receio do que deixou pra tras
+				# (onda 13) depois da afobacao.
+				_corpo_marley.set("gesto_pedido",
+					"expr_receio"))
+		_rota_agendar(24.0, func() -> void:
+			if _etapa == Etapa.MERCADO \
+					and not _em_cutscene \
+					and _corpo_marley != null:
+				# Nao sabe se fez certo: confusao de
+				# estudo (onda 14) depois do receio.
+				_corpo_marley.set("gesto_pedido",
+					"expr_confusao_estudo"))
+		_animacao("marta", "solucar")
+		_marta.set("gesto_pedido", "expr_desespero")
 	_ir_etapa(Etapa.MERCADO)
 	_definir_objetivo("Segue pela avenida em direção ao farol. Com cuidado.")
 	_salvar_checkpoint()
@@ -4008,6 +8795,8 @@ func _confirmar_tela_fim() -> void:
 func _interagir_rota(id: String) -> void:
 	match id:
 		"rota_viga":
+			# Agacha e levanta a viga com as pernas (onda 5).
+			_animacao("marley", "carregar_cadeira")
 			if _capitulo1.proximo_evento() == "viga_pegada":
 				_cap_evento("viga_pegada")
 				_cap_evento("viga_escorregou")  # escorrega na 1ª vez
@@ -4018,22 +8807,74 @@ func _interagir_rota(id: String) -> void:
 				_cap_evento("viga_posicionada")
 				_definir_objetivo("Passa por baixo da viga.")
 		"rota_carro":
+			_animacao("marley", "empurrar")
+			if _corpo_marley != null:
+				_corpo_marley.set("gesto_pedido",
+					"expr_irritacao")
+			# Empurrou: abre o capo com peso, confere
+			# o oleo e fecha (onda 7) antes de subir —
+			# timers guardados pela etapa/corpo livre.
+			_rota_agendar(4.5, func() -> void:
+				if _etapa == Etapa.ROTA \
+						and not _em_cutscene \
+						and String(_corpo_marley.get(
+							"animacao_atual")) == "":
+					_animacao("marley", "abrir_capo_carro"))
+			_rota_agendar(8.5, func() -> void:
+				if _etapa == Etapa.ROTA \
+						and not _em_cutscene \
+						and String(_corpo_marley.get(
+							"animacao_atual")) == "":
+					_animacao("marley",
+						"verificar_oleo_carro"))
+			_rota_agendar(12.0, func() -> void:
+				if _etapa == Etapa.ROTA \
+						and not _em_cutscene \
+						and String(_corpo_marley.get(
+							"animacao_atual")) == "":
+					_animacao("marley", "fechar_capo_carro"))
 			_cap_evento("carro_arrastado")
 			_tocar_dialogo_cap("cena3_carro")
 			_som_espacial(Audio.interagir_empurrar(),
 				Vector3(59.6, 0.8, 20.8), -9.0)
 			_definir_objetivo("Sobe no capô e atravessa.")
 		"rota_corda":
+			# Mao desliza na corda como no corrimao
+			# (onda 2); a corda morde a palma: dor
+			# contida e vigilia no canal (onda 6).
+			_animacao("marley", "segurar_corrimao")
+			if _corpo_marley != null:
+				_corpo_marley.set("gesto_pedido",
+					"expr_dor_contida")
+				_corpo_marley.set("gesto_pedido",
+					"segura_firme")
 			_cap_evento("corda_alcancada")
 			_tocar_dialogo_cap("cena5_corda")
 			_definir_objetivo("Atravessa o canal pela corda.")
 		"rota_madeira":
+			# Segura e puxa a madeira com o corpo (onda 5).
+			_animacao("marley", "arrastar_mesa")
 			_cap_evento("madeira_movida")
 			_tocar_dialogo_cap("cena5_estreita")
 			_som_espacial(Audio.porta_madeira(),
 				Vector3(59.0, 1.0, 32.5), -10.0)
 			_definir_objetivo("Passa pela fenda. De lado, com calma.")
 		"rota_abrigo":
+			# Atras do carro: ajoelha (onda 4) e cobre o rosto
+			# sob os tiros, nessa ordem.
+			_animacao("marley", "ajoelhar")
+			_rota_agendar(2.4, func() -> void:
+				if _etapa == Etapa.FAROL:
+					_animacao("marley", "proteger_rosto"))
+			if _corpo_marley != null:
+				# Assombro do susto, depois vigilia
+				# atras do carro (ondas 6-7).
+				_corpo_marley.set("gesto_pedido", "expr_assombro")
+			_rota_agendar(5.0, func() -> void:
+				if _etapa == Etapa.FAROL \
+						and _corpo_marley != null:
+					_corpo_marley.set("gesto_pedido",
+						"expr_vigilia"))
 			_cap_evento("abrigado_atras_do_carro")
 			_iniciar_encontro_kaick()
 		"rota_saida":
@@ -4048,6 +8889,12 @@ func _interagir_rota(id: String) -> void:
 					"aceito", false)):
 				return
 			_ir_etapa(Etapa.COOPERATIVO)
+			# A estrutura da saida e o portao: puxa e
+			# recua abrindo caminho (onda 6).
+			_animacao("marley", "abrir_portao")
+			if _corpo_marley != null:
+				_corpo_marley.set("gesto_pedido",
+					"expr_coragem")
 			_cap_evento("marley_moveu_estrutura")
 			_coop_estado = "indo_sustentar"
 			_coop_tempo = 0.0
@@ -4070,6 +8917,26 @@ func _interagir_rota(id: String) -> void:
 					"aceito", false)):
 				return
 			_ir_etapa(Etapa.DESPEDIDA)
+			# Chama o Kaick pra atravessar (gesto onda 4) e
+			# aperto de mao da despedida + aceno dele depois.
+			if _corpo_marley != null:
+				# Atravessa devagar pela estrutura (onda 5).
+				_corpo_marley.set("gesto_pedido", "vem_devagar")
+			# Onda 18: aperto de mao com sacudida dupla e
+			# aceno de cabeca (onda 17) pros dois lados.
+			_animacao("marley", "cumprimentar_mao")
+			_animacao("kaick", "cumprimentar_mao")
+			_kaick.set("gesto_pedido", "expr_gratidao")
+			_rota_agendar(3.2, func() -> void:
+				_animacao("kaick", "acenar_despedida"))
+			# Fecha o portao da saida atras deles
+			# (onda 6): nada segue os dois pela praca.
+			_rota_agendar(7.0, func() -> void:
+				if _etapa == Etapa.DESPEDIDA \
+						and not _em_cutscene \
+						and String(_corpo_marley.get(
+							"animacao_atual")) == "":
+					_animacao("marley", "fechar_portao"))
 			_coop_estado = "atravessando"
 			# Kaick atravessa de verdade, contornando a estrutura
 			# aberta pelo lado do Marley (waypoints + steering),
@@ -4113,6 +8980,90 @@ func _pegar_suprimento(id: String) -> void:
 	sup["pego"] = true
 	(sup["no"] as Node3D).visible = false
 	_som_espacial(Audio.interagir_pegar(), _marley.global_position, -14.0)
+	if id == "foto":
+		_animacao("marley", "pegar_retrato")
+		if _corpo_marley != null:
+			# Foto da familia na praca: nostalgia (onda 8).
+			_corpo_marley.set("gesto_pedido",
+				"expr_nostalgia")
+		# Segura a foto com as duas maos (onda 18, corpo
+		# da onda 17) — maos juntas no peito na praca.
+		_rota_agendar(3.0, func() -> void:
+			if _etapa == Etapa.SUPRIMENTOS \
+					and not _em_cutscene \
+					and String(_corpo_marley.get(
+						"animacao_atual")) == "":
+				_animacao("marley", "segurar_fotografia"))
+	elif id == "agua":
+		_animacao("marley", "pegar_garrafa")
+	else:
+		_animacao("marley", "pegar_caixa_chao")
+		if id == "comida" and _corpo_marley != null:
+			# Comida na caixa: apetite (onda 9).
+			_corpo_marley.set("gesto_pedido",
+				"expr_apetite")
+			# Comida dividida com o Kaick: cumplicidade
+			# (onda 10) depois do apetite, guardada.
+			_rota_agendar(3.5, func() -> void:
+				if _etapa == Etapa.SUPRIMENTOS \
+						and not _em_cutscene \
+						and _corpo_marley != null:
+					_corpo_marley.set("gesto_pedido",
+						"expr_cumplicidade"))
+			# Comida guardada com cuidado: desvelo
+			# (onda 11) depois da cumplicidade.
+			_rota_agendar(9.4, func() -> void:
+				if _etapa == Etapa.SUPRIMENTOS \
+						and not _em_cutscene \
+						and _corpo_marley != null:
+					_corpo_marley.set("gesto_pedido",
+						"expr_desvelo"))
+			# Comida garantida por ele: realizacao
+			# (onda 12) depois do desvelo.
+			_rota_agendar(15.4, func() -> void:
+				if _etapa == Etapa.SUPRIMENTOS \
+						and not _em_cutscene \
+						and _corpo_marley != null:
+					_corpo_marley.set("gesto_pedido",
+						"expr_realizacao"))
+			# Comida pra dividir: apreco (onda 13)
+			# depois da realizacao, guardado.
+			_rota_agendar(21.4, func() -> void:
+				if _etapa == Etapa.SUPRIMENTOS \
+						and not _em_cutscene \
+						and _corpo_marley != null:
+					_corpo_marley.set("gesto_pedido",
+						"expr_apreco"))
+			# Entende o peso da comida: compreensao
+			# (onda 14) depois do apreco, guardado.
+			_rota_agendar(27.4, func() -> void:
+				if _etapa == Etapa.SUPRIMENTOS \
+						and not _em_cutscene \
+						and _corpo_marley != null:
+					_corpo_marley.set("gesto_pedido",
+						"expr_compreensao"))
+	if id != "foto":
+		# Suprimento entra na mochila e o ziper fecha; agua
+		# enche o cantil agachado (onda 5), guardado pela etapa.
+		_rota_agendar(3.0, func() -> void:
+			if _etapa == Etapa.SUPRIMENTOS \
+					and not _em_cutscene \
+					and String(_corpo_marley.get(
+						"animacao_atual")) == "":
+				_animacao("marley", "encher_cantil"
+					if id == "agua" else "guardar_item_mochila"))
+	if id == "comida":
+		# Amarra a sacola da comida (onda 6) depois de
+		# guardar, pra nao espalhar na mochila.
+		_rota_agendar(6.4, func() -> void:
+			if _etapa == Etapa.SUPRIMENTOS \
+					and not _em_cutscene \
+					and String(_corpo_marley.get(
+						"animacao_atual")) == "":
+				_animacao("marley", "amarrar_sacola")
+				# Comida garantida: satisfacao (onda 8).
+				_corpo_marley.set("gesto_pedido",
+					"expr_satisfacao"))
 	if id == "foto":
 		_tentar_dialogo_dinamico("foto_caida")
 		return
@@ -4211,6 +9162,7 @@ func _iniciar_encontro_kaick() -> void:
 		return
 	if prox == "abraco":
 		_tocar_dialogo_cap("cena8_abraco", true)
+		_iniciar_abraco_kaick()
 		_rota_agendar(_tempo_dialogo_cap("cena8_abraco") + 0.8,
 			func() -> void: _fechar_encontro_kaick())
 		return
@@ -4219,14 +9171,93 @@ func _iniciar_encontro_kaick() -> void:
 	# (31,4s na fórmula antiga; 17,9s na nova) e fechava o
 	# encontro 1,5s antes da última fala do abraço sair — o
 	# objetivo de suprimentos atropelava o respiro do reencontro.
+	# Reconhecimento com o corpo: Kaick aponta/identifica,
+	# Marley mao no peito — armas abaixadas antes da fala.
+	_animacao("kaick", "apontar_longe")
+	_animacao("marley", "mao_no_peito")
+	if _corpo_marley != null:
+		# Reconhecimento: incredulidade antes da
+		# certeza (onda 8) — e ele mesmo ali.
+		_corpo_marley.set("gesto_pedido", "expr_incredulidade")
+	if _kaick != null:
+		# Empolgacao de reconhecer (onda 6) antes do
+		# fica_perto segurar os dois no lugar.
+		# Reconhecimento: euforia (onda 7), nao so empolgacao.
+		_kaick.set("gesto_pedido", "expr_euforia")
+		_kaick.set("gesto_pedido", "fica_perto")
+	_rota_agendar(3.0, func() -> void:
+		if _etapa == Etapa.FAROL and _corpo_marley != null:
+			# Certeza assentou: reencontro (onda 9),
+			# nao so incredulidade.
+			_corpo_marley.set("gesto_pedido",
+				"expr_reencontro"))
+	_rota_agendar(6.0, func() -> void:
+		if _etapa == Etapa.FAROL and _corpo_marley != null:
+			# Reencontro solta o peito: leveza
+			# (onda 10) depois do reencontro.
+			_corpo_marley.set("gesto_pedido",
+				"expr_leveza"))
+	_rota_agendar(9.0, func() -> void:
+		if _etapa == Etapa.FAROL and _corpo_marley != null:
+			# Amizade de volta: intimidade (onda 11)
+			# depois da leveza do reencontro.
+			_corpo_marley.set("gesto_pedido",
+				"expr_intimidade"))
+	_rota_agendar(12.0, func() -> void:
+		if _etapa == Etapa.FAROL and _corpo_marley != null:
+			# Ar solta de vez: desafogo (onda 12)
+			# depois da intimidade do reencontro.
+			_corpo_marley.set("gesto_pedido",
+				"expr_desafogo"))
+	_rota_agendar(15.0, func() -> void:
+		if _etapa == Etapa.FAROL and _corpo_marley != null:
+			# Amizade de volta: cordialidade (onda 13)
+			# depois do desafogo do reencontro.
+			_corpo_marley.set("gesto_pedido",
+				"expr_cordialidade"))
+	_rota_agendar(18.0, func() -> void:
+		if _etapa == Etapa.FAROL and _corpo_marley != null:
+			# Achou o Kaick: alivio de estudo (onda 14)
+			# depois da cordialidade do reencontro.
+			_corpo_marley.set("gesto_pedido",
+				"expr_alivio_estudo"))
 	_tocar_dialogo_cap("cena8_reconhecimento", true)
 	_rota_agendar(_tempo_dialogo_cap("cena8_reconhecimento"),
 		func() -> void:
 			_cap_evento("reconhecimento")
 			_cap_evento("abraco")
 			_tocar_dialogo_cap("cena8_abraco", true)
+			_iniciar_abraco_kaick()
 			_rota_agendar(_tempo_dialogo_cap("cena8_abraco") + 0.8,
 				func() -> void: _fechar_encontro_kaick()))
+
+
+## Abraco do reencontro (ondas 2-3): os dois no abraco forte,
+## gratidao/alegria no rosto, soltar agendado — nao um gesto
+## generico de um lado so enquanto a fala toca.
+func _iniciar_abraco_kaick() -> void:
+	_animacao("marley", "abracar")
+	_animacao("kaick", "abracar")
+	if _corpo_marley != null:
+		# Abraco de quem achou que o outro tinha morrido:
+		# carinho nele, coragem no Kaick (onda 5).
+		_corpo_marley.set("gesto_pedido", "expr_carinho")
+	if _kaick != null:
+		_kaick.set("gesto_pedido", "expr_coragem")
+	_rota_agendar(4.6, func() -> void:
+		# Guardado pela etapa: soltar nao vaza pra outra cena
+		# se o jogador avancou/pulou (onda 6).
+		if _etapa not in [Etapa.FAROL, Etapa.SUPRIMENTOS]:
+			return
+		_animacao("marley", "soltar_abraco")
+		_animacao("kaick", "soltar_abraco")
+		if _corpo_marley != null:
+			# Soltou o abraco: satisfacao (onda 8),
+			# o plano volta a andar.
+			_corpo_marley.set("gesto_pedido",
+				"expr_satisfacao")
+		if _kaick != null:
+			_kaick.set("gesto_pedido", "confia_em_mim"))
 
 
 func _fechar_encontro_kaick() -> void:
@@ -4244,19 +9275,43 @@ func _fechar_encontro_kaick() -> void:
 
 ## Loop da rota: placa, contaminados, puzzles por zona, tiros, Kaick.
 func _processar_rota(delta: float, pos: Vector3) -> void:
-	# Timers da rota (sequências sem travar o controle).
+	# Timers da rota (sequências sem travar o controle). Onda 5:
+	# vencidos no mesmo frame disparam na ordem em que venceram
+	# (mais atrasado primeiro) — a ordem reversa antiga invertia
+	# sequencias encenadas num hitch (enxugar antes de sintonizar,
+	# oferecer a mao depois de puxar).
+	var vencidos: Array = []
 	for i: int in range(_rota_timers.size() - 1, -1, -1):
 		_rota_timers[i][0] = float(_rota_timers[i][0]) - delta
 		if float(_rota_timers[i][0]) <= 0.0:
-			var acao: Callable = _rota_timers[i][1]
+			vencidos.append(_rota_timers[i])
 			_rota_timers.remove_at(i)
-			acao.call()
+	vencidos.sort_custom(func(a: Array, b: Array) -> bool:
+		return float(a[0]) < float(b[0]))
+	for vencido: Array in vencidos:
+		(vencido[1] as Callable).call()
 	if _capitulo1 == null or _etapa == Etapa.PROLOGO:
 		return
 	# Cena 2: placa caída da Farolândia define o objetivo + lanterna.
 	if not _placa_feita and _capitulo1.etapa_id() == "placa_farolandia" \
 			and _distancia_de(Vector3(8.6, 0, 0.9)) < 3.8:
 		_placa_feita = true
+		# Procura no bolso/mochila, a lanterna acende no
+		# evento e ele aponta pro farol longe (ondas 2-3).
+		_animacao("marley", "procurar_bolso")
+		_rota_agendar(5.6, func() -> void:
+			if not _em_cutscene and String(_corpo_marley.get(
+					"animacao_atual")) == "":
+				_animacao("marley", "fechar_mochila"))
+		_rota_agendar(2.8, func() -> void:
+			_animacao("marley", "apontar_longe")
+			if _corpo_marley != null:
+				_corpo_marley.set("gesto_pedido",
+					"expr_determinacao")
+				# O farol e alto: olha pra cima
+				# (onda 6) depois de apontar.
+				_corpo_marley.set("gesto_pedido",
+					"olha_cima"))
 		_cap_evento("placa_examinada")
 		_cap_evento("mochila_ajeitada")  # lanterna no peito acende
 		_tocar_dialogo_cap("cena2_placa")
@@ -4271,6 +9326,9 @@ func _processar_rota(delta: float, pos: Vector3) -> void:
 					_primeiro_levantou = true
 					_cap_evento("primeiro_contaminado_levantou")
 					_tocar_dialogo_cap("cena7_confronto")
+					if _corpo_marley != null:
+						_corpo_marley.set("gesto_pedido", "expr_alerta")
+						_corpo_marley.set("gesto_pedido", "para_ai")
 					break
 		if not _confronto_fechado:
 			var restantes: int = 0
@@ -4293,6 +9351,11 @@ func _processar_rota(delta: float, pos: Vector3) -> void:
 					_primeiro_levantou = true
 					_cap_evento("primeiro_contaminado_levantou")
 				_confronto_fechado = true
+				if _corpo_marley != null:
+					# O cheiro dos contaminados fica:
+					# enjoo (onda 6) ao fechar o confronto.
+					_corpo_marley.set("gesto_pedido",
+						"expr_enjoo")
 				_cap_evento("confronto_resolvido",
 					{"restantes": restantes, "escapou": escapou})
 				_tocar_dialogo_cap("cena7_pos")
@@ -4368,6 +9431,66 @@ func _processar_rota(delta: float, pos: Vector3) -> void:
 func _iniciar_tiros_farol() -> void:
 	_cap_evento("tiros_ouvidos")
 	_tocar_dialogo_cap("cena8_tiros")
+	if _corpo_marley != null:
+		# Assombro no susto, vigilia varrendo o escuro
+		# da praca depois (ondas 6-7).
+		_corpo_marley.set("gesto_pedido", "expr_assombro")
+		_rota_agendar(3.0, func() -> void:
+			if _etapa == Etapa.FAROL \
+					and _corpo_marley != null:
+				# Susto assentou: apreensao varrendo a
+				# praca (onda 8) antes da vigilia.
+				_corpo_marley.set("gesto_pedido",
+					"expr_apreensao"))
+		_rota_agendar(4.5, func() -> void:
+			if _etapa == Etapa.FAROL \
+					and _corpo_marley != null:
+				# Corpo protege atras do carro
+				# (onda 9) antes da vigilia.
+				_corpo_marley.set("gesto_pedido",
+					"expr_protecao"))
+		_rota_agendar(5.2, func() -> void:
+			if _etapa == Etapa.FAROL \
+					and _corpo_marley != null:
+				# Protegido mas inquieto (onda 10)
+				# entre a protecao e a vigilia.
+				_corpo_marley.set("gesto_pedido",
+					"expr_inquietacao"))
+		_rota_agendar(6.0, func() -> void:
+			if _etapa == Etapa.FAROL \
+					and _corpo_marley != null:
+				_corpo_marley.set("gesto_pedido",
+					"expr_vigilia"))
+		_rota_agendar(7.5, func() -> void:
+			if _etapa == Etapa.FAROL \
+					and _corpo_marley != null:
+				# Eco longe dos tiros: sobressalto
+				# (onda 11) depois da vigilia.
+				_corpo_marley.set("gesto_pedido",
+					"expr_sobressalto"))
+		_rota_agendar(9.0, func() -> void:
+			if _etapa == Etapa.FAROL \
+					and _corpo_marley != null:
+				# Foco pra sair dali: empenho (onda 12)
+				# depois do sobressalto.
+				_corpo_marley.set("gesto_pedido",
+					"expr_empenho"))
+		_rota_agendar(10.5, func() -> void:
+			if _etapa == Etapa.FAROL \
+					and _corpo_marley != null:
+				# Ouvido no eco: atencao (onda 13)
+				# depois do empenho, atras do carro.
+				_corpo_marley.set("gesto_pedido",
+					"expr_atencao"))
+		_rota_agendar(12.0, func() -> void:
+			if _etapa == Etapa.FAROL \
+					and _corpo_marley != null:
+				# Foco na saida: foco de estudo (onda 14)
+				# depois da atencao, atras do carro.
+				_corpo_marley.set("gesto_pedido",
+					"expr_foco_estudo"))
+		# Corpo abaixa no susto dos tiros (gesto da onda 4).
+		_corpo_marley.set("gesto_pedido", "abaixa_ai")
 	_definir_objetivo("Tiros! Se abriga atrás do carro.")
 	for atraso: float in [0.4, 1.1]:
 		_rota_agendar(atraso, func() -> void:
@@ -4410,9 +9533,54 @@ func _atualizar_kaick(delta: float, pos: Vector3) -> void:
 	# Subpassos: delta grande (hitch/QA com passo manual de 0,5s)
 	# nunca vira um salto que atravessa obstáculo.
 	var total: float = clampf(delta, 0.0, 0.5)
-	var n: int = maxi(1, int(ceil(total / 0.033)))
+	# Subpasso por nivel (onda 5): cada passo sonda a capsula;
+	# Baixa 0,05s, Media 0,04s, Alta 0,033s de sempre.
+	var n: int = maxi(1, int(ceil(total
+		/ Otimizacao.subpasso_kaick(Config.nivel_atual()))))
+	_kaick_subpassos_ultimo = n
 	for i: int in n:
 		_kaick_passo(total / float(n), pos)
+	# Onda 16: corpo Mixamo do Kaick acompanhando — parar de
+	# andar ao chegar no slot, juntar/levantar suprimento ao
+	# explorar a caixa. Fora de cutscene e com o corpo livre;
+	# voltar a seguir solta o gesto (nunca agacha deslizando).
+	_kaick_juntar_cd = maxf(0.0, _kaick_juntar_cd - delta)
+	var anim_kaick: String = String(_kaick.get("animacao_atual"))
+	if _kaick_modo in ["seguindo", "correndo"] and anim_kaick in [
+			"juntar_objetos_mixamo", "levantar_objeto_mixamo",
+			"parar_andar_mixamo"]:
+		_kaick.parar_animacao()
+		_anim_parar_em.erase("kaick")
+		_kaick.set("animacao_atual", "")
+		anim_kaick = ""
+	if not _em_cutscene and anim_kaick == "":
+		if _kaick_modo == "esperando" \
+				and _kaick_modo_anterior in ["seguindo",
+					"correndo"] \
+				and _kaick_vel_anterior > 0.8:
+			# Chegou e parou: o clipe freia com o peso (raiz
+			# no lugar, balanco pra frente e volta) em vez
+			# da locomocao procedural cortando pra idle.
+			_animacao_mixamo("kaick", "parar_andar_mixamo",
+				"", 3.05)
+		elif _kaick_modo == "explorando" \
+				and _kaick_juntar_cd <= 0.0 \
+				and _kaick_vel.length() < 0.25 \
+				and _kaick.global_position.distance_to(
+					_kaick_alvo_final) < 0.7:
+			# Chegou na caixa: junta os objetos do chao; na
+			# proxima, levanta o objeto pesado com as duas
+			# maos (parar quando ja esta de pe, fase ~0,85).
+			_kaick_juntar_cd = 14.0
+			_kaick_juntar_vezes += 1
+			if _kaick_juntar_vezes % 2 == 1:
+				_animacao_mixamo("kaick",
+					"juntar_objetos_mixamo", "", 6.1)
+			else:
+				_animacao_mixamo("kaick",
+					"levantar_objeto_mixamo", "", 10.0)
+	_kaick_modo_anterior = _kaick_modo
+	_kaick_vel_anterior = _kaick_vel_visual
 
 
 func _kaick_passo(dt: float, pos: Vector3) -> void:
@@ -4888,6 +10056,14 @@ func _kaick_mover(dt: float, pos: Vector3, alvo: Vector3,
 			normal_contato.y = 0.0
 			if normal_contato.length() > 0.01:
 				desejada += normal_contato.normalized() * 1.15
+	# Onda 16: juntando/levantando suprimento ele fica no
+	# lugar (o steering nao arrasta o corpo agachado); quem
+	# solta e a troca de modo pra seguir, no _atualizar_kaick.
+	if String(_kaick.get("animacao_atual")) in [
+			"juntar_objetos_mixamo",
+			"levantar_objeto_mixamo"] \
+			and _kaick_modo in ["explorando", "esperando"]:
+		desejada = Vector3.ZERO
 	# Inércia: acelera/freia com teto (peso, sem corte seco).
 	var accel: float = 10.0 if _kaick_vel.dot(desejada) < 0.0 else 7.0
 	_kaick_vel = _kaick_vel.move_toward(desejada, accel * dt)
@@ -5002,7 +10178,47 @@ func _kaick_mover(dt: float, pos: Vector3, alvo: Vector3,
 					sin(_kaick_olhar_t * 0.55) * 0.38)
 			alvo_yaw = atan2(dir_olhar.x, dir_olhar.z)
 	var dyaw: float = wrapf(alvo_yaw - _kaick.rotation.y, -PI, PI)
-	_kaick.rotation.y += clampf(dyaw, -taxa_yaw * dt, taxa_yaw * dt)
+	# Onda 16: virar a esquerda andando com o clipe Mixamo
+	# (giro -39 graus do perfil aplicado ao no, igual ao
+	# virar_180 da inspecao; raiz no lugar, o steering segue
+	# deslocando). So andando de verdade, corpo livre e com
+	# cooldown — curva suave continua no lerp de sempre.
+	_kaick_virar_cd = maxf(0.0, _kaick_virar_cd - dt)
+	# Direcao do ALVO a esquerda dele (o dyaw do deslocamento
+	# ja vem virado pelo steering e nunca passava do limiar).
+	var dyaw_alvo: float = wrapf(atan2(para_alvo.x,
+		para_alvo.z) - _kaick.rotation.y, -PI, PI) \
+		if dist_alvo > 0.05 else 0.0
+	if _kaick_virar_t < 0.0 and vel_real > 0.6 \
+			and dyaw_alvo < -0.55 and _kaick_virar_cd <= 0.0 \
+			and _kaick_modo in ["seguindo", "correndo",
+				"explorando", "despedida"] \
+			and String(_kaick.get("animacao_atual")) == "" \
+			and _kaick.has_method("info_animacao"):
+		var info_virar: Dictionary = _kaick.info_animacao(
+			"virar_esquerda_andando_mixamo")
+		if not info_virar.is_empty() and _animacao_mixamo(
+				"kaick", "virar_esquerda_andando_mixamo",
+				"", 1.25):
+			_kaick_virar_t = 0.0
+			_kaick_virar_yaw0 = _kaick.rotation.y
+			_kaick_virar_giro = info_virar.get("giro", [])
+			_kaick_virar_cd = 2.5
+	if _kaick_virar_t >= 0.0:
+		_kaick_virar_t += dt
+		var fase_virar: float = clampf(
+			_kaick_virar_t / 1.1833, 0.0, 1.0)
+		var graus_virar: float = 0.0
+		for par_virar: Array in _kaick_virar_giro:
+			if float(par_virar[0]) <= fase_virar:
+				graus_virar = float(par_virar[1])
+		_kaick.rotation.y = _kaick_virar_yaw0 \
+			+ deg_to_rad(graus_virar)
+		if fase_virar >= 1.0:
+			_kaick_virar_t = -1.0
+	else:
+		_kaick.rotation.y += clampf(dyaw,
+			-taxa_yaw * dt, taxa_yaw * dt)
 	_kaick_vel_visual = lerpf(_kaick_vel_visual, vel_real,
 		clampf(dt * 10.0, 0.0, 1.0))
 	if _kaick_vel_visual < 0.04 and vel_real < 0.04:
@@ -5270,6 +10486,10 @@ func _abrir_estrutura_coop() -> void:
 		_cap_evento("kaick_sustentando")
 	_estrutura_aberta = true
 	_coop_estado = "sustentando"
+	# Sustentando a estrutura com o peso nos bracos (onda 3);
+	# impaciencia de quem segura peso esperando (onda 4).
+	_animacao("kaick", "segurar_caixa")
+	_kaick.set("gesto_pedido", "expr_impaciencia")
 	if _estrutura_saida != null:
 		var tween: Tween = create_tween()
 		tween.tween_property(_estrutura_saida, "position:x",

@@ -25,6 +25,8 @@ static var _materiais_parallax: Array = []  # p/ ligar/desligar por qualidade
 static var _registro: Array = []  # [{nome, cull, parallax}] p/ auditoria (E)
 static var _nivel_textura: int = -1  # resolvido 1x a partir do Config
 static var _cache_malhas: Dictionary = {}  # grama/rocha/quad unitário
+static var _qualidade_aplicada: int = -1  # onda 16: dedup aplicar
+static var escritas_qualidade_visual: int = 0  # QA perf onda 16
 static var _quad_unitario: QuadMesh
 
 
@@ -56,21 +58,58 @@ static func nivel() -> int:
 ## Chamado quando a qualidade muda (mundo conecta em Config.qualidade_mudou):
 ## parallax e o item caro por pixel que da pra desligar sem recriar nada.
 static func aplicar_qualidade(nivel_novo: int) -> void:
+	# Perf (onda 16): mesmo nivel ja aplicado nao revarre
+	# parallax/materiais/cache (material novo ja nasce com
+	# nivel() certo na criacao; a poda ja rodou na 1a vez).
+	if clampi(nivel_novo, 0, 2) == _qualidade_aplicada:
+		return
+	escritas_qualidade_visual += 1
+	_qualidade_aplicada = clampi(nivel_novo, 0, 2)
 	# Nivel vigente p/ quem consultar nivel() depois (texturas novas ja
 	# nascem no tamanho certo; as cacheadas nao sao refeitas).
 	_nivel_textura = clampi(nivel_novo, 0, 2)
 	# Poda materiais mortos (cena trocou): lista nao cresce sem fim
 	# nem segura referencia entre eras.
-	_materiais_parallax = _materiais_parallax.filter(
-		func(m: Variant) -> bool: return is_instance_valid(m))
+	for i: int in range(_materiais_parallax.size() - 1, -1, -1):
+		if not is_instance_valid(_materiais_parallax[i]):
+			_materiais_parallax.remove_at(i)
 	for m: StandardMaterial3D in _materiais_parallax:
-		m.heightmap_enabled = nivel_novo > 0
-		m.heightmap_deep_parallax = nivel_novo >= 2
+		# Onda 17: so escreve o que muda (material ja no
+		# nivel nao suja o shader a cada troca vizinha).
+		if m.heightmap_enabled != (nivel_novo > 0):
+			m.heightmap_enabled = nivel_novo > 0
+		if m.heightmap_deep_parallax != (nivel_novo >= 2):
+			m.heightmap_deep_parallax = nivel_novo >= 2
 		# Deep parallax amostra a altura por camada: 12 -> 7 na Alta
 		# (perto continua com relevo; o piso e visto de cima, rasante
 		# so nas bordas) e 4 na Media (sem deep).
-		m.heightmap_max_layers = 7 if nivel_novo >= 2 else 4
-		m.heightmap_min_layers = 2
+		var camadas: int = 7 if nivel_novo >= 2 else 4
+		if m.heightmap_max_layers != camadas:
+			m.heightmap_max_layers = camadas
+		if m.heightmap_min_layers != 2:
+			m.heightmap_min_layers = 2
+	# 24h por nivel: Baixa sem anisotropia nos materiais de
+	# superficie (mipmap linear segura o chao a 0,65 de escala;
+	# aniso e banda do TBDR), Media/Alta com aniso. E despeja do
+	# cache conjunto de tamanho que o nivel nao usa mais (256 da
+	# Alta nao fica residente depois de cair pra Media/Baixa;
+	# material vivo segura a propria referencia).
+	var filtro: BaseMaterial3D.TextureFilter = \
+		BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS \
+		if nivel_novo == 0 else \
+		BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
+	# Todos os materiais com textura (nao so superficie): vidro/
+	# quadro/decal com aniso na Baixa pagava banda igual.
+	for chave_m: String in _cache_materiais:
+		var mat_q := _cache_materiais[chave_m] as StandardMaterial3D
+		if mat_q != null and mat_q.albedo_texture != null \
+				and mat_q.texture_filter != filtro:
+			mat_q.texture_filter = filtro
+	for chave_t: String in _cache_texturas.keys():
+		if (nivel_novo < 2 and chave_t.ends_with("|256")) \
+				or (nivel_novo == 0 and (chave_t.ends_with("|128")
+					or chave_t.ends_with("|96"))):
+			_cache_texturas.erase(chave_t)
 
 
 ## Lista auditavel dos materiais criados (nome, cull_mode, parallax).
@@ -79,8 +118,20 @@ static func registro_materiais() -> Array:
 
 
 static func _registrar(nome: String, m: BaseMaterial3D, parallax: bool) -> void:
-	_registro.append({"nome": nome, "cull": m.cull_mode, "parallax": parallax,
-		"transparente": m.transparency != BaseMaterial3D.TRANSPARENCY_DISABLED})
+	# Dedup: 40 cores de tinta sao 1 linha de auditoria, nao 40
+	# (a lista crescia sem teto a cada material novo da casa).
+	var transparente: bool = m.transparency \
+		!= BaseMaterial3D.TRANSPARENCY_DISABLED
+	for entrada: Dictionary in _registro:
+		if String(entrada["nome"]) == nome \
+				and int(entrada["cull"]) == m.cull_mode \
+				and bool(entrada["parallax"]) == parallax \
+				and bool(entrada["transparente"]) == transparente:
+			return
+	if _registro.size() >= 160:
+		_registro.pop_front()
+	_registro.append({"nome": nome, "cull": m.cull_mode,
+		"parallax": parallax, "transparente": transparente})
 
 
 # ============================================================ ATMOSFERA
@@ -146,8 +197,29 @@ static func misturar_perfis(a: Dictionary, b: Dictionary,
 ## (textura/material recria sob demanda; nos vivos seguram a
 ## propria referencia, limpar so solta a do cache).
 static func estado_cache() -> Dictionary:
+	# Onda 12: perfis/luz de destaque entram no retrato
+	# do cache (pressao de memoria enxerga tudo).
+	# Onda 13: malhas, cores de status e perfis de
+	# atmosfera tambem (retrato completo do residente).
+	# Onda 14: perfis de leitura e copas das arvores
+	# tambem (eram os ultimos caches fora do retrato).
+	# Onda 15: registro de auditoria e materiais de
+	# parallax tambem (limpar_cache ja soltava os dois,
+	# o retrato nao enxergava).
 	return {"texturas": _cache_texturas.size(),
 		"materiais": _cache_materiais.size(),
+		"perfis_comodo": _cache_perfis_comodo.size(),
+		"luz_destaque": _cache_luz_destaque.size(),
+		"malhas": _cache_malhas.size(),
+		"cores_status": _cache_cores_status.size(),
+		"perfis_atmosfera": _cache_perfis.size(),
+		"perfis_leitura": _cache_perfis_leitura.size(),
+		"copas": _cache_copas.size(),
+		"registro": _registro.size(),
+		"parallax": _materiais_parallax.size(),
+		# Onda 16: escritas de qualidade no retrato (QA mede
+		# o dedup do aplicar_qualidade assentado).
+		"qualidade_escritas": escritas_qualidade_visual,
 		"bytes_texturas_est": bytes_texturas_estimados()}
 
 
@@ -157,22 +229,62 @@ static func limpar_cache() -> int:
 	_cache_materiais.clear()
 	_cache_malhas.clear()
 	_registro.clear()
+	_materiais_parallax.clear()
+	_cache_perfis.clear()
+	_cache_perfis_leitura.clear()
+	_cache_perfis_comodo.clear()
+	# Onda 12: parametros da luz de destaque tambem
+	# soltam sob pressao (recriam sob demanda).
+	_cache_luz_destaque.clear()
+	# Onda 13: cores de status tambem soltam (2
+	# variantes recriam sob demanda).
+	_cache_cores_status.clear()
+	# Onda 14: copas das arvores tambem soltam sob
+	# pressao (4 variantes recriam sob demanda).
+	_cache_copas.clear()
+	_quad_unitario = null
+	_qualidade_aplicada = -1
 	return total
 
 
 ## Luz de destaque da inspecao (foto/violao/papagaio/quadro):
 ## omni curta e quente, sem sombra (barata, nao entra no orcamento
 ## de sombras posicionais). Quem chama remove ao devolver o objeto.
+## Parametros da luz de destaque por nivel (fonte unica:
+## luz_destaque le daqui, QA confere sem criar luz).
+# Perf (onda 8): parametros por nivel cacheados e
+# somente-leitura — inspecao nao aloca dicionario novo
+# a cada objeto examinado. Quem le nao muta.
+static var _cache_luz_destaque: Dictionary = {}
+
+
+static func parametros_luz_destaque(nivel_q: int) -> Dictionary:
+	var n: int = clampi(nivel_q, 0, 2)
+	if not _cache_luz_destaque.has(n):
+		var params: Dictionary = {
+			"energia": [0.45, 0.7, 0.85][n],
+			"alcance": [1.5, 2.2, 2.6][n],
+			"atenuacao": [1.8, 1.4, 1.2][n]}
+		params.make_read_only()
+		_cache_luz_destaque[n] = params
+	return _cache_luz_destaque[n]
+
+
 static func luz_destaque(pai: Node, posicao: Vector3,
 		cor: Color = Color(1.0, 0.88, 0.70)) -> OmniLight3D:
 	var luz := OmniLight3D.new()
 	luz.name = "LuzDestaqueInspecao"
 	luz.light_color = cor
-	luz.light_energy = 0.85
-	luz.omni_range = 2.2
-	luz.omni_attenuation = 1.4
+	# Onda 5/6: alcance, energia e atenuacao por nivel — Baixa
+	# ilumina so a peca, concentrada e mais fraca (menos pixels
+	# no tile); Alta abre o respiro em volta do close.
+	var params_luz: Dictionary = parametros_luz_destaque(nivel())
+	luz.light_energy = float(params_luz["energia"])
+	luz.omni_range = float(params_luz["alcance"])
+	luz.omni_attenuation = float(params_luz["atenuacao"])
 	luz.shadow_enabled = false
 	luz.position = posicao
+	luz.set_meta("otim_luz_prioridade", 8)
 	if pai != null:
 		pai.add_child(luz)
 	return luz
@@ -181,7 +293,31 @@ static func luz_destaque(pai: Node, posicao: Vector3,
 ## 474: variacao de grading por comodo sobre casa_noite (cozinha
 ## mais viva, quarto mais intimo, garagem fria, quintal azul):
 ## multiplicadores, nao perfis soltos que dessincronizam.
+# Perf (onda 11): perfil de comodo cacheado por
+# comodo+nivel — montar de novo (duplicate de ~35
+# chaves + multiplicadores) a cada troca de comodo era
+# lixo de GC; quem muta recebe copia, quem so le usa
+# a versao somente-leitura sem duplicate.
+static var _cache_perfis_comodo: Dictionary = {}
+
+
+static func perfil_comodo_leitura(comodo: String,
+		nivel_q: int) -> Dictionary:
+	var chave_comodo: String = comodo + "|" \
+		+ str(clampi(nivel_q, 0, 2))
+	if not _cache_perfis_comodo.has(chave_comodo):
+		var perfil_c: Dictionary = _perfil_comodo_impl(
+			comodo, nivel_q)
+		perfil_c.make_read_only()
+		_cache_perfis_comodo[chave_comodo] = perfil_c
+	return _cache_perfis_comodo[chave_comodo]
+
+
 static func perfil_comodo(comodo: String, nivel_q: int) -> Dictionary:
+	return perfil_comodo_leitura(comodo, nivel_q).duplicate()
+
+
+static func _perfil_comodo_impl(comodo: String, nivel_q: int) -> Dictionary:
 	var base: Dictionary = perfil_atmosfera("casa_noite", nivel_q)
 	var mult: Array = {
 		"cozinha": [1.04, 1.03, 0.05],
@@ -292,27 +428,79 @@ static func material_vidro_noite() -> StandardMaterial3D:
 static func limitar_cache(max_texturas: int,
 		max_materiais: int) -> int:
 	var removidos: int = 0
+	# keys()[0] alocava o array inteiro por despejo (O(n^2) sob
+	# pressao de memoria, justamente quando nao pode travar).
 	while _cache_texturas.size() > maxi(max_texturas, 0):
-		_cache_texturas.erase(_cache_texturas.keys()[0])
+		for chave_t: String in _cache_texturas:
+			_cache_texturas.erase(chave_t)
+			break
 		removidos += 1
 	while _cache_materiais.size() > maxi(max_materiais, 0):
-		_cache_materiais.erase(_cache_materiais.keys()[0])
+		for chave_m: String in _cache_materiais:
+			_cache_materiais.erase(chave_m)
+			break
 		removidos += 1
 	return removidos
 
 
 ## 481: paleta de status (normal x daltonismo) numa fonte so.
+# Perf (onda 9): cores de status cacheadas e somente-
+# leitura (2 variantes) — HUD nao aloca dicionario novo
+# a cada leitura de status. Quem le nao muta.
+static var _cache_cores_status: Dictionary = {}
+
+
 static func cores_status(daltonismo: bool) -> Dictionary:
-	if daltonismo:
-		return {"saude": Color(0.20, 0.55, 0.95),
+	if not _cache_cores_status.has(daltonismo):
+		var cores: Dictionary = {
+			"saude": Color(0.20, 0.55, 0.95),
 			"critico": Color(0.95, 0.55, 0.10),
-			"contaminacao": Color(0.85, 0.75, 0.15)}
-	return {"saude": Color(0.8, 0.52, 0.28),
-		"critico": Color(0.85, 0.3, 0.22),
-		"contaminacao": Color(0.62, 0.78, 0.38)}
+			"contaminacao": Color(0.85, 0.75, 0.15)} \
+			if daltonismo else {
+			"saude": Color(0.8, 0.52, 0.28),
+			"critico": Color(0.85, 0.3, 0.22),
+			"contaminacao": Color(0.62, 0.78, 0.38)}
+		cores.make_read_only()
+		_cache_cores_status[daltonismo] = cores
+	return _cache_cores_status[daltonismo]
+
+
+static var _cache_perfis: Dictionary = {}
+# Perf (onda 10): perfil somente-leitura cacheado —
+# quem so le (QA/suporte) nao paga duplicate de ~35
+# chaves; perfil_atmosfera segue devolvendo copia
+# mutavel pra quem muta (perfil_comodo).
+static var _cache_perfis_leitura: Dictionary = {}
 
 
 static func perfil_atmosfera(era: String, nivel_q: int) -> Dictionary:
+	var n: int = clampi(nivel_q, 0, 2)
+	# 24h: perfil e constante por era+nivel — montar o Dictionary
+	# de ~35 chaves a cada chamada (transicao chama 2x/frame)
+	# era lixo de GC no meio da cutscene. Cache + duplicate:
+	# perfil_comodo muta a copia, o cache fica limpo.
+	var chave_perfil: String = era + "|" + str(n)
+	if _cache_perfis.has(chave_perfil):
+		return (_cache_perfis[chave_perfil] as Dictionary).duplicate()
+	var perfil: Dictionary = _perfil_atmosfera_impl(era, n)
+	_cache_perfis[chave_perfil] = perfil
+	return perfil.duplicate()
+
+
+## Perfil de atmosfera somente-leitura (onda 10): mesma
+## fonte do perfil_atmosfera, sem duplicate por leitura.
+static func perfil_atmosfera_leitura(era: String,
+		nivel_q: int) -> Dictionary:
+	var chave_leitura: String = era + "|" \
+		+ str(clampi(nivel_q, 0, 2))
+	if not _cache_perfis_leitura.has(chave_leitura):
+		var copia: Dictionary = perfil_atmosfera(era, nivel_q)
+		copia.make_read_only()
+		_cache_perfis_leitura[chave_leitura] = copia
+	return _cache_perfis_leitura[chave_leitura]
+
+
+static func _perfil_atmosfera_impl(era: String, nivel_q: int) -> Dictionary:
 	var n: int = clampi(nivel_q, 0, 2)
 	var fator_fog: float = [1.12, 1.0, 0.9][n]
 	var blur: float = [1.0, 1.1, 1.15][n]
@@ -329,8 +517,11 @@ static func perfil_atmosfera(era: String, nivel_q: int) -> Dictionary:
 				# interior da noite lia chapado/diurno e apagava o
 				# gradiente quente dos plafons; quem ilumina a casa
 				# sao as omnis locais, o ambiente so segura o preto.
-				"ambiente_energia": 0.44, "ambiente_ceu": 0.3,
-				"ambiente_cor": Color(0.62, 0.59, 0.55),
+				# 24h: noite AZULADA pela janela (referencia:
+				# casa do Joel no prologo) — ambiente frio e o
+				# calor vem so dos pontos praticos (omnis/rebote).
+				"ambiente_energia": 0.42, "ambiente_ceu": 0.45,
+				"ambiente_cor": Color(0.46, 0.54, 0.70),
 				"fog": false, "fog_cor": Color(0.66, 0.58, 0.48),
 				"fog_energia": 0.94, "fog_espalha": 0.3,
 				"fog_densidade": 0.004 * fator_fog, "fog_ceu": 0.42,
@@ -345,9 +536,9 @@ static func perfil_atmosfera(era: String, nivel_q: int) -> Dictionary:
 				"frio_rot": Vector3(-42.0, 132.0, 0.0),
 				# Frio sem sombra vaza pela parede: 0,15 achatava o
 				# interior; 0,07 e so o luar do quintal/rua.
-				"frio_cor": Color(0.45, 0.58, 0.85), "frio_energia": 0.07,
+				"frio_cor": Color(0.45, 0.58, 0.85), "frio_energia": 0.10,
 				"rebote_rot": Vector3(58.0, -24.0, 0.0),
-				"rebote_cor": Color(0.85, 0.62, 0.42), "rebote_energia": 0.0,
+				"rebote_cor": Color(0.85, 0.62, 0.42), "rebote_energia": 0.04,
 			}
 		"casa_noite":
 			# Casa maior a noite (prologo expandido): interior quente
@@ -364,21 +555,21 @@ static func perfil_atmosfera(era: String, nivel_q: int) -> Dictionary:
 				"chao_fundo": Color(0.05, 0.04, 0.04),
 				"chao_horizonte": Color(0.11, 0.10, 0.09),
 				"chao_curva": 0.06, "sol_angulo": 10.0, "sol_curva": 0.05,
-				"ambiente_energia": 0.40, "ambiente_ceu": 0.25,
-				"ambiente_cor": Color(0.60, 0.56, 0.50),
+				"ambiente_energia": 0.38, "ambiente_ceu": 0.42,
+				"ambiente_cor": Color(0.44, 0.52, 0.68),
 				"fog": false, "fog_cor": Color(0.66, 0.58, 0.48),
 				"fog_energia": 0.94, "fog_espalha": 0.3,
 				"fog_densidade": 0.004 * fator_fog, "fog_ceu": 0.42,
 				"fog_altura": 6.5, "fog_altura_densidade": 0.01,
-				"exposicao": 1.12, "branco": 1.22,
+				"exposicao": 1.08, "branco": 1.22,
 				"glow_intensidade": [0.0, 0.16, 0.20][n],
 				"glow_forca": 0.62, "glow_bloom": [0.0, 0.014, 0.02][n],
-				"brilho": 1.02, "contraste": 1.02, "saturacao": 0.96,
+				"brilho": 1.02, "contraste": 1.03, "saturacao": 0.93,
 				"sol_rot": Vector3(-52.0, -25.0, 0.0),
 				"sol_cor": Color(0.65, 0.75, 1.0), "sol_energia": 0.25,
 				"sombra_opacidade": 1.0, "sombra_blur": blur,
 				"frio_rot": Vector3(-42.0, 132.0, 0.0),
-				"frio_cor": Color(0.45, 0.58, 0.85), "frio_energia": 0.09,
+				"frio_cor": Color(0.45, 0.58, 0.85), "frio_energia": 0.13,
 				"rebote_rot": Vector3(58.0, -24.0, 0.0),
 				"rebote_cor": Color(0.85, 0.62, 0.42), "rebote_energia": 0.06,
 			}
@@ -388,14 +579,14 @@ static func perfil_atmosfera(era: String, nivel_q: int) -> Dictionary:
 			# longe presente, fog leve de distancia, interior quente
 			# so no rebote. Exposicao contida: noite nao vira dia.
 			return {
-				"ceu_topo": Color(0.03, 0.05, 0.11),
-				"ceu_horizonte": Color(0.10, 0.14, 0.24),
+				"ceu_topo": Color(0.025, 0.045, 0.10),
+				"ceu_horizonte": Color(0.09, 0.13, 0.23),
 				"ceu_curva": 0.08, "ceu_energia": 0.8,
 				"chao_fundo": Color(0.04, 0.04, 0.05),
 				"chao_horizonte": Color(0.09, 0.09, 0.10),
 				"chao_curva": 0.06, "sol_angulo": 10.0, "sol_curva": 0.05,
-				"ambiente_energia": 0.36, "ambiente_ceu": 0.45,
-				"ambiente_cor": Color(0.50, 0.56, 0.68),
+				"ambiente_energia": 0.34, "ambiente_ceu": 0.5,
+				"ambiente_cor": Color(0.44, 0.52, 0.70),
 				"fog": true, "fog_cor": Color(0.30, 0.38, 0.52),
 				"fog_energia": 0.8, "fog_espalha": 0.2,
 				"fog_densidade": 0.0035 * fator_fog, "fog_ceu": 0.5,
@@ -1044,12 +1235,22 @@ static func conjunto(tipo: String) -> Dictionary:
 static func material_superficie(tipo: String, cor: Color, escala_uv: float = 2.0,
 		triplanar: bool = false, parallax: bool = false, rugosidade_base: float = 1.0,
 		escala_uv_y: float = -1.0) -> StandardMaterial3D:
-	var chave: String = "sup|%s|%s|%.2f|%s|%s|%.2f|%.2f" % [tipo, cor.to_html(), escala_uv, triplanar, parallax, rugosidade_base, escala_uv_y]
+	# 24h: quantiza cor (1/32), escala UV e rugosidade (0,05) —
+	# cores vizinhas da casa geravam um material (e um state
+	# change/draw) por tom; a diferenca e < 1/64 por canal.
+	var cor_q := Color(snappedf(cor.r, 0.03125),
+		snappedf(cor.g, 0.03125), snappedf(cor.b, 0.03125),
+		snappedf(cor.a, 0.03125))
+	escala_uv = snappedf(escala_uv, 0.05)
+	if escala_uv_y > 0.0:
+		escala_uv_y = snappedf(escala_uv_y, 0.05)
+	rugosidade_base = snappedf(rugosidade_base, 0.05)
+	var chave: String = "sup|%s|%s|%.2f|%s|%s|%.2f|%.2f" % [tipo, cor_q.to_html(), escala_uv, triplanar, parallax, rugosidade_base, escala_uv_y]
 	if _cache_materiais.has(chave):
 		return _cache_materiais[chave]
 	var conj: Dictionary = conjunto(tipo)
 	var m := StandardMaterial3D.new()
-	m.albedo_color = cor
+	m.albedo_color = cor_q
 	m.albedo_texture = conj["albedo"]
 	m.normal_enabled = true
 	m.normal_texture = conj["normal"]
@@ -1092,7 +1293,10 @@ static func material_superficie(tipo: String, cor: Color, escala_uv: float = 2.0
 			m.ao_light_affect = 0.5
 		_:
 			m.ao_light_affect = 0.7
-	m.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
+	m.texture_filter = \
+		BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS \
+		if nivel() == 0 else \
+		BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
 	if triplanar:
 		m.uv1_triplanar = true
 		m.uv1_world_triplanar = false
@@ -1109,7 +1313,7 @@ static func material_superficie(tipo: String, cor: Color, escala_uv: float = 2.0
 		m.heightmap_min_layers = 2
 		m.heightmap_max_layers = 7 if nivel() >= 2 else 4
 		_materiais_parallax.append(m)
-	if cor.a < 0.99:
+	if cor_q.a < 0.99:
 		m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	_cache_materiais[chave] = m
 	_registrar("superficie:" + tipo, m, parallax)
@@ -1135,7 +1339,7 @@ static func material_vidro(cor: Color) -> StandardMaterial3D:
 	m.normal_texture = conj["normal"]
 	m.normal_scale = 0.25
 	m.uv1_scale = Vector3(1.5, 1.5, 1.0)
-	m.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
+	m.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
 	_cache_materiais[chave] = m
 	_registrar("vidro_sujo", m, false)
 	return m
@@ -1252,7 +1456,8 @@ static func material_decal(tipo: String, intensidade: float = 1.0) -> StandardMa
 	m.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
 	m.roughness = 0.96
 	m.shading_mode = BaseMaterial3D.SHADING_MODE_PER_PIXEL
-	m.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
+	# Decal e frontal: anisotropia aqui e banda jogada fora.
+	m.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
 	m.render_priority = 1
 	_cache_materiais[chave] = m
 	_registrar("decal:" + tipo, m, false)

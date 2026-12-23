@@ -220,7 +220,10 @@ var _tempo_avaliacao: float = 0.0
 var _soma_delta: float = 0.0
 var _soma_delta2: float = 0.0  # variancia p/ detectar jank
 var _fxaa_ativo: bool = false
+var _viewport_escala_aplicada: float = -1.0
+var _viewport_aplicacoes: int = 0  # QA: reaplicar igual nao realoca
 var _atlas_aplicado: int = -1
+var _atlas_posicional_aplicado: int = -1
 var _timer_salvar: Timer
 var _amostras: int = 0
 var _maior_delta_amostra: float = 0.0
@@ -679,6 +682,8 @@ func estado_opcoes() -> Dictionary:
 	d["escala_efetiva"] = escala_atual()
 	d["teto_termico"] = _teto_termico
 	d["economia_tela"] = _economia_tela
+	d["viewport_aplicacoes"] = _viewport_aplicacoes
+	d["volume_mudo"] = AudioServer.is_bus_mute(0)
 	return d
 
 
@@ -693,6 +698,7 @@ func salvar_agendado() -> void:
 	if _timer_salvar == null:
 		_timer_salvar = Timer.new()
 		_timer_salvar.one_shot = true
+		_timer_salvar.process_mode = Node.PROCESS_MODE_ALWAYS
 		_timer_salvar.timeout.connect(salvar)
 		add_child(_timer_salvar)
 	_timer_salvar.start(0.4)
@@ -744,9 +750,15 @@ func economia_tela_ativa() -> bool:
 
 func aplicar_volume() -> void:
 	# Taper continuo ate o silencio: sem o degrau de -40 -> -60 dB
-	# que o limiar antigo fazia no fim do slider.
-	var db: float = clampf(linear_to_db(maxf(volume, 0.0001)),
-		-60.0, 0.0)
+	# que o limiar antigo fazia no fim do slider. 24h: zero e
+	# MUDO de verdade (mute do bus), nao -60 dB vazando no fone
+	# em quarto silencioso.
+	if volume <= 0.001:
+		AudioServer.set_bus_mute(0, true)
+		AudioServer.set_bus_volume_db(0, -60.0)
+		return
+	AudioServer.set_bus_mute(0, false)
+	var db: float = clampf(linear_to_db(volume), -60.0, 0.0)
 	AudioServer.set_bus_volume_db(0, db)
 
 
@@ -787,6 +799,15 @@ func _sincronizar_modo() -> void:
 ## ajuste fino de escala da Automática). Só render 3D: HUD/legenda
 ## (canvas) nunca é reduzido.
 func _aplicar_viewport(escala: float) -> void:
+	# 24h: mesma escala = no-op. aplicar_qualidade e chamado em
+	# troca de cena/menu; reescrever scaling_3d_scale igual pode
+	# realocar o buffer 3D a toa no meio da transicao.
+	if is_equal_approx(escala, _viewport_escala_aplicada) \
+			and is_equal_approx(get_tree().root.scaling_3d_scale,
+				escala):
+		return
+	_viewport_escala_aplicada = escala
+	_viewport_aplicacoes += 1
 	var raiz: Viewport = get_tree().root
 	raiz.scaling_3d_scale = escala
 	# Mipmap bias acompanha a escala: upscale borra, bias negativo
@@ -828,11 +849,12 @@ func aplicar_qualidade() -> void:
 	if _atlas_aplicado != SOMBRA_ATLAS[nivel]:
 		_atlas_aplicado = SOMBRA_ATLAS[nivel]
 		RenderingServer.directional_shadow_atlas_set_size(_atlas_aplicado, true)
-	# Atlas posicional (spot do farol no menu): 1024 basta, 2048 é luxo.
-	# Atlas posicional 1024 (o padrão mobile é 2048; só o spot do farol
-	# usa, e só na Alta). Quadrantes são ProjectSettings, não runtime.
-	RenderingServer.viewport_set_positional_shadow_atlas_size(
-		raiz.get_viewport_rid(), 1024, true)
+	# Atlas posicional 1024 (o padrão mobile é 2048; só o spot do
+	# farol usa, e só na Alta) — so quando muda, nao a cada aplicar.
+	if _atlas_posicional_aplicado != 1024:
+		_atlas_posicional_aplicado = 1024
+		RenderingServer.viewport_set_positional_shadow_atlas_size(
+			raiz.get_viewport_rid(), 1024, true)
 	for no: Node in get_tree().get_nodes_in_group("sol"):
 		var luz := no as DirectionalLight3D
 		if luz != null:
@@ -863,7 +885,11 @@ func aplicar_qualidade() -> void:
 		if mmi != null and mmi.multimesh != null:
 			var total: int = mmi.multimesh.instance_count
 			var fracao: float = VEGETACAO_FRACAO[nivel]
-			mmi.multimesh.visible_instance_count = int(float(total) * fracao)
+			# Arredonda e mantem pelo menos 1: lote de 2 plantas
+			# na Baixa nao some inteiro por truncamento.
+			mmi.multimesh.visible_instance_count = clampi(
+				int(round(float(total) * fracao)),
+				1 if total > 0 else 0, total)
 	for no: Node in get_tree().get_nodes_in_group("decor_distante"):
 		var n3 := no as Node3D
 		if n3 != null:
@@ -968,13 +994,19 @@ func _process(delta: float) -> void:
 	var var_delta: float = maxf(_soma_delta2_janela / maxf(float(_amostras_janela), 1.0) - media_delta * media_delta, 0.0)
 	var cv: float = sqrt(var_delta) / maxf(media_delta, 0.0001)
 	var alvo_fps: float = float(limite_fps)
+	# 24h: limite de 30 fps e escolha de bateria/calor — a
+	# Automatica nao pode gastar a folga subindo pra Alta com
+	# escala 1,0 (sombra 70 m + glow + particula cheia a 30 fps
+	# esquenta igual). Teto: escala 0,92, recursos ate Media.
+	var escala_max_auto: float = 0.92 if limite_fps <= 30 \
+		else ESCALA_MAX_AUTO
 	if fps_medio < alvo_fps - 4.0 or (cv > 0.55 and fps_medio < alvo_fps + 2.0):
 		var queda: float = clampf((alvo_fps - fps_medio) / alvo_fps, 0.03, 0.2)
 		if cv > 0.55 and fps_medio >= alvo_fps - 4.0:
 			queda = 0.03
 		# Quantiza em 0,01: passo arbitrario realocava o buffer 3D
 		# por diferenca invisivel; grade de 1% e o menor util.
-		_escala_auto = snappedf(clampf(_escala_auto - queda, ESCALA_MIN_AUTO, ESCALA_MAX_AUTO), 0.01)
+		_escala_auto = snappedf(clampf(_escala_auto - queda, ESCALA_MIN_AUTO, escala_max_auto), 0.01)
 		_avaliacoes_com_folga = 0
 	elif fps_medio > alvo_fps - 1.5 and cv <= 0.55:
 		# No teto do vsync não dá pra saber a folga: sobe devagar, só com
@@ -982,7 +1014,7 @@ func _process(delta: float) -> void:
 		_avaliacoes_com_folga += 1
 		if _avaliacoes_com_folga >= AVALIACOES_PARA_SUBIR:
 			_escala_auto = snappedf(clampf(_escala_auto + PASSO_SUBIR_AUTO,
-				ESCALA_MIN_AUTO, ESCALA_MAX_AUTO), 0.01)
+				ESCALA_MIN_AUTO, escala_max_auto), 0.01)
 			_avaliacoes_com_folga = 0
 	else:
 		_avaliacoes_com_folga = 0
@@ -997,6 +1029,8 @@ func _process(delta: float) -> void:
 	if absf(_escala_auto - escala_antes) < 0.005:
 		return
 	var nivel_novo: int = _nivel_da_escala(_escala_auto, _nivel_auto)
+	if limite_fps <= 30:
+		nivel_novo = mini(nivel_novo, 1)
 	if nivel_novo != _nivel_auto:
 		_nivel_auto = nivel_novo
 		aplicar_qualidade()  # recursos + escala + sinal pros ouvintes

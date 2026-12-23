@@ -224,6 +224,7 @@ var _audio_zona_farol: bool = false          # alvo na zona do farol
 var _comodos: Array[Dictionary] = []  # casa maior: {nome, caixa, vizinhos}
 var _comodo_atual: String = ""
 var _amostras_frame_ms: Array[float] = []  # anel p/ p95 (debug/QA)
+var _indice_frame_ms: int = 0
 var _pos_anterior_setor: Vector3 = Vector3.INF
 var _velocidade_alvo: Vector3 = Vector3.ZERO
 var pressoes_memoria: int = 0
@@ -236,6 +237,10 @@ var _sol_sombra_base: bool = true
 var _trocas_setor_tick: int = 0
 var _camera_referencia: Camera3D
 var _ultima_pressao_ms: int = -100000
+var _tempo_memoria: float = 0.0  # checagem periodica de pressao
+var _fator_faixa_dinamico: float = 1.0  # draw acima do teto encolhe faixa
+var _ticks_draw_acima: int = 0
+var _ticks_draw_abaixo: int = 0
 const MAX_TROCAS_SETOR_TICK: int = 24
 
 
@@ -252,7 +257,16 @@ func iniciar(raiz: Node) -> void:
 		mostrar_debug(true)
 
 
+var escritas_otim: int = 0  # QA perf onda 15
+
+
 func definir_alvo(alvo: Node3D) -> void:
+	# Perf (onda 15): alvo assentado nao revarre setor/
+	# luz/sombra (atualizar_agora inteiro); o tick
+	# periodico continua avaliando o movimento.
+	if alvo == _alvo and escritas_otim > 0:
+		return
+	escritas_otim += 1
 	_alvo = alvo
 	atualizar_agora()
 
@@ -302,12 +316,19 @@ func _notification(que: int) -> void:
 	# antes do sistema matar o app (cache recria sob demanda).
 	if que == NOTIFICATION_OS_MEMORY_WARNING:
 		pressoes_memoria += 1
+		# Caches de PCM/textura sao o peso residente (ate ~30MB
+		# de audio): soltar so pools nao aliviava o iOS (onda 3).
+		_soltar_caches(0.75, true)
 		for pool: Variant in _pools.values():
 			if pool.has_method("esvaziar_livres"):
 				pool.call("esvaziar_livres")
 		_fila_preaquecimento.clear()
 		_rotulos_preaquecimento.clear()
 		_amostras_frame_ms.clear()
+		_indice_frame_ms = 0
+		for i: int in range(_objetos_casa.size() - 1, -1, -1):
+			if not is_instance_valid(_objetos_casa[i]["no"]):
+				_objetos_casa.remove_at(i)
 
 
 func reavaliar() -> void:
@@ -339,6 +360,8 @@ func reavaliar() -> void:
 func atualizar_agora() -> void:
 	if not _iniciado:
 		return
+	_avaliar_orcamento_draw(int(Performance.get_monitor(
+		Performance.RENDER_TOTAL_DRAW_CALLS_IN_FRAME)))
 	var pos: Vector3 = _posicao_referencia()
 	# Velocidade estimada do alvo p/ streaming preditivo: setor
 	# avalia 0,5s a frente (teto 6m) — correr pelo quintal nao
@@ -381,8 +404,16 @@ func _atualizar_periodico(delta: float) -> void:
 func registrar_personagem(raiz_personagem: Node3D, prioridade: int, trocar: Callable) -> void:
 	for entrada: Dictionary in _personagens:
 		if entrada["raiz"] == raiz_personagem:
+			# Perf (onda 17): mesmo registro nao reescreve;
+			# prioridade nova reavalia o orcamento na hora
+			# (antes so no tick, close-up atrasava).
+			if int(entrada["prioridade"]) == prioridade \
+					and (entrada["trocar"] as Callable) == trocar:
+				return
+			escritas_otim += 1
 			entrada["prioridade"] = prioridade
 			entrada["trocar"] = trocar
+			_avaliar_lods(false)
 			return
 	_personagens.append({
 		"raiz": raiz_personagem, "prioridade": prioridade,
@@ -407,9 +438,27 @@ func lod_recomendado(distancia: float) -> String:
 ## orçamento de tris maior. Fora dela vale a política agressiva.
 ## Chamar com (false) ao voltar pro gameplay.
 func definir_cutscene(ativa: bool, foco: Node3D = null) -> void:
+	# Mesmo estado repetido (fala seguida do mesmo ator chamando
+	# de novo) nao reavalia LOD: sort + varredura por nada.
+	var foco_novo: Node3D = foco if ativa else null
+	if ativa == _cutscene and foco_novo == _foco_cutscene:
+		return
+	var mudou_modo: bool = ativa != _cutscene
 	_cutscene = ativa
-	_foco_cutscene = foco if ativa else null
-	_avaliar_lods(true)
+	_foco_cutscene = foco_novo
+	# Avaliar so na entrada/saida da cutscene: trocar o FOCO a
+	# cada fala forcava rebuild de malha dos dois atores
+	# (foco novo sobe, anterior desce) no frame da legenda —
+	# medido 916ms num toggle na VM. Dentro da cutscene o foco
+	# novo e so guardado: o tick de LOD (0,3s, com intervalo
+	# minimo de 1s por personagem) promove o close-up sem
+	# hitch no frame em que a legenda entra.
+	if mudou_modo:
+		# Sem forcar: primeira decisao (lod "") passa direto e
+		# quem trocou ha <1s segura o LOD — entrada/saida de
+		# cutscene nao paga rebuild em rajada (toggle medido
+		# 471ms forcado na VM).
+		_avaliar_lods(false)
 
 
 ## Fila de pré-aquecimento escalonado: 1 tarefa por intervalo, fora
@@ -430,6 +479,10 @@ func agendar_preaquecimento(tarefa: Callable, rotulo: String = "") -> bool:
 
 
 func pausar_preaquecimento(pausado: bool) -> void:
+	# Perf (onda 16): pausa assentada nao conta escrita.
+	if pausado == _preaquecimento_pausado and escritas_otim > 0:
+		return
+	escritas_otim += 1
 	_preaquecimento_pausado = pausado
 
 
@@ -440,19 +493,36 @@ func fila_preaquecimento() -> int:
 ## Interior (casa do Marley, mercado): dentro dele, decorativo externo
 ## some. AABB em coordenadas do mundo.
 func registrar_interior(caixa_mundo: AABB) -> void:
-	if caixa_mundo not in _interiores:
-		_interiores.append(caixa_mundo)
+	# Perf (onda 16): interior ja registrado nao revarre o
+	# mundo (montagem repetida da casa chamava de novo).
+	if caixa_mundo in _interiores:
+		return
+	escritas_otim += 1
+	_interiores.append(caixa_mundo)
 	atualizar_agora()
 
 
 ## Força modo interior (cutscene) ou volta pro automático com -1.
 func definir_modo_interior(modo: int) -> void:
-	_modo_interior_manual = clampi(modo, -1, 1)
+	# Perf (onda 15): modo assentado nao revarre o mundo.
+	var novo_modo: int = clampi(modo, -1, 1)
+	if novo_modo == _modo_interior_manual and escritas_otim > 0:
+		return
+	escritas_otim += 1
+	_modo_interior_manual = novo_modo
 	atualizar_agora()
 
 
 ## Decorativo extra pro sistema de setores (além dos grupos conhecidos).
+func _setor_registrado(no: Node3D) -> bool:
+	return _setores_por_no.has(no)
+
+
 func registrar_decorativo(no: Node3D) -> void:
+	# Perf (onda 17): decorativo ja registrado nao revarre.
+	if no == null or _setor_registrado(no):
+		return
+	escritas_otim += 1
 	_registrar_setor(no)
 
 
@@ -466,9 +536,15 @@ func registrar_comodo(nome: String, caixa_mundo: AABB,
 		vizinhos: Array = []) -> int:
 	for c: Dictionary in _comodos:
 		if String(c["nome"]) == nome:
+			# Perf (onda 17): comodo assentado nao reescreve.
+			if c["caixa"] == caixa_mundo \
+					and (c["vizinhos"] as Array) == vizinhos:
+				return _comodos.size()
+			escritas_otim += 1
 			c["caixa"] = caixa_mundo
 			c["vizinhos"] = vizinhos.duplicate()
 			return _comodos.size()
+	escritas_otim += 1
 	_comodos.append({"nome": nome, "caixa": caixa_mundo,
 		"vizinhos": vizinhos.duplicate()})
 	return _comodos.size()
@@ -477,6 +553,13 @@ func registrar_comodo(nome: String, caixa_mundo: AABB,
 func registrar_no_comodo(nome: String, no: Node3D) -> void:
 	if no == null:
 		return
+	# Perf (onda 17): mesmo no/comodo (remontagem da casa)
+	# nao revarre o mundo inteiro por decorativo.
+	if no.has_meta("otim_comodo") \
+			and String(no.get_meta("otim_comodo")) == nome \
+			and _setor_registrado(no):
+		return
+	escritas_otim += 1
 	no.set_meta("otim_comodo", nome)
 	_registrar_setor(no)
 	atualizar_agora()
@@ -546,9 +629,16 @@ func registrar_objeto_casa(no: GeometryInstance3D,
 		return _objetos_casa.size()
 	for entrada: Dictionary in _objetos_casa:
 		if entrada["no"] == no:
+			# Perf (onda 17): mesmo corte nao reaplica a
+			# lista inteira (remontagem registrava tudo).
+			if is_equal_approx(float(entrada["corte"]),
+					maxf(distancia_corte, 1.0)):
+				return _objetos_casa.size()
+			escritas_otim += 1
 			entrada["corte"] = maxf(distancia_corte, 1.0)
 			_aplicar_objetos_casa()
 			return _objetos_casa.size()
+	escritas_otim += 1
 	_objetos_casa.append({"no": no,
 		"corte": maxf(distancia_corte, 1.0)})
 	_aplicar_objetos_casa()
@@ -558,15 +648,19 @@ func registrar_objeto_casa(no: GeometryInstance3D,
 func _aplicar_objetos_casa() -> void:
 	# Fator por nivel: detalhe pequeno e o primeiro a ceder na Baixa.
 	var fator: float = [0.55, 0.8, 1.0][_nivel]
-	_objetos_casa = _objetos_casa.filter(
-		func(e: Dictionary) -> bool: return is_instance_valid(e["no"]))
+	for i: int in range(_objetos_casa.size() - 1, -1, -1):
+		if not is_instance_valid(_objetos_casa[i]["no"]):
+			_objetos_casa.remove_at(i)
 	for entrada: Dictionary in _objetos_casa:
 		var no := entrada["no"] as GeometryInstance3D
 		var corte: float = float(entrada["corte"]) * fator
 		no.visibility_range_end = corte
 		no.visibility_range_end_margin = corte * 0.18
+		# 24h: sem FADE_SELF — ele joga objeto opaco pro passe
+		# transparente (ordenacao+custo) so pra sumir livro/copo;
+		# a margem de 18% ja e a histerese anti-pop.
 		no.visibility_range_fade_mode = \
-			GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
+			GeometryInstance3D.VISIBILITY_RANGE_FADE_DISABLED
 
 
 func objetos_casa_registrados() -> int:
@@ -613,19 +707,34 @@ func devolver_poeira_casa(efeito: GPUParticles3D) -> bool:
 func registrar_andar(nome: String, y_min: float, y_max: float) -> int:
 	for a: Dictionary in _andares:
 		if String(a["nome"]) == nome:
+			# Perf (onda 17): andar assentado nao reescreve.
+			if is_equal_approx(float(a["y_min"]),
+					minf(y_min, y_max)) \
+					and is_equal_approx(float(a["y_max"]),
+					maxf(y_min, y_max)):
+				return _andares.size()
+			escritas_otim += 1
 			a["y_min"] = minf(y_min, y_max)
 			a["y_max"] = maxf(y_min, y_max)
 			return _andares.size()
+	escritas_otim += 1
 	_andares.append({"nome": nome, "y_min": minf(y_min, y_max),
 		"y_max": maxf(y_min, y_max)})
 	return _andares.size()
 
 
 func registrar_no_andar(nome: String, no: Node3D) -> void:
-	if no != null:
-		no.set_meta("otim_andar", nome)
-		_registrar_setor(no)
-		atualizar_agora()
+	if no == null:
+		return
+	# Perf (onda 17): idem registrar_no_comodo.
+	if no.has_meta("otim_andar") \
+			and String(no.get_meta("otim_andar")) == nome \
+			and _setor_registrado(no):
+		return
+	escritas_otim += 1
+	no.set_meta("otim_andar", nome)
+	_registrar_setor(no)
+	atualizar_agora()
 
 
 func andar_atual() -> String:
@@ -661,6 +770,24 @@ func _andar_visivel(nome: String) -> bool:
 ## fechada da garagem nao mantem a garagem desenhando).
 func registrar_portal(comodo_a: String, comodo_b: String,
 		pos: Vector3, aberto: bool = true) -> int:
+	# Onda 17: remontar a casa registrava o mesmo portal de
+	# novo; o duplicado velho (aberto) continuava permitindo
+	# o comodo vizinho depois de fechar a porta, e
+	# definir_portal_aberto so atualizava o primeiro.
+	for portal: Dictionary in _portais:
+		if (String(portal["a"]) == comodo_a \
+				and String(portal["b"]) == comodo_b) or \
+				(String(portal["a"]) == comodo_b \
+				and String(portal["b"]) == comodo_a):
+			if portal["pos"] == pos \
+					and bool(portal["aberto"]) == aberto:
+				return _portais.size()
+			escritas_otim += 1
+			portal["pos"] = pos
+			portal["aberto"] = aberto
+			atualizar_agora()
+			return _portais.size()
+	escritas_otim += 1
 	_portais.append({"a": comodo_a, "b": comodo_b, "pos": pos,
 		"aberto": aberto})
 	return _portais.size()
@@ -673,6 +800,11 @@ func definir_portal_aberto(comodo_a: String, comodo_b: String,
 				and String(portal["b"]) == comodo_b) or \
 				(String(portal["a"]) == comodo_b \
 				and String(portal["b"]) == comodo_a):
+			# Perf (onda 16): portal assentado nao revarre.
+			if bool(portal["aberto"]) == aberto \
+					and escritas_otim > 0:
+				return true
+			escritas_otim += 1
 			portal["aberto"] = aberto
 			atualizar_agora()
 			return true
@@ -707,6 +839,232 @@ static func orcamento_draw_calls(nivel: int) -> int:
 	return [260, 380, 520][clampi(nivel, 0, 2)]
 
 
+## Onda 5: tetos de CPU por nivel que o gameplay/camera leem
+## daqui (fonte unica — nada de numero solto em cada frente).
+## Scan de interacao do capitulo (pickups/suprimentos/escalada):
+## Baixa 6-7x/s, Media ~12x/s, Alta todo frame. O botao forca
+## varredura no toque, entao o prompt nunca atrasa a acao.
+static func intervalo_scan_interacao(nivel: int) -> float:
+	return [0.15, 0.08, 0.0][clampi(nivel, 0, 2)]
+
+
+## Sistemas lentos (necessidades/contaminacao/saude gradual):
+## acumulam delta e rodam na taxa do nivel com o total exato —
+## mesmo efeito, menos chamadas por frame na Baixa/Media.
+static func intervalo_sistemas_lentos(nivel: int) -> float:
+	return [0.25, 0.1, 0.0][clampi(nivel, 0, 2)]
+
+
+## Subpasso maximo do steering do Kaick (cada subpasso sonda a
+## capsula na fisica): Baixa aceita passo maior, Alta mantem o
+## fino de sempre. O teto de 0,5s por frame nao muda.
+static func subpasso_kaick(nivel: int) -> float:
+	return [0.05, 0.04, 0.033][clampi(nivel, 0, 2)]
+
+
+## Tolerancia (m) do cache da varredura final da camera: pose
+## dentro disto da ultima varredura livre nao paga cast_motion
+## de novo. Baixa tolera 3cm (esfera de 24cm ja provou o
+## caminho), Media/Alta mantem os 2cm de sempre.
+static func tolerancia_cache_camera(nivel: int) -> float:
+	return [0.03, 0.02, 0.02][clampi(nivel, 0, 2)]
+
+
+## Onda 6: scan do prompt de inspecao na exploracao da casa
+## (grupo inspecionaveis_casa). Era 0,12s fixo; Baixa varre
+## menos (mover/virar forca na hora), Alta responde antes.
+static func intervalo_scan_inspecao(nivel: int) -> float:
+	return [0.18, 0.12, 0.06][clampi(nivel, 0, 2)]
+
+
+## Multiplicadores sintomas x carga x necessidades -> player:
+## era 0,2s fixo; Baixa 0,34s (transicao suave e do player),
+## Alta 0,1s (resposta fina de mira/velocidade).
+static func intervalo_mult_sistemas(nivel: int) -> float:
+	return [0.34, 0.2, 0.1][clampi(nivel, 0, 2)]
+
+
+## Conferencia da arma na mao (sobrevive a rebuild de LOD):
+## era 1x/s fixo; Baixa 0,5x/s, Media/Alta mantem 1x/s.
+static func intervalo_arma_mao(nivel: int) -> float:
+	return [2.0, 1.0, 1.0][clampi(nivel, 0, 2)]
+
+
+## Varredura final da camera em pose assentada com braco
+## encurtado (parede perto, dialogo parado): re-varrer so a
+## cada intervalo do nivel se a pose nao saiu da tolerancia
+## dobrada — cast_motion nao e custo fixo do dialogo.
+static func intervalo_varredura_camera(nivel: int) -> float:
+	return [0.25, 0.12, 0.0][clampi(nivel, 0, 2)]
+
+
+## Onda 7: andar da casa na exploracao (terreo/2o andar
+## assentados). Era varredura todo frame; escada e mudanca
+## de altura varrem na hora no gameplay, entao o limite de
+## pitch nunca atrasa — so o assentado economiza.
+static func intervalo_andar_casa(nivel: int) -> float:
+	return [0.3, 0.18, 0.08][clampi(nivel, 0, 2)]
+
+
+## Conferencia do tamanho do viewport na camera (FOV por
+## aspecto): rotacao/resize e raro, ler o rect todo frame
+## nao. Alta confere mais seguido, Baixa respira.
+static func intervalo_viewport_camera(nivel: int) -> float:
+	return [0.5, 0.3, 0.15][clampi(nivel, 0, 2)]
+
+
+## Alcance da lanterna de peito por nivel: Baixa feixe
+## mais curto (menos pixels iluminados no tile), Alta
+## mantem os 15m de sempre. Angulo nao muda (leitura).
+static func alcance_lanterna(nivel: int) -> float:
+	return [11.0, 13.0, 15.0][clampi(nivel, 0, 2)]
+
+
+## Onda 8: prompt da exploracao da casa (jantar/cafe/
+## janela/examinar) recalculado na taxa do nivel; mover
+## de verdade recalcula na hora no gameplay, entao o
+## botao nunca atrasa — so o parado economiza.
+static func intervalo_prompt_casa(nivel: int) -> float:
+	return [0.2, 0.12, 0.0][clampi(nivel, 0, 2)]
+
+
+## Onda 9: luz de destaque da inspecao acompanhando a
+## peca na mao; foco da camera segue todo frame (leitura),
+## so a escrita da posicao da luz respira na Baixa/Media.
+static func intervalo_luz_inspecao(nivel: int) -> float:
+	return [0.12, 0.06, 0.0][clampi(nivel, 0, 2)]
+
+
+## Onda 10: transform do celular na mao (leitura dos
+## ossos do pulso/dedos) na taxa do nivel; brilho e
+## transicao pra mesa seguem todo frame no gameplay.
+static func intervalo_celular_mao(nivel: int) -> float:
+	return [0.033, 0.016, 0.0][clampi(nivel, 0, 2)]
+
+
+## Onda 11: amplitude da boca (envelope da voz) escrita
+## na taxa do nivel; o bin anda pelo relogio real no
+## gameplay, so a escrita no corpo respira na Baixa/Media.
+static func intervalo_boca_amplitude(nivel: int) -> float:
+	return [0.04, 0.02, 0.0][clampi(nivel, 0, 2)]
+
+
+## Onda 12: emissao da tela do celular (brilho da
+## notificacao) escrita na taxa do nivel; o brilho decai
+## pelo relogio real no gameplay, so a escrita no
+## material respira na Baixa/Media.
+static func intervalo_brilho_celular(nivel: int) -> float:
+	return [0.05, 0.025, 0.0][clampi(nivel, 0, 2)]
+
+
+## Onda 13: escrita do material do flicker da TV
+## (interferencia) na taxa do nivel; o tempo do flicker
+## anda pelo relogio real no gameplay, so a escrita
+## respira na Baixa/Media.
+static func intervalo_flicker_tv(nivel: int) -> float:
+	return [0.05, 0.025, 0.0][clampi(nivel, 0, 2)]
+
+
+## Onda 14: escrita da energia da luz de preenchimento
+## do rosto na taxa do nivel; a transicao anda pelo
+## delta acumulado no gameplay, so a escrita respira
+## na Baixa/Media (olho adaptando nao pede 60 Hz).
+static func intervalo_luz_rosto(nivel: int) -> float:
+	return [0.05, 0.025, 0.0][clampi(nivel, 0, 2)]
+
+
+## Tabela unica dos tetos por nivel (Baixa/Media/Alta) p/ QA,
+## log e suporte: o que cada nivel realmente limita, num lugar so.
+static func tabela_niveis() -> Array:
+	var tabela: Array = []
+	for nivel: int in 3:
+		tabela.append({
+			"nivel": nivel,
+			"raio_setor_m": RAIO_SETOR[nivel],
+			"fator_faixa": FATOR_FAIXA[nivel],
+			"teto_particulas": TETO_PARTICULAS[nivel],
+			"ratio_particulas": RATIO_PARTICULAS[nivel],
+			"dist_particulas_m": DIST_PARTICULAS[nivel],
+			"teto_luzes": TETO_LUZES[nivel],
+			"teto_sombras_luz": TETO_SOMBRAS_LUZ[nivel],
+			"lod_perto_m": DIST_LOD_PERTO[nivel],
+			"lod_medio_m": DIST_LOD_MEDIO[nivel],
+			"lod_distante_m": DIST_LOD_DISTANTE[nivel],
+			"orcamento_tris_personagens": ORCAMENTO_TRIS[nivel],
+			"orcamento_tris_cutscene": ORCAMENTO_TRIS_CUTSCENE[nivel],
+			"sombra_personagem_m": DIST_SOMBRA_PERSONAGEM[nivel],
+			"sombra_detalhe_m": DIST_SOMBRA_DETALHE[nivel],
+			"orcamento_draw_calls": orcamento_draw_calls(nivel),
+			"scan_interacao_s": intervalo_scan_interacao(nivel),
+			"sistemas_lentos_s": intervalo_sistemas_lentos(nivel),
+			"subpasso_kaick_s": subpasso_kaick(nivel),
+			"cache_camera_m": tolerancia_cache_camera(nivel),
+			"scan_inspecao_s": intervalo_scan_inspecao(nivel),
+			"mult_sistemas_s": intervalo_mult_sistemas(nivel),
+			"arma_mao_s": intervalo_arma_mao(nivel),
+			"varredura_camera_s": intervalo_varredura_camera(nivel),
+			"andar_casa_s": intervalo_andar_casa(nivel),
+			"viewport_camera_s": intervalo_viewport_camera(nivel),
+			"alcance_lanterna_m": alcance_lanterna(nivel),
+			"prompt_casa_s": intervalo_prompt_casa(nivel),
+			"luz_inspecao_s": intervalo_luz_inspecao(nivel),
+			"celular_mao_s": intervalo_celular_mao(nivel),
+			"boca_amplitude_s": intervalo_boca_amplitude(nivel),
+			"brilho_celular_s": intervalo_brilho_celular(nivel),
+			"flicker_tv_s": intervalo_flicker_tv(nivel),
+			"luz_rosto_s": intervalo_luz_rosto(nivel),
+		})
+	return tabela
+
+
+## Orcamento de draw calls com dente (24h): acima do teto do
+## nivel por 3 ticks seguidos, a faixa de visibilidade encolhe
+## 15% (min 0,55x) ate caber; folgado por 8 ticks, devolve
+## devagar. Sem isso o teto era so diagnostico e cena pesada
+## travava igual nos tres niveis. Chamado do tick de setor com
+## o monitor real; QA chama direto com numero simulado.
+func _avaliar_orcamento_draw(draw_calls: int) -> float:
+	var teto: int = orcamento_draw_calls(_nivel)
+	if draw_calls > teto:
+		_ticks_draw_acima += 1
+		_ticks_draw_abaixo = 0
+		if _ticks_draw_acima >= 3 and _fator_faixa_dinamico > 0.55:
+			_ticks_draw_acima = 0
+			_fator_faixa_dinamico = maxf(
+				_fator_faixa_dinamico * 0.85, 0.55)
+			_aplicar_faixas()
+	elif draw_calls < int(float(teto) * 0.7):
+		_ticks_draw_abaixo += 1
+		_ticks_draw_acima = 0
+		if _ticks_draw_abaixo >= 8 and _fator_faixa_dinamico < 1.0:
+			_ticks_draw_abaixo = 0
+			_fator_faixa_dinamico = minf(
+				_fator_faixa_dinamico * 1.08, 1.0)
+			_aplicar_faixas()
+	else:
+		_ticks_draw_acima = 0
+		_ticks_draw_abaixo = 0
+	return _fator_faixa_dinamico
+
+
+## Solta caches residentes sob pressao: audio (voz+sons, com
+## trilha/violino protegidos) e, no aviso do iOS, tambem
+## texturas/materiais do visual (recriam sob demanda; nos
+## vivos seguram a propria referencia).
+func _soltar_caches(fracao: float, incluir_visual: bool) -> int:
+	var liberados: int = 0
+	var audio_script: GDScript = load(
+		"res://scripts/audio_sintetico.gd")
+	if audio_script != null:
+		liberados += int(Callable(audio_script,
+			"liberar_memoria").call(fracao))
+	if incluir_visual:
+		var visual_script: GDScript = load("res://scripts/visual.gd")
+		if visual_script != null:
+			Callable(visual_script, "limpar_cache").call()
+	return liberados
+
+
 ## 467: pressao de memoria sob demanda (sem esperar o iOS):
 ## acima do limite, pools encolhem com cooldown de 10s.
 func avaliar_pressao_memoria(limite_mb: float = 420.0) -> bool:
@@ -719,6 +1077,7 @@ func avaliar_pressao_memoria(limite_mb: float = 420.0) -> bool:
 		return false
 	_ultima_pressao_ms = agora
 	pressoes_memoria += 1
+	_soltar_caches(0.5, false)
 	for pool: Variant in _pools.values():
 		if pool.has_method("reduzir_para"):
 			pool.call("reduzir_para", 2)
@@ -1243,10 +1602,14 @@ func metricas() -> Dictionary:
 		"comodo_atual": _comodo_atual,
 		"andar_atual": _andar_atual,
 		"orcamento_draw_calls": orcamento_draw_calls(_nivel),
-		"draw_calls_pct": snappedf(100.0 * float(Performance
+		"draw_calls_pct": snappedf(100.0 * float(int(Performance
 			.get_monitor(
-			Performance.RENDER_TOTAL_DRAW_CALLS_IN_FRAME))
-			/ float(orcamento_draw_calls(_nivel)), 0.1)}
+			Performance.RENDER_TOTAL_DRAW_CALLS_IN_FRAME)))
+			/ float(orcamento_draw_calls(_nivel)), 0.1),
+		"fator_faixa_dinamico": snappedf(_fator_faixa_dinamico, 0.01),
+		"avaliacoes_evitadas": avaliacoes_evitadas,
+		"avaliacoes_lod": _avaliacoes_lod,
+		"pressoes_memoria": pressoes_memoria}
 
 
 ## p95 do tempo de frame (anel de 120 amostras do _process):
@@ -1326,6 +1689,11 @@ func _conectar_config() -> void:
 ## janela do cafe (quem ve e a camera, nao o Marley parado atras):
 ## definir com a camera do diretor, limpar com null ao voltar.
 func definir_camera_referencia(camera: Camera3D) -> void:
+	# Perf (onda 15): camera assentada nao revarre o
+	# mundo; trocar/limpar continua avaliando na hora.
+	if camera == _camera_referencia and escritas_otim > 0:
+		return
+	escritas_otim += 1
 	_camera_referencia = camera
 	atualizar_agora()
 
@@ -1687,6 +2055,8 @@ func _auditar_particulas(geometrias: Array[GeometryInstance3D]) -> void:
 		_particulas.append({
 			"no": p, "faixa_base": p.visibility_range_end,
 			"emitindo_base": p.emitting,
+			"comodo": String(p.get_meta("otim_comodo"))
+				if p.has_meta("otim_comodo") else "",
 		})
 		_registrar_setor(p)
 	_relatorio["particulas_gerenciadas"] = _particulas.size()
@@ -1808,10 +2178,11 @@ func _avaliar_sombras_distancia(pos: Vector3) -> void:
 		var limite: float = float(limites[0] if tamanho < 1.4 \
 			else limites[1])
 		var ligada: bool = bool(entrada.get("sombra_dist_ligada", true))
-		var dist: float = pos.distance_to(gi.global_position)
-		if ligada and dist > limite + HISTERESE_SOMBRA_DIST:
+		var dist2: float = pos.distance_squared_to(gi.global_position)
+		var limite_fora: float = limite + HISTERESE_SOMBRA_DIST
+		if ligada and dist2 > limite_fora * limite_fora:
 			ligada = false
-		elif not ligada and dist < limite:
+		elif not ligada and dist2 < limite * limite:
 			ligada = true
 		if ligada != bool(entrada.get("sombra_dist_ligada", true)):
 			entrada["sombra_dist_ligada"] = ligada
@@ -1844,7 +2215,7 @@ func _aplicar_faixas() -> void:
 				faixa_extra += float(FOLGA_BANDA_FUSAO.get(
 					int(round(faixa_base)), 0.0))
 			gi.visibility_range_end = (faixa_base + faixa_extra) \
-				* FATOR_FAIXA[_nivel]
+				* FATOR_FAIXA[_nivel] * _fator_faixa_dinamico
 			if _dentro_interior and gi.has_meta("otim_faixa_encolhida"):
 				gi.visibility_range_end = minf(gi.visibility_range_end, 20.0)
 			# Margem = histerese do corte: fundido/chunk ganha margem
@@ -1874,11 +2245,19 @@ func _aplicar_particulas() -> void:
 		if p == null:
 			continue
 		# 464: particula de comodo nao-vizinho nao emite (poeira
-		# do quarto nao custa na cozinha).
-		if p.has_meta("otim_comodo") and not _comodo_visivel(
-				String(p.get_meta("otim_comodo"))):
+		# do quarto nao custa na cozinha). 24h: ao voltar pro
+		# comodo vizinho ela RELIGA (antes emitting=false era
+		# definitivo ate o setor reativar por outro caminho).
+		var comodo_p: String = String(entrada.get("comodo", ""))
+		if comodo_p == "" and p.has_meta("otim_comodo"):
+			comodo_p = String(p.get_meta("otim_comodo"))
+			entrada["comodo"] = comodo_p
+		if comodo_p != "" and not _comodo_visivel(comodo_p):
 			p.emitting = false
 			continue
+		if comodo_p != "" and bool(entrada["emitindo_base"]) \
+				and not p.emitting and p.visible:
+			p.emitting = true
 		p.amount_ratio = clampf(RATIO_PARTICULAS[_nivel] * fator, 0.02, 1.0)
 		var faixa_base: float = float(entrada["faixa_base"])
 		if faixa_base > 0.0:
@@ -1896,10 +2275,11 @@ func _aplicar_luzes() -> void:
 	_luzes_ordenadas.clear()
 	for entrada_luz: Dictionary in _luzes:
 		if is_instance_valid(entrada_luz["no"]):
-			var d2: float = pos.distance_squared_to(
+			var d2_real: float = pos.distance_squared_to(
 				(entrada_luz["no"] as Light3D).global_position)
-			# Histerese: luz ja ativa ganha 15% de vantagem na fila
-			# do orcamento (duas luzes a mesma distancia nao trocam
+			var d2: float = d2_real
+			# Histerese: luz ja ativa ganha vantagem na FILA do
+			# orcamento (duas luzes a mesma distancia nao trocam
 			# de lugar a cada tick piscando o comodo).
 			if (entrada_luz["no"] as Light3D).visible:
 				d2 *= 0.72
@@ -1911,7 +2291,12 @@ func _aplicar_luzes() -> void:
 				var prio: float = clampf(float(luz_no.get_meta(
 					"otim_luz_prioridade")), 0.0, 10.0)
 				d2 *= 1.0 - prio * 0.07
+			# 24h: dist2 penalizada e so ORDEM. O limite de
+			# alcance usa a distancia REAL — antes luz prioritaria
+			# a 40 m (alcance 5 m) "cabia" no limite e roubava o
+			# orcamento de quem estava do lado do jogador.
 			entrada_luz["dist2"] = d2
+			entrada_luz["dist2_real"] = d2_real
 			_luzes_ordenadas.append(entrada_luz)
 	_luzes_ordenadas.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
 		return float(a["dist2"]) < float(b["dist2"]))
@@ -1934,7 +2319,8 @@ func _aplicar_luzes() -> void:
 			alcance = (luz as SpotLight3D).spot_range
 		var limite: float = alcance + 18.0
 		# Longe além do alcance + margem: nem entra na lista de luzes.
-		var dentro: bool = float(entrada["dist2"]) <= limite * limite \
+		var dentro: bool = float(entrada.get("dist2_real",
+			entrada["dist2"])) <= limite * limite \
 			and ativas < TETO_LUZES[_nivel]
 		luz.visible = dentro
 		if dentro:
@@ -1967,7 +2353,10 @@ func _avaliar_interior(pos: Vector3) -> void:
 
 
 func _avaliar_setores(pos: Vector3) -> void:
+	var comodo_antes: String = _comodo_atual
 	_comodo_atual = _comodo_de(pos)
+	if _comodo_atual != comodo_antes and not _particulas.is_empty():
+		_aplicar_particulas()
 	_andar_atual = _andar_de(pos)
 	_trocas_setor_tick = 0
 	var pos_pred: Vector3 = pos + (_velocidade_alvo * 0.5).limit_length(6.0)
@@ -2098,7 +2487,11 @@ func _ancestral_visivel(no: Node) -> bool:
 ## em "perto"; NPC por faixa de distância; orçamento rebaixa o
 ## excedente sem tirar "medio" de quem está em conversa. Oculto não
 ## conta nem troca (era/esconderijo não paga rebuild).
+var _avaliacoes_lod: int = 0
+
+
 func _avaliar_lods(forcar: bool = false) -> void:
+	_avaliacoes_lod += 1
 	if _personagens.is_empty():
 		return
 	var pos: Vector3 = _posicao_referencia()
@@ -2182,7 +2575,7 @@ func _avaliar_lods(forcar: bool = false) -> void:
 			trocar.call(desejado)
 		lod_personagem_mudou.emit(entrada["raiz"] as Node3D, desejado)
 		# A troca recria as malhas: reaplica a sombra por distância.
-		_aplicar_sombra_personagem(entrada, dist)
+		_aplicar_sombra_personagem(entrada, dist, true)
 	_relatorio["lod_personagens"] = contagem
 	_relatorio["tris_personagens_estimados"] = tris_usados
 	_relatorio["orcamento_tris_personagens"] = orcamento
@@ -2202,13 +2595,19 @@ func _lod_abaixo(lod: String) -> String:
 ## SHADOWS_ONLY (perto/medio/distante) ou a própria malha far
 ## (longe) desligam além da distância do nível — ~4,3k tris de
 ## sombra por personagem longe somem do passe do sol.
-func _aplicar_sombra_personagem(entrada: Dictionary, dist: float) -> void:
+func _aplicar_sombra_personagem(entrada: Dictionary, dist: float,
+		forcar: bool = false) -> void:
 	var raiz_p := entrada["raiz"] as Node3D
 	if raiz_p == null or not is_instance_valid(raiz_p):
 		return
 	var ligar: bool = dist <= DIST_SOMBRA_PERSONAGEM[_nivel]
-	# Sem cache de "já aplicado": troca de LOD recria as malhas e a
-	# auditoria restaura a base — reaplicar é barato (poucos nós).
+	# 24h: cache do ja-aplicado. O tick de LOD (0,3 s) varria a
+	# arvore inteira de cada personagem com find_children mesmo
+	# sem nada mudar; troca de LOD chama com forcar=true (malha
+	# nova nasce com a base e precisa reaplicar).
+	if not forcar and entrada.has("sombra_ligada") \
+			and bool(entrada["sombra_ligada"]) == ligar:
+		return
 	entrada["sombra_ligada"] = ligar
 	for no: Node in raiz_p.find_children("*", "MeshInstance3D", true, false):
 		var mi := no as MeshInstance3D
@@ -2258,9 +2657,12 @@ func _process(delta: float) -> void:
 	if not _iniciado:
 		return
 	if is_finite(delta) and delta > 0.0:
-		_amostras_frame_ms.append(delta * 1000.0)
-		if _amostras_frame_ms.size() > 120:
-			_amostras_frame_ms.pop_front()
+		# Anel com indice (pop_front deslocava 120 floats/frame).
+		if _amostras_frame_ms.size() < 120:
+			_amostras_frame_ms.append(delta * 1000.0)
+		else:
+			_amostras_frame_ms[_indice_frame_ms] = delta * 1000.0
+			_indice_frame_ms = (_indice_frame_ms + 1) % 120
 	# Timers com resto (nao zeram): a FPS baixo o intervalo real
 	# nao escorrega pra 1,5x o nominal a cada tick.
 	_tempo_setor += delta
@@ -2272,6 +2674,12 @@ func _process(delta: float) -> void:
 	if _tempo_lod >= INTERVALO_LOD:
 		_tempo_lod = fmod(_tempo_lod, INTERVALO_LOD)
 		_avaliar_lods()
+	# Pressao de memoria periodica: avaliar_pressao_memoria
+	# existia sem nenhum chamador no jogo (onda 3).
+	_tempo_memoria += delta
+	if _tempo_memoria >= 5.0:
+		_tempo_memoria = fmod(_tempo_memoria, 5.0)
+		avaliar_pressao_memoria()
 	_tempo_debug += delta
 	if _tempo_debug >= 0.5:
 		_tempo_debug = fmod(_tempo_debug, 0.5)

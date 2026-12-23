@@ -6,12 +6,15 @@ cavanhaque, cabelo ondulado médio no corte social). Capítulo 1, "O
 Farol": da casa destruída até encontrar **Kaick no Farol** da
 Farolândia.
 
-> **Estado real (2026-12-17, Operação Marley): Capítulo 1 "O Farol"
-> jogável de ponta a ponta até o Farol, LOCAL aguardando aprovação
-> do autor para publicar.** Head publicado: `303e81f2`. O lote
-> completo (70 arquivos, 11,6 MiB) foi recusado por tamanho
-> (HTTP 413) e a aprovação do lote do asset CC0 expirou sem
-> resposta — publicar em lotes menores com aprovação nova.
+> **Estado real (2026-12-23, operação 24h onda 1): casa grande
+> espaçosa (escada nova acessível, 2º andar, 10 objetos bem feitos),
+> rostos/animações refinados, cutscenes sem corte seco, voz/áudio e
+> performance, 13 clipes Mixamo convertidos e integrados (pegar por
+> altura, beber café, abrir porta, sentar rindo, virar 180°) e
+> texturas CC0 embutidas como texto. Lista acumulada honesta:
+> `docs/atualizacoes-24h.md` (257/3.500). QA headless da onda:
+> menu 17/17, playthrough ajudar/recusar 60/60, QAs 24h zerados,
+> zero SCRIPT ERROR. Veredito final é o teste no iPhone 13.**
 > Fluxo do capítulo: prólogo do autor palavra por palavra (pulável)
 > → escombros → pertences → rádio do Amaric (Barra, corte
 > definitivo) → **placa da Farolândia: CHEGAR AO FAROL** (lanterna no

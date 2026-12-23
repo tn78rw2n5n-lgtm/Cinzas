@@ -168,6 +168,9 @@ var marley: CharacterBody3D
 const CORES_FALA: Dictionary = {
 	"MARLEY": "#ffd98a", "AMARIC": "#ffb37a", "MARQUISE": "#f2a7c3",
 	"JOSIAS": "#a8d8a8", "DONA MARTA": "#d8b8f0", "KAICK": "#8ad8ff",
+	"KAIQUE": "#8ad8ff", "MARTA": "#d8b8f0", "VIZINHA": "#d8b8f0",
+	"DESCONHECIDO": "#8ad8ff", "JORNALISTA": "#b8c8d8",
+	"JORNALISTA 2": "#a8b8c8",
 }
 
 var _objetivo_painel: PanelContainer
@@ -224,6 +227,43 @@ var _aviso_texto: String = ""
 var _tween_fade: Tween
 var _tween_flash: Tween
 var _interagir_texto: String = ""
+var _alfa_escrito: Dictionary = {}
+var _cor_escrita: Dictionary = {}
+var escritas_hud: int = 0
+
+
+## Alfa so escreve quando muda >0,4% (ou assenta em 0/1):
+## modulate identico por frame sujava o canvas a 60Hz mesmo
+## com a HUD assentada (onda 6).
+func _escrever_alfa(no: CanvasItem, alfa: float) -> void:
+	if no == null:
+		return
+	var id_no: int = no.get_instance_id()
+	var anterior: float = float(_alfa_escrito.get(id_no, -1.0))
+	if absf(alfa - anterior) <= 0.004 \
+			and alfa > 0.001 and alfa < 0.999:
+		return
+	if is_equal_approx(alfa, anterior):
+		return
+	_alfa_escrito[id_no] = alfa
+	escritas_hud += 1
+	no.modulate.a = alfa
+
+
+func _escrever_cor(no: CanvasItem, cor: Color) -> void:
+	if no == null:
+		return
+	var id_no: int = no.get_instance_id()
+	var anterior: Color = _cor_escrita.get(id_no,
+		Color(-1, -1, -1, -1))
+	if absf(cor.r - anterior.r) <= 0.004 \
+			and absf(cor.g - anterior.g) <= 0.004 \
+			and absf(cor.b - anterior.b) <= 0.004 \
+			and absf(cor.a - anterior.a) <= 0.004:
+		return
+	_cor_escrita[id_no] = cor
+	escritas_hud += 1
+	no.modulate = cor
 var _interagir_combate: bool = false
 var _estilo_interagir_normal: StyleBoxFlat
 var _estilo_interagir_combate: StyleBoxFlat
@@ -301,8 +341,10 @@ var _contam_exibida: float = 0.0
 const ESCALAS_HUD: Array[float] = [0.9, 1.0, 1.15]
 const MAX_BOLHAS_WHATS: int = 30
 var _insp_painel: HBoxContainer
+var _insp_botoes_girar: Array[Button] = []
 var _insp_rotulo: Label
 var _insp_texto: String = ""
+var _insp_pode_girar_visto: bool = true  # perf onda 8
 var _insp_alfa: float = 0.0
 # Sobrevivência (Frente BT): painéis criados (sincronizados juntos,
 # podados quando liberados) e último estado normalizado aplicado —
@@ -328,6 +370,7 @@ var _analogico_canhoto: bool = false
 var _hud_opacidade: float = 1.0
 var _whats_digitando: bool = false
 var _whats_digitando_t: float = 0.0
+var _whats_digitando_pontos: int = 0  # onda 5: anti-relayout
 var _examinar_dist_m: float = -1.0
 var _daltonismo: bool = false
 var _modo_foco: bool = false
@@ -456,7 +499,7 @@ func montar() -> void:
 	if _montada:
 		return  # repetido não duplica painéis nem conexões
 	_regex_fala = RegEx.new()
-	_regex_fala.compile("(?s)^([A-ZÁÉÍÓÚÂÊÔÃÕÇ][A-ZÁÉÍÓÚÂÊÔÃÕÇ ]{1,23}):\\s+(.*)$")
+	_regex_fala.compile("(?s)^([A-ZÁÉÍÓÚÂÊÔÃÕÇ][A-ZÁÉÍÓÚÂÊÔÃÕÇ0-9 ]{1,23}(?:\\([^)]*\\))?):\\s+(.*)$")
 	# Objetivo discreto com fundo (legível sobre céu claro e rua clara).
 	_objetivo_painel = PanelContainer.new()
 	_objetivo_painel.add_theme_stylebox_override("panel", _estilo(Color(0.02, 0.02, 0.03, 0.48), 10, Color(1, 0.85, 0.55, 0.35), 1))
@@ -587,6 +630,8 @@ func montar() -> void:
 			_estilo(Color(0.25, 0.19, 0.10, 0.8), 12,
 				Color(1.0, 0.85, 0.55, 0.9), 2))
 		b.pressed.connect((def[1] as Signal).emit)
+		if String(def[0]) != "Devolver":
+			_insp_botoes_girar.append(b)
 		_insp_painel.add_child(b)
 	add_child(_insp_painel)
 	# 439/440: direcao da fala + som ambiente (acessibilidade
@@ -1020,8 +1065,13 @@ func _posicionar() -> void:
 	if _insp_painel != null:
 		var insp_tam: Vector2 = _insp_painel.get_combined_minimum_size()
 		_insp_painel.size = insp_tam
+		# Acima da legenda do exame (antes os dois nasciam na mesma
+		# linha do rodape e Girar/Devolver cobriam o texto).
+		var insp_y: float = tam.y - barra - 20.0 - mg.w - insp_tam.y
+		if _legenda_painel.visible:
+			insp_y = minf(insp_y, legenda_y - 14.0 - insp_tam.y)
 		_insp_painel.position = Vector2((tam.x - insp_tam.x) * 0.5,
-			tam.y - barra - 20.0 - mg.w - insp_tam.y)
+			insp_y)
 	if _examinar != null:
 		_examinar.size = Vector2(minf(520.0, tam.x * 0.5), 34.0)
 		var ex_y: float = tam.y - barra - 24.0 - mg.w - 34.0
@@ -1076,17 +1126,25 @@ func _process(delta: float) -> void:
 	if _whats_digitando and _whats_status != null:
 		_whats_digitando_t += delta
 		var pontos: int = 1 + int(_whats_digitando_t * 2.5) % 3
-		_whats_status.text = "digitando" + ".".repeat(pontos)
+		# Onda 5: texto identico por frame forcava relayout do
+		# rotulo; so escreve quando o numero de pontos muda.
+		if pontos != _whats_digitando_pontos:
+			_whats_digitando_pontos = pontos
+			_whats_status.text = "digitando" + ".".repeat(pontos)
 	if not is_equal_approx(_letterbox_t, _letterbox_alvo):
 		_letterbox_t = move_toward(_letterbox_t, _letterbox_alvo, delta * 1.7)
 		sujo = true
 	if not is_equal_approx(_whats_t, _whats_alvo):
 		_whats_t = move_toward(_whats_t, _whats_alvo, delta * 3.2)
-		_whats_painel.visible = _whats_t > 0.01
+		if _whats_painel.visible != (_whats_t > 0.01):
+			_whats_painel.visible = _whats_t > 0.01
+			escritas_hud += 1
 		sujo = true
 	if not is_equal_approx(_notif_t, _notif_alvo):
 		_notif_t = move_toward(_notif_t, _notif_alvo, delta * 3.6)
-		_notif_painel.visible = _notif_t > 0.01
+		if _notif_painel.visible != (_notif_t > 0.01):
+			_notif_painel.visible = _notif_t > 0.01
+			escritas_hud += 1
 		sujo = true
 	if _whats_fechar_em > 0.0:
 		_whats_fechar_em -= delta
@@ -1111,27 +1169,34 @@ func _process(delta: float) -> void:
 		# 447: longe = mais discreto (perto le, longe so sugere).
 		var fator_dist: float = 1.0 if _examinar_dist_m < 0.0 else \
 			clampf(1.15 - _examinar_dist_m * 0.16, 0.35, 1.0)
-		_examinar.modulate.a = _examinar_alfa * fator_dist \
-			* _hud_opacidade
+		_escrever_alfa(_examinar, _examinar_alfa * fator_dist
+			* _hud_opacidade)
 	var insp_alvo: float = 1.0 if _insp_texto != "" else 0.0
 	_insp_alfa = move_toward(_insp_alfa, insp_alvo, delta * 3.5)
 	if _insp_painel != null:
-		_insp_painel.modulate.a = _insp_alfa
+		_escrever_alfa(_insp_painel, _insp_alfa)
 		if insp_alvo <= 0.0 and _insp_alfa <= 0.01:
 			_insp_painel.visible = false
 	# Barras de status deslizam pro valor (dano/cura nao teleporta a
 	# barrinha); numero continua exato e imediato.
 	_saude_exibida = move_toward(_saude_exibida, float(_saude_pct), delta * 55.0)
 	_contam_exibida = move_toward(_contam_exibida, float(_contam_pct), delta * 55.0)
+	# Barra so redimensiona quando anda >0,5px (onda 6).
 	if _barra_saude != null and _barra_saude_fundo.visible:
-		_barra_saude.size.x = 172.0 * _saude_exibida / 100.0
+		var largura_s: float = 172.0 * _saude_exibida / 100.0
+		if absf(_barra_saude.size.x - largura_s) > 0.5:
+			_barra_saude.size.x = largura_s
+			escritas_hud += 1
 	if _barra_contam != null and _barra_contam_fundo.visible:
-		_barra_contam.size.x = 172.0 * _contam_exibida / 100.0
+		var largura_c: float = 172.0 * _contam_exibida / 100.0
+		if absf(_barra_contam.size.x - largura_c) > 0.5:
+			_barra_contam.size.x = largura_c
+			escritas_hud += 1
 	if not is_equal_approx(_aviso_t, _aviso_alvo):
 		_aviso_t = move_toward(_aviso_t, _aviso_alvo, delta * 3.6)
 		if _aviso_painel != null:
 			_aviso_painel.visible = _aviso_t > 0.01
-			_aviso_painel.modulate.a = _aviso_t
+			_escrever_alfa(_aviso_painel, _aviso_t)
 		sujo = true
 	if _aviso_fechar_em > 0.0:
 		_aviso_fechar_em -= delta
@@ -1141,22 +1206,28 @@ func _process(delta: float) -> void:
 	# Objetivo some no letterbox (cutscene) e volta depois, sem perder texto.
 	var objetivo_alvo: float = 1.0 if (_objetivo_texto != "" and _letterbox_alvo < 0.5 and not _modo_foco) else 0.0
 	_objetivo_alfa = move_toward(_objetivo_alfa, objetivo_alvo, delta * 3.0)
-	_objetivo_painel.modulate = Color(1.0 + _objetivo_pulso * 0.35,
-		1.0 + _objetivo_pulso * 0.22, 1.0,
-		_objetivo_alfa * _hud_opacidade)
+	_escrever_cor(_objetivo_painel,
+		Color(1.0 + _objetivo_pulso * 0.35,
+			1.0 + _objetivo_pulso * 0.22, 1.0,
+			_objetivo_alfa * _hud_opacidade))
 	# Entra em ~0,2s, sai em ~0,15s; só esconde de vez no fim do fade.
 	var velocidade_legenda: float = 5.0 if _legenda_alvo > _legenda_alfa else 7.0
 	_legenda_alfa = move_toward(_legenda_alfa, _legenda_alvo, delta * velocidade_legenda)
-	_legenda_painel.modulate.a = _legenda_alfa
+	_escrever_alfa(_legenda_painel, _legenda_alfa)
 	if _legenda_alvo <= 0.0 and _legenda_alfa <= 0.01 and _legenda_painel.visible:
 		_legenda_painel.visible = false
 		_posicionar()
 	_interagir_alfa = move_toward(_interagir_alfa, 1.0 if _botao_interagir.visible else 0.0, delta * 6.0)
-	_botao_interagir.modulate.a = _interagir_alfa * _hud_opacidade
+	_escrever_alfa(_botao_interagir,
+		_interagir_alfa * _hud_opacidade)
 	if _pausa != null:
-		_pausa.modulate.a = (0.0 if _modo_foco else 1.0) \
-			* _hud_opacidade
-		_pausa.visible = not _modo_foco
+		# Perf (onda 7): alfa/visivel assentados nao
+		# reescrevem o canvas todo frame.
+		_escrever_alfa(_pausa, (0.0 if _modo_foco else 1.0)
+			* _hud_opacidade)
+		if _pausa.visible == _modo_foco:
+			_pausa.visible = not _modo_foco
+			escritas_hud += 1
 	# Status dos sistemas: fade pelo estado guardado (sem ler sistema
 	# nenhum aqui) + pulso breve de dano. Some no letterbox.
 	var status_alvo: float = 1.0 if (_letterbox_alvo < 0.5 and not _modo_foco
@@ -1165,10 +1236,16 @@ func _process(delta: float) -> void:
 	_status_pulso = maxf(_status_pulso - delta * 2.2, 0.0)
 	_status_alfa = move_toward(_status_alfa, status_alvo, delta * 3.5)
 	if _status_painel != null:
-		_status_painel.visible = _status_alfa > 0.01 or status_alvo > 0.0
-		_status_painel.modulate = Color(1.0 + _status_pulso * 0.4,
-			1.0 + _status_pulso * 0.05, 1.0 - _status_pulso * 0.3,
-			_status_alfa * _hud_opacidade)
+		var status_visivel: bool = _status_alfa > 0.01 \
+			or status_alvo > 0.0
+		if _status_painel.visible != status_visivel:
+			_status_painel.visible = status_visivel
+			escritas_hud += 1
+		_escrever_cor(_status_painel,
+			Color(1.0 + _status_pulso * 0.4,
+				1.0 + _status_pulso * 0.05,
+				1.0 - _status_pulso * 0.3,
+				_status_alfa * _hud_opacidade))
 	if sujo:
 		_posicionar()
 	# Assentou tudo? Dorme até a próxima chamada da API/toque.
@@ -1219,6 +1296,9 @@ func _desenhar_analogico() -> void:
 func definir_objetivo(texto: String) -> void:
 	if texto == _objetivo_texto:
 		return
+	# Perf (onda 13): so a mudanca de verdade conta
+	# escrita; o objetivo assentado nao acorda nem conta.
+	escritas_hud += 1
 	_objetivo_texto = texto
 	_objetivo_pulso = 1.0 if texto != "" else 0.0
 	_largura_objetivo = -1.0
@@ -1240,6 +1320,11 @@ func _esconder_legenda() -> void:
 	# some no _process; a próxima fala só entra depois do intervalo.
 	_legenda_texto = ""
 	_legenda_alvo = 0.0
+	# Onda 17: a seta de direcao de quem fala nao fica
+	# acesa no intervalo/fim/pular apontando pra ninguem.
+	if _direcao_rotulo != null and _direcao_rotulo.visible:
+		_direcao_rotulo.visible = false
+		escritas_hud += 1
 
 
 func mostrar_legenda(texto: String) -> void:
@@ -1248,6 +1333,10 @@ func mostrar_legenda(texto: String) -> void:
 	# Mesma legenda de novo (ex.: chamada por frame) não reinicia o
 	# fade nem troca o texto por baixo do jogador.
 	if texto != "" and texto == _legenda_texto:
+		return
+	# Perf (onda 8): limpar legenda ja limpa nao reposiciona
+	# nem suja o canvas (gameplay chama "" por frame).
+	if texto == "" and _legenda_texto == "":
 		return
 	_acordar()
 	# Formato atual do prólogo: "KAICK · WhatsApp\nmensagem" (e a variante
@@ -1297,14 +1386,28 @@ func mostrar_legenda(texto: String) -> void:
 		_legenda_texto = texto
 		_posicionar()
 		return
-	var m2: RegExMatch = _regex_fala.search(texto)
+	# "[radio] AMARIC: ..." e "JORNALISTA (TV): ..." tambem sao
+	# fala com falante: a regex antiga nao aceitava prefixo de
+	# rubrica nem parenteses e a legenda caia no formato generico
+	# (radio lia como narracao em italico, sem cor de quem fala).
+	var prefixo: String = ""
+	var resto_fala: String = texto
+	if resto_fala.begins_with("["):
+		var fecha: int = resto_fala.find("] ")
+		if fecha > 0:
+			prefixo = resto_fala.substr(0, fecha + 1)
+			resto_fala = resto_fala.substr(fecha + 2).strip_edges()
+	var m2: RegExMatch = _regex_fala.search(resto_fala)
 	var texto_puro: String = texto
 	if m2 != null:
-		var nome2: String = m2.get_string(1)
-		var cor: String = String(CORES_FALA.get(nome2, "#ffe9b0"))
+		var nome2: String = m2.get_string(1).strip_edges()
+		var nome_base: String = nome2.split("(", true, 1)[0] \
+			.strip_edges() if "(" in nome2 else nome2
+		var cor: String = String(CORES_FALA.get(nome_base, "#ffe9b0"))
 		_legenda_cor_nome = Color.html(cor)
-		_legenda.text = "[center][color=%s][b]%s[/b][/color]  %s[/center]" % [cor, nome2, _escapar_bbcode(m2.get_string(2))]
-		texto_puro = nome2 + "  " + m2.get_string(2)
+		var cabeca: String = (prefixo + " ") if prefixo != "" else ""
+		_legenda.text = "[center]%s[color=%s][b]%s[/b][/color]  %s[/center]" % [_escapar_bbcode(cabeca), cor, nome2, _escapar_bbcode(m2.get_string(2))]
+		texto_puro = cabeca + nome2 + "  " + m2.get_string(2)
 	elif texto.begins_with("["):
 		_legenda_cor_nome = Color.html("#d8d0be")
 		# Rubrica de cena: itálico, tom mais baixo que a fala.
@@ -1330,7 +1433,7 @@ func mostrar_legenda(texto: String) -> void:
 	_legenda_texto = texto
 	_legenda_alvo = 1.0
 	_legenda_alfa = minf(_legenda_alfa, 0.15)  # entra esmaecendo, sem salto
-	_legenda_painel.modulate.a = _legenda_alfa
+	_escrever_alfa(_legenda_painel, _legenda_alfa)
 	_legenda_painel.visible = true
 	_posicionar()
 
@@ -1351,6 +1454,7 @@ func _ao_interagir() -> void:
 func definir_examinar(texto: String) -> void:
 	if texto == _examinar_texto:
 		return
+	escritas_hud += 1  # QA perf onda 11
 	_examinar_texto = texto
 	if _examinar != null:
 		_examinar.text = texto
@@ -1364,7 +1468,18 @@ func examinar_texto() -> String:
 
 ## HUD minimo de inspecao: nome do objeto + Girar/Devolver.
 ## "" esconde (devolver/pular). Sinais inspecao_girar/devolver.
-func definir_inspecao(texto: String) -> void:
+func definir_inspecao(texto: String,
+		pode_girar: bool = true) -> void:
+	# Girar so na fase examinar: durante pegar/devolver o botao
+	# era decoracao clicavel que nao fazia nada.
+	# Perf (onda 8): estado assentado nao reescreve os
+	# botoes (disabled/modulate sujam o canvas).
+	if pode_girar != _insp_pode_girar_visto:
+		_insp_pode_girar_visto = pode_girar
+		escritas_hud += 1
+		for b: Button in _insp_botoes_girar:
+			b.disabled = not pode_girar
+			b.modulate.a = 1.0 if pode_girar else 0.45
 	if texto == _insp_texto:
 		return
 	_insp_texto = texto
@@ -1388,6 +1503,7 @@ func definir_interacao(texto: String, combate: bool = false) -> void:
 		return  # antes do montar(); o gameplay chama por frame e reaplica
 	if texto == _interagir_texto and combate == _interagir_combate:
 		return  # gameplay chama por frame: sem relayout à toa
+	escritas_hud += 1  # QA perf onda 13: so a mudanca conta
 	_interagir_texto = texto
 	if combate != _interagir_combate:
 		_interagir_combate = combate
@@ -1582,15 +1698,21 @@ func dificuldade_selecionada() -> int:
 
 
 func definir_vibracao_ligada(ligada: bool) -> void:
-	if ligada == _vibracao_ligada:
+	# Perf (onda 15): assentado nao sincroniza seletores
+	# nem conta escrita; so a mudanca conta.
+	if ligada == _vibracao_ligada and escritas_hud > 0:
 		return
+	escritas_hud += 1
 	_vibracao_ligada = ligada
 	_sincronizar_seletores()
 
 
 func definir_tremor_reduzido(reduzido: bool) -> void:
-	if reduzido == _tremor_reduzido:
+	# Perf (onda 15): assentado nao sincroniza seletores
+	# nem conta escrita; so a mudanca conta.
+	if reduzido == _tremor_reduzido and escritas_hud > 0:
 		return
+	escritas_hud += 1
 	_tremor_reduzido = reduzido
 	_sincronizar_seletores()
 
@@ -2182,6 +2304,9 @@ func definir_saude(fracao: float, nivel: String) -> void:
 	var pct: int = clampi(int(round(clampf(fracao, 0.0, 1.0) * 100.0)), 0, 100)
 	if pct == _saude_pct and nivel == _ferimento:
 		return
+	# Perf (onda 16): so a mudanca conta escrita (o dedup
+	# acima ja segurava; agora o QA mede a escrita real).
+	escritas_hud += 1
 	_saude_pct = pct
 	_ferimento = nivel
 	if _linha_ferimento == null:
@@ -2210,6 +2335,7 @@ func definir_contaminacao(fracao: float, faixa: String) -> void:
 	var pct: int = clampi(int(round(clampf(fracao, 0.0, 1.0) * 100.0)), 0, 100)
 	if pct == _contam_pct and faixa == _contam_faixa:
 		return
+	escritas_hud += 1  # QA perf onda 16: so a mudanca
 	# Pulso breve só quando a faixa PIORA pra contaminado/crítico
 	# (mesma leitura do pulso de dano; tick de % não pulsa).
 	var ordem: Dictionary = {"limpo": 0, "exposto": 1,
@@ -2252,6 +2378,7 @@ func definir_arma(nome: String, no_pente: int = 0, reserva: int = 0) -> void:
 	if nome == _arma and no_pente == _arma_pente \
 			and reserva == _arma_reserva and _arma_estado == "":
 		return
+	escritas_hud += 1  # QA perf onda 16: so a mudanca
 	_arma = nome
 	_arma_pente = no_pente
 	_arma_reserva = reserva
@@ -2642,6 +2769,9 @@ func definir_letterbox(ligado: bool) -> void:
 	if is_equal_approx(alvo, _letterbox_alvo) \
 			and is_equal_approx(_letterbox_t, alvo):
 		return  # repetido assentado não acorda a HUD
+	# Perf (onda 12): so a mudanca de verdade conta
+	# escrita; o assentado acima nao acorda nem conta.
+	escritas_hud += 1
 	_letterbox_alvo = alvo
 	_acordar()
 
@@ -2651,6 +2781,7 @@ func definir_fade(alfa: float) -> void:
 	if is_equal_approx(alfa, _fade_alfa) \
 			and (_tween_fade == null or not _tween_fade.is_valid()):
 		return
+	escritas_hud += 1  # QA perf onda 12
 	_fade_alfa = alfa
 	if _tween_fade != null and _tween_fade.is_valid():
 		_tween_fade.kill()
@@ -2664,6 +2795,7 @@ func definir_flash(alfa: float) -> void:
 	if is_equal_approx(alfa, _flash_alfa) \
 			and (_tween_flash == null or not _tween_flash.is_valid()):
 		return
+	escritas_hud += 1  # QA perf onda 12
 	_flash_alfa = alfa
 	if _tween_flash != null and _tween_flash.is_valid():
 		_tween_flash.kill()
@@ -2719,9 +2851,20 @@ func animar_flash(duracao: float = 0.5) -> void:
 ## 439: direcao de quem fala (-1 esquerda, 0 frente, 1 direita),
 ## so aparece com a opcao de acessibilidade ligada (Config).
 func definir_direcao_fala(direcao: float) -> void:
-	_direcao_fala = clampf(direcao, -1.0, 1.0)
+	var nova: float = clampf(direcao, -1.0, 1.0)
+	# Perf (onda 9): direcao assentada nao reescreve o
+	# rotulo nem suja o canvas (chamada por fala/frame).
+	if _direcao_rotulo != null \
+			and signf(nova) == signf(_direcao_fala) \
+			and (absf(nova) > 0.33) == (absf(_direcao_fala) > 0.33) \
+			and _direcao_rotulo.visible == (_direcao_ligada \
+				and _legenda_alvo > 0.5):
+		_direcao_fala = nova
+		return
+	_direcao_fala = nova
 	if _direcao_rotulo == null:
 		return
+	escritas_hud += 1
 	_direcao_rotulo.text = "◀" if _direcao_fala < -0.33 else \
 		("▶" if _direcao_fala > 0.33 else "●")
 	_direcao_rotulo.visible = _direcao_ligada \
@@ -2737,6 +2880,14 @@ func mostrar_som_ambiente(texto: String, direcao: float = 0.0,
 		return
 	var seta: String = "◀ " if direcao < -0.33 else \
 		("▶ " if direcao > 0.33 else "")
+	# Perf (onda 10): mesmo som assentado nao reescreve
+	# o rotulo nem reposiciona; so renova o expira.
+	if texto == _som_texto \
+			and _som_rotulo.visible == _direcao_ligada \
+			and _som_rotulo.text == seta + "[" + texto + "]":
+		_som_restante = maxf(duracao, 0.5)
+		return
+	escritas_hud += 1
 	_som_texto = texto
 	_som_rotulo.text = seta + "[" + texto + "]"
 	_som_rotulo.visible = _direcao_ligada
@@ -2747,9 +2898,17 @@ func mostrar_som_ambiente(texto: String, direcao: float = 0.0,
 
 ## 441: progresso de acao segurada 0..1 (-1 esconde).
 func definir_interacao_progresso(fracao: float) -> void:
+	# Perf (onda 10): progresso assentado nao reescreve
+	# a barra nem reposiciona (chamada por frame).
+	if _progresso_interagir != null \
+			and is_equal_approx(fracao, _progresso_fracao) \
+			and _progresso_interagir.visible == (fracao >= 0.0
+				and _botao_interagir.visible):
+		return
 	_progresso_fracao = fracao
 	if _progresso_interagir == null:
 		return
+	escritas_hud += 1
 	_progresso_interagir.visible = fracao >= 0.0 \
 		and _botao_interagir.visible
 	_progresso_interagir.value = clampf(fracao, 0.0, 1.0)
@@ -2758,7 +2917,13 @@ func definir_interacao_progresso(fracao: float) -> void:
 
 ## 442: analogico canhoto (lado direito; camera vai pro esquerdo).
 func definir_analogico_canhoto(canhoto: bool) -> void:
+	# Perf (onda 14): canhoto assentado nao solta o
+	# analogico nem redesenha (opcao reaplicada por cena
+	# derrubava o dedo no meio do arraste).
+	if canhoto == _analogico_canhoto and escritas_hud > 0:
+		return
 	_analogico_canhoto = canhoto
+	escritas_hud += 1
 	_soltar_analogico()
 	if _analogico != null:
 		_analogico.queue_redraw()
@@ -2767,7 +2932,13 @@ func definir_analogico_canhoto(canhoto: bool) -> void:
 ## 443: opacidade geral da HUD (objetivo/status/botoes/examinar);
 ## legenda nao entra (leitura nao se sacrifica).
 func definir_hud_opacidade(valor: float) -> void:
-	_hud_opacidade = clampf(valor, 0.55, 1.0)
+	# Perf (onda 11): opacidade assentada nao acorda.
+	var nova_opacidade: float = clampf(valor, 0.55, 1.0)
+	if is_equal_approx(nova_opacidade, _hud_opacidade) \
+			and escritas_hud > 0:
+		return
+	_hud_opacidade = nova_opacidade
+	escritas_hud += 1
 	_acordar()
 
 
@@ -2780,8 +2951,15 @@ static func tempo_minimo_legenda(texto: String) -> float:
 
 ## 446: estado digitando do WhatsApp (pontos animados no _process).
 func definir_whats_digitando(digitando: bool) -> void:
+	# Perf (onda 14): digitando assentado nao reseta o
+	# relogio/pontos nem reescreve o status (legenda
+	# reaplica por fala; os pontos nunca avancavam).
+	if digitando == _whats_digitando and escritas_hud > 0:
+		return
 	_whats_digitando = digitando
+	escritas_hud += 1
 	_whats_digitando_t = 0.0
+	_whats_digitando_pontos = 0  # forca a 1a escrita (onda 5)
 	if _whats_status != null and not digitando:
 		_whats_status.text = "online"
 	_acordar()
@@ -2789,6 +2967,16 @@ func definir_whats_digitando(digitando: bool) -> void:
 
 ## 447: examinar com distancia (formata e esmaece longe).
 func definir_examinar_distancia(texto: String, distancia_m: float) -> void:
+	# Perf (onda 11): mesmo texto e mesma distancia
+	# exibida (0,1 m) nao reescrevem nem acordam a HUD
+	# (exploracao chama por scan andando devagar).
+	var dist_exibida: float = snappedf(
+		maxf(distancia_m, 0.0), 0.1)
+	if texto != "" and distancia_m >= 0.0 \
+			and _examinar_texto == "%s · %.1fm" % [texto,
+				dist_exibida]:
+		_examinar_dist_m = distancia_m
+		return
 	_examinar_dist_m = distancia_m
 	if texto == "":
 		definir_examinar("")
@@ -2801,7 +2989,12 @@ func definir_examinar_distancia(texto: String, distancia_m: float) -> void:
 ## 449: paleta daltonismo das barras (azul/laranja/amarelo, nao
 ## vermelho-verde) reaplicando o estado atual.
 func definir_modo_daltonismo(ligado: bool) -> void:
+	# Perf (onda 14): daltonismo assentado nao reaplica
+	# saude/contaminacao (opcao reaplicada por cena).
+	if ligado == _daltonismo and escritas_hud > 0:
+		return
 	_daltonismo = ligado
+	escritas_hud += 1
 	var pct_s: int = _saude_pct
 	_saude_pct = -1
 	definir_saude(float(maxi(pct_s, 0)) / 100.0, _ferimento)
@@ -2811,5 +3004,10 @@ func definir_modo_daltonismo(ligado: bool) -> void:
 ## 450: modo foco (inspecao/janela do cafe): objetivo, status e
 ## pausa somem; legenda e interagir ficam.
 func definir_modo_foco(ativo: bool) -> void:
+	# Perf (onda 11): modo foco assentado nao acorda
+	# (inspecao/janela chamam por cena/frame).
+	if ativo == _modo_foco and escritas_hud > 0:
+		return
 	_modo_foco = ativo
+	escritas_hud += 1
 	_acordar()
