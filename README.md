@@ -677,3 +677,14 @@ pulsos removidos, mão feminina menor, mecha lateral da Marquise
 atrás do ombro (sem pingente marrom solto), barba sem mancha na
 bochecha, gola mais larga/baixa. QA: qa_sofa capturas +
 qa_50b_rostos 19/19. Roteiro intacto.
+
+## Onda 1 das 500: 200 melhorias + casa explorável (2026-12-23)
+
+Voz por personagem/emoção (docs/vozes.md, limite honesto:
+síntese não é dublagem humana), animações/rostos, casa maior à
+noite (3 quartos, garagem, 2º andar, sacada, rua viva, papagaio,
+violão, quadros) e sistemas/câmera/HUD/performance. Abertura:
+Marquise chama, Marley levanta do sofá e o jogador explora a
+casa; pós-janta livre até o café na janela do 2º andar.
+Micro-cutscene de inspeção pulável. Listas numeradas em
+docs/atualizacoes-200-*.md. Roteiro intacto.
