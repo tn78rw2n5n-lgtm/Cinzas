@@ -63,6 +63,7 @@ signal dificuldade_mudou(nivel: int)
 signal legenda_mudou(tamanho: int, fundo: bool)
 signal vibracao_mudou(ligada: bool)
 signal tremor_mudou(reduzido: bool)
+signal opcoes_extras_mudou
 
 const Salvamento := preload("res://scripts/core/salvamento.gd")
 const Validacao := preload("res://scripts/core/validacao.gd")
@@ -80,6 +81,8 @@ const VERSAO_CONFIG: int = 1
 const CHAVES_CONHECIDAS: Array[String] = [
 	"sensibilidade", "volume", "dificuldade", "qualidade", "mostrar_fps",
 	"legenda_tamanho", "legenda_fundo", "vibracao", "reduzir_tremor",
+	"inverter_camera_y", "legenda_contraste", "hud_escala", "brilho",
+	"limite_fps",
 ]
 
 ## Alvo da Automática. 60 = suavidade primeiro (a escala cede antes do
@@ -162,6 +165,21 @@ var vibracao: bool = true
 ## e a respiracao do enquadramento cinematografico (camera_rig le
 ## daqui). Padrao desligado = apresentacao de sempre.
 var reduzir_tremor: bool = false
+## Opcoes extras (Frente D 200): inverter Y da camera, legenda de
+## alto contraste, escala da interface (0/1/2 = 90/100/115%), brilho
+## do grading (0,85-1,15, visual.gd le) e teto de FPS (60 padrao;
+## 30 = bateria/calor, Automática mira o teto escolhido).
+var inverter_camera_y: bool = false
+var legenda_contraste: bool = false
+var hud_escala: int = 1:
+	set(valor):
+		hud_escala = clampi(valor, 0, 2)
+var brilho: float = 1.0:
+	set(valor):
+		brilho = 1.0 if is_nan(valor) else clampf(valor, 0.85, 1.15)
+var limite_fps: int = 60:
+	set(valor):
+		limite_fps = 30 if valor <= 45 else 60
 
 const NOMES_DIFICULDADE: Array[String] = ["Fácil", "Normal", "Difícil"]
 const NOMES_LEGENDA_TAMANHO: Array[String] = ["Pequena", "Normal", "Grande"]
@@ -181,6 +199,10 @@ var _nivel_auto: int = 1
 var _escala_auto: float = 0.85
 var _tempo_avaliacao: float = 0.0
 var _soma_delta: float = 0.0
+var _soma_delta2: float = 0.0  # variancia p/ detectar jank
+var _fxaa_ativo: bool = false
+var _atlas_aplicado: int = -1
+var _timer_salvar: Timer
 var _amostras: int = 0
 var _maior_delta_amostra: float = 0.0
 var _avaliacoes_com_folga: int = 0
@@ -211,6 +233,7 @@ func _init() -> void:
 	eventos.definir_evento(&"legenda_mudou", [TYPE_INT, TYPE_BOOL])
 	eventos.definir_evento(&"vibracao_mudou", [TYPE_BOOL])
 	eventos.definir_evento(&"tremor_mudou", [TYPE_BOOL])
+	eventos.definir_evento(&"opcoes_extras_mudou", [])
 
 
 func _ready() -> void:
@@ -218,7 +241,7 @@ func _ready() -> void:
 	aplicar_volume()
 	# Teto de 60: a tela do iPhone 13 é 60Hz; renderizar acima só esquenta
 	# (menu parado a 120fps em aparelho ProMotion futuro idem).
-	Engine.max_fps = 60
+	Engine.max_fps = limite_fps
 	# Aplica a qualidade depois que a primeira cena existir.
 	call_deferred("aplicar_qualidade")
 
@@ -269,6 +292,11 @@ func _aplicar_dados(dados: Dictionary) -> void:
 	legenda_fundo = Validacao.booleano(dados, "legenda_fundo", legenda_fundo)
 	vibracao = Validacao.booleano(dados, "vibracao", vibracao)
 	reduzir_tremor = Validacao.booleano(dados, "reduzir_tremor", reduzir_tremor)
+	inverter_camera_y = Validacao.booleano(dados, "inverter_camera_y", inverter_camera_y)
+	legenda_contraste = Validacao.booleano(dados, "legenda_contraste", legenda_contraste)
+	hud_escala = Validacao.inteiro(dados, "hud_escala", hud_escala, 0, 2)
+	brilho = Validacao.numero(dados, "brilho", brilho, 0.85, 1.15)
+	limite_fps = Validacao.inteiro(dados, "limite_fps", limite_fps, 30, 60)
 	_dados_extras = {}
 	for chave: Variant in dados.keys():
 		if typeof(chave) == TYPE_STRING and not CHAVES_CONHECIDAS.has(chave):
@@ -288,6 +316,11 @@ func _dados_para_salvar() -> Dictionary:
 	dados["legenda_fundo"] = legenda_fundo
 	dados["vibracao"] = vibracao
 	dados["reduzir_tremor"] = reduzir_tremor
+	dados["inverter_camera_y"] = inverter_camera_y
+	dados["legenda_contraste"] = legenda_contraste
+	dados["hud_escala"] = hud_escala
+	dados["brilho"] = brilho
+	dados["limite_fps"] = limite_fps
 	return dados
 
 
@@ -392,6 +425,102 @@ func definir_reduzir_tremor(reduzido: bool) -> void:
 	eventos.emitir(&"tremor_mudou", [reduzido])
 
 
+## Opcoes extras: persistem e avisam (HUD/camera/visual leem na
+## hora). Repetido = no-op, como as demais definir_*.
+func definir_inverter_camera_y(inverter: bool) -> void:
+	if inverter == inverter_camera_y:
+		return
+	inverter_camera_y = inverter
+	salvar()
+	opcoes_extras_mudou.emit()
+	eventos.emitir(&"opcoes_extras_mudou", [])
+
+
+func definir_legenda_contraste(alto: bool) -> void:
+	if alto == legenda_contraste:
+		return
+	legenda_contraste = alto
+	salvar()
+	opcoes_extras_mudou.emit()
+	eventos.emitir(&"opcoes_extras_mudou", [])
+
+
+func definir_hud_escala(nivel: int) -> void:
+	nivel = clampi(nivel, 0, 2)
+	if nivel == hud_escala:
+		return
+	hud_escala = nivel
+	salvar()
+	opcoes_extras_mudou.emit()
+	eventos.emitir(&"opcoes_extras_mudou", [])
+
+
+func definir_brilho(valor: float) -> void:
+	valor = clampf(valor, 0.85, 1.15) if is_finite(valor) else 1.0
+	if is_equal_approx(valor, brilho):
+		return
+	brilho = valor
+	salvar_agendado()
+	opcoes_extras_mudou.emit()
+	eventos.emitir(&"opcoes_extras_mudou", [])
+
+
+## Teto de FPS 30/60: vale ja (respeitando economia de tela) e a
+## Automatica passa a mirar o teto (30 = escala sobe, calor desce).
+func definir_limite_fps(fps: int) -> void:
+	fps = 30 if fps <= 45 else 60
+	if fps == limite_fps:
+		return
+	limite_fps = fps
+	Engine.max_fps = mini(limite_fps, 30) if _economia_tela else limite_fps
+	salvar()
+	opcoes_extras_mudou.emit()
+	eventos.emitir(&"opcoes_extras_mudou", [])
+
+
+## Volta todas as opcoes ao padrao (qualidade Automática inclusa),
+## persiste uma vez e avisa todos os ouvintes.
+func restaurar_padroes() -> void:
+	sensibilidade = PADRAO_SENSIBILIDADE
+	volume = PADRAO_VOLUME
+	dificuldade = 1
+	qualidade = 3
+	legenda_tamanho = 1
+	legenda_fundo = true
+	vibracao = true
+	reduzir_tremor = false
+	inverter_camera_y = false
+	legenda_contraste = false
+	hud_escala = 1
+	brilho = 1.0
+	limite_fps = 60
+	Engine.max_fps = mini(limite_fps, 30) if _economia_tela else limite_fps
+	aplicar_volume()
+	aplicar_qualidade()
+	salvar()
+	dificuldade_mudou.emit(dificuldade)
+	legenda_mudou.emit(legenda_tamanho, legenda_fundo)
+	vibracao_mudou.emit(vibracao)
+	tremor_mudou.emit(reduzir_tremor)
+	opcoes_extras_mudou.emit()
+
+
+## Salvar coalescido p/ sliders: arrastar sensibilidade/volume/
+## brilho gerava uma escrita atomica+backup por passo do slider.
+## Agenda 0,4 s apos a ultima chamada; fechar opcoes chama salvar()
+## direto e garante. Fora da arvore, salva na hora.
+func salvar_agendado() -> void:
+	if not is_inside_tree():
+		salvar()
+		return
+	if _timer_salvar == null:
+		_timer_salvar = Timer.new()
+		_timer_salvar.one_shot = true
+		_timer_salvar.timeout.connect(salvar)
+		add_child(_timer_salvar)
+	_timer_salvar.start(0.4)
+
+
 ## Vibracao curta por evento de gameplay (pisada/impacto/grave), com
 ## cooldown proprio por tipo pra pisada nao virar vibracao continua e
 ## impacto repetido nao empilhar. Respeita a opcao `vibracao`.
@@ -429,7 +558,7 @@ func definir_economia_tela(ativa: bool, fps: int = 30) -> void:
 			or Engine.max_fps == clampi(fps, 15, 60)):
 		return
 	_economia_tela = ativa
-	Engine.max_fps = clampi(fps, 15, 60) if ativa else 60
+	Engine.max_fps = mini(clampi(fps, 15, 60), limite_fps) if ativa else limite_fps
 
 
 func economia_tela_ativa() -> bool:
@@ -470,6 +599,7 @@ func _sincronizar_modo() -> void:
 		_escala_auto = 0.85
 		_tempo_avaliacao = 0.0
 		_soma_delta = 0.0
+		_soma_delta2 = 0.0
 		_amostras = 0
 		_maior_delta_amostra = 0.0
 		_avaliacoes_com_folga = 0
@@ -482,13 +612,22 @@ func _sincronizar_modo() -> void:
 func _aplicar_viewport(escala: float) -> void:
 	var raiz: Viewport = get_tree().root
 	raiz.scaling_3d_scale = escala
+	# Mipmap bias acompanha a escala: upscale borra, bias negativo
+	# moderado devolve detalhe de rua/parede sem cintilar (teto -0,35).
+	raiz.texture_mipmap_bias = clampf(log(escala) / log(2.0) * 0.5, -0.35, 0.0)
 	# FSR1 só na faixa onde compensa (ver cabeçalho); resto bilinear.
 	if USAR_FSR and escala >= 0.7 and escala < 0.98:
 		raiz.scaling_3d_mode = Viewport.SCALING_3D_MODE_FSR
 	else:
 		raiz.scaling_3d_mode = Viewport.SCALING_3D_MODE_BILINEAR
 	# Rede de segurança: escala muito baixa troca MSAA por FXAA.
-	if escala < 0.6:
+	# Histerese 0,58/0,62: escala pairando em 0,60 nao alterna
+	# MSAA<->FXAA (realoca buffers e muda a borda) a cada avaliacao.
+	if escala < 0.58:
+		_fxaa_ativo = true
+	elif escala > 0.62:
+		_fxaa_ativo = false
+	if _fxaa_ativo:
 		raiz.msaa_3d = Viewport.MSAA_DISABLED
 		raiz.screen_space_aa = Viewport.SCREEN_SPACE_AA_FXAA
 	else:
@@ -509,7 +648,9 @@ func aplicar_qualidade() -> void:
 	_aplicar_viewport(escala)
 	# Atlas de sombra em runtime (não exige reiniciar): Baixa/Média 1024
 	# corta o passe de sombra pela metade em banda; Alta 2048.
-	RenderingServer.directional_shadow_atlas_set_size(SOMBRA_ATLAS[nivel], true)
+	if _atlas_aplicado != SOMBRA_ATLAS[nivel]:
+		_atlas_aplicado = SOMBRA_ATLAS[nivel]
+		RenderingServer.directional_shadow_atlas_set_size(_atlas_aplicado, true)
 	# Atlas posicional (spot do farol no menu): 1024 basta, 2048 é luxo.
 	# Atlas posicional 1024 (o padrão mobile é 2048; só o spot do farol
 	# usa, e só na Alta). Quadrantes são ProjectSettings, não runtime.
@@ -610,6 +751,7 @@ func _process(delta: float) -> void:
 		# Hitch de carregamento/build, não custo de render: reseta a
 		# janela em vez de despencar a escala por um frame só.
 		_soma_delta = 0.0
+		_soma_delta2 = 0.0
 		_amostras = 0
 		_maior_delta_amostra = 0.0
 		_avaliacoes_com_folga = 0
@@ -620,6 +762,7 @@ func _process(delta: float) -> void:
 	if _tempo_avaliacao < AQUECIMENTO_AUTO:
 		return
 	_soma_delta += delta_real
+	_soma_delta2 += delta_real * delta_real
 	_amostras += 1
 	_maior_delta_amostra = maxf(_maior_delta_amostra, delta_real)
 	if _soma_delta < INTERVALO_AVALIACAO_AUTO:
@@ -633,23 +776,36 @@ func _process(delta: float) -> void:
 			/ maxf(_soma_delta - _maior_delta_amostra, 0.001)
 	else:
 		fps_medio = float(_amostras) / maxf(_soma_delta, 0.001)
+	var _soma_delta_janela: float = _soma_delta
+	var _soma_delta2_janela: float = _soma_delta2
+	var _amostras_janela: int = _amostras
 	_soma_delta = 0.0
+	_soma_delta2 = 0.0
 	_amostras = 0
 	_maior_delta_amostra = 0.0
 	var escala_antes: float = _escala_auto
-	if fps_medio < FPS_DESCER_AUTO:
-		# Desce rápido (protege FPS/calor): passo proporcional à queda,
-		# já na primeira avaliação ruim (0,5s).
-		var queda: float = clampf((FPS_ALVO_AUTO - fps_medio) / FPS_ALVO_AUTO, 0.05, 0.2)
-		_escala_auto = clampf(_escala_auto - queda, ESCALA_MIN_AUTO, ESCALA_MAX_AUTO)
+	# Jank: media boa com variancia alta = engasgos visiveis (frame
+	# de 8ms + frame de 25ms). Coeficiente de variacao > 0,55 desce
+	# um passo curto mesmo com FPS medio no alvo.
+	var media_delta: float = _soma_delta_janela / maxf(float(_amostras_janela), 1.0)
+	var var_delta: float = maxf(_soma_delta2_janela / maxf(float(_amostras_janela), 1.0) - media_delta * media_delta, 0.0)
+	var cv: float = sqrt(var_delta) / maxf(media_delta, 0.0001)
+	var alvo_fps: float = float(limite_fps)
+	if fps_medio < alvo_fps - 4.0 or (cv > 0.55 and fps_medio < alvo_fps + 2.0):
+		var queda: float = clampf((alvo_fps - fps_medio) / alvo_fps, 0.03, 0.2)
+		if cv > 0.55 and fps_medio >= alvo_fps - 4.0:
+			queda = 0.03
+		# Quantiza em 0,01: passo arbitrario realocava o buffer 3D
+		# por diferenca invisivel; grade de 1% e o menor util.
+		_escala_auto = snappedf(clampf(_escala_auto - queda, ESCALA_MIN_AUTO, ESCALA_MAX_AUTO), 0.01)
 		_avaliacoes_com_folga = 0
-	elif fps_medio > FPS_SUBIR_AUTO:
+	elif fps_medio > alvo_fps - 1.5 and cv <= 0.55:
 		# No teto do vsync não dá pra saber a folga: sobe devagar, só com
 		# folga sustentada (4 avaliações = 2s), passo pequeno.
 		_avaliacoes_com_folga += 1
 		if _avaliacoes_com_folga >= AVALIACOES_PARA_SUBIR:
-			_escala_auto = clampf(_escala_auto + PASSO_SUBIR_AUTO,
-				ESCALA_MIN_AUTO, ESCALA_MAX_AUTO)
+			_escala_auto = snappedf(clampf(_escala_auto + PASSO_SUBIR_AUTO,
+				ESCALA_MIN_AUTO, ESCALA_MAX_AUTO), 0.01)
 			_avaliacoes_com_folga = 0
 	else:
 		_avaliacoes_com_folga = 0

@@ -128,6 +128,18 @@ var _deriva_atual: Vector3 = Vector3.ZERO
 var _alvo_deriva_atual: Vector3 = Vector3.ZERO
 var _fov_de: float = 46.0
 var _fov_para: float = 46.0
+# Exploracao livre da casa (2026-12-23): entre a chamada da
+# Marquise e o jantar, e pos-janta ate o cafe na janela do 2o
+# andar. Roteiro/falas intactos: o diretor pausa, o jogador
+# explora, e o proximo passo do roteiro retoma igual.
+var _explorando_casa: bool = false
+var _exploracao_antes_feita: bool = false
+var _exploracao_pos_feita: bool = false
+var _pos_janta: bool = false
+var _com_cafe: bool = false
+var _inspecao_t: float = 0.0
+var _inspecao_no: Node3D
+var _cafe_cutscene_t: float = 0.0
 var _gestos: Array = []
 var _agendadas: Array = []
 var _fade_vel: float = 0.55
@@ -472,9 +484,10 @@ func _montar_audio() -> void:
 	# Sons posicionais (contaminado/tiro/impacto/interação no mundo).
 	_sons_espaciais = Audio.criar_sons_espaciais()
 	add_child(_sons_espaciais)
-	# Voz sintética provisória por personagem (Frente AB): vocaliza a
-	# legenda e termina antes dela sair; WhatsApp/TV/rubrica recusam
-	# dentro do próprio sistema. Ducking continua do gameplay.
+	# Voz sintética provisória por personagem (Frente AB + A/200):
+	# vocaliza a legenda e termina antes dela sair; WhatsApp/rubrica
+	# recusam, TV/jornalista vocaliza broadcast, [rádio] abafa.
+	# Ducking continua do gameplay.
 	_voz_dialogo = Audio.criar_voz_dialogo()
 	add_child(_voz_dialogo)
 	_voz_dialogo.definir_qualidade(Config.nivel_atual())
@@ -483,7 +496,8 @@ func _montar_audio() -> void:
 
 
 ## Emoção da voz quando a encenação já a declara (expr_* do passo);
-## sem marcador, neutro — grito em CAIXA ALTA o sintetizador já lê.
+## sem marcador, neutro aqui — quem toca infere do texto da legenda
+## (_emocao_resolvida). Roteiro intacto: a voz interpreta, não edita.
 func _emocao_da_acao(acao: String) -> String:
 	if "expr_medo" in acao:
 		return "medo"
@@ -491,7 +505,27 @@ func _emocao_da_acao(acao: String) -> String:
 		return "tristeza"
 	if "expr_raiva" in acao:
 		return "raiva"
+	if "expr_alegria" in acao:
+		return "alegria"
+	if "expr_surpresa" in acao:
+		return "surpresa"
+	if "expr_carinho" in acao:
+		return "carinho"
+	if "expr_cansaco" in acao:
+		return "cansaco"
+	if "expr_urgencia" in acao:
+		return "urgencia"
 	return "neutro"
+
+
+## Emoção final da fala: declarada pela encenação manda; neutra
+## infere do texto/momento (léxico + pontuação no audio_sintetico).
+## Pré-aquecer, tocar e envelope resolvem igual — cache e boca
+## batem com a voz que toca.
+func _emocao_resolvida(legenda: String, emocao: String) -> String:
+	if emocao != "" and emocao != "neutro":
+		return emocao
+	return Audio.emocao_inferida(legenda)
 
 
 ## Para a voz ao pular/interromper: fade limpo, nada vaza pra cena
@@ -505,7 +539,8 @@ func _parar_voz() -> void:
 
 
 ## Corpo em cena de quem fala na legenda, ou null sem boca:
-## WhatsApp/TV/rubrica (personagem_da_legenda recusa), rádio (voz
+## WhatsApp/rubrica (personagem_da_legenda recusa), TV (voz vem do
+## aparelho, sem corpo), rádio (voz
 ## sem corpo em cena) e contaminado (sem corpo único). Família só
 ## no prólogo — depois ela está escondida e a voz é do rádio.
 func _corpo_falante(legenda: String) -> Node:
@@ -533,6 +568,7 @@ func _corpo_falante(legenda: String) -> Node:
 ## vazio = sem envelope, boca procedural.
 func _envelope_da_voz(legenda: String, duracao: float,
 		emocao: String) -> PackedFloat32Array:
+	emocao = _emocao_resolvida(legenda, emocao)
 	var chave: String = "%s|%.1f|%s|%d" % [legenda,
 		snappedf(duracao, 0.1), emocao, Config.nivel_atual()]
 	if _boca_cache.has(chave):
@@ -569,6 +605,7 @@ func _envelope_da_voz(legenda: String, duracao: float,
 ## que a legenda entra, como a síntese já fazia).
 func _preaquecer_voz_boca(legenda: String, duracao: float,
 		emocao: String) -> void:
+	emocao = _emocao_resolvida(legenda, emocao)
 	Audio.preaquecer_voz("", legenda, duracao, emocao,
 		Config.nivel_atual())
 	if _corpo_falante(legenda) != null:
@@ -582,6 +619,7 @@ func _preaquecer_voz_boca(legenda: String, duracao: float,
 ## fim da voz/intervalo/pular (ver _desligar_boca).
 func _tocar_voz_com_boca(legenda: String, duracao: float,
 		emocao: String = "neutro") -> void:
+	emocao = _emocao_resolvida(legenda, emocao)
 	_desligar_boca()
 	if _voz_dialogo == null:
 		return
@@ -2506,7 +2544,181 @@ func _processar_prologo(delta: float) -> void:
 	elif _em_intervalo_prologo:
 		_intervalo_prologo_restante -= delta
 		if _intervalo_prologo_restante <= 0.0:
-			_proximo_passo()
+			var legenda_feita: String = String(_passos[_passo_i][1])
+			if not _exploracao_antes_feita and legenda_feita.begins_with("MARLEY: Meu Deus"):
+				_exploracao_antes_feita = true
+				_iniciar_exploracao(false)
+			elif not _exploracao_pos_feita and "termina o jantar" in legenda_feita:
+				_exploracao_pos_feita = true
+				_iniciar_exploracao(true)
+			else:
+				_proximo_passo()
+
+
+
+## --- Exploracao livre da casa (antes do jantar / pos-janta) ---
+func _iniciar_exploracao(pos_janta: bool) -> void:
+	_explorando_casa = true
+	_pos_janta = pos_janta
+	_hud.mostrar_legenda("")
+	_hud.definir_letterbox(false)
+	_definir_cutscene_otim(false)
+	_sentar_ator("marley", false)
+	_marley.set_physics_process(true)
+	_marley.set("controle_ativo", true)
+	_marley.velocity = Vector3.ZERO
+	if _corpo_marley != null:
+		_corpo_marley.set("explorando", true)
+		_corpo_marley.set("falando", false)
+		_corpo_marley.set("gesticulando", false)
+	_rig.definir_yaw(_marley.rotation.y + PI)
+	for no_cam: Node in _rig.find_children("*", "Camera3D", true, false):
+		(no_cam as Camera3D).current = true
+	if pos_janta:
+		_definir_objetivo("Pega um cafe na cozinha e sobe pra ver a noite da janela.")
+	else:
+		_definir_objetivo("A comida ta na mesa. Explora a casa ou vai jantar.")
+
+
+func _terminar_exploracao() -> void:
+	_explorando_casa = false
+	_inspecao_t = 0.0
+	_inspecao_no = null
+	if _corpo_marley != null:
+		_corpo_marley.set("explorando", false)
+	_marley.set_physics_process(false)
+	_marley.set("controle_ativo", false)
+	_marley.velocity = Vector3.ZERO
+	_hud.mostrar_interagir("")
+	_definir_objetivo("")
+	_hud.definir_letterbox(true)
+	if _cam_cut != null:
+		_cam_cut.current = true
+	_definir_cutscene_otim(true, _corpo_marley)
+	if not _pos_janta:
+		# Volta pro ponto exato de onde o roteiro continua.
+		_marley.position = Vector3(0.15, 0, -10.15)
+		_marley.rotation.y = 2.55
+	_proximo_passo()
+
+
+func _inspecionavel_perto() -> Node3D:
+	var melhor: Node3D = null
+	var melhor_d: float = 1.7
+	for no: Node in get_tree().get_nodes_in_group("inspecionaveis_casa"):
+		var n3 := no as Node3D
+		if n3 == null or not n3.visible:
+			continue
+		var d: float = _marley.global_position.distance_to(n3.global_position)
+		if d < melhor_d:
+			melhor_d = d
+			melhor = n3
+	return melhor
+
+
+func _processar_exploracao(delta: float) -> void:
+	_gestos_aplicar(delta)
+	if _cafe_cutscene_t > 0.0:
+		_cafe_cutscene_t -= delta
+		if _cafe_cutscene_t <= 0.0:
+			_hud.definir_letterbox(false)
+			_terminar_exploracao()
+		return
+	if _inspecao_t > 0.0:
+		_inspecao_t -= delta
+		if _inspecao_t <= 0.0:
+			_encerrar_inspecao()
+		return
+	var perto: Node3D = _inspecionavel_perto()
+	var pos: Vector3 = _marley.global_position
+	if not _pos_janta and pos.distance_to(Vector3(2.3, 0, -12.55)) < 1.5:
+		_hud.mostrar_interagir("Sentar pra jantar")
+	elif _pos_janta and not _com_cafe and pos.distance_to(Vector3(3.1, 0, -13.4)) < 1.8:
+		_hud.mostrar_interagir("Pegar cafe")
+	elif _pos_janta and _com_cafe and _perto_janela_ampla():
+		_hud.mostrar_interagir("Ver a noite")
+	elif perto != null:
+		_hud.mostrar_interagir("Examinar " + String(perto.get_meta("nome_exibicao", "objeto")))
+	else:
+		_hud.mostrar_interagir("")
+
+
+func _perto_janela_ampla() -> bool:
+	var janela: Node = _mundo.find_child("JanelaAmplaSegundoAndar", true, false)
+	if janela is Node3D:
+		return _marley.global_position.distance_to((janela as Node3D).global_position) < 2.2
+	return _marley.global_position.y > 2.4
+
+
+func _interagir_exploracao() -> void:
+	if _cafe_cutscene_t > 0.0:
+		_cafe_cutscene_t = 0.01  # pulavel
+		return
+	if _inspecao_t > 0.0:
+		_encerrar_inspecao()  # devolver/pular
+		return
+	var pos: Vector3 = _marley.global_position
+	if not _pos_janta and pos.distance_to(Vector3(2.3, 0, -12.55)) < 1.5:
+		_terminar_exploracao()
+		return
+	if _pos_janta and not _com_cafe and pos.distance_to(Vector3(3.1, 0, -13.4)) < 1.8:
+		_com_cafe = true
+		_animacao("marley", "pegar_xicara")
+		_definir_objetivo("Sobe pro segundo andar, ate a janela.")
+		return
+	if _pos_janta and _com_cafe and _perto_janela_ampla():
+		# Cutscene do cafe: so comeca aqui, na janela.
+		_cafe_cutscene_t = 7.0
+		_marley.set("controle_ativo", false)
+		_hud.definir_letterbox(true)
+		_hud.mostrar_interagir("Pular")
+		_definir_objetivo("")
+		_animacao("marley", "janela_apoiar")
+		_animacao("marley", "beber_cafe_paisagem")
+		return
+	var perto: Node3D = _inspecionavel_perto()
+	if perto != null:
+		_iniciar_inspecao(perto)
+
+
+func _iniciar_inspecao(no: Node3D) -> void:
+	_inspecao_no = no
+	_inspecao_t = 3.2
+	_marley.set("controle_ativo", false)
+	var tipo: String = String(no.get_meta("tipo_inspecao", "objeto"))
+	var nome: String = String(no.get_meta("nome_exibicao", "Objeto"))
+	if _rig.has_method("definir_inspecao"):
+		_rig.definir_inspecao(true, no.global_position + Vector3(0, 0.25, 0))
+	if _hud.has_method("definir_inspecao"):
+		_hud.definir_inspecao(nome)
+	match tipo:
+		"violao":
+			_animacao("marley", "pegar_violao")
+			_tocar_extra(Audio.tocar_violao("arpejo"), -12.0)
+		"papagaio":
+			_animacao("marley", "papagaio_mao")
+			_tocar_extra(Audio.papagaio_reagir("aproximar"), -12.0)
+		"quadro", "foto":
+			_animacao("marley", "examinar_quadro")
+			_tocar_extra(Audio.inspecao_som("pegar", "foto"), -16.0)
+		_:
+			_animacao("marley", "inspecionar_objeto")
+			_tocar_extra(Audio.inspecao_som("pegar", "madeira"), -16.0)
+	var texto: String = String(no.get_meta("texto_exame", ""))
+	if texto != "":
+		_hud.mostrar_legenda(texto)
+
+
+func _encerrar_inspecao() -> void:
+	_inspecao_t = 0.0
+	_inspecao_no = null
+	if _rig.has_method("definir_inspecao"):
+		_rig.definir_inspecao(false)
+	if _hud.has_method("definir_inspecao"):
+		_hud.definir_inspecao("")
+	_hud.mostrar_legenda("")
+	_tocar_extra(Audio.inspecao_som("devolver", "madeira"), -18.0)
+	_marley.set("controle_ativo", true)
 
 
 ## Pós-prólogo compartilhado (fim natural, Pular ou restauração de
@@ -2939,6 +3151,9 @@ func _atualizar_interacao() -> void:
 
 
 func _interagir() -> void:
+	if _etapa == Etapa.PROLOGO and _explorando_casa:
+		_interagir_exploracao()
+		return
 	if _etapa == Etapa.PROLOGO:
 		_terminar_prologo()
 		return
@@ -3316,7 +3531,9 @@ func _process(delta: float) -> void:
 	# respiro anterior — a legenda fica o tempo do roteiro na tela.
 	# 0,05s = piso de 20fps; acima disso o delta passa intacto.
 	var delta_cena: float = minf(delta, 0.05 * Engine.time_scale)
-	if _etapa == Etapa.PROLOGO:
+	if _etapa == Etapa.PROLOGO and _explorando_casa:
+		_processar_exploracao(delta)
+	elif _etapa == Etapa.PROLOGO:
 		_processar_prologo(delta_cena)
 	_fade_atual = move_toward(_fade_atual, _fade_alvo, delta * _fade_vel)
 	_hud.definir_fade(_fade_atual)

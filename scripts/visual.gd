@@ -59,6 +59,10 @@ static func aplicar_qualidade(nivel_novo: int) -> void:
 	# Nivel vigente p/ quem consultar nivel() depois (texturas novas ja
 	# nascem no tamanho certo; as cacheadas nao sao refeitas).
 	_nivel_textura = clampi(nivel_novo, 0, 2)
+	# Poda materiais mortos (cena trocou): lista nao cresce sem fim
+	# nem segura referencia entre eras.
+	_materiais_parallax = _materiais_parallax.filter(
+		func(m: Variant) -> bool: return is_instance_valid(m))
 	for m: StandardMaterial3D in _materiais_parallax:
 		m.heightmap_enabled = nivel_novo > 0
 		m.heightmap_deep_parallax = nivel_novo >= 2
@@ -103,6 +107,77 @@ static func _registrar(nome: String, m: BaseMaterial3D, parallax: bool) -> void:
 ## mexe em directional_shadow_max_distance nem em shadow_enabled.
 ## Sem alocacao por frame: perfil e Dictionary montado so na troca de
 ## era/qualidade.
+## Brilho do jogador (Config.brilho 0,85-1,15): multiplica a
+## exposicao do perfil. Lido na troca de era/qualidade (sem custo
+## por frame); sem Config, 1,0.
+static func _brilho_config() -> float:
+	var arvore: SceneTree = Engine.get_main_loop() as SceneTree
+	if arvore != null and arvore.root != null:
+		var cfg: Node = arvore.root.get_node_or_null("Config")
+		if cfg != null and "brilho" in cfg:
+			return clampf(float(cfg.get("brilho")), 0.85, 1.15)
+	return 1.0
+
+
+## Mistura dois perfis de atmosfera (transicao de era/comodo sem
+## salto de grading): numeros e cores interpolam, bool vira no
+## meio, Vector3 interpola. t 0..1.
+static func misturar_perfis(a: Dictionary, b: Dictionary,
+		t: float) -> Dictionary:
+	t = clampf(t, 0.0, 1.0)
+	var saida: Dictionary = {}
+	for chave: Variant in a.keys():
+		var va: Variant = a[chave]
+		var vb: Variant = b.get(chave, va)
+		if va is Color and vb is Color:
+			saida[chave] = (va as Color).lerp(vb as Color, t)
+		elif va is Vector3 and vb is Vector3:
+			saida[chave] = (va as Vector3).lerp(vb as Vector3, t)
+		elif (va is float or va is int) and (vb is float or vb is int):
+			saida[chave] = lerpf(float(va), float(vb), t)
+		elif va is bool:
+			saida[chave] = bool(vb) if t >= 0.5 else bool(va)
+		else:
+			saida[chave] = va
+	return saida
+
+
+## Contagem/bytes dos caches + limpeza sob pressao de memoria
+## (textura/material recria sob demanda; nos vivos seguram a
+## propria referencia, limpar so solta a do cache).
+static func estado_cache() -> Dictionary:
+	return {"texturas": _cache_texturas.size(),
+		"materiais": _cache_materiais.size(),
+		"bytes_texturas_est": bytes_texturas_estimados()}
+
+
+static func limpar_cache() -> int:
+	var total: int = _cache_texturas.size() + _cache_materiais.size()
+	_cache_texturas.clear()
+	_cache_materiais.clear()
+	_cache_malhas.clear()
+	_registro.clear()
+	return total
+
+
+## Luz de destaque da inspecao (foto/violao/papagaio/quadro):
+## omni curta e quente, sem sombra (barata, nao entra no orcamento
+## de sombras posicionais). Quem chama remove ao devolver o objeto.
+static func luz_destaque(pai: Node, posicao: Vector3,
+		cor: Color = Color(1.0, 0.88, 0.70)) -> OmniLight3D:
+	var luz := OmniLight3D.new()
+	luz.name = "LuzDestaqueInspecao"
+	luz.light_color = cor
+	luz.light_energy = 0.85
+	luz.omni_range = 2.2
+	luz.omni_attenuation = 1.4
+	luz.shadow_enabled = false
+	luz.position = posicao
+	if pai != null:
+		pai.add_child(luz)
+	return luz
+
+
 static func perfil_atmosfera(era: String, nivel_q: int) -> Dictionary:
 	var n: int = clampi(nivel_q, 0, 2)
 	var fator_fog: float = [1.12, 1.0, 0.9][n]
@@ -139,6 +214,39 @@ static func perfil_atmosfera(era: String, nivel_q: int) -> Dictionary:
 				"frio_cor": Color(0.45, 0.58, 0.85), "frio_energia": 0.07,
 				"rebote_rot": Vector3(58.0, -24.0, 0.0),
 				"rebote_cor": Color(0.85, 0.62, 0.42), "rebote_energia": 0.0,
+			}
+		"casa_noite":
+			# Casa maior a noite (prologo expandido): interior quente
+			# de plafom/abajur sobre azul de janela; sem fog, exposicao
+			# um fio acima do "antes" p/ comodo longe da luz nao virar
+			# preto, saturacao viva (a vida antes), glow contido so
+			# p/ lampada/TV. Quem ilumina sao as omnis por comodo
+			# (orcamento de luzes da otimizacao); ambiente segura o
+			# preto sem achatar.
+			return {
+				"ceu_topo": Color(0.04, 0.06, 0.13),
+				"ceu_horizonte": Color(0.13, 0.17, 0.28),
+				"ceu_curva": 0.09, "ceu_energia": 0.85,
+				"chao_fundo": Color(0.05, 0.04, 0.04),
+				"chao_horizonte": Color(0.11, 0.10, 0.09),
+				"chao_curva": 0.06, "sol_angulo": 10.0, "sol_curva": 0.05,
+				"ambiente_energia": 0.40, "ambiente_ceu": 0.25,
+				"ambiente_cor": Color(0.60, 0.56, 0.50),
+				"fog": false, "fog_cor": Color(0.66, 0.58, 0.48),
+				"fog_energia": 0.94, "fog_espalha": 0.3,
+				"fog_densidade": 0.004 * fator_fog, "fog_ceu": 0.42,
+				"fog_altura": 6.5, "fog_altura_densidade": 0.01,
+				"exposicao": 1.12, "branco": 1.22,
+				"glow_intensidade": [0.0, 0.16, 0.20][n],
+				"glow_forca": 0.62, "glow_bloom": [0.0, 0.014, 0.02][n],
+				"brilho": 1.02, "contraste": 1.02, "saturacao": 0.96,
+				"sol_rot": Vector3(-52.0, -25.0, 0.0),
+				"sol_cor": Color(0.65, 0.75, 1.0), "sol_energia": 0.25,
+				"sombra_opacidade": 1.0, "sombra_blur": blur,
+				"frio_rot": Vector3(-42.0, 132.0, 0.0),
+				"frio_cor": Color(0.45, 0.58, 0.85), "frio_energia": 0.09,
+				"rebote_rot": Vector3(58.0, -24.0, 0.0),
+				"rebote_cor": Color(0.85, 0.62, 0.42), "rebote_energia": 0.06,
 			}
 		"menu":
 			return {
@@ -231,7 +339,7 @@ static func aplicar_atmosfera(env: Environment, ceu_mat: ProceduralSkyMaterial,
 		env.fog_height = p["fog_altura"]
 		env.fog_height_density = p["fog_altura_densidade"]
 		env.tonemap_mode = Environment.TONE_MAPPER_ACES
-		env.tonemap_exposure = p["exposicao"]
+		env.tonemap_exposure = float(p["exposicao"]) * _brilho_config()
 		env.tonemap_white = p["branco"]
 		env.glow_enabled = nivel_q > 0
 		env.glow_intensity = p["glow_intensidade"]

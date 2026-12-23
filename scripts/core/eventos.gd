@@ -33,6 +33,7 @@ const PROFUNDIDADE_MAX: int = 16
 var _tipos: Dictionary = {}       # StringName -> Array[int]
 var _ouvintes: Dictionary = {}    # StringName -> Array[Callable]
 var _profundidade: int = 0
+var _uma_vez: Dictionary = {}  # Callable -> true
 
 
 ## Declara um evento e o esquema dos argumentos ([param tipos] é um
@@ -79,6 +80,15 @@ func assinar(nome: StringName, ouvinte: Callable) -> bool:
 
 
 ## Remove a assinatura. Retorna true se havia o que remover.
+## Assina p/ uma emissao so (ex.: primeiro checkpoint, fim do
+## aquecimento): desassina sozinho depois de chamado.
+func assinar_uma_vez(nome: StringName, ouvinte: Callable) -> bool:
+	if not assinar(nome, ouvinte):
+		return false
+	_uma_vez[ouvinte] = true
+	return true
+
+
 func desassinar(nome: StringName, ouvinte: Callable) -> bool:
 	if not _ouvintes.has(nome):
 		return false
@@ -109,7 +119,11 @@ func emitir(nome: StringName, argumentos: Array = []) -> int:
 		if ouvinte.is_valid():
 			ouvinte.callv(argumentos)
 			chamados += 1
+			if _uma_vez.has(ouvinte):
+				_uma_vez.erase(ouvinte)
+				desassinar(nome, ouvinte)
 		else:
+			_uma_vez.erase(ouvinte)
 			desassinar(nome, ouvinte)
 	_profundidade -= 1
 	return chamados

@@ -378,6 +378,31 @@ var _conv_para: Dictionary = {}
 var _perna_bounce_t: float = 5.0  # balanço episódico da perna sentada
 var _perna_bounce_k: float = 0.0
 var _esc_cache: Dictionary = {}
+# --- Frente 200: interacao casa + animacao natural + facial close ---
+var explorando: bool = false  # olhar ao redor explorando a casa
+var queda_visual: float = 0.0  # player: <0 caindo, >0 subindo (m/s)
+var _pouso_t: float = 99.0
+var _pouso_forca: float = 0.0
+var _arranque: float = 0.0
+var _parada_pos: float = 0.0
+var _parada_vel: float = 0.0
+var _v_ant200: float = 0.0
+var _curva_lag: float = 0.0
+var _escuta_t: float = 2.0
+var _escuta_k: float = 0.0
+var _fala_prepara: float = 0.0
+var _falando_ant: bool = false
+var _micro_passo_t: float = 6.0
+var _micro_passo_k: float = 0.0
+var _cruza_t: float = 5.0
+var _cruza_k: float = 0.0
+var _cel_duas: float = 0.0
+var _cel_t: float = 4.0
+var _explora_t: float = 0.0
+var _explora_alvo: Vector2 = Vector2.ZERO
+var _explora_atual: Vector2 = Vector2.ZERO
+var _pecas_200: Dictionary = {}  # nome -> [no, pos_base, esc_base]
+var _engole_k: float = 0.0
 
 
 # ------------------------------------------------- API Frente F
@@ -781,6 +806,11 @@ func _gesto_diretor(valor: String) -> void:
 	_gesto_dir_tipo = valor
 	_gesto_dir_t = 0.0
 	_gesto_dir_dur = 1.7
+	match valor:
+		"reagir_susto": _gesto_dir_dur = 1.1
+		"reagir_ternura": _gesto_dir_dur = 2.4
+		"reagir_riso": _gesto_dir_dur = 1.9
+		"reagir_chamado_gesto": _gesto_dir_dur = 1.4
 
 
 ## Olhar pra outro ator da cena pelo nome do roteiro: resolve o nó
@@ -831,6 +861,15 @@ func aplicar_impacto(dir_local: Vector2, forca: float) -> void:
 ## (+ sobe, - desce, até ~0,36m) e a perna que lidera levanta na
 ## medida (subir) ou alcança com a ponta e cede (descer), em vez
 ## de a cápsula teleportar e o corpo só suavizar no eixo Y.
+## Pouso (player avisa a forca): absorcao em camadas com atraso
+## joelho -> quadril -> tronco -> cabeca (Frente 200).
+func avisar_pouso(forca: float) -> void:
+	if morto:
+		return
+	_pouso_forca = clampf(forca, 0.0, 2.0)
+	_pouso_t = 0.0
+
+
 func avisar_degrau(altura: float) -> void:
 	if absf(altura) < 0.03 or morto:
 		return
@@ -1238,6 +1277,7 @@ func _reconstruir() -> void:
 	_sobrancelhas.clear()
 	_sobr_base.clear()
 	_boca_pecas.clear()
+	_pecas_200.clear()
 	_olho_pecas.clear()
 	_rosto_falhou = false
 	_olhos = []
@@ -1311,6 +1351,14 @@ func _recapturar_rosto() -> void:
 	if not is_instance_valid(_boca):
 		_boca = _raiz.find_child("Boca", true, false) as Node3D
 	_boca_base = _boca.position if is_instance_valid(_boca) else Vector3.ZERO
+	_pecas_200.clear()
+	for nome_200: String in ["PalpebraInferiorE", "PalpebraInferiorD",
+			"BochechaE", "BochechaD", "SulcoNariz", "PomoAdao",
+			"PupilaE", "PupilaD"]:
+		var peca_200: Node = _raiz.find_child(nome_200, true, false)
+		if peca_200 is Node3D:
+			_pecas_200[nome_200] = [peca_200,
+				(peca_200 as Node3D).position, (peca_200 as Node3D).scale]
 	# Peças da boca (Frente BM): base p/ abrir por lábio/cavidade.
 	_boca_pecas.clear()
 	if is_instance_valid(_boca):
@@ -2192,7 +2240,15 @@ func _animar(delta_bruto: float) -> void:
 			var fechamento_local: float = clampf(fechamento + pulso_assim, 0.0, 1.0)
 			var globo_local: float = clampf(globo_y - pulso_assim * 0.035, 0.42, 1.04)
 			o3.scale = Vector3(1.0, globo_local, 1.0)
-			o3.rotation = Vector3(_olho_rot.y, _olho_rot.x + lado_olho * 0.003, 0.0)
+			# Frente 200: convergencia (alvo perto = olhos giram pra
+			# dentro) e fenomeno de Bell (globo rola pra cima ao
+			# piscar, escondendo a iris atras da palpebra).
+			var conv200: float = 0.0
+			if _olhar_ativo:
+				var dist200: float = (global_position + Vector3(0, 1.65, 0)).distance_to(_olhar_mundo)
+				conv200 = clampf((1.6 - dist200) / 1.6, 0.0, 1.0) * 0.16
+			o3.rotation = Vector3(_olho_rot.y - fechamento_local * 0.38,
+				_olho_rot.x + lado_olho * (0.003 - conv200), 0.0)
 			if idx_olho < _olho_pecas.size():
 				var pecas_o: Dictionary = _olho_pecas[idx_olho] as Dictionary
 				for nome_peca_o: String in pecas_o.keys():
@@ -2258,6 +2314,10 @@ func _animar(delta_bruto: float) -> void:
 						+ enfase_sob * lado_fator, 0.0)
 			var rot_sob: Vector3 = base_sob[1] as Vector3
 			rot_sob.z += sinal_sob * float(ex[1]) * 0.43
+			# Frente 200: sobrancelha obliqua da tristeza (canto
+			# interno sobe, externo cai) — nao e so levantar as duas.
+			rot_sob.z -= sinal_sob * clampf(float(
+				_expr_pesos.get("tristeza", 0.0)), 0.0, 1.0) * 0.18
 			(sob_no as Node3D).rotation = rot_sob
 	if is_instance_valid(_boca):
 		# Abertura total: expressão (boca_y da tabela vira abertura,
@@ -2291,8 +2351,16 @@ func _animar(delta_bruto: float) -> void:
 			+ _p_dor * 0.035, 0.0, 0.09)
 		_facial_largura *= 1.0 - tensao_fala * 0.035 \
 			- tensao_emocional
+		# Frente 200: queixo treme contido na tristeza/dor (choro
+		# segurado), sem virar tremor de contaminado.
+		var treme_queixo: float = clampf(float(
+			_expr_pesos.get("tristeza", 0.0)) * 0.7
+			+ float(_expr_pesos.get("sofrimento", 0.0)) * 0.5, 0.0, 1.0)
+		_facial_dy += treme_queixo * 0.00045 * sin(_tempo * 11.7
+			+ _fase_ind) * sin(_tempo * 3.1)
 		_aplicar_boca(_facial_abertura, _facial_largura,
 			_facial_dy, _facial_rot)
+	_aplicar_pecas_200(delta)
 	# olhar_para (alvo no mundo) vence o olhar_desvio do diretor:
 	# somar os dois girava a cabeça além do alvo na conversa.
 	var desvio: Vector2 = Vector2.ZERO if _olhar_ativo else olhar_desvio
@@ -3168,6 +3236,251 @@ func _animar(delta_bruto: float) -> void:
 					pose["joelho_e"] = (pose["joelho_e"] as Vector3) \
 						+ Vector3(0.18 * cede_p, 0.0, 0.0) * pw
 
+	# ===== Frente 200: camada de peso/tempo sobre a pose montada =====
+	# Interacao da casa (explorar) + antecipacao/follow-through/
+	# contato que faltavam: o corpo prepara, cede e assenta em
+	# camadas, nao chega na pose de uma vez.
+	_pouso_t += delta
+	# 9) Antecipacao do arranque: recua e abaixa um tico ANTES do
+	# primeiro passo (peso prepara), some quando a marcha engrena.
+	var arranque_alvo: float = clampf((vel_alvo - v) * 1.6, 0.0, 1.0) \
+		* (1.0 - _marcha_k) * (1.0 - _p_sentado) * (1.0 - _caido)
+	_arranque = lerpf(_arranque, arranque_alvo,
+		1.0 - exp(-delta * (14.0 if arranque_alvo > _arranque else 5.0)))
+	if _arranque > 0.01:
+		_somar_pose(pose, "tronco", Vector3(-0.055, 0, 0) * _arranque)
+		_somar_pose(pose, "bacia", Vector3(0.04, 0, 0) * _arranque)
+		_somar_pose(pose, "joelho_e", Vector3(0.14, 0, 0) * _arranque)
+		_somar_pose(pose, "joelho_d", Vector3(0.10, 0, 0) * _arranque)
+		raiz_pos.y -= 0.020 * _arranque
+		raiz_pos.z -= 0.018 * _arranque
+	# 10) Follow-through da parada: tronco/cabeca/braco passam do
+	# ponto e voltam em mola subamortecida ao frear de verdade.
+	if _v_ant200 > 0.9 and v < _v_ant200 - 0.55 and _p_sentado < 0.3:
+		_parada_vel += clampf(_v_ant200 - v, 0.0, 2.2) * 0.55
+	_v_ant200 = v
+	_parada_vel += (-_parada_pos * 42.0 - _parada_vel * 6.2) * delta
+	_parada_pos = clampf(_parada_pos + _parada_vel * delta, -0.22, 0.22)
+	if absf(_parada_pos) > 0.002:
+		_somar_pose(pose, "tronco", Vector3(_parada_pos * 0.55, 0, 0))
+		_somar_pose(pose, "cabeca", Vector3(-_parada_pos * 0.38, 0, 0))
+		_somar_pose(pose, "ombro_e", Vector3(_parada_pos * 0.7, 0, 0))
+		_somar_pose(pose, "ombro_d", Vector3(_parada_pos * 0.7, 0, 0))
+		raiz_pos.z += _parada_pos * 0.045
+	# 11) Pouso em camadas: joelho absorve primeiro, quadril,
+	# tronco e cabeca chegam atrasados (cadeia, nao bloco).
+	if _pouso_t < 0.85:
+		var pf: float = _pouso_forca
+		var p_joelho: float = exp(-pow((_pouso_t - 0.10) / 0.11, 2.0)) * pf
+		var p_quadril: float = exp(-pow((_pouso_t - 0.18) / 0.13, 2.0)) * pf
+		var p_tronco: float = exp(-pow((_pouso_t - 0.27) / 0.15, 2.0)) * pf
+		var p_cabeca: float = exp(-pow((_pouso_t - 0.36) / 0.16, 2.0)) * pf
+		_somar_pose(pose, "joelho_e", Vector3(0.42 * p_joelho, 0, 0))
+		_somar_pose(pose, "joelho_d", Vector3(0.36 * p_joelho, 0, 0))
+		_somar_pose(pose, "quadril_e", Vector3(-0.30 * p_quadril, 0, -0.03 * p_quadril))
+		_somar_pose(pose, "quadril_d", Vector3(-0.26 * p_quadril, 0, 0.03 * p_quadril))
+		_somar_pose(pose, "tornozelo_e", Vector3(-0.22 * p_joelho, 0, 0))
+		_somar_pose(pose, "tornozelo_d", Vector3(-0.20 * p_joelho, 0, 0))
+		_somar_pose(pose, "tronco", Vector3(0.20 * p_tronco, 0, 0))
+		_somar_pose(pose, "cabeca", Vector3(-0.13 * p_cabeca, 0, 0))
+		_somar_pose(pose, "ombro_e", Vector3(-0.30 * p_tronco, 0, -0.22 * p_tronco))
+		_somar_pose(pose, "ombro_d", Vector3(-0.30 * p_tronco, 0, 0.22 * p_tronco))
+		raiz_pos.y -= 0.055 * p_quadril
+	# 12) Queda no ar: pernas buscam o chao (uma a frente), bracos
+	# abrem p/ equilibrar, tronco inclina e o olhar desce.
+	var queda_k: float = clampf(-queda_visual / 5.0, 0.0, 1.0) \
+		* (1.0 - _caido) * (0.0 if escalando else 1.0)
+	if queda_k > 0.02:
+		_somar_pose(pose, "quadril_e", Vector3(-0.38, 0, -0.10) * queda_k)
+		_somar_pose(pose, "quadril_d", Vector3(0.16, 0, 0.12) * queda_k)
+		_somar_pose(pose, "joelho_e", Vector3(0.34, 0, 0) * queda_k)
+		_somar_pose(pose, "joelho_d", Vector3(0.52, 0, 0) * queda_k)
+		_somar_pose(pose, "tornozelo_e", Vector3(0.30, 0, 0) * queda_k)
+		_somar_pose(pose, "tornozelo_d", Vector3(0.42, 0, 0) * queda_k)
+		_somar_pose(pose, "ombro_e", Vector3(-0.55, 0, -0.85) * queda_k)
+		_somar_pose(pose, "ombro_d", Vector3(-0.35, 0, 0.95) * queda_k)
+		_somar_pose(pose, "cotovelo_e", Vector3(-0.35, 0, 0) * queda_k)
+		_somar_pose(pose, "cotovelo_d", Vector3(-0.55, 0, 0) * queda_k)
+		_somar_pose(pose, "tronco", Vector3(0.16, 0, 0.05) * queda_k)
+		_somar_pose(pose, "cabeca", Vector3(0.30, 0, 0) * queda_k)
+	# 13) Degrau com contrapeso: braco oposto a perna que lidera
+	# abre, o outro procura apoio e a cabeca olha o degrau.
+	if deg_k > 0.01:
+		var lado_deg: float = 1.0 if _degrau_lado == 1 else -1.0
+		_somar_pose(pose, "ombro_e", Vector3(-0.20 * lado_deg, 0, -0.30) * deg_k)
+		_somar_pose(pose, "ombro_d", Vector3(0.20 * lado_deg, 0, 0.30) * deg_k)
+		_somar_pose(pose, "cabeca", Vector3(0.20, -0.10 * lado_deg, 0) * deg_k)
+		_somar_pose(pose, "tronco", Vector3(0.0, 0.09 * lado_deg, -0.05 * lado_deg) * deg_k)
+	# 14) Virada andando: cabeca lidera p/ onde vai, quadril atrasa
+	# (mola de lag da curva) — corpo nao gira como peca unica.
+	_curva_lag = lerpf(_curva_lag, _curva_suave, 1.0 - exp(-delta * 3.2))
+	var lag_curva: float = clampf((_curva_suave - _curva_lag) * 0.16,
+		-0.20, 0.20) * movimento
+	if absf(lag_curva) > 0.002:
+		_somar_pose(pose, "cabeca", Vector3(0, lag_curva * 1.6, 0))
+		_somar_pose(pose, "tronco", Vector3(0, lag_curva * 0.7, 0))
+		_somar_pose(pose, "bacia", Vector3(0, -lag_curva * 0.9, 0))
+	# 15+16) Marcha fina: rotacao interna do quadril no apoio e
+	# pronacao do pe (tornozelo rola pra dentro ao carregar).
+	if movimento > 0.03:
+		for i200: int in 2:
+			var phi200: float = _fase + PI * float(i200)
+			var apoio200: float = _pulso_fase(phi200, 2.6, 1.15)
+			var lado200: float = -1.0 if i200 == 0 else 1.0
+			var suf200: String = "_e" if i200 == 0 else "_d"
+			_somar_pose(pose, "quadril" + suf200,
+				Vector3(0, -lado200 * 0.115 * apoio200 * movimento, 0))
+			_somar_pose(pose, "tornozelo" + suf200,
+				Vector3(0, 0, lado200 * 0.085 * apoio200 * movimento))
+			# 18) Pronacao do antebraco acompanhando o balanco.
+			_somar_pose(pose, "cotovelo" + suf200,
+				Vector3(0, lado200 * 0.16 * sin(phi200 - 0.9) * movimento, 0))
+	# 19) Clavicula viva: ombro sobe/fecha ao inspirar, assimetrico
+	# por individuo, e cede um tico a cada apoio da marcha.
+	var clav200: float = (0.030 * respirar + 0.018 * _suspiro) \
+		* (1.0 - 0.5 * movimento)
+	_somar_pose(pose, "ombro_e", Vector3(0, 0,
+		-clav200 * (1.0 + _ind_ombro_assim) - 0.020 * balanco * movimento))
+	_somar_pose(pose, "ombro_d", Vector3(0, 0,
+		clav200 * (1.0 - _ind_ombro_assim) + 0.020 * balanco * movimento))
+	# 20) Cabeca estabiliza o olhar contra o bob (contra-pitch na
+	# frequencia da passada) e 21) olha o chao/destino conforme
+	# velocidade, terreno e curva.
+	if movimento > 0.03:
+		_somar_pose(pose, "cabeca", Vector3(
+			0.045 * sin(2.0 * _fase + 0.9) * movimento * env_marcha
+			+ 0.17 * corrida + maxf(inclinacao_terreno.x, 0.0) * 0.35,
+			clampf(_curva_suave * 0.10, -0.22, 0.22) * movimento, 0))
+	# 7) Explorando a casa: olhar varre pontos (quadros, quintal,
+	# papagaio) com pausas de fixacao; tronco segue atrasado.
+	if explorando and not morto and _anim_nome == "":
+		_explora_t -= delta
+		if _explora_t <= 0.0:
+			_explora_t = _rng.randf_range(1.1, 2.6)
+			_explora_alvo = Vector2(_rng.randf_range(-0.55, 0.55),
+				_rng.randf_range(-0.16, 0.34))
+		_explora_atual = _explora_atual.lerp(_explora_alvo,
+			1.0 - exp(-delta * 4.2))
+		var expl_k: float = 1.0 - 0.55 * movimento
+		_somar_pose(pose, "cabeca", Vector3(_explora_atual.y,
+			_explora_atual.x, _explora_atual.x * 0.14) * expl_k)
+		_somar_pose(pose, "tronco", Vector3(_explora_atual.y * 0.22,
+			_explora_atual.x * 0.30, 0) * expl_k)
+	# 22) Escuta viva (backchannel): quem ouve acena de leve em
+	# episodios, sem competir com quem fala.
+	if _olhar_ativo and not falando and not morto:
+		_escuta_t -= delta
+		if _escuta_t <= 0.0:
+			_escuta_t = _rng.randf_range(2.2, 5.0)
+			_escuta_k = 1.0
+	_escuta_k = maxf(_escuta_k - delta * 1.7, 0.0)
+	if _escuta_k > 0.01:
+		var nod200: float = sin((1.0 - _escuta_k) * PI) * _escuta_k
+		_somar_pose(pose, "cabeca", Vector3(0.085 * nod200, 0,
+			0.03 * nod200))
+		_somar_pose(pose, "tronco", Vector3(0.022 * nod200, 0, 0))
+	# 23) Gesto prepara ANTES da fala e beat de cabeca na tonica.
+	if falando and not _falando_ant:
+		_fala_prepara = 1.0
+	_falando_ant = falando
+	_fala_prepara = maxf(_fala_prepara - delta * 3.4, 0.0)
+	if _fala_prepara > 0.01 and _anim_nome == "":
+		var prep200: float = sin(_fala_prepara * PI * 0.5) \
+			* (1.0 - _p_carregando)
+		_somar_pose(pose, "ombro_d", Vector3(-0.34, 0, 0.10) * prep200)
+		_somar_pose(pose, "cotovelo_d", Vector3(-0.42, 0, 0) * prep200)
+		_somar_pose(pose, "cabeca", Vector3(-0.045, 0, 0) * prep200)
+	if _p_falando > 0.2:
+		_somar_pose(pose, "cabeca", Vector3(
+			0.030 * _fala_sobr * _p_falando, 0, 0))
+		# 24) Respiracao de frase: na pausa inspira de verdade
+		# (ombros/peito sobem) antes da proxima frase.
+		if _fala_em_pausa:
+			_somar_pose(pose, "ombro_e", Vector3(-0.05, 0, -0.045) * _p_falando)
+			_somar_pose(pose, "ombro_d", Vector3(-0.05, 0, 0.045) * _p_falando)
+			_somar_pose(pose, "tronco", Vector3(-0.028, 0, 0) * _p_falando)
+			raiz_pos.y += 0.006 * _p_falando
+	# 25) Micro-passo idle: de vez em quando reposiciona um pe
+	# curtinho ao trocar o apoio (nao so inclina a bacia).
+	if idle_k > 0.5 and _p_sentado < 0.3 and _anim_nome == "":
+		_micro_passo_t -= delta
+		if _micro_passo_t <= 0.0:
+			_micro_passo_t = _rng.randf_range(7.0, 15.0)
+			_micro_passo_k = 1.0
+	_micro_passo_k = maxf(_micro_passo_k - delta * 1.25, 0.0)
+	if _micro_passo_k > 0.01:
+		var mp200: float = sin((1.0 - _micro_passo_k) * PI)
+		_somar_pose(pose, "quadril_e", Vector3(-0.30, 0.06, -0.05) * mp200)
+		_somar_pose(pose, "joelho_e", Vector3(0.38, 0, 0) * mp200)
+		_somar_pose(pose, "tornozelo_e", Vector3(0.24, 0, 0) * mp200)
+		_somar_pose(pose, "bacia", Vector3(0, 0, 0.045) * mp200)
+		raiz_pos.y += 0.008 * mp200
+	var pw200: float = _anim_peso * _cross_t * _cross_t \
+		* (3.0 - 2.0 * _cross_t)
+	# 26) Sentado vivo: cruza/descruza tornozelos em episodios e
+	# recosta/varia o tronco; deitar/levantar varre pernas juntas.
+	if _p_sentado > 0.5 and _anim_nome == "":
+		_cruza_t -= delta
+		if _cruza_t <= 0.0:
+			_cruza_t = _rng.randf_range(6.0, 13.0)
+			_cruza_k = 1.0 - _cruza_k
+	var cruza_suave: float = _cruza_k * _p_sentado
+	if cruza_suave > 0.01:
+		_somar_pose(pose, "quadril_e", Vector3(0.05, 0.16, 0.10) * cruza_suave)
+		_somar_pose(pose, "quadril_d", Vector3(-0.03, -0.10, -0.04) * cruza_suave)
+		_somar_pose(pose, "tornozelo_e", Vector3(0.10, 0, 0.22) * cruza_suave)
+		_somar_pose(pose, "tronco", Vector3(-0.045, 0.03, 0.02) * cruza_suave)
+	if _anim_nome in ["deitar_cama", "levantar_cama", "sentar_sofa",
+			"levantar_sofa_abertura"] and _anim_peso > 0.01:
+		var fase200: float = clampf(_anim_t / maxf(_anim_dur, 0.01), 0.0, 1.0)
+		var varre200: float = sin(PI * fase200) * pw200
+		_somar_pose(pose, "quadril_e", Vector3(0, 0.10, 0.05) * varre200)
+		_somar_pose(pose, "quadril_d", Vector3(0, 0.10, -0.05) * varre200)
+		_somar_pose(pose, "bacia", Vector3(0, 0.07, 0.03) * varre200)
+		# Expira no esforco de sentar/levantar (tronco cede).
+		_somar_pose(pose, "tronco", Vector3(0.035 * varre200, 0, 0))
+	# 28) Comer: cabeca encontra o garfo no meio do caminho e o
+	# cotovelo de apoio varia (nao e so o braco que sobe).
+	if _anim_nome == "comer" and _anim_peso > 0.01:
+		var fc200: float = fmod(_anim_t / maxf(_anim_dur, 0.01), 1.0)
+		var garfo200: float = smoothstep(0.26, 0.40, fc200) \
+			* (1.0 - smoothstep(0.48, 0.60, fc200)) * pw200
+		_somar_pose(pose, "cabeca", Vector3(0.13, -0.05, 0.03) * garfo200)
+		_somar_pose(pose, "tronco", Vector3(0.045, 0, 0) * garfo200)
+		_somar_pose(pose, "ombro_e",
+			Vector3(0.03 * sin(_anim_t * 0.7), 0, -0.04) * pw200)
+	# 29) Beber: mao livre apoia (mesa/coxa) e a cabeca volta do
+	# gole com overshoot curto.
+	if _anim_nome == "beber" and _anim_peso > 0.01:
+		var fb200: float = fmod(_anim_t / maxf(_anim_dur, 0.01), 1.0)
+		var volta200: float = exp(-pow((fb200 - 0.80) / 0.07, 2.0)) \
+			* pw200
+		_somar_pose(pose, "ombro_e", Vector3(-0.30, 0, -0.16) * pw200)
+		_somar_pose(pose, "cotovelo_e", Vector3(-0.55, 0.15, 0) * pw200)
+		_somar_pose(pose, "cabeca", Vector3(0.09 * volta200, 0, 0))
+	# 30) Celular: alterna uma/duas maos em episodios e corrige a
+	# postura do pescoco de vez em quando (levanta e assenta).
+	if _anim_nome in ["mexer_celular", "digitar"] and _anim_peso > 0.01:
+		_cel_t -= delta
+		if _cel_t <= 0.0:
+			_cel_t = _rng.randf_range(5.0, 10.0)
+			_cel_duas = 1.0 - _cel_duas
+		var duas200: float = _cel_duas * pw200
+		_somar_pose(pose, "ombro_e", Vector3(-0.34, 0, 0.10) * duas200)
+		_somar_pose(pose, "cotovelo_e", Vector3(-0.55, 0.20, 0) * duas200)
+		var corrige200: float = pow(maxf(0.0,
+			sin(_anim_t * 0.33 + 2.0)), 10.0) * pw200
+		_somar_pose(pose, "cabeca", Vector3(-0.20, 0.06, 0) * corrige200)
+		_somar_pose(pose, "tronco", Vector3(-0.05, 0, 0) * corrige200)
+	# Abraco com balanco conjunto: sway lateral lento e cabeca
+	# encostada de lado, respirando junto.
+	if _anim_nome == "abracar" and _anim_peso > 0.01:
+		var sway200: float = sin(_anim_t * 1.15 + _fase_ind) * pw200
+		_somar_pose(pose, "tronco", Vector3(0, 0, 0.045 * sway200))
+		_somar_pose(pose, "bacia", Vector3(0, 0, 0.030 * sway200))
+		_somar_pose(pose, "cabeca", Vector3(0.05, 0.16, 0.14) * pw200)
+		raiz_pos.x += 0.016 * sway200
+
 	# Aplica nos ossos.
 	for nome: String in pose.keys():
 		if _ossos.has(nome):
@@ -3220,7 +3533,15 @@ func _animar(delta_bruto: float) -> void:
 		fechar = maxf(fechar, 0.65 * _anim_peso)
 	if _anim_nome in ["recarregar", "trocar_equipamento"]:
 		fechar = maxf(fechar, 0.75 * _anim_peso)
-	if _anim_nome in ["pegar_objeto", "examinar_objeto"]:
+	if _anim_nome == "inspecionar_objeto":
+		# Mao abre antes do contato, fecha segurando/girando e
+		# abre de novo ao devolver (dedos acompanham o objeto).
+		var fase_insp: float = clampf(_anim_t / maxf(_anim_dur, 0.01), 0.0, 1.0)
+		var segura_insp: float = smoothstep(0.24, 0.34, fase_insp) \
+			* (1.0 - smoothstep(0.84, 0.92, fase_insp))
+		fechar_d = lerpf(fechar_d, lerpf(0.08, 0.62, segura_insp), _anim_peso)
+		fechar_e = lerpf(fechar_e, 0.22, _anim_peso)
+	elif _anim_nome in ["pegar_objeto", "examinar_objeto"]:
 		var fase_objeto: float = clampf(_anim_t / maxf(_anim_dur, 0.01), 0.0, 1.0)
 		var contato_objeto: float = smoothstep(0.16, 0.42, fase_objeto) \
 			* (1.0 - smoothstep(0.82, 0.98, fase_objeto))
@@ -3251,6 +3572,21 @@ func _animar(delta_bruto: float) -> void:
 			"mexer_celular", "digitar":
 				fechar_d = lerpf(fechar_d, 0.55, pw_f)
 				fechar_e = lerpf(fechar_e, 0.55, pw_f)
+			"examinar_quadro":
+				fechar_d = lerpf(fechar_d, 0.16, pw_f)
+				fechar_e = lerpf(fechar_e, 0.20, pw_f)
+			"pegar_violao", "tocar_violao":
+				fechar_d = lerpf(fechar_d, 0.34, pw_f)
+				fechar_e = lerpf(fechar_e, 0.58, pw_f)
+			"pegar_xicara", "subir_escada_xicara", "beber_cafe_paisagem":
+				fechar_d = lerpf(fechar_d, 0.52, pw_f)
+				fechar_e = lerpf(fechar_e, 0.20, pw_f)
+			"janela_apoiar":
+				fechar_d = lerpf(fechar_d, 0.14, pw_f)
+				fechar_e = lerpf(fechar_e, 0.14, pw_f)
+			"papagaio_mao":
+				fechar_d = lerpf(fechar_d, 0.42, pw_f)
+				fechar_e = lerpf(fechar_e, 0.18, pw_f)
 	if amp_conversa > 0.001:
 		fechar_d = lerpf(fechar_d, 0.20, amp_conversa * 0.7)
 		fechar_e = lerpf(fechar_e, 0.20, amp_conversa * 0.7)
@@ -3262,6 +3598,7 @@ func _animar(delta_bruto: float) -> void:
 		or (_gesto_dir_tipo == "celular" and _gesto_dir_t < _gesto_dir_dur)
 	if usando_celular and _fechar_porte_d < 0.1:
 		_animar_toques_dedos(1, 0.72)
+	_dedos_200(delta)
 	# Mochila em mola própria (secundário): atrasa na aceleração/
 	# parada/curva/impacto e quica com a passada, assentando com
 	# amortecimento. Presa ao tronco, mas não soldada nele.
@@ -3294,6 +3631,62 @@ func _animar(delta_bruto: float) -> void:
 			-absf(_mochila_rot.x) * 0.06)
 	if is_instance_valid(_raiz):
 		_raiz.position = raiz_pos
+
+
+func _somar_pose(pose: Dictionary, nome: String, delta_pose: Vector3) -> void:
+	if pose.has(nome):
+		pose[nome] = (pose[nome] as Vector3) + delta_pose
+
+
+## Pecas faciais Frente 200: bochecha do sorriso (Duchenne com a
+## palpebra inferior), sulco do nariz ao franzir, pupila que dilata
+## no medo e pomo de adao que sobe ao engolir.
+func _aplicar_pecas_200(delta: float) -> void:
+	if _pecas_200.is_empty():
+		return
+	var sorriso: float = clampf(float(_expr_pesos.get("alegria", 0.0))
+		+ _p_rindo * 0.8, 0.0, 1.0)
+	var franze: float = clampf(float(_expr_pesos.get("raiva", 0.0)) * 0.8
+		+ float(_expr_pesos.get("sofrimento", 0.0)) * 0.6
+		+ _dor_pulso * 0.5, 0.0, 1.0)
+	var dilata: float = clampf(float(_expr_pesos.get("medo", 0.0)) * 0.45
+		+ float(_expr_pesos.get("surpresa", 0.0)) * 0.35
+		+ _cont_peso * 0.25, 0.0, 0.6)
+	# Engolir: pausa da fala, fim do gole/garfada e episodio idle.
+	var engole_alvo: float = 0.0
+	if _anim_nome in ["beber", "comer"]:
+		var fa: float = fmod(_anim_t / maxf(_anim_dur, 0.01), 1.0)
+		engole_alvo = exp(-pow((fa - 0.90) / 0.05, 2.0))
+	elif _p_falando > 0.4 and _fala_em_pausa:
+		engole_alvo = 0.7
+	_engole_k = lerpf(_engole_k, engole_alvo, 1.0 - exp(-delta * 9.0))
+	for nome_p: String in _pecas_200.keys():
+		var ent: Array = _pecas_200[nome_p] as Array
+		var no_p: Node3D = ent[0] as Node3D
+		if not is_instance_valid(no_p):
+			continue
+		var pos_b: Vector3 = ent[1] as Vector3
+		var esc_b: Vector3 = ent[2] as Vector3
+		match nome_p:
+			"BochechaE", "BochechaD":
+				no_p.position = pos_b + Vector3(0.0,
+					sorriso * 0.0038 + _p_falando * _fala_abertura * 0.0012,
+					sorriso * 0.0018)
+				no_p.scale = esc_b * (1.0 + sorriso * 0.22)
+			"PalpebraInferiorE", "PalpebraInferiorD":
+				# Duchenne: sobe no sorriso e encontra a superior
+				# no piscar (fechamento vem do _piscar_k via escala).
+				no_p.position = pos_b + Vector3(0.0,
+					sorriso * 0.0026 + _p_rindo * 0.0018, 0.0)
+			"SulcoNariz":
+				no_p.scale = Vector3(esc_b.x * (1.0 + franze * 0.5),
+					esc_b.y * (1.0 + franze * 0.9), esc_b.z)
+				no_p.position = pos_b + Vector3(0.0, franze * 0.0016, 0.0)
+			"PupilaE", "PupilaD":
+				no_p.scale = esc_b * (1.0 + dilata)
+			"PomoAdao":
+				no_p.position = pos_b + Vector3(0.0,
+					_engole_k * 0.0075, _engole_k * 0.0018)
 
 
 ## Pose de repouso da conversa: mãos baixas, uma sobre a outra —
@@ -3472,6 +3865,35 @@ func _aplicar_gesto_diretor(tipo: String, t: float, dur: float,
 			e["omb_e"] = (e["omb_e"] as Vector3).lerp(Vector3(0.035, -0.018, -0.035), env)
 			e["omb_d"] = (e["omb_d"] as Vector3).lerp(Vector3(0.075, 0.025, 0.045), env)
 			e["tronco"] = (e["tronco"] as Vector3) + Vector3(-0.025 * env, 0, 0)
+		"reagir_susto":
+			# Susto curto: encolhe, maos sobem de guarda e a cabeca
+			# recua; solta rapido (nao vira pose de medo).
+			var susto: float = pow(sin(kd * PI), 0.6) * peso
+			e["omb_e"] = (e["omb_e"] as Vector3).lerp(Vector3(-0.85, 0, -0.55), susto)
+			e["omb_d"] = (e["omb_d"] as Vector3).lerp(Vector3(-0.85, 0, 0.55), susto)
+			e["cot_e"] = (e["cot_e"] as Vector3).lerp(Vector3(-1.35, 0.3, 0), susto)
+			e["cot_d"] = (e["cot_d"] as Vector3).lerp(Vector3(-1.35, -0.3, 0), susto)
+			e["cabeca_pitch"] = float(e["cabeca_pitch"]) - 0.16 * susto
+			e["tronco"] = (e["tronco"] as Vector3) + Vector3(-0.10 * susto, 0, 0)
+			e["raiz_y"] = float(e["raiz_y"]) - 0.025 * susto
+		"reagir_ternura":
+			# Ternura: cabeca inclina, ombros derretem, mao no peito.
+			e["cabeca_pitch"] = float(e["cabeca_pitch"]) + 0.10 * env
+			e["cabeca_yaw"] = float(e["cabeca_yaw"]) + 0.12 * env
+			e["omb_d"] = (e["omb_d"] as Vector3).lerp(Vector3(-0.42, 0.25, 0.18), env)
+			e["cot_d"] = (e["cot_d"] as Vector3).lerp(Vector3(-1.85, -0.45, 0), env)
+			e["omb_e"] = (e["omb_e"] as Vector3).lerp(Vector3(-0.12, 0, -0.20), env)
+			e["tronco"] = (e["tronco"] as Vector3) + Vector3(0.05 * env, 0, 0.03 * env)
+		"reagir_riso":
+			# Riso contido: ombros tremem, cabeca baixa, mao cobre
+			# a boca por um instante.
+			var treme_r: float = (0.5 + 0.5 * sin(t * 13.0)) * env
+			e["cabeca_pitch"] = float(e["cabeca_pitch"]) + 0.14 * env + 0.03 * treme_r
+			e["omb_d"] = (e["omb_d"] as Vector3).lerp(Vector3(-0.55, 0.15, 0.25), env)
+			e["cot_d"] = (e["cot_d"] as Vector3).lerp(Vector3(-2.25, -0.35, 0), env)
+			e["omb_e"] = (e["omb_e"] as Vector3).lerp(
+				Vector3(-0.18 - 0.05 * treme_r, 0, -0.30), env)
+			e["tronco"] = (e["tronco"] as Vector3) + Vector3(0.06 * env + 0.02 * treme_r, 0, 0)
 		"risada":
 			e["omb_e"] = (e["omb_e"] as Vector3).lerp(Vector3(-0.3, 0, -0.45), env)
 			e["omb_d"] = (e["omb_d"] as Vector3).lerp(Vector3(-0.3, 0, 0.45), env)
@@ -3596,6 +4018,73 @@ func _fechar_dedos(k: float, k_e: float = -1.0) -> void:
 ## [t, pose, raiz_y]: antecipação, apoio de mãos/pés, transferência de
 ## peso e absorção na aterrissagem. O player move a raiz (root motion);
 ## aqui mora só o corpo. Roupa/mochila reagem pelo tecido/osso.
+## Dedos Frente 200: dedilhado do violao (sequencia nas cordas,
+## mao esquerda troca acorde), indicador estendido pro papagaio e
+## tamborilar na coxa sentado (ansiedade/espera).
+func _dedos_200(_delta: float) -> void:
+	if _anim_nome == "tocar_violao" and _anim_peso > 0.01:
+		var nomes_d: Array[String] = ["polegar", "indicador", "medio",
+			"anelar", "mindinho"]
+		for fi: int in 5:
+			var onda_d: float = pow(maxf(0.0,
+				sin(_anim_t * 5.6 - float(fi) * 1.25)), 3.0)
+			var base_d: String = nomes_d[fi] + "_d"
+			if _ossos.has(base_d):
+				_esqueleto.set_bone_pose_rotation(int(_ossos[base_d]),
+					Quaternion.from_euler(Vector3(0,
+						0.05 * onda_d, -(0.16 + 0.55 * onda_d))))
+			if _ossos.has(base_d + "_meio"):
+				_esqueleto.set_bone_pose_rotation(
+					int(_ossos[base_d + "_meio"]),
+					Quaternion.from_euler(Vector3(0, 0,
+						-(0.12 + 0.42 * onda_d))))
+		# Mao esquerda: dedos pressionam e trocam de posicao (acorde)
+		# a cada ~2s, com um alivia-pressao entre trocas.
+		var acorde: float = 0.5 + 0.5 * sin(_anim_t * 3.14)
+		for fi2: int in range(1, 5):
+			var base_e: String = nomes_d[fi2] + "_e"
+			var pressao: float = 0.55 + 0.30 * sin(_anim_t * 3.14
+				+ float(fi2) * 0.8) * acorde
+			if _ossos.has(base_e):
+				_esqueleto.set_bone_pose_rotation(int(_ossos[base_e]),
+					Quaternion.from_euler(Vector3(0,
+						0.10 * sin(_anim_t * 1.57 + float(fi2)),
+						pressao * 0.72)))
+			if _ossos.has(base_e + "_meio"):
+				_esqueleto.set_bone_pose_rotation(
+					int(_ossos[base_e + "_meio"]),
+					Quaternion.from_euler(Vector3(0, 0, pressao * 0.52)))
+	elif _anim_nome == "papagaio_mao" and _anim_peso > 0.01:
+		# Indicador estendido como poleiro, resto recolhido; treme
+		# um tico no recuo (susto) e firma na segunda tentativa.
+		var fp: float = clampf(_anim_t / maxf(_anim_dur, 0.01), 0.0, 1.0)
+		var treme_p: float = exp(-pow((fp - 0.52) / 0.06, 2.0))
+		if _ossos.has("indicador_d"):
+			_esqueleto.set_bone_pose_rotation(int(_ossos["indicador_d"]),
+				Quaternion.from_euler(Vector3(0,
+					0.03 * sin(_tempo * 23.0) * treme_p, -0.04)))
+		if _ossos.has("indicador_d_meio"):
+			_esqueleto.set_bone_pose_rotation(
+				int(_ossos["indicador_d_meio"]),
+				Quaternion.from_euler(Vector3(0, 0, -0.03)))
+	elif _p_sentado > 0.5 and _anim_nome == "" and not falando:
+		# Tamborila na coxa em episodios (espera/ansiedade): onda
+		# sequencial indicador->mindinho, para e volta.
+		var episodio: float = pow(maxf(0.0,
+			sin(_tempo * 0.31 + _fase_ind * 2.0)), 6.0)
+		if episodio > 0.05:
+			var nomes_t: Array[String] = ["indicador", "medio",
+				"anelar", "mindinho"]
+			for fi3: int in 4:
+				var onda_t: float = pow(maxf(0.0,
+					sin(_tempo * 7.0 - float(fi3) * 1.1)), 2.0) * episodio
+				var base_t: String = nomes_t[fi3] + "_d"
+				if _ossos.has(base_t):
+					_esqueleto.set_bone_pose_rotation(int(_ossos[base_t]),
+						Quaternion.from_euler(Vector3(0, 0,
+							-(0.10 + 0.38 * onda_t))))
+
+
 func _pose_escalada(tipo: String, t: float) -> Dictionary:
 	var quadros: Array = []
 	match tipo:
@@ -3846,6 +4335,7 @@ func tocar_animacao(nome: String, duracao: float = -1.0) -> bool:
 	_anim_saindo = false
 	_anim_avisou = false
 	if nome in ["levantar_mesa", "levantar_sofa", "levantar_cama",
+			"levantar_sofa_abertura",
 			"levantar_chao"]:
 		sentado = false
 		morto = false
@@ -5131,4 +5621,321 @@ func _definir_anims() -> Dictionary:
 			"ombro_e": Vector3(-0.12, 0, -0.14), "cotovelo_e": Vector3(-0.34, 0, 0)},
 			Vector3(0.004, -0.04, 0.015)],
 		[1.0, pe, z]]}
+	# --- Frente 200: interacoes da casa (abertura/exploracao) ---
+	# Examinar quadro: aproxima, inclina a cabeca pros dois lados
+	# lendo a foto, mao sobe e endireita a moldura no fim do loop.
+	d["examinar_quadro"] = {"dur": 4.2, "loop": true, "quadros": [
+		[0.0, {"tronco": Vector3(0.04, 0, 0), "cabeca": Vector3(-0.10, -0.14, 0.10),
+			"ombro_e": Vector3(-0.10, 0, -0.16), "ombro_d": Vector3(-0.14, 0, 0.18),
+			"cotovelo_e": Vector3(-0.42, 0.15, 0), "cotovelo_d": Vector3(-0.55, -0.15, 0),
+			"quadril_e": Vector3(-0.10, 0, -0.04), "quadril_d": Vector3(0.06, 0, 0.04),
+			"joelho_e": Vector3(0.14, 0, 0), "joelho_d": Vector3(0.10, 0, 0)},
+			Vector3(0, -0.006, 0.015)],
+		[0.30, {"tronco": Vector3(0.07, 0.05, -0.02), "cabeca": Vector3(-0.04, 0.18, -0.14),
+			"ombro_d": Vector3(-0.30, 0, 0.22), "cotovelo_d": Vector3(-0.85, -0.25, 0),
+			"pulso_d": Vector3(-0.20, 0, 0)}, Vector3(0.008, -0.010, 0.035)],
+		[0.55, {"tronco": Vector3(0.05, -0.04, 0.02), "cabeca": Vector3(0.02, -0.05, 0.16),
+			"ombro_d": Vector3(-0.72, 0.10, 0.30), "cotovelo_d": Vector3(-0.55, -0.20, 0),
+			"pulso_d": Vector3(0.15, 0, 0.10)}, Vector3(0.004, -0.004, 0.045)],
+		[0.72, {"tronco": Vector3(0.06, -0.06, 0.03), "cabeca": Vector3(-0.02, -0.10, 0.10),
+			"ombro_d": Vector3(-0.95, 0.14, 0.34), "cotovelo_d": Vector3(-0.32, -0.15, 0),
+			"pulso_d": Vector3(0.30, 0, -0.12)}, Vector3(0, 0.002, 0.05)],
+		[0.86, {"tronco": Vector3(0.04, -0.03, 0.01), "cabeca": Vector3(-0.06, -0.08, 0.04),
+			"ombro_d": Vector3(-0.55, 0.05, 0.24), "cotovelo_d": Vector3(-0.65, -0.18, 0),
+			"pulso_d": Vector3(-0.05, 0, 0)}, Vector3(0, -0.002, 0.03)],
+		[1.0, {}, z]]}
+	(d["examinar_quadro"]["quadros"] as Array)[5][1] = (d["examinar_quadro"]["quadros"] as Array)[0][1]
+	(d["examinar_quadro"]["quadros"] as Array)[5][2] = (d["examinar_quadro"]["quadros"] as Array)[0][2]
+	# Pegar violao: alcanca com as duas maos, levanta com peso e
+	# acomoda atravessado no colo/peito, segurando (segura).
+	d["pegar_violao"] = {"dur": 2.6, "segura": true, "quadros": [
+		[0.0, pe, z],
+		[0.22, {"tronco": Vector3(0.24, 0.12, 0.02), "cabeca": Vector3(0.34, 0.14, 0),
+			"ombro_e": Vector3(-0.55, -0.10, -0.28), "ombro_d": Vector3(-0.45, 0.10, 0.30),
+			"cotovelo_e": Vector3(-0.45, 0.10, 0), "cotovelo_d": Vector3(-0.40, -0.10, 0),
+			"quadril_e": Vector3(-0.28, 0, -0.05), "quadril_d": Vector3(0.10, 0, 0.05),
+			"joelho_e": Vector3(0.40, 0, 0), "joelho_d": Vector3(0.18, 0, 0)},
+			Vector3(0.01, -0.05, 0.03)],
+		[0.45, {"tronco": Vector3(0.52, 0.16, 0.04), "cabeca": Vector3(0.36, 0.16, 0.02),
+			"bacia": Vector3(0.22, 0.04, 0),
+			"ombro_e": Vector3(-0.95, -0.05, -0.22), "ombro_d": Vector3(-0.70, 0.15, 0.42),
+			"cotovelo_e": Vector3(-0.30, 0.15, 0), "cotovelo_d": Vector3(-0.55, -0.25, 0),
+			"quadril_e": Vector3(-0.55, -0.05, -0.07), "quadril_d": Vector3(-0.15, 0.05, 0.07),
+			"joelho_e": Vector3(0.85, 0, 0), "joelho_d": Vector3(0.42, 0, 0)},
+			Vector3(0.015, -0.16, 0.05)],
+		[0.68, {"tronco": Vector3(0.30, 0.08, 0.02), "cabeca": Vector3(0.28, 0.06, 0.04),
+			"ombro_e": Vector3(-0.85, -0.30, -0.10), "ombro_d": Vector3(-0.45, 0.20, 0.48),
+			"cotovelo_e": Vector3(-0.85, 0.45, 0), "cotovelo_d": Vector3(-1.05, -0.35, 0),
+			"quadril_e": Vector3(-0.35, -0.04, -0.06), "quadril_d": Vector3(-0.05, 0.04, 0.06),
+			"joelho_e": Vector3(0.55, 0, 0), "joelho_d": Vector3(0.28, 0, 0)},
+			Vector3(0.005, -0.07, 0.03)],
+		[0.88, {"tronco": Vector3(0.14, -0.06, 0.03), "cabeca": Vector3(0.22, -0.12, 0.08),
+			"ombro_e": Vector3(-0.78, -0.42, 0.05), "ombro_d": Vector3(-0.38, 0.28, 0.52),
+			"cotovelo_e": Vector3(-1.05, 0.55, 0), "cotovelo_d": Vector3(-1.20, -0.45, 0),
+			"pulso_e": Vector3(-0.25, 0.30, 0), "pulso_d": Vector3(-0.35, -0.20, 0),
+			"quadril_e": Vector3(-0.16, -0.03, -0.05), "quadril_d": Vector3(0.02, 0.03, 0.05),
+			"joelho_e": Vector3(0.26, 0, 0), "joelho_d": Vector3(0.16, 0, 0)},
+			Vector3(0, -0.02, 0.015)],
+		[1.0, {"tronco": Vector3(0.12, -0.07, 0.03), "cabeca": Vector3(0.20, -0.14, 0.09),
+			"ombro_e": Vector3(-0.80, -0.44, 0.06), "ombro_d": Vector3(-0.36, 0.30, 0.54),
+			"cotovelo_e": Vector3(-1.08, 0.58, 0), "cotovelo_d": Vector3(-1.24, -0.48, 0),
+			"pulso_e": Vector3(-0.28, 0.32, 0), "pulso_d": Vector3(-0.38, -0.22, 0),
+			"quadril_e": Vector3(-0.14, -0.03, -0.05), "quadril_d": Vector3(0.03, 0.03, 0.05),
+			"joelho_e": Vector3(0.24, 0, 0), "joelho_d": Vector3(0.15, 0, 0)},
+			Vector3(0, -0.018, 0.012)]]}
+	# Tocar violao (loop): dedilhado nos dedos (ver _dedos_200),
+	# pulso direito varre as cordas, cabeca balanca, pe marca tempo.
+	d["tocar_violao"] = {"dur": 2.24, "loop": true, "quadros": [
+		[0.0, {"tronco": Vector3(0.12, -0.07, 0.03), "cabeca": Vector3(0.20, -0.14, 0.09),
+			"ombro_e": Vector3(-0.80, -0.44, 0.06), "ombro_d": Vector3(-0.36, 0.30, 0.54),
+			"cotovelo_e": Vector3(-1.08, 0.58, 0), "cotovelo_d": Vector3(-1.24, -0.48, 0),
+			"pulso_e": Vector3(-0.28, 0.32, 0), "pulso_d": Vector3(-0.38, -0.22, 0),
+			"quadril_e": Vector3(-0.14, -0.03, -0.05), "quadril_d": Vector3(0.03, 0.03, 0.05),
+			"joelho_e": Vector3(0.24, 0, 0), "joelho_d": Vector3(0.15, 0, 0),
+			"tornozelo_d": Vector3(0.05, 0, 0)}, Vector3(0, -0.018, 0.012)],
+		[0.25, {"tronco": Vector3(0.13, -0.05, 0.045), "cabeca": Vector3(0.16, -0.08, 0.13),
+			"ombro_d": Vector3(-0.40, 0.32, 0.56), "cotovelo_d": Vector3(-1.16, -0.44, 0),
+			"pulso_d": Vector3(-0.12, -0.30, 0.12), "tornozelo_d": Vector3(-0.28, 0, 0)},
+			Vector3(0.004, -0.014, 0.012)],
+		[0.5, {"tronco": Vector3(0.11, -0.09, 0.02), "cabeca": Vector3(0.24, -0.18, 0.06),
+			"ombro_e": Vector3(-0.76, -0.40, 0.04), "cotovelo_e": Vector3(-1.00, 0.52, 0),
+			"ombro_d": Vector3(-0.34, 0.28, 0.52), "cotovelo_d": Vector3(-1.30, -0.52, 0),
+			"pulso_d": Vector3(-0.52, -0.14, -0.10), "tornozelo_d": Vector3(0.12, 0, 0)},
+			Vector3(-0.004, -0.020, 0.012)],
+		[0.75, {"tronco": Vector3(0.13, -0.06, 0.04), "cabeca": Vector3(0.18, -0.10, 0.11),
+			"ombro_d": Vector3(-0.39, 0.31, 0.55), "cotovelo_d": Vector3(-1.18, -0.46, 0),
+			"pulso_d": Vector3(-0.16, -0.28, 0.10), "tornozelo_d": Vector3(-0.24, 0, 0)},
+			Vector3(0.003, -0.015, 0.012)],
+		[1.0, {}, z]]}
+	(d["tocar_violao"]["quadros"] as Array)[4][1] = (d["tocar_violao"]["quadros"] as Array)[0][1]
+	(d["tocar_violao"]["quadros"] as Array)[4][2] = (d["tocar_violao"]["quadros"] as Array)[0][2]
+	# Papagaio: estende o indicador devagar, recua no susto (bicada/
+	# asa), ri e estende de novo mais firme, segurando o poleiro.
+	d["papagaio_mao"] = {"dur": 3.6, "segura": true, "quadros": [
+		[0.0, pe, z],
+		[0.20, {"tronco": Vector3(0.06, -0.08, 0), "cabeca": Vector3(0.05, -0.18, 0.06),
+			"ombro_d": Vector3(-0.55, 0.05, 0.28), "cotovelo_d": Vector3(-0.75, -0.15, 0),
+			"pulso_d": Vector3(-0.15, 0, 0),
+			"ombro_e": Vector3(-0.08, 0, -0.18), "cotovelo_e": Vector3(-0.45, 0.15, 0)},
+			Vector3(0, -0.004, 0.01)],
+		[0.42, {"tronco": Vector3(0.09, -0.10, 0.01), "cabeca": Vector3(0.08, -0.22, 0.10),
+			"ombro_d": Vector3(-0.88, 0.08, 0.32), "cotovelo_d": Vector3(-0.28, -0.10, 0),
+			"pulso_d": Vector3(-0.05, 0, 0)}, Vector3(0.005, -0.002, 0.035)],
+		[0.52, {"tronco": Vector3(-0.10, 0.06, -0.05), "cabeca": Vector3(-0.16, 0.10, -0.08),
+			"ombro_d": Vector3(-0.35, -0.10, 0.55), "cotovelo_d": Vector3(-1.35, -0.35, 0),
+			"pulso_d": Vector3(-0.45, 0, 0),
+			"ombro_e": Vector3(-0.45, 0, -0.42), "cotovelo_e": Vector3(-0.85, 0.25, 0),
+			"quadril_e": Vector3(0.14, 0, -0.05), "quadril_d": Vector3(-0.24, 0, 0.05),
+			"joelho_e": Vector3(0.22, 0, 0), "joelho_d": Vector3(0.38, 0, 0)},
+			Vector3(-0.02, 0.012, -0.045)],
+		[0.68, {"tronco": Vector3(0.02, -0.04, 0.02), "cabeca": Vector3(0.02, -0.14, 0.14),
+			"ombro_d": Vector3(-0.50, 0.02, 0.34), "cotovelo_d": Vector3(-0.95, -0.20, 0),
+			"ombro_e": Vector3(-0.15, 0, -0.24), "cotovelo_e": Vector3(-0.55, 0.18, 0)},
+			Vector3(-0.005, -0.006, -0.01)],
+		[0.88, {"tronco": Vector3(0.08, -0.09, 0.01), "cabeca": Vector3(0.06, -0.20, 0.12),
+			"ombro_d": Vector3(-0.90, 0.08, 0.33), "cotovelo_d": Vector3(-0.24, -0.08, 0),
+			"pulso_d": Vector3(-0.02, 0, 0)}, Vector3(0.005, -0.002, 0.04)],
+		[1.0, {"tronco": Vector3(0.08, -0.09, 0.01), "cabeca": Vector3(0.07, -0.21, 0.13),
+			"ombro_d": Vector3(-0.91, 0.08, 0.33), "cotovelo_d": Vector3(-0.23, -0.08, 0),
+			"pulso_d": Vector3(-0.02, 0, 0),
+			"ombro_e": Vector3(-0.12, 0, -0.20), "cotovelo_e": Vector3(-0.50, 0.16, 0)},
+			Vector3(0.005, -0.002, 0.042)]]}
+	# Reagir ao chamado (Marquise chama p/ jantar): cabeca vira
+	# rapido pra voz, tronco segue, mao apoia p/ levantar.
+	d["reagir_chamado"] = {"dur": 1.5, "quadros": [
+		[0.0, sent_sofa, Vector3(0, -0.52, -0.12)],
+		[0.18, {"tronco": Vector3(0.06, 0.30, 0.04), "cabeca": Vector3(-0.10, 0.62, 0.06),
+			"ombro_e": Vector3(-0.25, 0, -0.45), "ombro_d": Vector3(0.30, 0, 0.50),
+			"cotovelo_e": Vector3(-0.70, 0.30, 0), "cotovelo_d": Vector3(-0.25, -0.15, 0),
+			"quadril_e": Vector3(-1.30, -0.14, -0.10), "quadril_d": Vector3(-1.24, 0.14, 0.10),
+			"joelho_e": Vector3(1.32, 0, 0), "joelho_d": Vector3(1.38, 0, 0)},
+			Vector3(0.01, -0.515, -0.11)],
+		[0.45, {"tronco": Vector3(0.14, 0.38, 0.05), "cabeca": Vector3(-0.06, 0.55, 0.05),
+			"ombro_d": Vector3(0.48, 0, 0.48), "cotovelo_d": Vector3(-0.18, -0.10, 0),
+			"pulso_d": Vector3(0.50, 0, 0)}, Vector3(0.015, -0.50, -0.08)],
+		[0.75, {"tronco": Vector3(0.10, 0.28, 0.03), "cabeca": Vector3(0.02, 0.42, 0.04),
+			"ombro_d": Vector3(0.35, 0, 0.46), "cotovelo_d": Vector3(-0.30, -0.12, 0)},
+			Vector3(0.01, -0.505, -0.09)],
+		[1.0, sent_sofa, Vector3(0, -0.52, -0.12)]]}
+	# Levantar do sofa da abertura (cutscene): espreguica, apoia as
+	# maos, levanta devagar e ajeita a camisa ao ficar em pe.
+	d["levantar_sofa_abertura"] = {"dur": 3.4, "quadros": [
+		[0.0, sent_sofa, Vector3(0, -0.52, -0.12)],
+		[0.20, {"tronco": Vector3(-0.10, 0, -0.04), "cabeca": Vector3(-0.22, 0.18, -0.10),
+			"ombro_e": Vector3(-2.45, 0, -0.35), "ombro_d": Vector3(-2.30, 0, 0.42),
+			"cotovelo_e": Vector3(-0.55, 0.25, 0), "cotovelo_d": Vector3(-0.75, -0.30, 0),
+			"quadril_e": Vector3(-1.28, -0.16, -0.12), "quadril_d": Vector3(-1.22, 0.16, 0.12),
+			"joelho_e": Vector3(1.28, 0, 0), "joelho_d": Vector3(1.34, 0, 0),
+			"bacia": Vector3(-0.06, 0, -0.02)}, Vector3(0, -0.50, -0.13)],
+		[0.38, {"tronco": Vector3(0.34, 0.06, 0.02), "cabeca": Vector3(-0.10, 0.22, 0),
+			"ombro_e": Vector3(-0.55, 0, -0.42), "ombro_d": Vector3(-0.55, 0, 0.42),
+			"cotovelo_e": Vector3(-0.45, 0.20, 0), "cotovelo_d": Vector3(-0.45, -0.20, 0),
+			"quadril_e": Vector3(-1.20, -0.12, -0.09), "quadril_d": Vector3(-1.16, 0.12, 0.09),
+			"joelho_e": Vector3(1.58, 0, 0), "joelho_d": Vector3(1.62, 0, 0),
+			"bacia": Vector3(0.10, 0.03, 0)}, Vector3(0, -0.50, -0.04)],
+		[0.58, {"tronco": Vector3(0.36, 0.03, 0.01), "cabeca": Vector3(-0.12, 0.10, 0),
+			"ombro_e": Vector3(0.46, 0, -0.46), "ombro_d": Vector3(0.46, 0, 0.46),
+			"cotovelo_e": Vector3(-0.16, 0, 0), "cotovelo_d": Vector3(-0.16, 0, 0),
+			"pulso_e": Vector3(0.55, 0, 0), "pulso_d": Vector3(0.55, 0, 0),
+			"quadril_e": Vector3(-0.90, -0.08, -0.06), "quadril_d": Vector3(-0.86, 0.08, 0.06),
+			"joelho_e": Vector3(1.00, 0, 0), "joelho_d": Vector3(1.04, 0, 0),
+			"bacia": Vector3(0.10, 0, 0)}, Vector3(0, -0.33, 0.0)],
+		[0.76, {"tronco": Vector3(0.18, 0, 0), "cabeca": Vector3(-0.04, 0.05, 0),
+			"ombro_e": Vector3(0.25, 0, -0.30), "ombro_d": Vector3(0.25, 0, 0.30),
+			"cotovelo_e": Vector3(-0.35, 0.10, 0), "cotovelo_d": Vector3(-0.35, -0.10, 0),
+			"quadril_e": Vector3(-0.40, -0.05, -0.04), "quadril_d": Vector3(-0.36, 0.05, 0.04),
+			"joelho_e": Vector3(0.55, 0, 0), "joelho_d": Vector3(0.58, 0, 0)},
+			Vector3(0, -0.13, 0.04)],
+		[0.90, {"tronco": Vector3(0.08, 0, 0.02), "cabeca": Vector3(0.16, -0.06, 0),
+			"ombro_e": Vector3(-0.25, -0.10, -0.22), "ombro_d": Vector3(-0.25, 0.10, 0.22),
+			"cotovelo_e": Vector3(-0.85, 0.30, 0), "cotovelo_d": Vector3(-0.85, -0.30, 0),
+			"pulso_e": Vector3(0.35, 0, 0), "pulso_d": Vector3(0.35, 0, 0),
+			"quadril_e": Vector3(-0.10, -0.03, -0.04), "quadril_d": Vector3(0.0, 0.03, 0.04),
+			"joelho_e": Vector3(0.16, 0, 0), "joelho_d": Vector3(0.12, 0, 0)},
+			Vector3(0, 0.008, 0.05)],
+		[1.0, pe, Vector3(0, 0, 0.05)]]}
+	# Inspecao de objeto (micro-cutscene): mao alcanca com
+	# antecipacao, pega, traz p/ perto do rosto, gira o objeto no
+	# pulso examinando, devolve ao lugar e recua com follow-through.
+	# API p/ gameplay: tocar_animacao("inspecionar_objeto"[, dur]);
+	# objeto preso em pulso_d entre as fases 0,30 (contato) e 0,88
+	# (devolve); animacao_terminou avisa o fim; parar_animacao()
+	# pula com crossfade (nenhum movimento travado).
+	d["inspecionar_objeto"] = {"dur": 4.6, "quadros": [
+		[0.0, pe, z],
+		[0.12, {"tronco": Vector3(-0.03, -0.04, 0), "cabeca": Vector3(0.10, -0.08, 0),
+			"ombro_d": Vector3(0.14, 0, 0.24), "cotovelo_d": Vector3(-0.38, -0.10, 0),
+			"ombro_e": Vector3(-0.06, 0, -0.16), "cotovelo_e": Vector3(-0.40, 0.15, 0)},
+			Vector3(0, -0.008, -0.012)],
+		[0.30, {"tronco": Vector3(0.20, -0.10, 0.02), "cabeca": Vector3(0.26, -0.14, 0.03),
+			"ombro_d": Vector3(-0.92, 0.08, 0.30), "cotovelo_d": Vector3(-0.30, -0.12, 0),
+			"pulso_d": Vector3(-0.18, 0.10, 0),
+			"ombro_e": Vector3(0.18, 0, -0.30), "cotovelo_e": Vector3(-0.35, 0.12, 0),
+			"quadril_e": Vector3(-0.24, 0, -0.05), "quadril_d": Vector3(0.08, 0, 0.05),
+			"joelho_e": Vector3(0.36, 0, 0), "joelho_d": Vector3(0.16, 0, 0)},
+			Vector3(0.008, -0.035, 0.045)],
+		[0.45, {"tronco": Vector3(0.10, -0.05, 0.01), "cabeca": Vector3(0.30, -0.10, 0.08),
+			"ombro_d": Vector3(-0.62, 0.18, 0.34), "cotovelo_d": Vector3(-1.45, -0.35, 0),
+			"pulso_d": Vector3(-0.30, -0.45, 0.25),
+			"ombro_e": Vector3(-0.35, -0.05, -0.24), "cotovelo_e": Vector3(-0.95, 0.30, 0)},
+			Vector3(0.004, -0.015, 0.02)],
+		[0.58, {"tronco": Vector3(0.08, 0.03, -0.01), "cabeca": Vector3(0.26, 0.08, -0.10),
+			"ombro_d": Vector3(-0.58, -0.12, 0.30), "cotovelo_d": Vector3(-1.55, -0.15, 0),
+			"pulso_d": Vector3(0.25, 0.85, -0.40)}, Vector3(0, -0.012, 0.018)],
+		[0.72, {"tronco": Vector3(0.09, -0.03, 0.01), "cabeca": Vector3(0.32, -0.06, 0.12),
+			"ombro_d": Vector3(-0.64, 0.14, 0.36), "cotovelo_d": Vector3(-1.40, -0.40, 0),
+			"pulso_d": Vector3(-0.42, -0.70, 0.35),
+			"ombro_e": Vector3(-0.42, -0.08, -0.22), "cotovelo_e": Vector3(-1.05, 0.35, 0)},
+			Vector3(0.003, -0.014, 0.02)],
+		[0.88, {"tronco": Vector3(0.19, -0.09, 0.02), "cabeca": Vector3(0.24, -0.12, 0.02),
+			"ombro_d": Vector3(-0.90, 0.08, 0.30), "cotovelo_d": Vector3(-0.34, -0.12, 0),
+			"pulso_d": Vector3(-0.10, 0.05, 0),
+			"ombro_e": Vector3(0.14, 0, -0.28), "cotovelo_e": Vector3(-0.38, 0.12, 0)},
+			Vector3(0.008, -0.032, 0.042)],
+		[1.0, pe, Vector3(0, 0, 0.01)]]}
+	# --- Frente 200: janela + cafe (clima leve da manha/noite) ---
+	# Apoiar na janela: antebracos no peitoril, peso transfere,
+	# olhar varre a paisagem e volta (loop, segura a pose).
+	d["janela_apoiar"] = {"dur": 5.2, "loop": true, "quadros": [
+		[0.0, {"tronco": Vector3(0.16, 0, 0.02), "cabeca": Vector3(-0.06, -0.28, 0.05),
+			"ombro_e": Vector3(-0.72, -0.10, -0.30), "ombro_d": Vector3(-0.72, 0.10, 0.30),
+			"cotovelo_e": Vector3(-0.95, 0.35, 0), "cotovelo_d": Vector3(-0.95, -0.35, 0),
+			"pulso_e": Vector3(0.30, 0, 0), "pulso_d": Vector3(0.30, 0, 0),
+			"quadril_e": Vector3(-0.16, 0, -0.05), "quadril_d": Vector3(0.10, 0, 0.06),
+			"joelho_e": Vector3(0.24, 0, 0), "joelho_d": Vector3(0.14, 0, 0),
+			"bacia": Vector3(0.04, 0, 0.03)}, Vector3(-0.015, -0.030, 0.055)],
+		[0.32, {"tronco": Vector3(0.17, 0.10, -0.02), "cabeca": Vector3(-0.10, 0.30, -0.04),
+			"ombro_e": Vector3(-0.70, -0.08, -0.32), "ombro_d": Vector3(-0.74, 0.12, 0.28)},
+			Vector3(0.018, -0.032, 0.058)],
+		[0.58, {"tronco": Vector3(0.15, 0.04, 0.01), "cabeca": Vector3(0.04, 0.08, 0.02),
+			"cotovelo_d": Vector3(-1.25, -0.45, 0), "pulso_d": Vector3(-0.15, 0, 0)},
+			Vector3(0.006, -0.028, 0.052)],
+		[0.82, {"tronco": Vector3(0.18, -0.06, 0.03), "cabeca": Vector3(-0.04, -0.20, 0.06),
+			"cotovelo_d": Vector3(-0.95, -0.35, 0), "pulso_d": Vector3(0.30, 0, 0)},
+			Vector3(-0.012, -0.031, 0.056)],
+		[1.0, {}, z]]}
+	(d["janela_apoiar"]["quadros"] as Array)[4][1] = (d["janela_apoiar"]["quadros"] as Array)[0][1]
+	(d["janela_apoiar"]["quadros"] as Array)[4][2] = (d["janela_apoiar"]["quadros"] as Array)[0][2]
+	# Pegar xicara: alcanca a alca com cuidado, levanta nivelada e
+	# traz p/ perto do peito (segura; objeto em pulso_d de 0,42).
+	d["pegar_xicara"] = {"dur": 2.2, "segura": true, "quadros": [
+		[0.0, pe, z],
+		[0.24, {"tronco": Vector3(0.18, -0.06, 0), "cabeca": Vector3(0.32, -0.10, 0),
+			"ombro_d": Vector3(-0.60, 0.05, 0.26), "cotovelo_d": Vector3(-0.45, -0.12, 0),
+			"pulso_d": Vector3(-0.10, 0, 0),
+			"ombro_e": Vector3(-0.10, 0, -0.20), "cotovelo_e": Vector3(-0.55, 0.18, 0)},
+			Vector3(0.005, -0.025, 0.03)],
+		[0.42, {"tronco": Vector3(0.30, -0.08, 0.01), "cabeca": Vector3(0.36, -0.12, 0),
+			"ombro_d": Vector3(-0.85, 0.08, 0.28), "cotovelo_d": Vector3(-0.35, -0.10, 0),
+			"pulso_d": Vector3(0.05, 0, 0),
+			"quadril_e": Vector3(-0.28, 0, -0.05), "quadril_d": Vector3(0.08, 0, 0.05),
+			"joelho_e": Vector3(0.42, 0, 0), "joelho_d": Vector3(0.18, 0, 0)},
+			Vector3(0.008, -0.07, 0.045)],
+		[0.68, {"tronco": Vector3(0.14, -0.03, 0), "cabeca": Vector3(0.24, -0.06, 0.03),
+			"ombro_d": Vector3(-0.55, 0.12, 0.32), "cotovelo_d": Vector3(-1.05, -0.25, 0),
+			"pulso_d": Vector3(-0.05, 0, 0)}, Vector3(0.003, -0.02, 0.02)],
+		[1.0, {"tronco": Vector3(0.08, -0.02, 0), "cabeca": Vector3(0.16, -0.04, 0.04),
+			"ombro_d": Vector3(-0.48, 0.14, 0.34), "cotovelo_d": Vector3(-1.18, -0.30, 0),
+			"pulso_d": Vector3(-0.02, 0, 0),
+			"ombro_e": Vector3(-0.14, 0, -0.22), "cotovelo_e": Vector3(-0.65, 0.20, 0)},
+			Vector3(0, -0.010, 0.012)]]}
+	# Subir escada com xicara (loop): passos curtos e cuidadosos,
+	# mao da xicara nivelada (pulso compensa), outra mao no corrimao,
+	# olhar alterna degrau/xicara. Quem move a raiz e o gameplay.
+	d["subir_escada_xicara"] = {"dur": 1.9, "loop": true, "quadros": [
+		[0.0, {"tronco": Vector3(0.14, -0.05, 0.02), "cabeca": Vector3(0.30, -0.08, 0),
+			"ombro_d": Vector3(-0.48, 0.14, 0.34), "cotovelo_d": Vector3(-1.18, -0.30, 0),
+			"pulso_d": Vector3(-0.02, 0, 0),
+			"ombro_e": Vector3(-0.55, -0.15, -0.42), "cotovelo_e": Vector3(-0.55, 0.25, 0),
+			"quadril_e": Vector3(-0.85, 0, -0.05), "quadril_d": Vector3(0.18, 0, 0.05),
+			"joelho_e": Vector3(1.25, 0, 0), "joelho_d": Vector3(0.30, 0, 0),
+			"tornozelo_e": Vector3(-0.25, 0, 0), "tornozelo_d": Vector3(0.35, 0, 0)},
+			Vector3(0.01, -0.035, 0)],
+		[0.28, {"tronco": Vector3(0.16, 0.02, -0.01), "cabeca": Vector3(0.22, 0.02, 0.02),
+			"pulso_d": Vector3(0.10, 0, -0.06),
+			"quadril_e": Vector3(-0.45, 0, -0.05), "quadril_d": Vector3(-0.35, 0, 0.05),
+			"joelho_e": Vector3(0.65, 0, 0), "joelho_d": Vector3(0.95, 0, 0),
+			"tornozelo_e": Vector3(0.05, 0, 0), "tornozelo_d": Vector3(-0.20, 0, 0)},
+			Vector3(-0.008, 0.012, 0)],
+		[0.55, {"tronco": Vector3(0.14, 0.05, -0.02), "cabeca": Vector3(0.12, 0.10, 0.04),
+			"pulso_d": Vector3(-0.08, 0, 0.05),
+			"ombro_e": Vector3(-0.62, -0.18, -0.45), "cotovelo_e": Vector3(-0.45, 0.28, 0),
+			"quadril_e": Vector3(0.18, 0, -0.05), "quadril_d": Vector3(-0.85, 0, 0.05),
+			"joelho_e": Vector3(0.30, 0, 0), "joelho_d": Vector3(1.25, 0, 0),
+			"tornozelo_e": Vector3(0.35, 0, 0), "tornozelo_d": Vector3(-0.25, 0, 0)},
+			Vector3(-0.01, -0.035, 0)],
+		[0.80, {"tronco": Vector3(0.15, -0.02, 0.01), "cabeca": Vector3(0.26, -0.04, 0),
+			"pulso_d": Vector3(0.08, 0, -0.04),
+			"quadril_e": Vector3(-0.38, 0, -0.05), "quadril_d": Vector3(-0.42, 0, 0.05),
+			"joelho_e": Vector3(0.92, 0, 0), "joelho_d": Vector3(0.62, 0, 0),
+			"tornozelo_e": Vector3(-0.18, 0, 0), "tornozelo_d": Vector3(0.04, 0, 0)},
+			Vector3(0.008, 0.012, 0)],
+		[1.0, {}, z]]}
+	(d["subir_escada_xicara"]["quadros"] as Array)[4][1] = (d["subir_escada_xicara"]["quadros"] as Array)[0][1]
+	(d["subir_escada_xicara"]["quadros"] as Array)[4][2] = (d["subir_escada_xicara"]["quadros"] as Array)[0][2]
+	# Beber cafe olhando a paisagem (loop): gole lento, abaixa a
+	# xicara, olhar longe com suspiro leve, outro gole.
+	d["beber_cafe_paisagem"] = {"dur": 5.6, "loop": true, "quadros": [
+		[0.0, {"tronco": Vector3(0.05, 0, 0.02), "cabeca": Vector3(-0.08, -0.22, 0.05),
+			"ombro_d": Vector3(-0.48, 0.14, 0.34), "cotovelo_d": Vector3(-1.18, -0.30, 0),
+			"pulso_d": Vector3(-0.02, 0, 0),
+			"ombro_e": Vector3(-0.30, 0, -0.38), "cotovelo_e": Vector3(-0.85, 0.30, 0),
+			"quadril_e": Vector3(-0.10, 0, -0.05), "quadril_d": Vector3(0.08, 0, 0.06),
+			"joelho_e": Vector3(0.16, 0, 0), "joelho_d": Vector3(0.12, 0, 0)},
+			Vector3(-0.01, -0.012, 0.02)],
+		[0.22, {"tronco": Vector3(0.06, 0.03, 0.01), "cabeca": Vector3(-0.16, -0.05, 0.02),
+			"ombro_d": Vector3(-0.42, 0.18, 0.36), "cotovelo_d": Vector3(-1.95, -0.40, 0),
+			"pulso_d": Vector3(-0.35, 0, 0)}, Vector3(-0.006, -0.008, 0.025)],
+		[0.38, {"tronco": Vector3(0.05, 0.04, 0.01), "cabeca": Vector3(-0.22, -0.02, 0.02),
+			"cotovelo_d": Vector3(-2.05, -0.42, 0), "pulso_d": Vector3(-0.55, 0, 0)},
+			Vector3(-0.005, -0.006, 0.026)],
+		[0.55, {"tronco": Vector3(0.04, -0.02, 0.03), "cabeca": Vector3(-0.10, 0.24, 0.07),
+			"ombro_d": Vector3(-0.50, 0.12, 0.32), "cotovelo_d": Vector3(-1.10, -0.28, 0),
+			"pulso_d": Vector3(0.02, 0, 0)}, Vector3(0.008, -0.014, 0.018)],
+		[0.80, {"tronco": Vector3(0.03, -0.04, 0.02), "cabeca": Vector3(-0.04, 0.10, 0.10),
+			"ombro_e": Vector3(-0.38, 0, -0.42), "cotovelo_e": Vector3(-0.70, 0.25, 0)},
+			Vector3(0.012, -0.016, 0.015)],
+		[1.0, {}, z]]}
+	(d["beber_cafe_paisagem"]["quadros"] as Array)[5][1] = (d["beber_cafe_paisagem"]["quadros"] as Array)[0][1]
+	(d["beber_cafe_paisagem"]["quadros"] as Array)[5][2] = (d["beber_cafe_paisagem"]["quadros"] as Array)[0][2]
 	return d

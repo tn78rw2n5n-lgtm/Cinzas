@@ -221,6 +221,12 @@ var _pos_ultima_avaliacao: Vector3 = Vector3.INF
 var _tempo_desde_avaliacao: float = 99.0
 var avaliacoes_evitadas: int = 0  # ticks de setor pulados parado (QA)
 var _audio_zona_farol: bool = false          # alvo na zona do farol
+var _comodos: Array[Dictionary] = []  # casa maior: {nome, caixa, vizinhos}
+var _comodo_atual: String = ""
+var _amostras_frame_ms: Array[float] = []  # anel p/ p95 (debug/QA)
+var _pos_anterior_setor: Vector3 = Vector3.INF
+var _velocidade_alvo: Vector3 = Vector3.ZERO
+var pressoes_memoria: int = 0
 
 
 # ================================================================ API
@@ -281,9 +287,32 @@ func _config_automatica() -> bool:
 ## Reaudita a cena (conteúdo novo montado, troca de era): recaptura a
 ## visibilidade base dos setores/luzes pra não ressuscitar o que a era
 ## escondeu, e inclui nós novos. Chunking roda de novo só em lote novo.
+func _notification(que: int) -> void:
+	# Pressao de memoria do iOS: solta pools/fila de aquecimento
+	# antes do sistema matar o app (cache recria sob demanda).
+	if que == NOTIFICATION_OS_MEMORY_WARNING:
+		pressoes_memoria += 1
+		for pool: Variant in _pools.values():
+			if pool.has_method("esvaziar_livres"):
+				pool.call("esvaziar_livres")
+		_fila_preaquecimento.clear()
+		_rotulos_preaquecimento.clear()
+		_amostras_frame_ms.clear()
+
+
 func reavaliar() -> void:
 	if _raiz == null:
 		return
+	# Poda registros de nos mortos (troca de era/cena): sem isto as
+	# listas cresciam e cada tick pagava is_instance_valid a toa.
+	_malhas = _malhas.filter(func(e: Dictionary) -> bool:
+		return is_instance_valid(e["no"]))
+	_particulas = _particulas.filter(func(e: Dictionary) -> bool:
+		return is_instance_valid(e["no"]))
+	_luzes = _luzes.filter(func(e: Dictionary) -> bool:
+		return is_instance_valid(e["no"]))
+	_setores = _setores.filter(func(e: Dictionary) -> bool:
+		return is_instance_valid(e["no"]))
 	# Referência morta não fica segurando registro entre eras/cenas.
 	_personagens = _personagens.filter(
 		func(e: Dictionary) -> bool: return is_instance_valid(e["raiz"]))
@@ -301,6 +330,15 @@ func atualizar_agora() -> void:
 	if not _iniciado:
 		return
 	var pos: Vector3 = _posicao_referencia()
+	# Velocidade estimada do alvo p/ streaming preditivo: setor
+	# avalia 0,5s a frente (teto 6m) — correr pelo quintal nao
+	# chega antes do decorativo ligar.
+	if _pos_anterior_setor != Vector3.INF:
+		var dt: float = maxf(_tempo_desde_avaliacao, 0.05)
+		_velocidade_alvo = (pos - _pos_anterior_setor) / dt
+		if _velocidade_alvo.length() > 8.0:
+			_velocidade_alvo = Vector3.ZERO  # teleporte, nao corrida
+	_pos_anterior_setor = pos
 	_pos_ultima_avaliacao = pos
 	_tempo_desde_avaliacao = 0.0
 	_avaliar_interior(pos)
@@ -406,6 +444,83 @@ func definir_modo_interior(modo: int) -> void:
 ## Decorativo extra pro sistema de setores (além dos grupos conhecidos).
 func registrar_decorativo(no: Node3D) -> void:
 	_registrar_setor(no)
+
+
+## Casa maior (3 quartos/garagem/sala/quintal/cozinha): setor por
+## comodo. Decorativo/detalhe de comodo nao-vizinho desliga mesmo
+## perto em linha reta (atras de 2 paredes nao se ve; sem occlusion
+## no Mobile desenhava). Vizinhos = comodos que se veem pela porta.
+## Integracao: registrar_comodo("quarto1", AABB(...), ["corredor"])
+## + registrar_no_comodo("quarto1", no) p/ cada decorativo/detalhe.
+func registrar_comodo(nome: String, caixa_mundo: AABB,
+		vizinhos: Array = []) -> int:
+	for c: Dictionary in _comodos:
+		if String(c["nome"]) == nome:
+			c["caixa"] = caixa_mundo
+			c["vizinhos"] = vizinhos.duplicate()
+			return _comodos.size()
+	_comodos.append({"nome": nome, "caixa": caixa_mundo,
+		"vizinhos": vizinhos.duplicate()})
+	return _comodos.size()
+
+
+func registrar_no_comodo(nome: String, no: Node3D) -> void:
+	if no == null:
+		return
+	no.set_meta("otim_comodo", nome)
+	_registrar_setor(no)
+	atualizar_agora()
+
+
+func comodo_atual() -> String:
+	return _comodo_atual
+
+
+func _comodo_de(pos: Vector3) -> String:
+	# Histerese: fica no comodo atual ate sair da caixa+1m (porta
+	# nao pisca setor dos dois lados a cada passo).
+	for c: Dictionary in _comodos:
+		if String(c["nome"]) == _comodo_atual \
+				and (c["caixa"] as AABB).grow(1.0).has_point(pos):
+			return _comodo_atual
+	for c: Dictionary in _comodos:
+		if (c["caixa"] as AABB).has_point(pos):
+			return String(c["nome"])
+	return ""
+
+
+func _comodo_visivel(nome: String) -> bool:
+	if nome == "" or _comodo_atual == "" or nome == _comodo_atual:
+		return true
+	for c: Dictionary in _comodos:
+		if String(c["nome"]) == _comodo_atual:
+			return (c["vizinhos"] as Array).has(nome)
+	return true
+
+
+## Orcamento da casa maior p/ log/QA: comodos, nos por comodo
+## ativos/total, objetos pequenos, luzes e tetos do nivel.
+func metricas_casa() -> Dictionary:
+	var por_comodo: Dictionary = {}
+	for s: Dictionary in _setores:
+		if not is_instance_valid(s["no"]):
+			continue
+		var no := s["no"] as Node3D
+		if no == null or not no.has_meta("otim_comodo"):
+			continue
+		var nome: String = String(no.get_meta("otim_comodo"))
+		var reg: Dictionary = por_comodo.get(nome,
+			{"ativos": 0, "total": 0})
+		reg["total"] = int(reg["total"]) + 1
+		if bool(s["ativo"]):
+			reg["ativos"] = int(reg["ativos"]) + 1
+		por_comodo[nome] = reg
+	return {"comodos": _comodos.size(),
+		"comodo_atual": _comodo_atual, "por_comodo": por_comodo,
+		"objetos_casa": _objetos_casa.size(),
+		"teto_luzes": TETO_LUZES[_nivel],
+		"luzes_ativas": int(_relatorio.get("luzes_ativas", 0)),
+		"teto_particulas": TETO_PARTICULAS[_nivel]}
 
 
 ## LOD de objeto pequeno da casa (livro, copo, enfeite, utensilio):
@@ -635,6 +750,9 @@ class Pool:
 		if no == null or not is_instance_valid(no):
 			return false
 		return bool(_nucleo.devolver(no))
+
+	func esvaziar_livres() -> void:
+		_nucleo.esvaziar()
 
 	func livres() -> int:
 		return int(_nucleo.disponiveis())
@@ -926,7 +1044,28 @@ func metricas() -> Dictionary:
 		"feixes": _feixes.size(),
 		"lod_personagens": _relatorio.get("lod_personagens", {}),
 		"tris_personagens_est": int(_relatorio.get(
-			"tris_personagens_estimados", 0))}
+			"tris_personagens_estimados", 0)),
+		"memoria_mb": snappedf(Performance.get_monitor(
+			Performance.MEMORY_STATIC) / 1048576.0, 0.1),
+		"vram_mb": snappedf(Performance.get_monitor(
+			Performance.RENDER_VIDEO_MEM_USED) / 1048576.0, 0.1),
+		"draw_calls": int(Performance.get_monitor(
+			Performance.RENDER_TOTAL_DRAW_CALLS_IN_FRAME)),
+		"primitivas": int(Performance.get_monitor(
+			Performance.RENDER_TOTAL_PRIMITIVES_IN_FRAME)),
+		"frame_p95_ms": frame_p95_ms(),
+		"comodo_atual": _comodo_atual}
+
+
+## p95 do tempo de frame (anel de 120 amostras do _process):
+## media esconde engasgo; p95 mostra o frame que o jogador sente.
+func frame_p95_ms() -> float:
+	if _amostras_frame_ms.is_empty():
+		return 0.0
+	var ordenadas: Array[float] = _amostras_frame_ms.duplicate()
+	ordenadas.sort()
+	return snappedf(ordenadas[mini(int(float(ordenadas.size()) * 0.95),
+		ordenadas.size() - 1)], 0.1)
 
 
 # ================================================================ DEBUG
@@ -957,10 +1096,10 @@ func _atualizar_debug() -> void:
 	for s: Dictionary in _setores:
 		if bool(s["ativo"]):
 			setores_ativos += 1
-	_debug_rotulo.text = "FPS %d  frame %.1fms  nível %d  escala %.2f\n" % [
+	_debug_rotulo.text = "FPS %d  frame %.1fms p95 %.1fms  nível %d  escala %.2f\n" % [
 		Engine.get_frames_per_second(),
 		Performance.get_monitor(Performance.TIME_PROCESS) * 1000.0,
-		_nivel, get_tree().root.scaling_3d_scale]
+		frame_p95_ms(), _nivel, get_tree().root.scaling_3d_scale]
 	_debug_rotulo.text += "draw %d  prim %d  obj %d\n" % [
 		int(Performance.get_monitor(Performance.RENDER_TOTAL_DRAW_CALLS_IN_FRAME)),
 		int(Performance.get_monitor(Performance.RENDER_TOTAL_PRIMITIVES_IN_FRAME)),
@@ -1548,8 +1687,14 @@ func _aplicar_luzes() -> void:
 	_luzes_ordenadas.clear()
 	for entrada_luz: Dictionary in _luzes:
 		if is_instance_valid(entrada_luz["no"]):
-			entrada_luz["dist2"] = pos.distance_squared_to(
+			var d2: float = pos.distance_squared_to(
 				(entrada_luz["no"] as Light3D).global_position)
+			# Histerese: luz ja ativa ganha 15% de vantagem na fila
+			# do orcamento (duas luzes a mesma distancia nao trocam
+			# de lugar a cada tick piscando o comodo).
+			if (entrada_luz["no"] as Light3D).visible:
+				d2 *= 0.72
+			entrada_luz["dist2"] = d2
 			_luzes_ordenadas.append(entrada_luz)
 	_luzes_ordenadas.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
 		return float(a["dist2"]) < float(b["dist2"]))
@@ -1603,6 +1748,8 @@ func _avaliar_interior(pos: Vector3) -> void:
 
 
 func _avaliar_setores(pos: Vector3) -> void:
+	_comodo_atual = _comodo_de(pos)
+	var pos_pred: Vector3 = pos + (_velocidade_alvo * 0.5).limit_length(6.0)
 	var raio: float = RAIO_SETOR[_nivel]
 	for s: Dictionary in _setores:
 		if not is_instance_valid(s["no"]):
@@ -1611,7 +1758,7 @@ func _avaliar_setores(pos: Vector3) -> void:
 		if no == null:
 			continue
 		var centro: Vector3 = s["centro"]
-		var dist2: float = pos.distance_squared_to(centro)
+		var dist2: float = pos_pred.distance_squared_to(centro)
 		if bool(s.get("so_interior", false)):
 			# Detalhe pequeno: dentro de interior a faixa encolhe pra
 			# 20m (atrás de parede não se vê; sem occlusion no Mobile
@@ -1654,6 +1801,9 @@ func _avaliar_setores(pos: Vector3) -> void:
 				faixa_setor * FATOR_FAIXA[_nivel], raio + 25.0))
 		var limite: float = limite_base + (8.0 if bool(s["ativo"]) else 0.0)
 		var deve_ativar: bool = dist2 <= limite * limite
+		if no.has_meta("otim_comodo") and not _comodo_visivel(
+				String(no.get_meta("otim_comodo"))):
+			deve_ativar = false  # comodo nao-vizinho: atras de parede
 		if _dentro_interior and dist2 > 196.0:
 			# Dentro de casa, decorativo externo longe não desenha
 			# pela parede (o prólogo era o ponto mais caro medido).
@@ -1870,6 +2020,10 @@ func _exit_tree() -> void:
 func _process(delta: float) -> void:
 	if not _iniciado:
 		return
+	if is_finite(delta) and delta > 0.0:
+		_amostras_frame_ms.append(delta * 1000.0)
+		if _amostras_frame_ms.size() > 120:
+			_amostras_frame_ms.pop_front()
 	# Timers com resto (nao zeram): a FPS baixo o intervalo real
 	# nao escorrega pra 1,5x o nominal a cada tick.
 	_tempo_setor += delta
@@ -1899,8 +2053,12 @@ func _process(delta: float) -> void:
 	# é o hitch que queremos fora da ação, não um por frame). Tarefa
 	# cara espaça a próxima (intervalo cresce com o custo medido) e
 	# frame já pesado não ganha tarefa por cima.
+	# Orcamento de frame: tarefa so entra se o frame ja esta leve
+	# (processo < 9ms); frame pesado adia em vez de empilhar hitch.
+	var processo_ms: float = Performance.get_monitor(
+		Performance.TIME_PROCESS) * 1000.0
 	if not _preaquecimento_pausado and not _fila_preaquecimento.is_empty() \
-			and delta <= 0.034:
+			and delta <= 0.034 and processo_ms < 9.0:
 		_tempo_preaquecimento += delta
 		var ultimo_ms: float = float(_relatorio.get(
 			"preaquecimento_ultimo_ms", 0.0))

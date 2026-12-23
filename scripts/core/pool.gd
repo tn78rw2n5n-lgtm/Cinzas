@@ -146,13 +146,26 @@ func esvaziar() -> void:
 ## Contadores pra depuração/medição: criados, reusos, descartados,
 ## livres, em_uso.
 func estatisticas() -> Dictionary:
+	var pegadas: int = _criados + _reusos
 	return {
 		"criados": _criados,
 		"reusos": _reusos,
 		"descartados": _descartados,
 		"livres": _livres.size(),
 		"em_uso": _em_uso.size(),
+		"taxa_reuso": snappedf(float(_reusos)
+			/ maxf(float(pegadas), 1.0), 0.01),
 	}
+
+
+## Encolhe os livres ate `maximo` (pressao de memoria): descarta o
+## excedente mais antigo, mantem os recentes (LIFO quente).
+func reduzir_para(maximo: int) -> int:
+	var descartados_agora: int = 0
+	while _livres.size() > maxi(maximo, 0):
+		_descartar(_livres.pop_front())
+		descartados_agora += 1
+	return descartados_agora
 
 
 func _descartar(objeto: Variant) -> void:

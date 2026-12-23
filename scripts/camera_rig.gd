@@ -61,6 +61,19 @@ const CINE_RESPIRACAO: float = 0.012
 # Teto do comodo (casa): Y de mundo que a camera nao pode passar.
 # -INF = sem teto (rua). Quem monta a cena informa por comodo.
 var _teto_y: float = -INF
+var _piso_y: float = INF  # chao do comodo/garagem (camera nao entra)
+var _encurtamentos: int = 0
+var _tam_viewport_cache: Vector2 = Vector2.ZERO
+# Micro-cutscene de inspecao (foto/violao/papagaio/quadros): peso
+# 0..1 com ease, foco em mundo, distancia e giro orbital. So
+# apresentacao: nao trava gameplay, nao muda ancora/yaw aprovados;
+# desligar devolve suave a camera de sempre. A varredura final
+# continua valendo (nao atravessa parede/objeto ao aproximar).
+var _insp_ativo: bool = false
+var _insp_peso: float = 0.0
+var _insp_foco: Vector3 = Vector3.ZERO
+var _insp_distancia: float = 0.55
+var _insp_giro: float = 0.0
 const TETO_FOLGA: float = 0.25
 var _alvo_tem_tremor: bool = false
 var _alvo_conhecido: Node3D
@@ -149,6 +162,90 @@ func definir_teto(y_mundo: float) -> void:
 	_teto_y = y_mundo if is_finite(y_mundo) else -INF
 
 
+## Piso do comodo (Y de mundo); INF limpa. Simetrico ao teto:
+## pitch que abaixaria a camera pra dentro do chao/escombro e
+## limitado e a posicao final nunca desce de piso+folga. Vale
+## garagem/quintal/vala, onde o chao sobe em relacao a ancora.
+func definir_piso(y_mundo: float) -> void:
+	_piso_y = y_mundo if is_finite(y_mundo) else INF
+
+
+## Limites do comodo atual de uma vez (casa maior: quarto baixo,
+## garagem com teto proprio, quintal sem teto). INF/-INF = livre.
+## Integracao: diretor/encenacao chama ao trocar de comodo.
+func definir_limites_comodo(teto_y: float, piso_y: float) -> void:
+	definir_teto(teto_y)
+	definir_piso(piso_y)
+
+
+## Troca de alvo limpa: exclui o corpo novo da varredura (e tira o
+## velho), snap da ancora (sem deslizar pela parede) e braco cheio
+## (a colisao encurta no 1o frame). Atribuir `alvo` direto continua
+## valendo pro montar inicial.
+func definir_alvo(novo: Node3D) -> void:
+	if _braco != null and alvo is CollisionObject3D \
+			and alvo != novo:
+		_braco.remove_excluded_object(
+			(alvo as CollisionObject3D).get_rid())
+	alvo = novo
+	_alvo_conhecido = null
+	if _braco != null and alvo is CollisionObject3D:
+		_braco.add_excluded_object(
+			(alvo as CollisionObject3D).get_rid())
+	if alvo != null and is_instance_valid(alvo):
+		global_position = alvo.global_position \
+			+ Vector3.UP * altura_ancora
+		_comprimento = COMPRIMENTO_BRACO
+
+
+## FOV vertical p/ manter o campo horizontal aprovado (46 em
+## 16:9) em telas mais estreitas (expand/janela): aspecto menor
+## sobe o FOV ate 54; mais largo mantem 46 (sem distorcer).
+static func fov_para_aspecto(aspecto: float) -> float:
+	if aspecto <= 0.1 or aspecto >= 16.0 / 9.0:
+		return 46.0
+	var horiz: float = 2.0 * atan(tan(deg_to_rad(23.0)) * (16.0 / 9.0))
+	return clampf(rad_to_deg(2.0 * atan(tan(horiz * 0.5) / aspecto)),
+		46.0, 54.0)
+
+
+## Liga/desliga a inspecao de objeto. Integracao (gameplay/
+## encenacao): ao interagir com foto/violao/papagaio/quadro,
+## definir_inspecao(true, posicao_global_do_objeto, 0.55) +
+## hud.definir_inspecao("Foto da familia") + Visual.luz_destaque;
+## devolver/pular = definir_inspecao(false) + hud.definir_inspecao("").
+## Girar: hud sinal inspecao_girar -> girar_inspecao(0.6).
+func definir_inspecao(ativo: bool, foco_global: Vector3 = Vector3.ZERO,
+		distancia: float = 0.55) -> void:
+	_insp_ativo = ativo
+	if ativo:
+		_insp_foco = foco_global
+		_insp_distancia = clampf(distancia, 0.3, 1.2)
+		_insp_giro = 0.0
+
+
+func girar_inspecao(delta_yaw: float) -> void:
+	if _insp_ativo:
+		_insp_giro = wrapf(_insp_giro + delta_yaw, -PI, PI)
+
+
+func peso_inspecao() -> float:
+	return _insp_peso
+
+
+## Diagnostico p/ QA/debug (sem efeito colateral).
+func estado_camera() -> Dictionary:
+	return {"comprimento": _comprimento, "yaw": _yaw,
+		"pitch": _pitch, "teto_y": _teto_y, "piso_y": _piso_y,
+		"cine_peso": _cine_peso, "encurtamentos": _encurtamentos,
+		"varreduras_feitas": varreduras_feitas,
+		"varreduras_evitadas": varreduras_evitadas,
+		"near": _camera.near if _camera != null else 0.0,
+		"far": _camera.far if _camera != null else 0.0,
+		"fov": _camera.fov if _camera != null else 0.0,
+		"inspecao_peso": _insp_peso}
+
+
 func _unhandled_input(event: InputEvent) -> void:
 	# Durante cutscene a camera atual e a do diretor: arraste na
 	# tela nao pode girar o rig escondido e devolver o gameplay
@@ -174,8 +271,15 @@ func _girar(relativo: Vector2) -> void:
 	# Sensibilidade das opções aplicada no alvo: total do arraste é
 	# exatamente relativo*sens, como antes — o _process só suaviza.
 	var sens: float = Config.sensibilidade
-	_yaw_alvo -= relativo.x * sens
-	_pitch_alvo = clampf(_pitch_alvo - relativo.y * sens, -0.85, 0.65)
+	# Curva de arraste: gesto rapido/longo gira ate 1,6x (virar pra
+	# tras sem 3 arrastes); gesto curto mantem a sensibilidade exata
+	# das opcoes (precisao no close da casa nao muda).
+	var fator: float = 1.0 + clampf(
+		(relativo.length() - 18.0) / 120.0, 0.0, 0.6)
+	var sinal_y: float = -1.0 if Config.inverter_camera_y else 1.0
+	_yaw_alvo -= relativo.x * sens * fator
+	_pitch_alvo = clampf(
+		_pitch_alvo - sinal_y * relativo.y * sens * fator, -0.85, 0.65)
 	# Mantém alvo e atual na mesma volta pra lerp_angle não dar a
 	# volta longa nem perder precisão após horas girando.
 	var volta: float = wrapf(_yaw_alvo, -PI, PI) - _yaw_alvo
@@ -216,6 +320,12 @@ func _process(delta: float) -> void:
 			sobra / maxf(_comprimento, 0.2), -1.0, 1.0))
 		_pitch = maxf(_pitch, pitch_min)
 		_pitch_alvo = maxf(_pitch_alvo, pitch_min)
+	if _piso_y < INF:
+		var sobra_piso: float = global_position.y - (_piso_y + TETO_FOLGA)
+		var pitch_max: float = asin(clampf(
+			sobra_piso / maxf(_comprimento, 0.2), -1.0, 1.0))
+		_pitch = minf(_pitch, pitch_max)
+		_pitch_alvo = minf(_pitch_alvo, pitch_max)
 	rotation = Vector3(_pitch, _yaw, 0.0)
 	# Peso cinematografico entra/sai em ~0,8 s, sem salto de posicao.
 	var cine_alvo: float = 1.0 if _cine_ativo else 0.0
@@ -226,6 +336,8 @@ func _process(delta: float) -> void:
 	# (recuperação sem estalo quando sai do canto).
 	var desejado: float = clampf(_braco.get_hit_length(),
 		COMPRIMENTO_MINIMO, COMPRIMENTO_BRACO)
+	if desejado < _comprimento - 0.01:
+		_encurtamentos += 1
 	if desejado < _comprimento - IMPACTO_IMEDIATO:
 		_comprimento = desejado  # impacto: clipar é pior que o salto
 	elif desejado < _comprimento:
@@ -248,7 +360,50 @@ func _process(delta: float) -> void:
 		var excesso: float = _camera.global_position.y \
 			- (_teto_y - TETO_FOLGA)
 		_camera.position.y -= excesso / maxf(cos(_pitch), 0.5)
+	if _piso_y < INF and _camera.global_position.y < _piso_y + TETO_FOLGA:
+		var falta: float = (_piso_y + TETO_FOLGA) \
+			- _camera.global_position.y
+		_camera.position.y += falta / maxf(cos(_pitch), 0.5)
+	# Near adaptativo: braco encurtado contra parede = camera a
+	# centimetros da geometria; near 0,08 cortava parede/rosto no
+	# close. Perto encurta o near (profundidade ainda ok: far curto
+	# por qualidade compensa), longe volta ao aprovado.
+	var near_alvo: float = 0.03 if _comprimento < 0.6 else 0.08
+	if not is_equal_approx(_camera.near, near_alvo):
+		_camera.near = near_alvo
+	# Far por qualidade: Baixa nao desenha alem da neblina (150m
+	# cobre rua/farol); Alta mantem o fundo. Menos profundidade =
+	# menos overdraw de predio distante no tile GPU.
+	var far_alvo: float = [150.0, 190.0, 230.0][Config.nivel_atual()]
+	if not is_equal_approx(_camera.far, far_alvo):
+		_camera.far = far_alvo
+	# FOV por aspecto (so quando a janela muda de tamanho).
+	var tam_vp: Vector2 = get_viewport().get_visible_rect().size
+	if tam_vp != _tam_viewport_cache and tam_vp.y > 0.0:
+		_tam_viewport_cache = tam_vp
+		_camera.fov = fov_para_aspecto(tam_vp.x / tam_vp.y)
 	_aplicar_tremor(delta)
+	# Inspecao: peso entra/sai em ~0,9s com smoothstep; posicao
+	# mistura da aprovada pra perto do foco (orbita pelo giro) e o
+	# olhar mistura pro objeto. Peso 0 = camera aprovada exata.
+	var insp_alvo: float = 1.0 if _insp_ativo else 0.0
+	if _insp_peso != insp_alvo:
+		_insp_peso = move_toward(_insp_peso, insp_alvo, delta / 0.9)
+	if _insp_peso > 0.001:
+		var t_insp: float = _insp_peso * _insp_peso \
+			* (3.0 - 2.0 * _insp_peso)
+		var foco_local: Vector3 = to_local(_insp_foco)
+		var recuo := Vector3(sin(_insp_giro), 0.12,
+			cos(_insp_giro)) * _insp_distancia
+		var pos_insp: Vector3 = foco_local + recuo
+		_camera.position = _camera.position.lerp(pos_insp, t_insp)
+		var dir_olhar: Vector3 = _insp_foco - _camera.global_position
+		if dir_olhar.length() > 0.01:
+			var base_alvo := Basis.looking_at(
+				dir_olhar.normalized(), Vector3.UP)
+			var gt: Transform3D = _camera.global_transform
+			gt.basis = gt.basis.slerp(base_alvo, t_insp)
+			_camera.global_transform = gt
 	# Espaco livre comprovado pelo braco (hit = braco cheio) com a
 	# ancora assentada no alvo: a esfera ja varreu esse caminho,
 	# cast_motion de novo e custo fixo sem informacao nova. Qualquer
@@ -319,5 +474,9 @@ func _varredura_final() -> void:
 	# fracoes[0] = até onde a esfera vai sem tocar; encosta sem entrar.
 	var segura: float = maxf(fracoes[0] * movimento.length(), COMPRIMENTO_MINIMO * 0.5)
 	_comprimento = minf(_comprimento, segura)
-	# Mantem deslocamento cinematografico/respiro ja aplicados.
+	# Escala x/y junto: so encurtar z deixava o deslocamento
+	# cinematografico lateral dentro da parede do lado.
+	var fracao: float = segura / maxf(movimento.length(), 0.001)
+	_camera.position.x *= fracao
+	_camera.position.y *= fracao
 	_camera.position.z = _comprimento

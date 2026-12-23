@@ -3958,44 +3958,118 @@ class SonsEspaciais extends Node3D:
 ## sopro (ruído de ar), rouquidao (jitter + sub-harmônico), tremor
 ## (0..1, idoso/medo), ritmo (sílabas/s), faixa (variação de
 ## entonação), ganho_db (ajuste fino; RMS já é normalizado igual).
+## Campos extras (Frente A/200): vibrato (profundidade 0..0.02) e
+## vibrato_hz, jitter (ciclo a ciclo), shimmer (amplitude),
+## respiracao (ar audivel nas pausas), pausa_mult, brilho (largura
+## dos formantes: alto = voz aberta), peito (reforco ~180 Hz),
+## nasal (formante ~250 Hz), ataque_mult (consoante seca/macia),
+## dinamica (expoente do envelope: <1 comprime, broadcast).
 const PERFIS_VOZ: Dictionary = {
-	"marley": {"f0": 130.0, "formante": 1.0, "rolamento": 0.62,
+	"marley": {"f0": 136.0, "formante": 1.0, "rolamento": 0.62,
 		"sopro": 0.05, "rouquidao": 0.03, "tremor": 0.0,
-		"ritmo": 4.4, "faixa": 0.10, "ganho_db": 0.0},
-	"amaric": {"f0": 92.0, "formante": 0.88, "rolamento": 0.72,
+		"ritmo": 4.4, "faixa": 0.10, "ganho_db": 0.0,
+		"vibrato": 0.004, "vibrato_hz": 5.6, "jitter": 0.004,
+		"shimmer": 0.03, "respiracao": 0.5, "pausa_mult": 1.0,
+		"brilho": 1.0, "peito": 0.15, "nasal": 0.08,
+		"ataque_mult": 1.0, "dinamica": 1.0},
+	"amaric": {"f0": 90.0, "formante": 0.86, "rolamento": 0.72,
 		"sopro": 0.03, "rouquidao": 0.05, "tremor": 0.0,
-		"ritmo": 3.9, "faixa": 0.08, "ganho_db": 0.5},
-	"marquise": {"f0": 198.0, "formante": 1.12, "rolamento": 0.58,
+		"ritmo": 3.9, "faixa": 0.08, "ganho_db": 0.5,
+		"vibrato": 0.003, "vibrato_hz": 4.9, "jitter": 0.005,
+		"shimmer": 0.04, "respiracao": 0.45, "pausa_mult": 1.12,
+		"brilho": 0.82, "peito": 0.55, "nasal": 0.12,
+		"ataque_mult": 0.9, "dinamica": 0.95},
+	"marquise": {"f0": 202.0, "formante": 1.13, "rolamento": 0.58,
 		"sopro": 0.06, "rouquidao": 0.02, "tremor": 0.0,
-		"ritmo": 4.3, "faixa": 0.12, "ganho_db": 0.0},
-	"josias": {"f0": 116.0, "formante": 0.96, "rolamento": 0.48,
+		"ritmo": 4.3, "faixa": 0.12, "ganho_db": 0.0,
+		"vibrato": 0.006, "vibrato_hz": 5.9, "jitter": 0.004,
+		"shimmer": 0.035, "respiracao": 0.55, "pausa_mult": 0.98,
+		"brilho": 1.12, "peito": 0.08, "nasal": 0.10,
+		"ataque_mult": 0.95, "dinamica": 1.0},
+	"josias": {"f0": 112.0, "formante": 0.96, "rolamento": 0.48,
 		"sopro": 0.14, "rouquidao": 0.08, "tremor": 0.5,
-		"ritmo": 3.4, "faixa": 0.07, "ganho_db": -0.5},
-	"kaick": {"f0": 150.0, "formante": 1.04, "rolamento": 0.68,
+		"ritmo": 3.4, "faixa": 0.07, "ganho_db": -0.5,
+		"vibrato": 0.009, "vibrato_hz": 4.6, "jitter": 0.011,
+		"shimmer": 0.09, "respiracao": 0.9, "pausa_mult": 1.35,
+		"brilho": 0.78, "peito": 0.2, "nasal": 0.16,
+		"ataque_mult": 0.75, "dinamica": 1.05},
+	"kaick": {"f0": 154.0, "formante": 1.04, "rolamento": 0.68,
 		"sopro": 0.04, "rouquidao": 0.02, "tremor": 0.0,
-		"ritmo": 4.7, "faixa": 0.11, "ganho_db": 0.0},
-	"marta": {"f0": 172.0, "formante": 1.06, "rolamento": 0.54,
+		"ritmo": 4.7, "faixa": 0.11, "ganho_db": 0.0,
+		"vibrato": 0.003, "vibrato_hz": 5.8, "jitter": 0.003,
+		"shimmer": 0.025, "respiracao": 0.4, "pausa_mult": 0.88,
+		"brilho": 1.05, "peito": 0.12, "nasal": 0.14,
+		"ataque_mult": 1.15, "dinamica": 0.98},
+	"marta": {"f0": 168.0, "formante": 1.06, "rolamento": 0.54,
 		"sopro": 0.10, "rouquidao": 0.05, "tremor": 0.25,
-		"ritmo": 3.7, "faixa": 0.10, "ganho_db": -0.3},
-	"contaminado": {"f0": 76.0, "formante": 0.82, "rolamento": 0.78,
-		"sopro": 0.22, "rouquidao": 0.55, "tremor": 0.8,
-		"ritmo": 2.9, "faixa": 0.16, "ganho_db": 0.5},
+		"ritmo": 3.7, "faixa": 0.10, "ganho_db": -0.3,
+		"vibrato": 0.007, "vibrato_hz": 5.1, "jitter": 0.008,
+		"shimmer": 0.06, "respiracao": 0.8, "pausa_mult": 1.22,
+		"brilho": 0.9, "peito": 0.14, "nasal": 0.18,
+		"ataque_mult": 0.85, "dinamica": 1.02},
+	"jornalista": {"f0": 162.0, "formante": 1.02, "rolamento": 0.60,
+		"sopro": 0.02, "rouquidao": 0.01, "tremor": 0.0,
+		"ritmo": 4.9, "faixa": 0.05, "ganho_db": -1.0,
+		"vibrato": 0.0015, "vibrato_hz": 5.4, "jitter": 0.002,
+		"shimmer": 0.015, "respiracao": 0.18, "pausa_mult": 0.92,
+		"brilho": 1.08, "peito": 0.3, "nasal": 0.06,
+		"ataque_mult": 1.1, "dinamica": 0.55},
+	"jornalista2": {"f0": 208.0, "formante": 1.15, "rolamento": 0.56,
+		"sopro": 0.025, "rouquidao": 0.01, "tremor": 0.0,
+		"ritmo": 5.0, "faixa": 0.055, "ganho_db": -1.0,
+		"vibrato": 0.002, "vibrato_hz": 5.7, "jitter": 0.002,
+		"shimmer": 0.015, "respiracao": 0.18, "pausa_mult": 0.92,
+		"brilho": 1.14, "peito": 0.1, "nasal": 0.06,
+		"ataque_mult": 1.1, "dinamica": 0.55},
+	"contaminado": {"f0": 74.0, "formante": 0.82, "rolamento": 0.78,
+		"sopro": 0.22, "rouquidao": 0.62, "tremor": 0.8,
+		"ritmo": 2.9, "faixa": 0.16, "ganho_db": 0.5,
+		"vibrato": 0.012, "vibrato_hz": 3.8, "jitter": 0.02,
+		"shimmer": 0.14, "respiracao": 1.0, "pausa_mult": 1.3,
+		"brilho": 0.7, "peito": 0.4, "nasal": 0.2,
+		"ataque_mult": 0.8, "dinamica": 1.1},
 	"padrao": {"f0": 124.0, "formante": 1.0, "rolamento": 0.60,
 		"sopro": 0.05, "rouquidao": 0.03, "tremor": 0.0,
-		"ritmo": 4.2, "faixa": 0.09, "ganho_db": 0.0},
+		"ritmo": 4.2, "faixa": 0.09, "ganho_db": 0.0,
+		"vibrato": 0.004, "vibrato_hz": 5.5, "jitter": 0.005,
+		"shimmer": 0.04, "respiracao": 0.5, "pausa_mult": 1.0,
+		"brilho": 1.0, "peito": 0.15, "nasal": 0.1,
+		"ataque_mult": 1.0, "dinamica": 1.0},
 }
 
-## Emoção modula sutil: f0, ritmo, faixa de entonação, ganho,
-## tremor extra e aspereza (rolamento). Desconhecida = neutro.
+## Emocao modula: f0, ritmo, faixa, ganho, tremor, aspereza e
+## (Frente A/200) sopro (mult), pausa (mult), final (contorno da
+## ultima silaba), jitter (mult), ataque (consoante), respiracao.
+## Desconhecida = neutro; "auto" infere do texto (emocao_inferida).
 const EMOCOES_VOZ: Dictionary = {
 	"neutro": {"f0": 1.0, "ritmo": 1.0, "faixa": 1.0, "ganho": 1.0,
-		"tremor": 0.0, "aspereza": 0.0},
+		"tremor": 0.0, "aspereza": 0.0, "sopro": 1.0, "pausa": 1.0,
+		"final": 1.0, "jitter": 1.0, "ataque": 1.0, "respiracao": 1.0},
 	"medo": {"f0": 1.13, "ritmo": 1.18, "faixa": 1.35, "ganho": 0.92,
-		"tremor": 0.6, "aspereza": 0.0},
+		"tremor": 0.6, "aspereza": 0.0, "sopro": 1.7, "pausa": 0.72,
+		"final": 1.25, "jitter": 2.2, "ataque": 0.85, "respiracao": 1.8},
 	"tristeza": {"f0": 0.90, "ritmo": 0.82, "faixa": 0.55,
-		"ganho": 0.90, "tremor": 0.15, "aspereza": -0.04},
+		"ganho": 0.90, "tremor": 0.15, "aspereza": -0.04,
+		"sopro": 1.25, "pausa": 1.45, "final": 1.5, "jitter": 1.3,
+		"ataque": 0.7, "respiracao": 1.4},
 	"raiva": {"f0": 1.07, "ritmo": 1.12, "faixa": 1.20, "ganho": 1.12,
-		"tremor": 0.1, "aspereza": 0.08},
+		"tremor": 0.1, "aspereza": 0.08, "sopro": 0.75, "pausa": 0.8,
+		"final": 1.15, "jitter": 1.5, "ataque": 1.45, "respiracao": 0.8},
+	"carinho": {"f0": 0.96, "ritmo": 0.88, "faixa": 0.72, "ganho": 0.88,
+		"tremor": 0.0, "aspereza": -0.05, "sopro": 1.15, "pausa": 1.3,
+		"final": 0.7, "jitter": 0.8, "ataque": 0.65, "respiracao": 1.1},
+	"cansaco": {"f0": 0.92, "ritmo": 0.78, "faixa": 0.48, "ganho": 0.86,
+		"tremor": 0.2, "aspereza": 0.02, "sopro": 1.5, "pausa": 1.6,
+		"final": 1.65, "jitter": 1.6, "ataque": 0.6, "respiracao": 2.0},
+	"alegria": {"f0": 1.09, "ritmo": 1.10, "faixa": 1.30, "ganho": 1.05,
+		"tremor": 0.0, "aspereza": -0.02, "sopro": 0.9, "pausa": 0.85,
+		"final": 0.55, "jitter": 0.9, "ataque": 1.1, "respiracao": 0.9},
+	"urgencia": {"f0": 1.11, "ritmo": 1.32, "faixa": 1.15, "ganho": 1.08,
+		"tremor": 0.25, "aspereza": 0.04, "sopro": 1.3, "pausa": 0.55,
+		"final": 1.1, "jitter": 1.7, "ataque": 1.35, "respiracao": 1.5},
+	"surpresa": {"f0": 1.16, "ritmo": 1.06, "faixa": 1.45, "ganho": 1.02,
+		"tremor": 0.15, "aspereza": 0.0, "sopro": 1.4, "pausa": 0.9,
+		"final": 1.6, "jitter": 1.4, "ataque": 1.0, "respiracao": 1.6},
 }
 
 const _ALIASES_VOZ: Dictionary = {
@@ -4003,6 +4077,9 @@ const _ALIASES_VOZ: Dictionary = {
 	"vizinha": "marta", "dona marta": "marta", "dona_marta": "marta",
 	"vo": "josias", "vô": "josias", "pai": "amaric", "mae": "marquise",
 	"mãe": "marquise", "contaminados": "contaminado",
+	"jornalista (tv)": "jornalista", "jornalista 2 (tv)": "jornalista2",
+	"jornalista 2": "jornalista2", "ancora": "jornalista",
+	"âncora": "jornalista", "tv": "jornalista",
 }
 
 ## Formantes (F1, F2, F3 em Hz) por vogal — valores clássicos de
@@ -4018,7 +4095,18 @@ const _FORMANTES: Dictionary = {
 
 const _TETO_CACHE_VOZ: int = 24
 static var _cache_voz: Dictionary = {}
-static var _cache_voz_ordem: Array[String] = []
+static var _cache_voz_ordem: Array[String] = []  # LRU: uso promove
+static var _cache_voz_hits: int = 0
+static var _cache_voz_misses: int = 0
+## Dublagem/vocalizacao ligada? Padrao sim. Quem liga/desliga e a
+## opcao do jogador (integracao chama definir_voz_ligada); desligada,
+## tocar_voz recusa e voz_fala devolve null — legenda segue normal.
+static var _voz_ligada: bool = true
+## Gravacoes reais futuras: res://audio/vozes/<personagem>/<hash>.ogg
+## (ver docs/vozes.md). Sem arquivo = sintese, sem custo repetido:
+## o "nao existe" fica memorizado na sessao.
+const PASTA_GRAVACOES_VOZ: String = "res://audio/vozes"
+static var _gravacao_ausente: Dictionary = {}
 
 
 ## Nome qualquer -> chave de perfil ("Kaique" -> "kaick",
@@ -4042,7 +4130,10 @@ static func perfil_voz(personagem: String) -> Dictionary:
 
 
 ## Quem fala numa legenda do roteiro -> chave de perfil, ou "" pra
-## não vocalizar (rubrica, WhatsApp, TV/jornalista, narração).
+## não vocalizar (rubrica, WhatsApp, narração). TV/jornalista
+## vocaliza com perfil broadcast (Frente A/200): a legenda
+## "JORNALISTA (TV): ..." vira "jornalista", "JORNALISTA 2 (TV)"
+## vira "jornalista2" — canal "tv" entra sozinho em voz_fala.
 ## "[rádio] AMARIC: ..." vocaliza como amaric (quem chama pode
 ## abafar com volume menor se quiser o efeito de rádio).
 static func personagem_da_legenda(legenda: String) -> String:
@@ -4059,8 +4150,10 @@ static func personagem_da_legenda(legenda: String) -> String:
 		return ""
 	var falante: String = texto.split(":", true, 1)[0].strip_edges()
 	var chave: String = falante.to_lower()
-	if "(tv)" in chave or "jornalista" in chave or "tv" == chave:
-		return ""
+	if "jornalista 2" in chave:
+		return "jornalista2"
+	if "jornalista" in chave or "(tv)" in chave or "tv" == chave:
+		return "jornalista"
 	if chave in PERFIS_VOZ:
 		return chave
 	if chave in _ALIASES_VOZ:
@@ -4094,15 +4187,159 @@ static func texto_da_fala(legenda: String) -> String:
 	return limpo.strip_edges()
 
 
+
+## Liga/desliga a vocalizacao (opcao "dublagem" do jogador).
+static func definir_voz_ligada(ligada: bool) -> void:
+	_voz_ligada = ligada
+
+
+static func voz_ligada() -> bool:
+	return _voz_ligada
+
+
+## Emocao inferida do texto/momento quando a encenacao nao declara
+## (expr_* continua mandando). Le o texto, nao reescreve nada:
+## lexico pt-BR + pontuacao. Jornalista/TV fica neutro (broadcast
+## nao chora no ar). Retorna chave de EMOCOES_VOZ.
+const _LEXICO_EMOCAO: Dictionary = {
+	"medo": ["socorro", "cuidado", "perigo", "meu deus", "que foi isso",
+		"nao chega perto", "tá vindo", "ta vindo", "esconde", "foge"],
+	"carinho": ["te amo", "meu filho", "minha filha", "querido",
+		"querida", "vem cá", "vem ca", "fica comigo", "tô aqui",
+		"to aqui", "calma, amor", "meu amor", "dorme bem"],
+	"raiva": ["cala a boca", "idiota", "desgraça", "desgraca",
+		"some daqui", "não acredito em você", "mentiroso", "covarde",
+		"seu filho da"],
+	"cansaco": ["cansado", "cansada", "exausto", "exausta", "sono",
+		"não aguento mais", "nao aguento mais", "sem dormir",
+		"preciso descansar", "minhas pernas"],
+	"alegria": ["consegui", "conseguimos", "que bom", "graças a deus",
+		"gracas a deus", "deu certo", "achei", "está vivo", "ta vivo",
+		"tá vivo", "haha", "kkk", "[ri]", "[risada]"],
+	"tristeza": ["morreu", "saudade", "desculpa", "perdão", "perdao",
+		"não deu tempo", "nao deu tempo", "foi embora", "adeus",
+		"sinto muito", "chorando", "[chora]"],
+	"urgencia": ["corre", "rápido", "rapido", "agora!", "vem logo",
+		"anda logo", "sai daí", "sai dai", "vai, vai", "depressa",
+		"antes que", "não temos tempo", "nao temos tempo"],
+	"surpresa": ["o quê?!", "o que?!", "como assim", "não pode ser",
+		"nao pode ser", "meu deus do céu", "inacreditável"],
+}
+
+
+static func emocao_inferida(texto: String) -> String:
+	var personagem: String = personagem_da_legenda(texto)
+	if personagem.begins_with("jornalista"):
+		return "neutro"
+	var fala: String = texto_da_fala(texto).to_lower()
+	if fala == "":
+		fala = texto.to_lower()
+	var melhor: String = "neutro"
+	var melhor_pontos: int = 0
+	for emocao: String in _LEXICO_EMOCAO:
+		var pontos: int = 0
+		for termo: String in _LEXICO_EMOCAO[emocao]:
+			if termo in fala:
+				pontos += 2
+		if pontos > melhor_pontos:
+			melhor_pontos = pontos
+			melhor = emocao
+	if melhor_pontos > 0:
+		return melhor
+	# Sem lexico: pontuacao e caixa dao o tom.
+	var letras: int = 0
+	var maiusculas: int = 0
+	for i: int in fala.length():
+		var c: int = fala.unicode_at(i)
+		if c >= 97 and c <= 122:
+			letras += 1
+	# (texto ja minusculo; caixa alta le da legenda crua)
+	var crua: String = texto_da_fala(texto)
+	var mai: int = 0
+	var tot: int = 0
+	for i: int in crua.length():
+		var c: int = crua.unicode_at(i)
+		if (c >= 65 and c <= 90) or (c >= 192 and c <= 222):
+			mai += 1
+			tot += 1
+		elif (c >= 97 and c <= 122) or (c >= 224 and c <= 254):
+			tot += 1
+	if tot >= 4 and float(mai) / float(tot) > 0.7:
+		return "urgencia" if fala.ends_with("!") else "raiva"
+	if fala.ends_with("?!") or fala.ends_with("!?"):
+		return "surpresa"
+	if fala.ends_with("…") or fala.ends_with("..."):
+		return "tristeza"
+	return "neutro"
+
+
+## Caminho convencional da gravacao real de uma fala (docs/vozes.md):
+## audio/vozes/<personagem>/<md5 do texto falavel, 12 hex>.ogg
+## O hash e do texto SEM prefixo/rubrica: trocar a emocao nao muda o
+## arquivo; trocar uma palavra da fala muda (e volta pra sintese ate
+## regravar — nunca toca gravacao de outra fala).
+static func caminho_gravacao_voz(personagem: String,
+		texto: String) -> String:
+	var chave: String = normalizar_personagem_voz(personagem)
+	if chave == "":
+		chave = personagem_da_legenda(texto)
+	if chave == "":
+		return ""
+	var fala: String = texto_da_fala(texto)
+	if fala == "":
+		return ""
+	return "%s/%s/%s.ogg" % [PASTA_GRAVACOES_VOZ, chave,
+		fala.md5_text().substr(0, 12)]
+
+
+## Stream gravado se existir no caminho convencional, senao null
+## (quem chama cai pra sintese). So .ogg/.wav importados pelo Godot.
+static func _gravacao_voz(personagem: String,
+		texto: String) -> AudioStream:
+	var caminho: String = caminho_gravacao_voz(personagem, texto)
+	if caminho == "" or _gravacao_ausente.has(caminho):
+		return null
+	for ext: String in [".ogg", ".wav"]:
+		var tentativa: String = caminho.trim_suffix(".ogg") + ext
+		if ResourceLoader.exists(tentativa):
+			var recurso: Resource = load(tentativa)
+			if recurso is AudioStream:
+				return recurso as AudioStream
+	_gravacao_ausente[caminho] = true
+	return null
+
+
+## Canal da fala: "" (presenca), "radio" (bandpass + chiado),
+## "tv" (presenca broadcast + compressao). Legenda decide sozinha
+## quando canal nao vem: [radio] -> radio, jornalista -> tv.
+static func canal_da_legenda(legenda: String,
+		personagem: String = "") -> String:
+	var texto: String = legenda.strip_edges().to_lower()
+	if texto.begins_with("[rádio") or texto.begins_with("[radio"):
+		return "radio"
+	var chave: String = normalizar_personagem_voz(personagem)
+	if chave == "":
+		chave = personagem_da_legenda(legenda)
+	if chave.begins_with("jornalista"):
+		return "tv"
+	return ""
+
 ## Stream da vocalização de uma fala. `duracao` é o tempo da
 ## legenda na tela (0 = estima pelo texto): a voz termina antes
 ## dela sair, nunca atropela o intervalo entre falas. Retorna null
 ## se não há o que vocalizar (texto sem vogal, ex.: "...").
 ## `qualidade` 0 Baixa sintetiza com menos harmônicos (mais barato);
 ## o volume percebido é o mesmo (RMS normalizado).
+## `canal` "" decide pela legenda ([radio]/jornalista); "presenca"
+## forca sem canal. `distancia_m` > 0 afasta: ganho cai e o agudo
+## some (passa-baixa), sem renormar o RMS. emocao "auto" infere do
+## texto. Gravacao real no caminho convencional vence a sintese.
 static func voz_fala(personagem: String, texto: String,
 		duracao: float = 0.0, emocao: String = "neutro",
-		qualidade: int = 1) -> AudioStreamWAV:
+		qualidade: int = 1, canal: String = "",
+		distancia_m: float = 0.0) -> AudioStreamWAV:
+	if not _voz_ligada:
+		return null
 	var chave_personagem: String = normalizar_personagem_voz(personagem)
 	if chave_personagem == "":
 		chave_personagem = personagem_da_legenda(texto)
@@ -4111,17 +4348,36 @@ static func voz_fala(personagem: String, texto: String,
 	var fala: String = texto_da_fala(texto)
 	if fala == "":
 		return null
-	var emocao_n: String = emocao.to_lower() \
-		if emocao.to_lower() in EMOCOES_VOZ else "neutro"
+	var gravada: AudioStream = _gravacao_voz(chave_personagem, texto)
+	if gravada is AudioStreamWAV:
+		return gravada as AudioStreamWAV
+	var emocao_n: String = emocao.to_lower()
+	if emocao_n == "auto" or emocao_n == "":
+		emocao_n = emocao_inferida(texto)
+	elif emocao_n not in EMOCOES_VOZ:
+		emocao_n = "neutro"
+	var canal_n: String = canal.to_lower()
+	if canal_n == "":
+		canal_n = canal_da_legenda(texto, chave_personagem)
+	elif canal_n == "presenca":
+		canal_n = ""
+	elif canal_n not in ["radio", "tv"]:
+		canal_n = ""
 	var qualidade_n: int = clampi(qualidade, 0, 2)
 	var duracao_q: float = snappedf(maxf(duracao, 0.0), 0.1)
-	var chave_cache: String = "voz|%s|%s|%.1f|%d|%s" % [
-		chave_personagem, emocao_n, duracao_q, qualidade_n,
-		fala.md5_text()]
+	var distancia_q: float = snappedf(clampf(distancia_m, 0.0, 30.0), 1.0)
+	var chave_cache: String = "voz|%s|%s|%.1f|%d|%s|%.0f|%s" % [
+		chave_personagem, emocao_n, duracao_q, qualidade_n, canal_n,
+		distancia_q, fala.md5_text()]
 	if _cache_voz.has(chave_cache):
+		_cache_voz_hits += 1
+		# LRU: quem toca de novo nao e despejado primeiro.
+		_cache_voz_ordem.erase(chave_cache)
+		_cache_voz_ordem.append(chave_cache)
 		return _cache_voz[chave_cache] as AudioStreamWAV
+	_cache_voz_misses += 1
 	var stream: AudioStreamWAV = _voz_fala_impl(chave_personagem,
-		fala, duracao, emocao_n, qualidade_n)
+		fala, duracao, emocao_n, qualidade_n, canal_n, distancia_q)
 	if stream == null:
 		return null
 	_cache_voz[chave_cache] = stream
@@ -4137,9 +4393,28 @@ static func voz_fala(personagem: String, texto: String,
 ## uma fala longa é o único custo relevante deste sistema.
 static func preaquecer_voz(personagem: String, texto: String,
 		duracao: float = 0.0, emocao: String = "neutro",
-		qualidade: int = 1) -> bool:
+		qualidade: int = 1, canal: String = "",
+		distancia_m: float = 0.0) -> bool:
 	return voz_fala(personagem, texto, duracao, emocao,
-		qualidade) != null
+		qualidade, canal, distancia_m) != null
+
+
+## Pre-aquece as proximas falas de uma vez (ex.: as 3 legendas
+## seguintes no intervalo/carregamento). Cada item: [personagem,
+## texto, duracao, emocao] (emocao opcional, "auto" infere).
+## Devolve quantas entraram no cache.
+static func preaquecer_voz_lote(falas: Array,
+		qualidade: int = 1) -> int:
+	var prontas: int = 0
+	for item: Variant in falas:
+		if item is Array and (item as Array).size() >= 3:
+			var linha: Array = item
+			var emocao_item: String = String(linha[3]) \
+				if linha.size() >= 4 else "auto"
+			if preaquecer_voz(String(linha[0]), String(linha[1]),
+					float(linha[2]), emocao_item, qualidade):
+				prontas += 1
+	return prontas
 
 
 static func metricas_voz() -> Dictionary:
@@ -4149,8 +4424,12 @@ static func metricas_voz() -> Dictionary:
 		if stream != null:
 			bytes += stream.data.size()
 	return {"perfis": PERFIS_VOZ.size(),
+		"emocoes": EMOCOES_VOZ.size(),
+		"voz_ligada": _voz_ligada,
 		"cache_voz_entradas": _cache_voz.size(),
 		"cache_voz_bytes": bytes,
+		"cache_voz_hits": _cache_voz_hits,
+		"cache_voz_misses": _cache_voz_misses,
 		"teto_cache_voz": _TETO_CACHE_VOZ}
 
 
@@ -4188,12 +4467,15 @@ static func _ataque_consoante(c: int) -> int:
 
 ## Quebra a fala em sílabas (grupos de vogal) com ataque, pausa
 ## depois e acento aproximado (penúltima sílaba da palavra).
-## Cada sílaba: [vogal, ataque, pausa_depois_s, acento 0..1].
+## Cada sílaba: [vogal, ataque, pausa_depois_s, acento 0..1,
+## tipo_pausa (0 nenhuma, 1 vírgula, 2 ponto, 3 !/?, 4 reticências),
+## caractere do ataque (r/l/s distinguem a consoante)].
 static func _silabas_da_fala(fala: String) -> Array:
 	var texto: String = fala.to_lower()
 	var silabas: Array = []
 	var palavra: Array[int] = []  # índices das sílabas da palavra
 	var ataque_pendente: int = 0
+	var caractere_pendente: int = 0
 	var i: int = 0
 	while i < texto.length():
 		var c: int = texto.unicode_at(i)
@@ -4208,30 +4490,41 @@ static func _silabas_da_fala(fala: String) -> Array:
 				if v == 97 or v == 101 or v == 111:
 					escolhida = v
 				j += 1
-			silabas.append([escolhida, ataque_pendente, 0.0, 0.72])
+			silabas.append([escolhida, ataque_pendente, 0.0, 0.72,
+				0, caractere_pendente])
 			palavra.append(silabas.size() - 1)
 			ataque_pendente = 0
+			caractere_pendente = 0
 			i = j
 			continue
 		var ataque: int = _ataque_consoante(c)
 		if ataque != 0:
 			ataque_pendente = ataque
+			caractere_pendente = c
 		var pausa: float = 0.0
+		var tipo_pausa: int = 0
 		match c:
 			44:  # ,
 				pausa = 0.16
+				tipo_pausa = 1
 			59, 58:  # ; :
 				pausa = 0.22
+				tipo_pausa = 2
 			46:  # .
 				pausa = 0.30
+				tipo_pausa = 2
 			33, 63:  # ! ?
 				pausa = 0.28
+				tipo_pausa = 3
 			8230:  # …
 				pausa = 0.52
+				tipo_pausa = 4
 			8212, 8211:  # — –
 				pausa = 0.20
+				tipo_pausa = 1
 			10:  # quebra de linha
 				pausa = 0.24
+				tipo_pausa = 2
 			32:  # espaço fecha a palavra: acento na penúltima
 				if palavra.size() >= 2:
 					silabas[palavra[palavra.size() - 2]][3] = 1.0
@@ -4240,7 +4533,9 @@ static func _silabas_da_fala(fala: String) -> Array:
 				palavra.clear()
 		if pausa > 0.0 and not silabas.is_empty():
 			var ultima: Array = silabas[silabas.size() - 1]
-			ultima[2] = maxf(float(ultima[2]), pausa)
+			if pausa >= float(ultima[2]):
+				ultima[2] = pausa
+				ultima[4] = tipo_pausa
 		i += 1
 	if palavra.size() >= 2:
 		silabas[palavra[palavra.size() - 2]][3] = 1.0
@@ -4251,7 +4546,8 @@ static func _silabas_da_fala(fala: String) -> Array:
 
 static func _voz_fala_impl(personagem: String, fala: String,
 		duracao: float, emocao: String,
-		qualidade: int) -> AudioStreamWAV:
+		qualidade: int, canal: String = "",
+		distancia_m: float = 0.0) -> AudioStreamWAV:
 	var perfil: Dictionary = PERFIS_VOZ[personagem]
 	var emo: Dictionary = EMOCOES_VOZ[emocao]
 	var silabas: Array = _silabas_da_fala(fala)
@@ -4272,12 +4568,37 @@ static func _voz_fala_impl(personagem: String, fala: String,
 		grito = 1.28
 	elif fala.ends_with("!"):
 		grito = 1.12
-	var pergunta: bool = fala.strip_edges().ends_with("?")
+	var fala_limpa: String = fala.strip_edges()
+	var pergunta: bool = fala_limpa.ends_with("?")
+	var exclamacao: bool = fala_limpa.ends_with("!")
+	var reticencias: bool = fala_limpa.ends_with("…") \
+		or fala_limpa.ends_with("...")
 	var ritmo: float = float(perfil["ritmo"]) * float(emo["ritmo"])
+	var pausa_mult: float = float(perfil.get("pausa_mult", 1.0)) \
+		* float(emo.get("pausa", 1.0))
 	var pausas_total: float = 0.0
 	for silaba: Array in silabas:
-		pausas_total += float(silaba[2])
-	var natural: float = float(silabas.size()) / ritmo + pausas_total
+		pausas_total += float(silaba[2]) * pausa_mult
+	# Pesos de duracao por silaba (acento/ritmo/alongamentos): o
+	# natural soma os pesos — alongar o final nao trunca a ultima
+	# silaba nem estoura o teto da legenda.
+	var pesos_silaba := PackedFloat32Array()
+	pesos_silaba.resize(silabas.size())
+	var soma_pesos: float = 0.0
+	for indice_p: int in silabas.size():
+		var silaba_p: Array = silabas[indice_p]
+		var peso: float = (0.74 + 0.44 * float(silaba_p[3])) \
+			* (1.0 + 0.07 * sin(float(indice_p) * 2.39
+				+ float(silabas.size())))
+		if float(silaba_p[2]) >= 0.2:
+			peso *= 1.22
+		if indice_p == silabas.size() - 1:
+			peso *= 1.45 if reticencias else 1.28
+			if pergunta:
+				peso *= 1.12
+		pesos_silaba[indice_p] = peso
+		soma_pesos += peso
+	var natural: float = soma_pesos / ritmo + pausas_total
 	# A voz cabe na legenda com folga: termina ~8% antes dela sair
 	# (intervalo entre falas é respiro, não é pra voz vazar nele).
 	# Legenda longa pra fala curta não vira voz em câmera lenta:
@@ -4303,10 +4624,29 @@ static func _voz_fala_impl(personagem: String, fala: String,
 	var rolamento: float = clampf(float(perfil["rolamento"]) \
 		+ float(emo["aspereza"]), 0.3, 0.88)
 	var sopro: float = float(perfil["sopro"]) \
-		* (1.5 if emocao == "medo" else 1.0)
+		* float(emo.get("sopro", 1.0))
 	var rouquidao: float = float(perfil["rouquidao"])
 	var tremor: float = clampf(float(perfil["tremor"]) \
 		+ float(emo["tremor"]), 0.0, 1.2)
+	var vibrato: float = float(perfil.get("vibrato", 0.004))
+	var vibrato_hz: float = float(perfil.get("vibrato_hz", 5.5))
+	var jitter_amt: float = float(perfil.get("jitter", 0.005)) \
+		* float(emo.get("jitter", 1.0))
+	var shimmer: float = float(perfil.get("shimmer", 0.04)) \
+		* float(emo.get("jitter", 1.0))
+	var respiracao: float = float(perfil.get("respiracao", 0.5)) \
+		* float(emo.get("respiracao", 1.0))
+	var brilho: float = float(perfil.get("brilho", 1.0))
+	var peito: float = float(perfil.get("peito", 0.15))
+	var nasal_amt: float = float(perfil.get("nasal", 0.1))
+	var ataque_mult: float = float(perfil.get("ataque_mult", 1.0)) \
+		* float(emo.get("ataque", 1.0))
+	var dinamica: float = float(perfil.get("dinamica", 1.0))
+	var final_mult: float = float(emo.get("final", 1.0))
+	var tabelas_vogal: Dictionary = {}  # wavetable por vogal (reuso)
+	var respiracoes: Array = []  # [inicio_s, dur_s, ganho] nas pausas
+	var jitter_estado: float = 0.0
+	var fase_nasal: float = 0.0
 	var harmonicos: int = [6, 9, 12][qualidade]
 	var fase: float = 0.0
 	var ruido_suave: float = 0.0
@@ -4317,8 +4657,10 @@ static func _voz_fala_impl(personagem: String, fala: String,
 		var vogal: int = int(silaba[0])
 		var ataque: int = int(silaba[1])
 		var acento: float = float(silaba[3])
+		var tipo_pausa_s: int = int(silaba[4])
+		var caractere_ataque: int = int(silaba[5])
 		var dur_silaba: float = escala_tempo / ritmo \
-			* (0.82 + 0.36 * acento)
+			* pesos_silaba[indice]
 		var inicio: int = int(tempo * float(TAXA))
 		var fim: int = mini(total, int((tempo + dur_silaba) \
 			* float(TAXA)))
@@ -4327,63 +4669,81 @@ static func _voz_fala_impl(personagem: String, fala: String,
 		# amostra — síntese barata, sem alocação por frame).
 		var formantes: Array = _FORMANTES[vogal]
 		var escala_f: float = float(perfil["formante"])
-		var amps := PackedFloat32Array()
-		amps.resize(harmonicos)
-		var soma_amps: float = 0.0
-		for k: int in harmonicos:
-			var freq_h: float = f0_base * float(k + 1)
-			if freq_h > 6500.0:
-				amps[k] = 0.0
-				continue
-			var molde: float = 0.22
-			for f: int in 3:
-				var centro: float = float(formantes[f]) * escala_f
-				var largura: float = 130.0 + centro * 0.22
-				var dist: float = (freq_h - centro) / largura
-				molde += [1.0, 0.65, 0.35][f] * exp(-dist * dist)
-			amps[k] = pow(rolamento, float(k)) * molde
-			soma_amps += amps[k]
-		if soma_amps > 0.0:
+		var tabela: PackedFloat32Array
+		if tabelas_vogal.has(vogal):
+			tabela = tabelas_vogal[vogal]
+		else:
+			var amps := PackedFloat32Array()
+			amps.resize(harmonicos)
+			var soma_amps: float = 0.0
 			for k: int in harmonicos:
-				amps[k] /= soma_amps
+				var freq_h: float = f0_base * float(k + 1)
+				if freq_h > 6500.0:
+					amps[k] = 0.0
+					continue
+				var molde: float = 0.22
+				for f: int in 3:
+					var centro: float = float(formantes[f]) * escala_f
+					var largura: float = (130.0 + centro * 0.22) * brilho
+					var dist: float = (freq_h - centro) / largura
+					molde += [1.0, 0.65, 0.35][f] * exp(-dist * dist)
+				var dist_peito: float = (freq_h - 180.0) / 170.0
+				molde += peito * exp(-dist_peito * dist_peito)
+				var dist_nasal: float = (freq_h - 250.0 * escala_f) / 110.0
+				molde += nasal_amt * exp(-dist_nasal * dist_nasal)
+				amps[k] = pow(rolamento, float(k)) * molde
+				soma_amps += amps[k]
+			if soma_amps > 0.0:
+				for k: int in harmonicos:
+					amps[k] /= soma_amps
+			# Wavetable de 2 ciclos da sílaba (harmônicos + sub-harmônico
+			# da rouquidão já somados): por amostra vira só lookup com
+			# interpolação — sintetizar harmônico a harmônico por amostra
+			# custava ~5x mais e engasgaria no início da legenda.
+			tabela = PackedFloat32Array()
+			tabela.resize(512)
+			for n: int in 512:
+				var theta: float = TAU * 2.0 * float(n) / 512.0
+				var seno_t: float = sin(theta)
+				var dois_cos_t: float = 2.0 * cos(theta)
+				var anterior_t: float = 0.0
+				var atual_t: float = seno_t
+				var soma_t: float = 0.0
+				for k: int in harmonicos:
+					if k == 0:
+						atual_t = seno_t
+					elif k == 1:
+						atual_t = dois_cos_t * seno_t
+						anterior_t = seno_t
+					else:
+						var proximo_t: float = dois_cos_t * atual_t \
+							- anterior_t
+						anterior_t = atual_t
+						atual_t = proximo_t
+					soma_t += amps[k] * atual_t
+				if rouquidao > 0.04:
+					soma_t += rouquidao * 0.35 * sin(theta * 0.5)
+				tabela[n] = soma_t
+			tabelas_vogal[vogal] = tabela
 		# Entonação: declinação da frase + acento + final
 		# (cai em afirmação, sobe em pergunta).
 		var progresso: float = float(indice) \
 			/ float(maxi(silabas.size() - 1, 1))
 		var contorno: float = 1.0 + faixa * (0.55 - progresso) \
 			+ faixa * 0.7 * (acento - 0.72)
-		if indice == silabas.size() - 1:
-			contorno += faixa * (1.15 if pergunta else -0.9)
+		if exclamacao:
+			# Pico no comeco da frase, queda depois (nao so volume).
+			contorno += faixa * 0.9 * exp(-progresso * 3.0)
+		if pergunta and indice >= silabas.size() - 2:
+			# Subida em rampa nas 2 ultimas silabas, nao degrau.
+			var rampa: float = 0.45 if indice == silabas.size() - 2 \
+				else 1.15
+			contorno += faixa * rampa * final_mult
+		if indice == silabas.size() - 1 and not pergunta:
+			var queda: float = -1.35 if reticencias else -0.9
+			contorno += faixa * queda * final_mult
 		var jitter: float = 1.0 + rouquidao * 0.05 \
 			* (rng.randf() * 2.0 - 1.0)
-		# Wavetable de 2 ciclos da sílaba (harmônicos + sub-harmônico
-		# da rouquidão já somados): por amostra vira só lookup com
-		# interpolação — sintetizar harmônico a harmônico por amostra
-		# custava ~5x mais e engasgaria no início da legenda.
-		var tabela := PackedFloat32Array()
-		tabela.resize(512)
-		for n: int in 512:
-			var theta: float = TAU * 2.0 * float(n) / 512.0
-			var seno_t: float = sin(theta)
-			var dois_cos_t: float = 2.0 * cos(theta)
-			var anterior_t: float = 0.0
-			var atual_t: float = seno_t
-			var soma_t: float = 0.0
-			for k: int in harmonicos:
-				if k == 0:
-					atual_t = seno_t
-				elif k == 1:
-					atual_t = dois_cos_t * seno_t
-					anterior_t = seno_t
-				else:
-					var proximo_t: float = dois_cos_t * atual_t \
-						- anterior_t
-					anterior_t = atual_t
-					atual_t = proximo_t
-				soma_t += amps[k] * atual_t
-			if rouquidao > 0.04:
-				soma_t += rouquidao * 0.35 * sin(theta * 0.5)
-			tabela[n] = soma_t
 		# Blocos de 16 amostras: envelope, f0 (tremor/rouquidão) e
 		# ataque consonantal são lentos — recalcular por amostra
 		# custava pow/sin à toa. Ruído por LCG local determinístico
@@ -4399,25 +4759,49 @@ static func _voz_fala_impl(personagem: String, fala: String,
 			var u_fim: float = float(bloco_fim - inicio) \
 				/ float(maxi(fim - inicio, 1))
 			var t: float = float(i) / float(TAXA)
-			var env_alvo: float = pow(sin(PI * clampf(u_fim, 0.0, 1.0)), 0.65)
+			var env_alvo: float = pow(sin(PI * clampf(u_fim, 0.0, 1.0)),
+				0.65 * dinamica)
+			# Shimmer: amplitude respira ~10 Hz, nunca metronomo exato.
+			env_alvo *= 1.0 + shimmer * sin(TAU * 10.3 * t \
+				+ float(indice) * 1.7)
 			var env_passo: float = (env_alvo - env_atual) \
 				/ float(maxi(bloco_fim - i, 1))
+			# Jitter ciclo a ciclo: passeio aleatorio limitado.
+			jitter_estado = clampf(jitter_estado \
+				+ (rng.randf() * 2.0 - 1.0) * 0.55, -1.0, 1.0)
+			# Vibrato tardio: entra depois de 35% da silaba tonica.
+			var vib: float = vibrato * acento \
+				* smoothstep(0.35, 1.0, u) \
+				* sin(TAU * vibrato_hz * t + float(indice))
 			var passo_bloco: float = passo_fase \
 				* (1.0 + tremor * 0.035 * sin(TAU * 11.0 * t) \
-				+ rouquidao * 0.02 * sin(TAU * 27.0 * t + 1.3))
+				+ rouquidao * 0.02 * sin(TAU * 27.0 * t + 1.3) \
+				+ jitter_estado * jitter_amt + vib)
 			# Ataque consonantal do bloco: [escala da voz, ruído
 			# agudo somado] — fricativa/plosiva/nasal moldam o início.
 			var escala_ataque: float = 1.0
 			var ruido_ataque: float = 0.0
-			if ataque == 1 and u < 0.34:  # fricativa: ar antes
+			var dur_fric: float = clampf(0.34 * ataque_mult, 0.14, 0.5)
+			if ataque == 1 and u < dur_fric:  # fricativa: ar antes
 				escala_ataque = 0.35
-				ruido_ataque = 0.30 * sin(PI * u / 0.34)
+				var sibilo: float = 1.25 if caractere_ataque == 115 \
+					else 1.0  # "s" sibila mais que f/v/z/x/j
+				ruido_ataque = 0.30 * sibilo * ataque_mult \
+					* sin(PI * u / dur_fric)
 			elif ataque == 2 and u < 0.16:  # plosiva: oclusão
 				escala_ataque = 0.06
 			elif ataque == 2 and u < 0.30:  # estouro curto
-				ruido_ataque = 0.22 * sin(PI * (u - 0.16) / 0.14)
+				ruido_ataque = 0.22 * ataque_mult \
+					* sin(PI * (u - 0.16) / 0.14)
+			elif ataque == 2 and u < 0.46:  # aspiração pós-estouro
+				ruido_ataque = 0.10 * sin(PI * (u - 0.30) / 0.16)
 			elif ataque == 3 and u < 0.42:  # nasal: murmúrio
 				escala_ataque = 0.55
+			elif ataque == 4 and u < 0.5:
+				if caractere_ataque == 114:  # "r": vibração ~25 Hz
+					escala_ataque = 0.62 + 0.38 * sin(TAU * 25.0 * t)
+				else:  # "l": deslize macio
+					escala_ataque = 0.78
 			for j: int in range(i, bloco_fim):
 				env_atual += env_passo
 				fase += passo_bloco
@@ -4435,10 +4819,22 @@ static func _voz_fala_impl(personagem: String, fala: String,
 				var valor: float = corpo * escala_ataque \
 					+ ruido_suave * sopro * 1.6 \
 					+ (ruido - ruido_suave) * ruido_ataque
+				if ataque == 3 and u < 0.42:
+					# Murmurio nasal ~250 Hz sob a vogal que entra.
+					fase_nasal += TAU * 250.0 * escala_f \
+						/ float(TAXA)
+					valor += 0.16 * sin(fase_nasal) \
+						* sin(PI * u / 0.42)
 				amostras[j] += valor * env_atual * acento
 			i = bloco_fim
-		tempo += dur_silaba + float(silaba[2]) \
+		var pausa_s: float = float(silaba[2]) * pausa_mult \
 			* sqrt(escala_tempo)
+		if pausa_s >= 0.26 and indice < silabas.size() - 1:
+			# Respiracao sutil na pausa longa (nunca na ultima: a
+			# cauda e silencio pra legenda sair limpa).
+			respiracoes.append([tempo + dur_silaba + 0.03,
+				minf(pausa_s - 0.05, 0.42), 0.05 * respiracao])
+		tempo += dur_silaba + pausa_s
 	# Volume consistente entre personagens/emoções: RMS alvo fixo
 	# com teto de pico; pontas em zero (entrar/sair sem clique).
 	var ataque_n: int = mini(total, int(0.012 * float(TAXA)))
@@ -4451,8 +4847,77 @@ static func _voz_fala_impl(personagem: String, fala: String,
 			ganho_ponta *= float(total - 1 - i) \
 				/ float(maxi(cauda_n, 1))
 		amostras[i] *= ganho_ponta
+	# Ar das pausas: ruido filtrado com envelope de folego, bem
+	# abaixo da voz (ganho ja vem escalado por perfil/emocao).
+	for resp: Array in respiracoes:
+		var resp_inicio: int = int(float(resp[0]) * float(TAXA))
+		var resp_n: int = int(float(resp[1]) * float(TAXA))
+		var resp_suave: float = 0.0
+		for j: int in resp_n:
+			var i: int = resp_inicio + j
+			if i < 0 or i >= amostras.size():
+				continue
+			estado_ruido = (estado_ruido * 1103515245 + 12345) \
+				& 0x7fffffff
+			var branco: float = float(estado_ruido) \
+				/ 1073741824.0 - 1.0
+			resp_suave = lerpf(resp_suave, branco, 0.16)
+			var u_resp: float = float(j) / float(maxi(resp_n, 1))
+			amostras[i] += resp_suave * float(resp[2]) \
+				* sin(PI * u_resp)
 	_normalizar_rms(amostras, 0.15 * float(emo["ganho"]) * grito, 0.88)
+	_aplicar_canal_voz(amostras, canal, distancia_m)
 	return _wav(amostras, false)
+
+
+## Canal/distancia pos-normalizacao (sem renormar RMS: radio/TV/
+## longe tem nivel proprio). radio = bandpass ~400-2600 Hz +
+## chiado + saturacao leve; tv = presenca (agudo realcado) +
+## compressao suave; distancia = ganho 1/(1+0,16m) + passa-baixa
+## que fecha com os metros. Pico sempre <= 0,88.
+static func _aplicar_canal_voz(amostras: PackedFloat32Array,
+		canal: String, distancia_m: float) -> void:
+	if canal == "" and distancia_m <= 0.0:
+		return
+	var ganho: float = 1.0 / (1.0 + 0.16 * maxf(distancia_m, 0.0))
+	var alfa_lp: float = 1.0
+	if distancia_m > 0.0:
+		alfa_lp = clampf(2.2 / (2.2 + distancia_m), 0.08, 1.0)
+	if canal == "radio":
+		alfa_lp = minf(alfa_lp, 0.42)
+		ganho *= 0.92
+	elif canal == "tv":
+		ganho *= 0.9
+	var lp: float = 0.0
+	var lp2: float = 0.0
+	var hp_estado: float = 0.0
+	var estado: int = 987654321
+	var pico: float = 0.0
+	for i: int in amostras.size():
+		var x: float = amostras[i]
+		if canal == "tv":
+			lp = lerpf(lp, x, 0.25)
+			x = x + 0.38 * (x - lp)  # presenca broadcast
+			x = x / (1.0 + 0.35 * absf(x)) * 1.18  # compressao
+		if canal == "radio":
+			hp_estado = lerpf(hp_estado, x, 0.055)
+			x = x - hp_estado  # corta grave: alto-falante pequeno
+			x = x / (1.0 + 0.5 * absf(x)) * 1.25  # saturacao leve
+		if alfa_lp < 1.0:
+			lp2 = lerpf(lp2, x, alfa_lp)
+			x = lp2
+			if canal == "radio":
+				lp = lerpf(lp, x, alfa_lp)
+				x = lp
+		if canal == "radio":
+			estado = (estado * 1103515245 + 12345) & 0x7fffffff
+			x += (float(estado) / 1073741824.0 - 1.0) * 0.006
+		amostras[i] = x * ganho
+		pico = maxf(pico, absf(amostras[i]))
+	if pico > 0.88:
+		var escala: float = 0.88 / pico
+		for i: int in amostras.size():
+			amostras[i] *= escala
 
 
 ## Controlador da voz de diálogo: 2 tocadores (crossfade curto ao
@@ -4495,6 +4960,7 @@ class VozDialogo extends Node:
 	var _sons_link: Node = null
 	var _gerenciar_ducking: bool = false
 	var _duck_ativo: bool = false
+	var _duck_hold_s: float = 0.0  # segura o duck apos a fala (anti-pumping)
 	var _falas_tocadas: int = 0
 	var _falas_recusadas: int = 0
 
@@ -4533,9 +4999,16 @@ class VozDialogo extends Node:
 	## `duracao` = tempo da legenda (0 estima). Fala nova interrompe
 	## a anterior com crossfade de 70 ms — sem atropelo audível.
 	## Retorna false se não há o que vocalizar.
+	## canal "" decide pela legenda; distancia_m afasta a voz.
+	## Gravacao real (audio/vozes/...) vence a sintese aqui tambem,
+	## inclusive .ogg. Voz desligada na opcao = recusa limpa.
 	func tocar_voz(personagem: String, texto: String,
 			duracao: float = 0.0,
-			emocao: String = "neutro") -> bool:
+			emocao: String = "neutro", canal: String = "",
+			distancia_m: float = 0.0) -> bool:
+		if not bool(_audio.call("voz_ligada")):
+			_falas_recusadas += 1
+			return false
 		var chave: String = String(_audio.call(
 			"normalizar_personagem_voz", personagem))
 		if chave == "":
@@ -4544,8 +5017,11 @@ class VozDialogo extends Node:
 		if chave == "":
 			_falas_recusadas += 1
 			return false
-		var stream: AudioStream = _audio.call("voz_fala", chave,
-			texto, duracao, emocao, _nivel)
+		var stream: AudioStream = _audio.call("_gravacao_voz",
+			chave, texto)
+		if stream == null:
+			stream = _audio.call("voz_fala", chave,
+				texto, duracao, emocao, _nivel, canal, distancia_m)
 		if stream == null:
 			_falas_recusadas += 1
 			return false
@@ -4568,6 +5044,7 @@ class VozDialogo extends Node:
 		player.volume_db = -60.0
 		player.play()
 		_tocando = true
+		_duck_hold_s = 0.0
 		_falas_tocadas += 1
 		_definir_ducking(true)
 		set_process(true)
@@ -4588,6 +5065,7 @@ class VozDialogo extends Node:
 			"ganho": _ganhos[_atual] if _atual >= 0 else 0.0,
 			"ducking_gerenciado": _gerenciar_ducking,
 			"duck_ativo": _duck_ativo,
+			"duck_hold_s": _duck_hold_s,
 			"falas_tocadas": _falas_tocadas,
 			"falas_recusadas": _falas_recusadas}
 
@@ -4608,12 +5086,19 @@ class VozDialogo extends Node:
 		_tocando = false
 		_alvos[indice] = 0.0
 		_ganhos[indice] = 0.0
-		_definir_ducking(false)
+		# Hold anti-pumping: ambiente so volta 0,35 s depois da
+		# fala — falas seguidas nao fazem o fundo "respirar".
+		_duck_hold_s = 0.35
+		set_process(true)
 		fala_terminou.emit(_personagem)
 
 	func _process(delta: float) -> void:
+		if _duck_hold_s > 0.0 and not _tocando:
+			_duck_hold_s -= delta
+			if _duck_hold_s <= 0.0:
+				_definir_ducking(false)
 		# Só move dois ganhos: sem alocação, sem varrer nada.
-		var ativo: bool = false
+		var ativo: bool = _duck_hold_s > 0.0
 		for i: int in 2:
 			if _ganhos[i] == _alvos[i]:
 				continue
@@ -4624,7 +5109,8 @@ class VozDialogo extends Node:
 			if _ganhos[i] <= 0.001 and _alvos[i] <= 0.0:
 				if player.playing:
 					player.stop()
-				if i == _atual and not _tocando:
+				if i == _atual and not _tocando \
+						and _duck_hold_s <= 0.0:
 					_definir_ducking(false)
 				continue
 			player.volume_db = _db_players[i] \
@@ -4632,6 +5118,535 @@ class VozDialogo extends Node:
 		if not ativo and not _tocando:
 			set_process(false)
 
+
+# --------------------------------- casa maior a noite (Frente A/200)
+## Interacoes da casa exploravel a noite. API simples pra integracao
+## ligar no gameplay (todas devolvem AudioStreamWAV cacheado; tocar
+## num AudioStreamPlayer/3D e decisao de quem chama):
+##   Audio.tocar_violao("acorde", "Am", variacao)   # ou "arpejo"
+##   Audio.papagaio_reagir("aproximar")  # falar|susto|comida|assobio
+##   Audio.passos_comodo("cozinha", variacao)
+##   Audio.porta_garagem(true)
+##   Audio.criar_emissor_localizado("quintal_noite", pos)
+##   Audio.criar_emissor_localizado("tv_fundo", pos)
+##   Audio.preaquecer_casa_noite()  # no carregamento da casa
+
+## Acordes do violao tocavel (freq das cordas soltas/presadas, Hz).
+const ACORDES_VIOLAO: Dictionary = {
+	"Am": [110.0, 164.81, 220.0, 261.63, 329.63],
+	"Em": [82.41, 123.47, 164.81, 196.0, 246.94, 329.63],
+	"F": [87.31, 130.81, 174.61, 220.0, 261.63, 349.23],
+	"C": [130.81, 164.81, 196.0, 261.63, 329.63],
+	"G": [98.0, 123.47, 146.83, 196.0, 246.94, 392.0],
+	"Dm": [146.83, 220.0, 293.66, 349.23],
+	"E": [82.41, 123.47, 164.81, 207.65, 246.94, 329.63],
+	"D": [146.83, 220.0, 293.66, 369.99],
+	"A": [110.0, 164.81, 220.0, 277.18, 329.63],
+}
+
+
+## Uma corda de violao (Karplus-Strong): ruido curto recirculando
+## com passa-baixa — ataque de unha/dedo e decay natural da corda.
+static func _corda_violao(amostras: PackedFloat32Array,
+		inicio_s: float, freq: float, ganho: float,
+		rng: RandomNumberGenerator) -> void:
+	var periodo: int = maxi(2, int(float(TAXA) / freq))
+	var linha := PackedFloat32Array()
+	linha.resize(periodo)
+	var suave: float = 0.0
+	for i: int in periodo:
+		suave = lerpf(suave, rng.randf() * 2.0 - 1.0, 0.55)
+		linha[i] = suave
+	var inicio: int = int(inicio_s * float(TAXA))
+	var total: int = mini(amostras.size() - inicio,
+		int(2.6 * float(TAXA)))
+	var indice: int = 0
+	# Decay mais lento no grave, mais rapido no agudo (corda real).
+	var perda: float = lerpf(0.9985, 0.9962,
+		clampf((freq - 80.0) / 320.0, 0.0, 1.0))
+	for j: int in total:
+		var atual: float = linha[indice]
+		var proximo: float = linha[(indice + 1) % periodo]
+		linha[indice] = perda * 0.5 * (atual + proximo)
+		amostras[inicio + j] += atual * ganho
+		indice = (indice + 1) % periodo
+
+
+static func _violao_impl(acorde: String, arpejo: bool,
+		variacao: int) -> AudioStreamWAV:
+	var cordas: Array = ACORDES_VIOLAO[acorde]
+	var rng := RandomNumberGenerator.new()
+	rng.seed = _semente("violao" + acorde, variacao
+		+ (10 if arpejo else 0))
+	var amostras := _novo(3.2 if arpejo else 2.8)
+	if arpejo:
+		# Dedilhado: baixo, depois cordas subindo e voltando.
+		var ordem: Array[int] = [0]
+		for i: int in range(1, cordas.size()):
+			ordem.append(i)
+		for i: int in range(cordas.size() - 2, 0, -1):
+			ordem.append(i)
+		var quando: float = 0.0
+		for passo: int in ordem.size():
+			_corda_violao(amostras, quando,
+				float(cordas[ordem[passo]]),
+				0.20 if passo == 0 else 0.15, rng)
+			quando += rng.randf_range(0.16, 0.21)
+	else:
+		# Rasgueado: cordas em sequencia rapida (28 ms), mao descendo.
+		for i: int in cordas.size():
+			_corda_violao(amostras, float(i) * 0.028
+				+ rng.randf_range(0.0, 0.006), float(cordas[i]),
+				0.17, rng)
+	# Caixa do violao: ressonancia grave curta sob as cordas.
+	_corpo_grave(amostras, 0.01, 104.0, 0.10, 5.0)
+	_eco_sala(amostras, 0.05, 0.12)
+	return _finalizar(amostras)
+
+
+## Acorde rasgueado do violao da casa. acorde: Am/Em/F/C/G/Dm/E/D/A.
+static func violao_acorde(acorde: String = "Am",
+		variacao: int = 0) -> AudioStreamWAV:
+	var acorde_n: String = acorde if acorde in ACORDES_VIOLAO else "Am"
+	var var_n: int = clampi(variacao, 0, 2)
+	return _cacheado("violao_acorde_%s_%d" % [acorde_n, var_n],
+		func() -> AudioStreamWAV:
+			return _violao_impl(acorde_n, false, var_n))
+
+
+## Arpejo dedilhado do mesmo acorde (interagir de novo / segurar).
+static func violao_arpejo(acorde: String = "Am",
+		variacao: int = 0) -> AudioStreamWAV:
+	var acorde_n: String = acorde if acorde in ACORDES_VIOLAO else "Am"
+	var var_n: int = clampi(variacao, 0, 2)
+	return _cacheado("violao_arpejo_%s_%d" % [acorde_n, var_n],
+		func() -> AudioStreamWAV:
+			return _violao_impl(acorde_n, true, var_n))
+
+
+## API unica do violao tocavel: modo "acorde" ou "arpejo".
+static func tocar_violao(modo: String = "acorde",
+		acorde: String = "Am", variacao: int = 0) -> AudioStreamWAV:
+	if modo == "arpejo":
+		return violao_arpejo(acorde, variacao)
+	return violao_acorde(acorde, variacao)
+
+
+## Assobio/chamado do papagaio: glissando senoidal com harmonico
+## e tremolo de garganta — nao e fala, e o bicho chamando atencao.
+static func _chirp_papagaio(amostras: PackedFloat32Array,
+		inicio_s: float, f_ini: float, f_fim: float, dur_s: float,
+		ganho: float) -> void:
+	var inicio: int = int(inicio_s * float(TAXA))
+	var total: int = int(dur_s * float(TAXA))
+	var fase: float = 0.0
+	for j: int in total:
+		var i: int = inicio + j
+		if i < 0 or i >= amostras.size():
+			continue
+		var u: float = float(j) / float(maxi(total, 1))
+		var freq: float = lerpf(f_ini, f_fim, u * u)
+		fase += TAU * freq / float(TAXA)
+		var env: float = sin(PI * u) * (0.82
+			+ 0.18 * sin(TAU * 31.0 * float(j) / float(TAXA)))
+		amostras[i] += ganho * env * (sin(fase)
+			+ 0.35 * sin(fase * 2.0) + 0.12 * sin(fase * 3.01))
+
+
+static func _papagaio_impl(evento: String,
+		variacao: int) -> AudioStreamWAV:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = _semente("papagaio" + evento, variacao)
+	var amostras := _novo(1.4)
+	match evento:
+		"assobio":
+			# Fiu-fiu: sobe, segura, desce (chamando alguem).
+			_chirp_papagaio(amostras, 0.0, 1750.0, 2650.0, 0.34, 0.16)
+			_chirp_papagaio(amostras, 0.42, 2500.0, 1900.0, 0.30, 0.14)
+		"susto":
+			# Grito curto e aspero + batida de asa (ruido).
+			_chirp_papagaio(amostras, 0.0, 3100.0, 1500.0, 0.22, 0.22)
+			_chirp_papagaio(amostras, 0.26, 2900.0, 1700.0, 0.18, 0.18)
+			_ruido_filtrado(amostras, 0.02, 0.35, 0.10, 0.6,
+				9100 + variacao, 0.02)
+		"comida":
+			# Contente: cliques de bico + assobio baixinho.
+			for k: int in 4:
+				_ping(amostras, float(k) * 0.13
+					+ rng.randf_range(0.0, 0.03),
+					rng.randf_range(2100.0, 2600.0), 0.05, 90.0)
+			_chirp_papagaio(amostras, 0.58, 1500.0, 2100.0, 0.26, 0.09)
+		"falar":
+			# Imitando gente: duas "silabas" roucas sem palavra.
+			_chirp_papagaio(amostras, 0.0, 880.0, 1240.0, 0.20, 0.15)
+			_chirp_papagaio(amostras, 0.26, 1180.0, 820.0, 0.26, 0.16)
+			_ruido_filtrado(amostras, 0.0, 0.5, 0.035, 0.35,
+				9200 + variacao, 0.03)
+		_:  # aproximar: grasnido de curiosidade + assobio curto
+			_chirp_papagaio(amostras, 0.0, 1350.0, 980.0, 0.18, 0.14)
+			_chirp_papagaio(amostras, 0.30, 1900.0, 2400.0, 0.22, 0.12)
+	return _finalizar(amostras)
+
+
+## Papagaio reage: evento aproximar|falar|susto|comida|assobio.
+static func papagaio_reagir(evento: String = "aproximar",
+		variacao: int = 0) -> AudioStreamWAV:
+	var evento_n: String = evento if evento in ["aproximar", "falar",
+		"susto", "comida", "assobio"] else "aproximar"
+	var var_n: int = clampi(variacao, 0, 2)
+	return _cacheado("papagaio_%s_%d" % [evento_n, var_n],
+		func() -> AudioStreamWAV:
+			return _papagaio_impl(evento_n, var_n))
+
+
+## Assobio do papagaio (atalho de papagaio_reagir("assobio")).
+static func papagaio_assobio(variacao: int = 0) -> AudioStreamWAV:
+	return papagaio_reagir("assobio", variacao)
+
+
+## Passo por comodo a noite: superficie + eco do comodo + ganho
+## noturno (casa quieta: passo mais presente, sem exagero).
+## sala|cozinha|quarto|banheiro|corredor|garagem|quintal|varanda.
+const _COMODOS_PASSO: Dictionary = {
+	"sala": ["piso", 0.05, 0.30, 0.0],
+	"cozinha": ["ceramica", 0.04, 0.36, 1.0],
+	"quarto": ["tapete", 0.0, 0.0, -2.0],
+	"banheiro": ["ceramica", 0.032, 0.48, 0.5],
+	"corredor": ["piso", 0.06, 0.24, -0.5],
+	"garagem": ["concreto", 0.07, 0.34, 0.5],
+	"quintal": ["vegetacao", 0.0, 0.0, -1.0],
+	"varanda": ["madeira", 0.045, 0.18, 0.0],
+}
+
+
+static func passos_comodo(comodo: String,
+		variacao: int = 0) -> AudioStreamWAV:
+	var comodo_n: String = comodo.to_lower() \
+		if comodo.to_lower() in _COMODOS_PASSO else "sala"
+	var var_n: int = clampi(variacao, 0, 2)
+	var chave: String = "passo_comodo_%s_%d" % [comodo_n, var_n]
+	return _com_trim(chave, _cacheado(chave,
+		func() -> AudioStreamWAV:
+			return _passos_comodo_impl(comodo_n, var_n)),
+		float(_COMODOS_PASSO[comodo_n][3]))
+
+
+static func _passos_comodo_impl(comodo: String,
+		variacao: int) -> AudioStreamWAV:
+	var dados: Array = _COMODOS_PASSO[comodo]
+	var rng := RandomNumberGenerator.new()
+	rng.seed = _semente("comodo" + comodo, variacao)
+	var amostras := _novo(0.42)
+	match String(dados[0]):
+		"ceramica":
+			_somar_impacto(amostras, 0.0, 0.20, 142.0, 50.0, 0.62, rng)
+			_ping(amostras, 0.0, rng.randf_range(1900.0, 2400.0),
+				0.022, 70.0)
+		"tapete":
+			_somar_impacto(amostras, 0.0, 0.24, 72.0, 30.0, 0.10, rng)
+			_somar_arrasto(amostras, 0.01, 0.07, 0.03, 0.06, rng)
+		"madeira":
+			_somar_impacto(amostras, 0.0, 0.24, 165.0, 30.0, 0.22, rng)
+			# Tabua rangendo de vez em quando (variacao 2).
+			if variacao == 2:
+				var fase: float = 0.0
+				for i: int in amostras.size():
+					var t: float = float(i) / float(TAXA)
+					if t > 0.05 and t < 0.3:
+						fase += TAU * (240.0
+							+ 70.0 * sin(TAU * 2.6 * t)) / float(TAXA)
+						amostras[i] += 0.02 * sin(fase) \
+							* sin(PI * (t - 0.05) / 0.25)
+		"concreto":
+			_somar_impacto(amostras, 0.0, 0.30, 105.0, 38.0, 0.42, rng)
+			_somar_graos(amostras, 0.0, 0.07, 0.04, 5, rng)
+		"vegetacao":
+			_somar_impacto(amostras, 0.0, 0.13, 60.0, 18.0, 0.1, rng)
+			_somar_arrasto(amostras, 0.0, 0.2, 0.10, 0.08, rng)
+		_:  # piso
+			_somar_impacto(amostras, 0.0, 0.20, 118.0, 40.0, 0.42, rng)
+			_somar_impacto(amostras, 0.055, 0.10, 150.0, 52.0, 0.38, rng)
+	if float(dados[2]) > 0.0:
+		_eco_sala(amostras, float(dados[1]), float(dados[2]))
+	return _finalizar(amostras)
+
+
+## Portao/porta da garagem: chapa metalica subindo/descendo com
+## roldana, rangido grave e batida final no batente.
+static func porta_garagem(abrir: bool = true) -> AudioStreamWAV:
+	var chave: String = "porta_garagem_abrir" if abrir \
+		else "porta_garagem_fechar"
+	return _cacheado(chave, func() -> AudioStreamWAV:
+		return _porta_garagem_impl(abrir))
+
+
+static func _porta_garagem_impl(abrir: bool) -> AudioStreamWAV:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 11400 if abrir else 11500
+	var amostras := _novo(2.2)
+	# Chapa vibrando enquanto desliza (ruido metalico modulado).
+	var suave: float = 0.0
+	for i: int in amostras.size():
+		var t: float = float(i) / float(TAXA)
+		if t > 0.15 and t < 1.75:
+			var u: float = (t - 0.15) / 1.6
+			suave = lerpf(suave, rng.randf() * 2.0 - 1.0, 0.3)
+			var tremida: float = 0.6 + 0.4 * sin(TAU * 7.3 * t
+				+ 1.8 * sin(TAU * 1.9 * t))
+			amostras[i] += suave * 0.055 * tremida * sin(PI * u)
+	# Roldanas: pings graves periodicos no trilho.
+	for k: int in 6:
+		_ping(amostras, 0.3 + float(k) * 0.24,
+			rng.randf_range(420.0, 560.0), 0.035, 42.0)
+	# Rangido da mola/estrutura.
+	var fase: float = 0.0
+	for i: int in amostras.size():
+		var t: float = float(i) / float(TAXA)
+		if t > 0.2 and t < 1.6:
+			fase += TAU * (150.0 + 45.0 * sin(TAU * 1.4 * t)) \
+				/ float(TAXA)
+			amostras[i] += 0.022 * sin(fase) \
+				* sin(PI * (t - 0.2) / 1.4)
+	# Batida final: abrir encosta no teto, fechar bate no chao.
+	_corpo_grave(amostras, 1.82, 82.0 if abrir else 64.0,
+		0.30 if abrir else 0.42, 11.0)
+	_ping(amostras, 1.84, 980.0, 0.05, 55.0)
+	_eco_sala(amostras, 0.07, 0.3)
+	return _finalizar(amostras)
+
+
+## Ambiente noturno do quintal (loop): grilos em duas camadas,
+## folhas ao vento e coruja distante de vez em quando.
+static func ambiente_noite_quintal() -> AudioStreamWAV:
+	return _cacheado("quintal_noite_loop",
+		_ambiente_noite_quintal_impl)
+
+
+static func _ambiente_noite_quintal_impl() -> AudioStreamWAV:
+	var dur: float = 12.0
+	var fade: float = 1.2
+	var amostras := _novo(dur + fade)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 12600
+	# Grilos: pulsos agudos em coro (dois ritmos desencontrados).
+	for camada: Array in [[4600.0, 13.0, 0.030, 0.0],
+			[3900.0, 9.5, 0.022, 2.1]]:
+		var fase: float = 0.0
+		for i: int in amostras.size():
+			var t: float = float(i) / float(TAXA)
+			fase += TAU * float(camada[0]) / float(TAXA)
+			var pulso: float = pow(maxf(sin(TAU * float(camada[1]) * t
+				+ float(camada[3])), 0.0), 3.0)
+			var onda: float = 0.55 + 0.45 * sin(TAU * 0.11 * t
+				+ float(camada[3]) * 2.0)
+			amostras[i] += float(camada[2]) * pulso * onda * sin(fase)
+	# Folhas: ruido grave com inchaco lento do vento.
+	var grave: float = 0.0
+	for i: int in amostras.size():
+		var t: float = float(i) / float(TAXA)
+		grave = lerpf(grave, rng.randf() * 2.0 - 1.0, 0.02)
+		amostras[i] += grave * 0.05 * (0.6
+			+ 0.4 * sin(TAU * 0.07 * t + 0.8))
+	# Coruja distante: duas notas graves e macias, uma vez no loop.
+	for nota: Array in [[3.4, 392.0], [4.05, 349.0]]:
+		var inicio: int = int(float(nota[0]) * float(TAXA))
+		var total: int = int(0.42 * float(TAXA))
+		var fase_c: float = 0.0
+		for j: int in total:
+			var u: float = float(j) / float(total)
+			fase_c += TAU * float(nota[1]) * (1.0 - 0.06 * u) \
+				/ float(TAXA)
+			amostras[inicio + j] += 0.035 * sin(PI * u) * sin(fase_c)
+	var fechado: PackedFloat32Array = _fechar_loop(amostras, fade)
+	_normalizar_rms(fechado, 0.04, 0.45)
+	return _wav(fechado, true)
+
+
+## TV ao fundo de outro comodo a noite (loop): jornal abafado pela
+## parede, bem abaixo da TV da sala, vinheta ocasional surda.
+static func tv_fundo_noite() -> AudioStreamWAV:
+	return _cacheado("tv_fundo_noite_loop", _tv_fundo_noite_impl)
+
+
+static func _tv_fundo_noite_impl() -> AudioStreamWAV:
+	var dur: float = 10.0
+	var fade: float = 0.8
+	var amostras := _novo(dur + fade)
+	_somar_voz_tv(amostras, 0.10, 0.045, 2.7)
+	# Vinheta surda no meio do loop (so o contorno melodico).
+	for nota: Array in [[5.2, 523.0], [5.55, 659.0], [5.9, 784.0]]:
+		_ping(amostras, float(nota[0]), float(nota[1]), 0.012, 14.0)
+	var fechado: PackedFloat32Array = _fechar_loop(amostras, fade)
+	_normalizar_rms(fechado, 0.028, 0.4)
+	return _wav(fechado, true)
+
+
+## Pre-aquece os sons da casa a noite (carregamento da casa maior):
+## violao, papagaio, passos dos comodos, garagem e loops.
+static func preaquecer_casa_noite() -> int:
+	var prontos: int = 0
+	for acorde: String in ["Am", "F", "C", "G"]:
+		if tocar_violao("acorde", acorde, 0) != null:
+			prontos += 1
+		if tocar_violao("arpejo", acorde, 0) != null:
+			prontos += 1
+	for evento: String in ["aproximar", "falar", "susto", "comida",
+			"assobio"]:
+		if papagaio_reagir(evento, 0) != null:
+			prontos += 1
+	for comodo: String in _COMODOS_PASSO:
+		if passos_comodo(comodo, 0) != null:
+			prontos += 1
+	if porta_garagem(true) != null:
+		prontos += 1
+	if porta_garagem(false) != null:
+		prontos += 1
+	if ambiente_noite_quintal() != null:
+		prontos += 1
+	if tv_fundo_noite() != null:
+		prontos += 1
+	for material: String in ["papel", "madeira", "vidro"]:
+		for acao: String in ["pegar", "girar", "devolver"]:
+			if inspecao_som(acao, material, 0) != null:
+				prontos += 1
+	return prontos
+
+
+
+## Micro-cutscene de inspecao (pegar foto, violao, papagaio,
+## quadros): som suave por acao x material + ducking do ambiente.
+## API pra integracao:
+##   Audio.inspecao_som("pegar", "papel")     # foto/cartao
+##   Audio.inspecao_som("girar", "madeira")   # quadro/violao
+##   Audio.inspecao_som("devolver", "vidro")  # pousa de volta
+##   var duck = Audio.criar_duck_inspecao(ambiente, sons)
+##   add_child(duck); duck.entrar()  # ao abrir a inspecao
+##   duck.sair()                     # ao fechar (hold anti-pumping)
+## Violao inspecionado: inspecao_som("pegar","madeira") e, ao
+## tocar, tocar_violao(...). Papagaio: papagaio_reagir("aproximar")
+## ao abrir, "falar"/"assobio" durante, "susto" se devolver rapido.
+const _MATERIAIS_INSPECAO: Dictionary = {
+	# material: [freq toque, alfa ruido, ganho ping]
+	"papel": [620.0, 0.55, 0.012],
+	"foto": [620.0, 0.55, 0.012],
+	"madeira": [210.0, 0.22, 0.03],
+	"vidro": [2100.0, 0.65, 0.035],
+	"quadro": [1500.0, 0.5, 0.03],
+	"ceramica": [1250.0, 0.6, 0.04],
+	"metal": [1750.0, 0.7, 0.045],
+	"tecido": [140.0, 0.18, 0.0],
+	"plastico": [840.0, 0.45, 0.025],
+}
+
+
+static func inspecao_som(acao: String, material: String = "papel",
+		variacao: int = 0) -> AudioStreamWAV:
+	var acao_n: String = acao if acao in ["pegar", "girar",
+		"devolver"] else "pegar"
+	var material_n: String = material.to_lower() \
+		if material.to_lower() in _MATERIAIS_INSPECAO else "papel"
+	var var_n: int = clampi(variacao, 0, 2)
+	var chave: String = "inspecao_%s_%s_%d" % [acao_n, material_n, var_n]
+	return _cacheado(chave, func() -> AudioStreamWAV:
+		return _inspecao_som_impl(acao_n, material_n, var_n))
+
+
+static func _inspecao_som_impl(acao: String, material: String,
+		variacao: int) -> AudioStreamWAV:
+	var dados: Array = _MATERIAIS_INSPECAO[material]
+	var rng := RandomNumberGenerator.new()
+	rng.seed = _semente("insp" + acao + material, variacao)
+	var amostras := _novo(0.9 if acao == "girar" else 0.65)
+	match acao:
+		"pegar":
+			# Mao chega (tecido), dedos pegam, objeto descola da
+			# superficie com toque do material.
+			_ruido_filtrado(amostras, 0.0, 0.16, 0.045, 0.3,
+				13100 + variacao, 0.05)
+			_somar_impacto(amostras, 0.14, 0.10, float(dados[0]),
+				46.0, float(dados[1]), rng)
+			if float(dados[2]) > 0.0:
+				_ping(amostras, 0.15, float(dados[0]) * 2.7,
+					float(dados[2]), 60.0)
+			_ruido_filtrado(amostras, 0.2, 0.22, 0.03, 0.25,
+				13200 + variacao, 0.06)
+		"girar":
+			# Friccao suave continua enquanto gira na mao, com
+			# micro-toques do material (vidro/metal cantam leve).
+			_ruido_filtrado(amostras, 0.0, 0.8, 0.05,
+				float(dados[1]) * 0.7, 13300 + variacao, 0.12)
+			for k: int in 3:
+				_ping(amostras, 0.18 + float(k) * 0.24
+					+ rng.randf_range(0.0, 0.05),
+					float(dados[0]) * rng.randf_range(2.2, 3.1),
+					float(dados[2]) * 0.6, 70.0)
+			_corpo_grave(amostras, 0.05, float(dados[0]) * 0.6,
+				0.05, 18.0)
+		_:  # devolver: pouso macio, sem batida seca
+			_ruido_filtrado(amostras, 0.0, 0.18, 0.035, 0.28,
+				13400 + variacao, 0.05)
+			_corpo_grave(amostras, 0.2, float(dados[0]) * 0.55,
+				0.16, 20.0)
+			if float(dados[2]) > 0.0:
+				_ping(amostras, 0.21, float(dados[0]) * 2.4,
+					float(dados[2]) * 0.8, 52.0)
+			_eco_sala(amostras, 0.04, 0.14)
+	return _finalizar(amostras)
+
+
+## Ducking da inspecao: ambiente/espacial abaixam enquanto o
+## jogador olha o objeto de perto (mesmos ganchos do dialogo:
+## definir_dialogo/definir_ducking). Sair tem hold de 0,4 s —
+## abrir/fechar rapido nao faz o fundo bombear.
+static func criar_duck_inspecao(ambiente: Node = null,
+		sons: Node = null) -> Node:
+	var duck := DuckInspecao.new()
+	duck.name = "DuckInspecao"
+	duck._ambiente = ambiente
+	duck._sons = sons
+	return duck
+
+
+class DuckInspecao extends Node:
+	var _ambiente: Node = null
+	var _sons: Node = null
+	var _dentro: bool = false
+	var _hold_s: float = 0.0
+
+	func entrar() -> void:
+		_hold_s = 0.0
+		if _dentro:
+			return
+		_dentro = true
+		_aplicar(true)
+		set_process(false)
+
+	func sair() -> void:
+		if not _dentro:
+			return
+		_hold_s = 0.4
+		set_process(true)
+
+	func estado() -> Dictionary:
+		return {"dentro": _dentro, "hold_s": _hold_s}
+
+	func _aplicar(ativo: bool) -> void:
+		if _ambiente != null and is_instance_valid(_ambiente) \
+				and _ambiente.has_method("definir_dialogo"):
+			_ambiente.call("definir_dialogo", ativo)
+		if _sons != null and is_instance_valid(_sons) \
+				and _sons.has_method("definir_ducking"):
+			_sons.call("definir_ducking", ativo)
+
+	func _process(delta: float) -> void:
+		if _hold_s <= 0.0:
+			set_process(false)
+			return
+		_hold_s -= delta
+		if _hold_s <= 0.0 and _dentro:
+			_dentro = false
+			_aplicar(false)
+			set_process(false)
 
 # ------------------------------------------- emissores localizados
 ## Fonte com lugar no mundo e ciclo de vida gerenciado: fogo no
@@ -4674,12 +5689,18 @@ const TIPOS_EMISSOR: Dictionary = {
 	# assinatura da casa quando o orcamento aperta.
 	"chuva_telha": {"db": -18.0, "alcance": 18.0, "unidade": 3.0,
 		"prioridade": 0},
+	# Casa maior a noite (Frente A/200): quintal (grilos/folhas/
+	# coruja) e TV de outro comodo ao fundo.
+	"quintal_noite": {"db": -15.0, "alcance": 26.0, "unidade": 4.0,
+		"prioridade": 0},
+	"tv_fundo": {"db": -17.0, "alcance": 15.0, "unidade": 2.0,
+		"prioridade": 0},
 }
 
 ## Tipos que moram dentro de casa: roteados pro bus Interior
 ## (reverb curto) e com oclusao por parede ligada.
 const TIPOS_EMISSOR_CASA: Array[String] = ["geladeira", "relogio",
-	"ventilador", "tv_sala", "chuva_telha"]
+	"ventilador", "tv_sala", "chuva_telha", "tv_fundo"]
 
 static var _emissores: Array = []  # WeakRef p/ EmissorLocalizado
 static var _nivel_emissores: int = 1
@@ -4866,6 +5887,10 @@ static func stream_emissor(tipo: String) -> AudioStreamWAV:
 			return tv_sala_local()
 		"chuva_telha":
 			return chuva_telha_local()
+		"quintal_noite":
+			return ambiente_noite_quintal()
+		"tv_fundo":
+			return tv_fundo_noite()
 	return null
 
 

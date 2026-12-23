@@ -116,6 +116,9 @@ signal tremor_mudou(reduzido: bool)
 ## Sobrevivência (Frente BT): toque num cartão do painel da pausa.
 ## O id é o mesmo que o gameplay já usa nos botões próprios dele.
 signal sobrevivencia_pressionado(id: String)
+## Micro-cutscene de inspecao: girar/devolver (pular = devolver).
+signal inspecao_girar
+signal inspecao_devolver
 
 ## Fonte da legenda por tamanho (0 Pequena, 1 Normal, 2 Grande).
 ## Normal = 29 de sempre; Grande cabe em 1280×720 sem cobrir o
@@ -284,6 +287,22 @@ var _config_ligado: Node
 var _estilo_aviso_sucesso: StyleBoxFlat
 var _estilo_aviso_erro: StyleBoxFlat
 var _aviso_sucesso: bool = true
+var _fila_notif: Array[Dictionary] = []
+var _examinar: Label
+var _examinar_texto: String = ""
+var _examinar_alfa: float = 0.0
+var _legenda_contraste: bool = false
+var _hud_escala_idx: int = 1
+var _interagir_ultimo_ms: int = -10000
+var interagir_emitidos: int = 0
+var _saude_exibida: float = 100.0
+var _contam_exibida: float = 0.0
+const ESCALAS_HUD: Array[float] = [0.9, 1.0, 1.15]
+const MAX_BOLHAS_WHATS: int = 30
+var _insp_painel: HBoxContainer
+var _insp_rotulo: Label
+var _insp_texto: String = ""
+var _insp_alfa: float = 0.0
 # Sobrevivência (Frente BT): painéis criados (sincronizados juntos,
 # podados quando liberados) e último estado normalizado aplicado —
 # atualizar repetido com o mesmo estado não toca em nó nenhum.
@@ -302,6 +321,56 @@ func _init() -> void:
 	# árvore um frame antes do montar().
 	set_process(false)
 	set_process_unhandled_input(false)
+
+
+func _notification(que: int) -> void:
+	# App perde foco (ligacao, troca de app): o soltar do dedo nunca
+	# chega e o Marley andava sozinho ao voltar. Solta o analogico.
+	if que == NOTIFICATION_APPLICATION_FOCUS_OUT:
+		_soltar_analogico()
+
+
+func _soltar_analogico() -> void:
+	if _toque_id == -1:
+		return
+	_toque_id = -1
+	_ultimo_vetor = Vector2.ZERO
+	if is_instance_valid(marley):
+		marley.set("direcao_analogico", Vector2.ZERO)
+	if _analogico != null:
+		_analogico.queue_redraw()
+
+
+## Vetor do analogico: zona morta radial 12% (dedo parado nao anda)
+## + curva 1,35 (precisao devagar, fundo continua 1,0 = correr pela
+## regra de segurar 1,25s do player, intacta). Pura p/ QA.
+static func vetor_analogico(bruto: Vector2) -> Vector2:
+	var mag: float = bruto.length()
+	if mag < 0.12:
+		return Vector2.ZERO
+	var t: float = clampf((mag - 0.12) / 0.88, 0.0, 1.0)
+	return bruto.normalized() * pow(t, 1.35)
+
+
+## Margens (esq, topo, dir, baixo) da safe area do aparelho
+## convertidas pro canvas: notch/Dynamic Island nao cobre pausa,
+## objetivo nem legenda no iPhone 13 horizontal. Pura p/ QA.
+static func margens_de_safe_area(safe: Rect2, tam: Vector2,
+		janela: Vector2) -> Vector4:
+	if janela.x <= 0.0 or janela.y <= 0.0 or safe.size.x <= 0.0:
+		return Vector4.ZERO
+	var kx: float = tam.x / janela.x
+	var ky: float = tam.y / janela.y
+	return Vector4(maxf(safe.position.x * kx, 0.0),
+		maxf(safe.position.y * ky, 0.0),
+		maxf((janela.x - safe.end.x) * kx, 0.0),
+		maxf((janela.y - safe.end.y) * ky, 0.0))
+
+
+func _margens() -> Vector4:
+	return margens_de_safe_area(Rect2(DisplayServer.get_display_safe_area()),
+		get_viewport().get_visible_rect().size,
+		Vector2(DisplayServer.window_get_size()))
 
 
 func _enter_tree() -> void:
@@ -430,7 +499,7 @@ func montar() -> void:
 	_botao_interagir.add_theme_color_override("font_hover_color", Color(1.0, 0.97, 0.9))
 	_botao_interagir.add_theme_color_override("font_pressed_color", Color(1.0, 0.95, 0.82))
 	_botao_interagir.visible = false
-	_botao_interagir.pressed.connect(func() -> void: interagir_pressionado.emit())
+	_botao_interagir.pressed.connect(_ao_interagir)
 	add_child(_botao_interagir)
 	_pausa = Button.new()
 	_pausa.text = "❚❚"
@@ -452,6 +521,55 @@ func montar() -> void:
 	_analogico.draw.connect(_desenhar_analogico)
 	add_child(_analogico)
 	_montar_status()
+	# Examinar discreto (casa maior): texto pequeno sem fundo nem
+	# marcador brilhante, some sozinho — so o nome do que da pra
+	# tocar/examinar, no rodape acima da legenda.
+	_examinar = Label.new()
+	_examinar.name = "ExaminarDiscreto"
+	_examinar.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_examinar.add_theme_font_size_override("font_size", 22)
+	_examinar.add_theme_color_override("font_color",
+		Color(0.93, 0.90, 0.82))
+	_examinar.add_theme_color_override("font_shadow_color",
+		Color(0, 0, 0, 0.9))
+	_examinar.add_theme_constant_override("shadow_offset_x", 2)
+	_examinar.add_theme_constant_override("shadow_offset_y", 2)
+	_examinar.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_examinar.modulate.a = 0.0
+	add_child(_examinar)
+	# Inspecao minima: nome + Girar/Devolver discretos (sem fundo
+	# chamativo); gameplay liga/desliga via definir_inspecao.
+	_insp_painel = HBoxContainer.new()
+	_insp_painel.name = "PainelInspecao"
+	_insp_painel.add_theme_constant_override("separation", 14)
+	_insp_painel.modulate.a = 0.0
+	_insp_painel.visible = false
+	_insp_rotulo = Label.new()
+	_insp_rotulo.add_theme_font_size_override("font_size", 24)
+	_insp_rotulo.add_theme_color_override("font_color",
+		Color(0.94, 0.91, 0.84))
+	_insp_rotulo.add_theme_color_override("font_shadow_color",
+		Color(0, 0, 0, 0.9))
+	_insp_rotulo.add_theme_constant_override("shadow_offset_x", 2)
+	_insp_rotulo.add_theme_constant_override("shadow_offset_y", 2)
+	_insp_rotulo.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	_insp_rotulo.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_insp_painel.add_child(_insp_rotulo)
+	for def: Array in [["Girar", inspecao_girar],
+			["Devolver", inspecao_devolver]]:
+		var b := Button.new()
+		b.text = String(def[0])
+		b.custom_minimum_size = Vector2(150, 56)
+		b.add_theme_font_size_override("font_size", 24)
+		b.add_theme_stylebox_override("normal",
+			_estilo(Color(0.04, 0.04, 0.05, 0.55), 12,
+				Color(1, 1, 1, 0.30), 1))
+		b.add_theme_stylebox_override("pressed",
+			_estilo(Color(0.25, 0.19, 0.10, 0.8), 12,
+				Color(1.0, 0.85, 0.55, 0.9), 2))
+		b.pressed.connect((def[1] as Signal).emit)
+		_insp_painel.add_child(b)
+	add_child(_insp_painel)
 	# Letterbox + fade/flash por cima de tudo (menos nada: são cinema).
 	_barra_cima = ColorRect.new()
 	_barra_cima.color = Color.BLACK
@@ -750,6 +868,8 @@ func _posicionar() -> void:
 		return
 	var tam: Vector2 = viewport.get_visible_rect().size
 	var barra: float = _altura_letterbox(tam)
+	var mg: Vector4 = _margens()  # safe area (notch) esq/topo/dir/baixo
+	var esc: float = ESCALAS_HUD[_hud_escala_idx]
 	_barra_cima.position = Vector2.ZERO
 	_barra_cima.size = Vector2(tam.x, barra)
 	_barra_baixo.position = Vector2(0, tam.y - barra)
@@ -760,7 +880,7 @@ func _posicionar() -> void:
 	_flash.size = tam
 	_analogico.size = tam
 	# Objetivo abaixo da barra de cima (não some atrás do letterbox).
-	_objetivo_painel.position = Vector2(22, barra + 16.0)
+	_objetivo_painel.position = Vector2(22.0 + mg.x, barra + 16.0 + mg.y)
 	if _largura_objetivo < 0.0:
 		_largura_objetivo = _largura_texto(_objetivo_texto, 24)
 	var largura_obj: float = clampf(_largura_objetivo, 0.0, tam.x * 0.54)
@@ -786,19 +906,19 @@ func _posicionar() -> void:
 	_objetivo_painel.size = Vector2(largura_obj + 32.0,
 		_altura_objetivo + 20.0)
 	_objetivo_painel.reset_size()
-	var pausa_tam: Vector2 = _pausa.get_combined_minimum_size().max(Vector2(84, 72))
+	var pausa_tam: Vector2 = _pausa.get_combined_minimum_size().max(Vector2(84, 72) * esc)
 	_pausa.size = pausa_tam
 	# Em cutscene a pausa vai pra esquerda (objetivo some e o painel de
 	# mensagens ocupa a direita).
-	var pausa_x: float = 22.0 if _letterbox_alvo > 0.5 else tam.x - 22.0 - pausa_tam.x
-	_pausa.position = Vector2(pausa_x, barra + 16.0)
+	var pausa_x: float = 22.0 + mg.x if _letterbox_alvo > 0.5 else tam.x - 22.0 - mg.z - pausa_tam.x
+	_pausa.position = Vector2(pausa_x, barra + 16.0 + mg.y)
 	# Status sob a pausa, alinhado à direita (longe do objetivo e do
 	# analógico; em cutscene ele some pelo fade, como o objetivo).
 	if _status_painel != null:
 		_status_painel.reset_size()
 		_status_painel.position = Vector2(
-			tam.x - 22.0 - _status_painel.size.x,
-			barra + 16.0 + pausa_tam.y + 10.0)
+			tam.x - 22.0 - mg.z - _status_painel.size.x,
+			barra + 16.0 + mg.y + pausa_tam.y + 10.0)
 	# Legenda acima da barra de baixo: o painel encolhe pra largura
 	# da fala (fala curta nao vira caixa de 74% da tela cobrindo o
 	# rosto/corpo no close da casa); fala longa mantem o teto de
@@ -810,22 +930,22 @@ func _posicionar() -> void:
 			minf(340.0, teto_legenda), teto_legenda)
 	_legenda.custom_minimum_size.x = largura_legenda - 36.0
 	_legenda_painel.reset_size()
-	var legenda_y: float = tam.y - barra - 18.0 - _legenda_painel.size.y
+	var legenda_y: float = tam.y - barra - 18.0 - mg.w - _legenda_painel.size.y
 	_legenda_painel.position = Vector2((tam.x - _legenda_painel.size.x) * 0.5, legenda_y)
 	# Interagir/pular: canto inferior direito, acima da legenda se houver.
 	# Usa o tamanho mínimo real (tema pode crescer o botão além de 88px).
-	var btn_tam: Vector2 = _botao_interagir.get_combined_minimum_size().max(Vector2(248, 88))
-	var interagir_y: float = tam.y - barra - 20.0 - btn_tam.y
+	var btn_tam: Vector2 = _botao_interagir.get_combined_minimum_size().max(Vector2(248, 88) * esc)
+	var interagir_y: float = tam.y - barra - 20.0 - mg.w - btn_tam.y
 	if _legenda_painel.visible:
 		interagir_y = minf(interagir_y, legenda_y - 14.0 - btn_tam.y)
 	_botao_interagir.size = btn_tam
-	_botao_interagir.position = Vector2(tam.x - 26.0 - btn_tam.x, interagir_y)
+	_botao_interagir.position = Vector2(tam.x - 26.0 - mg.z - btn_tam.x, interagir_y)
 	# WhatsApp: painel à direita, entre as barras, com respiro pro botão.
 	var whats_largura: float = minf(392.0, tam.x * 0.36)
 	var whats_altura: float = maxf(240.0, tam.y - barra * 2.0 - 168.0)
 	var deslize: float = (1.0 - _whats_t) * (whats_largura + 48.0)
 	_whats_painel.size = Vector2(whats_largura, whats_altura)
-	_whats_painel.position = Vector2(tam.x - whats_largura - 24.0 + deslize, barra + 16.0)
+	_whats_painel.position = Vector2(tam.x - whats_largura - 24.0 - mg.z + deslize, barra + 16.0 + mg.y)
 	# Notificação: banner no topo, desliza pra baixo.
 	var notif_largura: float = minf(560.0, tam.x * 0.58)
 	_notif_painel.size = Vector2(notif_largura, 86)
@@ -846,6 +966,18 @@ func _posicionar() -> void:
 		_aviso_painel.position = Vector2(
 			(tam.x - _aviso_painel.size.x) * 0.5,
 			aviso_y - (1.0 - _aviso_t) * 60.0)
+	if _insp_painel != null:
+		var insp_tam: Vector2 = _insp_painel.get_combined_minimum_size()
+		_insp_painel.size = insp_tam
+		_insp_painel.position = Vector2((tam.x - insp_tam.x) * 0.5,
+			tam.y - barra - 20.0 - mg.w - insp_tam.y)
+	if _examinar != null:
+		_examinar.size = Vector2(minf(520.0, tam.x * 0.5), 34.0)
+		var ex_y: float = tam.y - barra - 24.0 - mg.w - 34.0
+		if _legenda_painel.visible:
+			ex_y = minf(ex_y, legenda_y - 44.0)
+		_examinar.position = Vector2(
+			(tam.x - _examinar.size.x) * 0.5, ex_y)
 	_analogico.queue_redraw()
 
 
@@ -887,6 +1019,33 @@ func _process(delta: float) -> void:
 		_notif_fechar_em -= delta
 		if _notif_fechar_em <= 0.0:
 			_notif_alvo = 0.0
+			if not _fila_notif.is_empty():
+				var prox: Dictionary = _fila_notif.pop_front()
+				_notif_nome.text = String(prox["nome"])
+				_notif_texto.text = String(prox["texto"])
+				_notif_alvo = 1.0
+				_notif_painel.visible = true
+				_notif_fechar_em = float(prox["duracao"])
+	# Examinar entra/sai suave; some no letterbox (cutscene manda).
+	var ex_alvo: float = 1.0 if (_examinar_texto != ""
+		and _letterbox_alvo < 0.5) else 0.0
+	_examinar_alfa = move_toward(_examinar_alfa, ex_alvo, delta * 4.0)
+	if _examinar != null:
+		_examinar.modulate.a = _examinar_alfa
+	var insp_alvo: float = 1.0 if _insp_texto != "" else 0.0
+	_insp_alfa = move_toward(_insp_alfa, insp_alvo, delta * 3.5)
+	if _insp_painel != null:
+		_insp_painel.modulate.a = _insp_alfa
+		if insp_alvo <= 0.0 and _insp_alfa <= 0.01:
+			_insp_painel.visible = false
+	# Barras de status deslizam pro valor (dano/cura nao teleporta a
+	# barrinha); numero continua exato e imediato.
+	_saude_exibida = move_toward(_saude_exibida, float(_saude_pct), delta * 55.0)
+	_contam_exibida = move_toward(_contam_exibida, float(_contam_pct), delta * 55.0)
+	if _barra_saude != null and _barra_saude_fundo.visible:
+		_barra_saude.size.x = 172.0 * _saude_exibida / 100.0
+	if _barra_contam != null and _barra_contam_fundo.visible:
+		_barra_contam.size.x = 172.0 * _contam_exibida / 100.0
 	if not is_equal_approx(_aviso_t, _aviso_alvo):
 		_aviso_t = move_toward(_aviso_t, _aviso_alvo, delta * 3.6)
 		if _aviso_painel != null:
@@ -936,6 +1095,10 @@ func _process(delta: float) -> void:
 			and is_equal_approx(_legenda_alfa, _legenda_alvo) \
 			and is_equal_approx(_status_alfa, status_alvo) \
 			and _status_pulso <= 0.0 \
+			and is_equal_approx(_examinar_alfa, ex_alvo) \
+			and is_equal_approx(_insp_alfa, insp_alvo) \
+			and is_equal_approx(_saude_exibida, float(_saude_pct)) \
+			and is_equal_approx(_contam_exibida, float(_contam_pct)) \
 			and is_equal_approx(_interagir_alfa, 1.0 if _botao_interagir.visible else 0.0):
 		set_process(false)
 
@@ -1059,9 +1222,14 @@ func mostrar_legenda(texto: String) -> void:
 		_legenda.text = "[center]%s[/center]" % _escapar_bbcode(texto)
 	# Medida 1x por fala (fonte do tamanho acessivel atual): o
 	# _posicionar usa o cache, nunca mede por frame.
-	_legenda_largura_texto = _legenda.get_theme_font("normal_font") \
-		.get_string_size(texto_puro, HORIZONTAL_ALIGNMENT_LEFT, -1,
-			FONTES_LEGENDA[_legenda_tamanho]).x
+	# Fala com quebra mede a MAIOR linha (antes media o texto todo
+	# numa linha so e o painel nascia largo demais p/ fala quebrada).
+	_legenda_largura_texto = 0.0
+	for linha: String in texto_puro.split("\n"):
+		_legenda_largura_texto = maxf(_legenda_largura_texto,
+			_legenda.get_theme_font("normal_font").get_string_size(
+				linha, HORIZONTAL_ALIGNMENT_LEFT, -1,
+				FONTES_LEGENDA[_legenda_tamanho]).x)
 	# Contraste adaptativo por fala (so apresentacao; texto intacto).
 	var alfa_novo: float = alfa_fundo_legenda(_legenda_cor_nome,
 		texto_puro.length())
@@ -1073,6 +1241,47 @@ func mostrar_legenda(texto: String) -> void:
 	_legenda_alfa = minf(_legenda_alfa, 0.15)  # entra esmaecendo, sem salto
 	_legenda_painel.modulate.a = _legenda_alfa
 	_legenda_painel.visible = true
+	_posicionar()
+
+
+## Anti toque-duplo: dois toques em <350ms emitiam interagir 2x
+## (abrir+fechar porta, pegar+usar). O segundo e ignorado.
+func _ao_interagir() -> void:
+	var agora: int = Time.get_ticks_msec()
+	if agora - _interagir_ultimo_ms < 350:
+		return
+	_interagir_ultimo_ms = agora
+	interagir_emitidos += 1
+	interagir_pressionado.emit()
+
+
+## Examinar/tocar discreto da casa maior: "" esconde. Sem botao,
+## sem brilho — quem confirma e o botao de interagir de sempre.
+func definir_examinar(texto: String) -> void:
+	if texto == _examinar_texto:
+		return
+	_examinar_texto = texto
+	if _examinar != null:
+		_examinar.text = texto
+	_acordar()
+	_posicionar()
+
+
+func examinar_texto() -> String:
+	return _examinar_texto
+
+
+## HUD minimo de inspecao: nome do objeto + Girar/Devolver.
+## "" esconde (devolver/pular). Sinais inspecao_girar/devolver.
+func definir_inspecao(texto: String) -> void:
+	if texto == _insp_texto:
+		return
+	_insp_texto = texto
+	if _insp_rotulo != null:
+		_insp_rotulo.text = texto
+	if _insp_painel != null and texto != "":
+		_insp_painel.visible = true
+	_acordar()
 	_posicionar()
 
 
@@ -1128,12 +1337,19 @@ func _ligar_config() -> void:
 	_tremor_reduzido = bool(cfg.get("reduzir_tremor"))
 	aplicar_opcoes_legenda(int(cfg.get("legenda_tamanho")),
 		bool(cfg.get("legenda_fundo")))
+	if "legenda_contraste" in cfg:
+		aplicar_opcoes_extras(bool(cfg.get("legenda_contraste")),
+			int(cfg.get("hud_escala")))
 	if not cfg.is_connected("legenda_mudou", aplicar_opcoes_legenda):
 		cfg.connect("legenda_mudou", aplicar_opcoes_legenda)
 	if not cfg.is_connected("dificuldade_mudou", _ao_dificuldade_config):
 		cfg.connect("dificuldade_mudou", _ao_dificuldade_config)
 	if not cfg.is_connected("vibracao_mudou", definir_vibracao_ligada):
 		cfg.connect("vibracao_mudou", definir_vibracao_ligada)
+	if cfg.has_signal("opcoes_extras_mudou") \
+			and not cfg.is_connected("opcoes_extras_mudou",
+				_ao_opcoes_extras_config):
+		cfg.connect("opcoes_extras_mudou", _ao_opcoes_extras_config)
 	if cfg.has_signal("tremor_mudou") \
 			and not cfg.is_connected("tremor_mudou",
 				definir_tremor_reduzido):
@@ -1151,6 +1367,7 @@ func _desligar_config() -> void:
 			["dificuldade_mudou", _ao_dificuldade_config],
 			["vibracao_mudou", definir_vibracao_ligada],
 			["tremor_mudou", definir_tremor_reduzido],
+			["opcoes_extras_mudou", _ao_opcoes_extras_config],
 		]
 		for par: Array in pares:
 			if _config_ligado.is_connected(String(par[0]), par[1]):
@@ -1187,6 +1404,32 @@ func aplicar_opcoes_legenda(tamanho: int, fundo: bool) -> void:
 		_posicionar()
 
 
+## Alto contraste + escala da interface (opcoes extras): fonte da
+## legenda/objetivo e alvo de toque acompanham; repetido = no-op.
+func aplicar_opcoes_extras(contraste: bool, escala_idx: int) -> void:
+	escala_idx = clampi(escala_idx, 0, 2)
+	if contraste == _legenda_contraste \
+			and escala_idx == _hud_escala_idx:
+		return
+	_legenda_contraste = contraste
+	_hud_escala_idx = escala_idx
+	_aplicar_estilo_legenda()
+	if _objetivo != null:
+		_objetivo.add_theme_font_size_override("normal_font_size",
+			int(round(24.0 * ESCALAS_HUD[_hud_escala_idx])))
+		_largura_objetivo = -1.0
+		_largura_objetivo_medida = -1.0
+	if _legenda_painel != null:
+		_posicionar()
+
+
+func _ao_opcoes_extras_config() -> void:
+	var cfg: Node = _config()
+	if cfg != null and "legenda_contraste" in cfg:
+		aplicar_opcoes_extras(bool(cfg.get("legenda_contraste")),
+			int(cfg.get("hud_escala")))
+
+
 ## Alfa do fundo da legenda pra contraste garantido: nome em cor
 ## escura/apagada (rubrica, tons frios) pede fundo mais fechado;
 ## amarelo claro le sobre fundo mais leve, que cobre menos a cena.
@@ -1205,18 +1448,20 @@ static func alfa_fundo_legenda(cor_nome: Color,
 func _aplicar_estilo_legenda() -> void:
 	if _legenda == null or _legenda_painel == null:
 		return
-	var fonte: int = FONTES_LEGENDA[_legenda_tamanho]
+	var fonte: int = int(round(float(FONTES_LEGENDA[_legenda_tamanho]) * ESCALAS_HUD[_hud_escala_idx]))
 	_legenda.add_theme_font_size_override("normal_font_size", fonte)
 	_legenda.add_theme_font_size_override("bold_font_size", fonte)
 	_legenda.add_theme_font_size_override("italics_font_size", fonte - 2)
 	# Sem fundo, o contorno segura a leitura sobre rua/céu claro;
 	# com fundo ele só reforça de leve (painel já dá o contraste).
 	_legenda.add_theme_constant_override("outline_size",
-		4 if _legenda_fundo else 10)
+		8 if _legenda_contraste else (4 if _legenda_fundo else 10))
 	_legenda.add_theme_color_override("font_outline_color",
 		Color(0, 0, 0, 0.9))
+	var alfa_fundo: float = maxf(_legenda_alfa_fundo, 0.92) \
+		if _legenda_contraste else _legenda_alfa_fundo
 	_legenda_painel.add_theme_stylebox_override("panel",
-		_estilo(Color(0.0, 0.0, 0.0, _legenda_alfa_fundo), 14,
+		_estilo(Color(0.0, 0.0, 0.0, alfa_fundo), 14,
 			Color(1, 1, 1, 0.14), 1)
 		if _legenda_fundo
 		else _estilo(Color(0, 0, 0, 0), 14))
@@ -2146,6 +2391,12 @@ func adicionar_mensagem_whatsapp(remetente: String, texto: String, minha: bool =
 	rotulo.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	bolha.add_child(rotulo)
 	_whats_lista.add_child(bolha)
+	# Teto de bolhas: conversa longa nao acumula centenas de
+	# controles (layout/memoria); as mais velhas saem.
+	while _whats_lista.get_child_count() > MAX_BOLHAS_WHATS:
+		var velha: Node = _whats_lista.get_child(0)
+		_whats_lista.remove_child(velha)
+		velha.queue_free()
 	_pedir_rolagem_whatsapp()
 	_posicionar()
 
@@ -2213,6 +2464,13 @@ func mostrar_notificacao(nome: String, texto: String, duracao: float = 4.0) -> v
 	if not _montada:
 		return
 	_acordar()
+	# Fila (max 3): segunda notificacao nao apaga a primeira no meio
+	# da leitura; entra quando a atual expira.
+	if _notif_alvo > 0.5 and _notif_texto.text != texto:
+		if _fila_notif.size() < 3:
+			_fila_notif.append({"nome": "WhatsApp · " + nome.capitalize(),
+				"texto": texto, "duracao": duracao})
+		return
 	_notif_nome.text = "WhatsApp · " + nome.capitalize()
 	_notif_texto.text = texto
 	_notif_alvo = 1.0
@@ -2235,17 +2493,21 @@ func _unhandled_input(event: InputEvent) -> void:
 			_origem = toque.position
 			_atual = toque.position
 			_analogico.queue_redraw()
-		elif not toque.pressed and toque.index == _toque_id:
-			_toque_id = -1
-			_ultimo_vetor = Vector2.ZERO
-			if is_instance_valid(marley):
-				marley.set("direcao_analogico", Vector2.ZERO)
-			_analogico.queue_redraw()
+		elif (not toque.pressed or toque.canceled) \
+				and toque.index == _toque_id:
+			_soltar_analogico()
 	elif event is InputEventScreenDrag:
 		var arrasto := event as InputEventScreenDrag
 		if arrasto.index == _toque_id:
-			_atual = _origem + (arrasto.position - _origem).limit_length(74.0)
-			var vetor: Vector2 = ((arrasto.position - _origem) / 70.0).limit_length(1.0)
+			# Origem flutuante: dedo alem do raio arrasta a base junto
+			# (sem travar no teto nem perder a direcao ao girar).
+			var desloc: Vector2 = arrasto.position - _origem
+			if desloc.length() > 74.0:
+				_origem = arrasto.position - desloc.limit_length(74.0)
+				desloc = arrasto.position - _origem
+			_atual = _origem + desloc.limit_length(74.0)
+			var vetor: Vector2 = vetor_analogico(
+				(desloc / 70.0).limit_length(1.0))
 			if is_instance_valid(marley) and vetor.distance_squared_to(_ultimo_vetor) > 0.000001:
 				_ultimo_vetor = vetor
 				marley.set("direcao_analogico", vetor)

@@ -96,6 +96,60 @@ static func lista(dados: Dictionary, chave: String) -> Array:
 	return []
 
 
+## Vector2 de dados[chave] (array [x,y] do JSON ou Vector2);
+## componente nao-numerica/NaN cai no padrao inteiro.
+static func vetor2(dados: Dictionary, chave: String,
+		padrao: Vector2) -> Vector2:
+	var valor: Variant = dados.get(chave, null)
+	if typeof(valor) == TYPE_VECTOR2:
+		var v: Vector2 = valor
+		return v if is_finite(v.x) and is_finite(v.y) else padrao
+	if typeof(valor) == TYPE_ARRAY and (valor as Array).size() == 2:
+		var a: Array = valor
+		if (typeof(a[0]) == TYPE_INT or typeof(a[0]) == TYPE_FLOAT) \
+				and (typeof(a[1]) == TYPE_INT
+					or typeof(a[1]) == TYPE_FLOAT) \
+				and is_finite(float(a[0])) and is_finite(float(a[1])):
+			return Vector2(float(a[0]), float(a[1]))
+	return padrao
+
+
+## Color de dados[chave] (array [r,g,b] ou [r,g,b,a] 0..1 do JSON,
+## ou Color); fora disso, padrao. Componente limita em 0..1.
+static func cor(dados: Dictionary, chave: String,
+		padrao: Color) -> Color:
+	var valor: Variant = dados.get(chave, null)
+	if typeof(valor) == TYPE_COLOR:
+		return valor
+	if typeof(valor) == TYPE_ARRAY:
+		var a: Array = valor
+		if a.size() == 3 or a.size() == 4:
+			var comp: Array[float] = []
+			for item: Variant in a:
+				if typeof(item) != TYPE_INT \
+						and typeof(item) != TYPE_FLOAT:
+					return padrao
+				if not is_finite(float(item)):
+					return padrao
+				comp.append(clampf(float(item), 0.0, 1.0))
+			return Color(comp[0], comp[1], comp[2],
+				comp[3] if comp.size() == 4 else 1.0)
+	return padrao
+
+
+## Lista de dados[chave] com teto de itens (save editado com lista
+## gigante nao vira loop/memoria no load); copia rasa truncada.
+static func lista_limitada(dados: Dictionary, chave: String,
+		maximo: int) -> Array:
+	var valor: Variant = dados.get(chave, null)
+	if typeof(valor) != TYPE_ARRAY:
+		return []
+	var lista: Array = (valor as Array).duplicate()
+	if lista.size() > maxi(maximo, 0):
+		lista.resize(maxi(maximo, 0))
+	return lista
+
+
 ## Fronteira ÚNICA de leitura dinâmica de propriedade: objeto de outro
 ## script sem class_name/tipo compartilhado (ex.: player/personagem
 ## lidos pela IA). Concentrar aqui, com checagem de existência e tipo,

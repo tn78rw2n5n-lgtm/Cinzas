@@ -33,6 +33,7 @@ const Validacao := preload("res://scripts/core/validacao.gd")
 
 const _SUFIXO_TMP: String = ".tmp"
 const _SUFIXO_BAK: String = ".bak"
+const _SUFIXO_BAK2: String = ".bak2"  # segunda geracao de backup
 const _TETO_LEITURA_BYTES: int = 8 * 1024 * 1024
 
 
@@ -109,12 +110,16 @@ static func carregar(caminho: String, versao_maxima: int = VERSAO_ATUAL,
 	if bool(backup["ok"]):
 		backup["origem"] = "backup"
 		return _aplicar_migracao(backup, versao_maxima, migrador)
+	var backup2: Dictionary = _ler_validado(caminho + _SUFIXO_BAK2, versao_maxima)
+	if bool(backup2["ok"]):
+		backup2["origem"] = "backup2"
+		return _aplicar_migracao(backup2, versao_maxima, migrador)
 	return {
 		"ok": false,
 		"dados": {},
 		"versao": 0,
 		"origem": "",
-		"erro": "principal: %s; backup: %s" % [principal["erro"], backup["erro"]],
+		"erro": "principal: %s; backup: %s; backup2: %s" % [principal["erro"], backup["erro"], backup2["erro"]],
 		"salvo_em": 0,
 		"metadados": {},
 	}
@@ -137,14 +142,41 @@ static func ler_metadados(caminho: String,
 ## (existência física; não valida checksum — use carregar() pra isso).
 static func existe(caminho: String) -> bool:
 	return FileAccess.file_exists(caminho) \
-		or FileAccess.file_exists(caminho + _SUFIXO_BAK)
+		or FileAccess.file_exists(caminho + _SUFIXO_BAK) \
+		or FileAccess.file_exists(caminho + _SUFIXO_BAK2)
+
+
+## Info leve do save p/ tela de continuar/diagnostico: origem que
+## carregaria, tamanho em bytes e idade (s) — sem entregar payload.
+static func ler_info(caminho: String,
+		versao_maxima: int = VERSAO_ATUAL) -> Dictionary:
+	var meta: Dictionary = ler_metadados(caminho, versao_maxima)
+	var sufixo: String = ""
+	match String(meta["origem"]):
+		"backup":
+			sufixo = _SUFIXO_BAK
+		"backup2":
+			sufixo = _SUFIXO_BAK2
+	var bytes: int = 0
+	var alvo: String = caminho + sufixo
+	if FileAccess.file_exists(alvo):
+		var arq: FileAccess = FileAccess.open(alvo, FileAccess.READ)
+		if arq != null:
+			bytes = arq.get_length()
+			arq.close()
+	var salvo_em: int = int(meta.get("salvo_em", 0))
+	return {"ok": bool(meta["ok"]), "origem": meta["origem"],
+		"versao": int(meta["versao"]), "bytes": bytes,
+		"idade_s": maxi(int(Time.get_unix_time_from_system())
+			- salvo_em, 0) if salvo_em > 0 else -1,
+		"metadados": meta.get("metadados", {})}
 
 
 ## Remove principal, backup e temporário (ex.: "apagar progresso").
 ## Retorna OK mesmo se nada existia.
 static func apagar(caminho: String) -> Error:
 	var resultado: Error = OK
-	for alvo: String in [caminho, caminho + _SUFIXO_BAK, caminho + _SUFIXO_TMP]:
+	for alvo: String in [caminho, caminho + _SUFIXO_BAK, caminho + _SUFIXO_BAK2, caminho + _SUFIXO_TMP]:
 		if FileAccess.file_exists(alvo):
 			var erro: Error = DirAccess.remove_absolute(
 				ProjectSettings.globalize_path(alvo))
@@ -166,7 +198,18 @@ static func _substituir(caminho_tmp: String, caminho: String) -> Error:
 		# que era a última cópia legível. Corrompido é descartado e
 		# o backup anterior sobrevive a esta escrita.
 		if bool(_ler_validado(caminho, 1000000)["ok"]):
-			if FileAccess.file_exists(caminho + _SUFIXO_BAK):
+			# Rotacao de geracoes: .bak vira .bak2 antes de o
+			# principal virar .bak (duas copias boas sobrevivem a
+			# duas escritas ruins seguidas).
+			var backup2: String = ProjectSettings.globalize_path(
+				caminho + _SUFIXO_BAK2)
+			if FileAccess.file_exists(caminho + _SUFIXO_BAK) \
+					and bool(_ler_validado(
+						caminho + _SUFIXO_BAK, 1000000)["ok"]):
+				if FileAccess.file_exists(caminho + _SUFIXO_BAK2):
+					DirAccess.remove_absolute(backup2)
+				DirAccess.rename_absolute(backup, backup2)
+			elif FileAccess.file_exists(caminho + _SUFIXO_BAK):
 				DirAccess.remove_absolute(backup)
 			var erro_bak: Error = DirAccess.rename_absolute(destino, backup)
 			if erro_bak != OK:

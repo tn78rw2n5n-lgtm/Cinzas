@@ -149,6 +149,13 @@ var _descricao_qualidade: RichTextLabel
 var _botoes_legenda: Array[Button] = []
 var _botao_legenda_fundo: Button
 var _botao_vibracao: Button
+var _botao_inverter_y: Button
+var _botao_contraste: Button
+var _botoes_hud_escala: Array[Button] = []
+var _slider_brilho: HSlider
+var _valor_brilho: Label
+var _botao_limite_fps: Button
+var _botao_restaurar: Button
 var _previa_legenda_painel: PanelContainer
 var _previa_legenda_texto: RichTextLabel
 var _estilos_seletor: Dictionary = {}
@@ -2238,7 +2245,15 @@ func _abrir_opcoes() -> void:
 	if _painel_opcoes == null:
 		_montar_opcoes()
 	_sincronizar_opcoes()
+	var tam_painel: Vector2 = tamanho_painel_opcoes(
+		get_viewport().get_visible_rect().size)
+	_painel_opcoes.custom_minimum_size = tam_painel
+	_painel_opcoes.size = tam_painel
+	_painel_opcoes.position = -tam_painel * 0.5
 	_painel_opcoes.visible = true
+	# Opcoes abertas = tela quase parada: 30fps economiza calor/
+	# bateria sem apagar o farol vivo atras do painel.
+	Config.definir_economia_tela(true, 30)
 	# Título/botões somem atrás do painel: nada clicável/focável
 	# escondido, e a praça continua visível em volta.
 	_titulo_menu.visible = false
@@ -2255,6 +2270,7 @@ func _fechar_opcoes() -> void:
 	# Garantia final: cada troca já persistiu na hora; este salvar
 	# cobre ajuste por teclado/controle sem soltar o slider.
 	Config.salvar()
+	Config.definir_economia_tela(false)
 	_painel_opcoes.visible = false
 	_titulo_menu.visible = true
 	_caixa_botoes.visible = true
@@ -2398,6 +2414,36 @@ func _montar_opcoes() -> void:
 	desc_vibracao.text = "Só vibra em ferimento grave ou " \
 		+ "contaminação crítica — dano comum não vibra."
 	_lista_opcoes.add_child(desc_vibracao)
+
+	# Extras (Frente D 200): camera/legenda/interface/brilho/FPS.
+	_botao_inverter_y = _botao_seletor("", 24)
+	_botao_inverter_y.name = "BotaoInverterCameraY"
+	_botao_inverter_y.pressed.connect(_ao_alternar_inverter_y)
+	_lista_opcoes.add_child(_botao_inverter_y)
+	_botao_contraste = _botao_seletor("", 24)
+	_botao_contraste.name = "BotaoLegendaContraste"
+	_botao_contraste.pressed.connect(_ao_alternar_contraste)
+	_lista_opcoes.add_child(_botao_contraste)
+	_lista_opcoes.add_child(_rotulo_opcao("Tamanho da interface"))
+	_botoes_hud_escala = _linha_seletores("BotaoHudEscala",
+		["Pequena", "Normal", "Grande"], _ao_escolher_hud_escala)
+	_valor_brilho = _linha_rotulo_valor("Brilho", "ValorBrilho")
+	_slider_brilho = _slider_opcoes("SliderBrilho", 0.85, 1.15, 0.01)
+	_slider_brilho.value_changed.connect(_ao_mudar_brilho)
+	_lista_opcoes.add_child(_slider_brilho)
+	_botao_limite_fps = _botao_seletor("", 24)
+	_botao_limite_fps.name = "BotaoLimiteFps"
+	_botao_limite_fps.pressed.connect(_ao_alternar_limite_fps)
+	_lista_opcoes.add_child(_botao_limite_fps)
+	var desc_fps: RichTextLabel = _rotulo_descricao("DescricaoFps")
+	desc_fps.text = "30 fps esquenta menos e gasta menos bateria; " \
+		+ "a qualidade Automática sobe a resolução pra compensar."
+	_lista_opcoes.add_child(desc_fps)
+	_botao_restaurar = _botao_seletor("Restaurar padrões", 24)
+	_botao_restaurar.name = "BotaoRestaurarPadroes"
+	_botao_restaurar.toggle_mode = false
+	_botao_restaurar.pressed.connect(_ao_restaurar_padroes)
+	_lista_opcoes.add_child(_botao_restaurar)
 	# Respiro no fim: o último texto não encosta na borda da rolagem.
 	var respiro := Control.new()
 	respiro.name = "RespiroFimOpcoes"
@@ -2572,6 +2618,22 @@ func _sincronizar_opcoes() -> void:
 	_botao_vibracao.set_pressed_no_signal(Config.vibracao)
 	_botao_vibracao.text = "Vibração de dano: " \
 		+ ("ligada" if Config.vibracao else "desligada")
+	if _botao_inverter_y != null:
+		_botao_inverter_y.set_pressed_no_signal(
+			Config.inverter_camera_y)
+		_botao_inverter_y.text = "Inverter câmera vertical: " \
+			+ ("ligado" if Config.inverter_camera_y else "desligado")
+		_botao_contraste.set_pressed_no_signal(
+			Config.legenda_contraste)
+		_botao_contraste.text = "Legenda alto contraste: " \
+			+ ("ligado" if Config.legenda_contraste else "desligado")
+		for i: int in _botoes_hud_escala.size():
+			_botoes_hud_escala[i].set_pressed_no_signal(
+				i == Config.hud_escala)
+		_slider_brilho.set_value_no_signal(Config.brilho)
+		_valor_brilho.text = "%d%%" % int(round(Config.brilho * 100.0))
+		_botao_limite_fps.set_pressed_no_signal(Config.limite_fps == 30)
+		_botao_limite_fps.text = "Limite de fps: %d" % Config.limite_fps
 	_atualizar_previa_legenda()
 
 
@@ -2606,14 +2668,14 @@ func _texto_volume(valor: float) -> String:
 func _ao_mudar_sensibilidade(valor: float) -> void:
 	Config.sensibilidade = valor
 	_valor_sensibilidade.text = _texto_sensibilidade(valor)
-	Config.salvar()
+	Config.salvar_agendado()
 
 
 func _ao_mudar_volume(valor: float) -> void:
 	Config.volume = valor
 	Config.aplicar_volume()  # violino/vento respondem na hora
 	_valor_volume.text = _texto_volume(valor)
-	Config.salvar()
+	Config.salvar_agendado()
 
 
 func _ao_escolher_dificuldade(nivel: int) -> void:
@@ -2661,6 +2723,50 @@ func _ao_alternar_vibracao() -> void:
 ## Confirmação de apagar progresso: painel no mesmo estilo das
 ## Opções, foco inicial no "Voltar" (o caminho seguro) — apagar é
 ## irreversível e nunca acontece por toque distraído.
+func _ao_alternar_inverter_y() -> void:
+	_clique.play()
+	Config.definir_inverter_camera_y(not Config.inverter_camera_y)
+	_sincronizar_opcoes()
+
+
+func _ao_alternar_contraste() -> void:
+	_clique.play()
+	Config.definir_legenda_contraste(not Config.legenda_contraste)
+	_sincronizar_opcoes()
+
+
+func _ao_escolher_hud_escala(nivel: int) -> void:
+	_clique.play()
+	Config.definir_hud_escala(nivel)
+	_sincronizar_opcoes()
+
+
+func _ao_mudar_brilho(valor: float) -> void:
+	Config.definir_brilho(valor)  # salva coalescido (debounce)
+	_valor_brilho.text = "%d%%" % int(round(valor * 100.0))
+
+
+func _ao_alternar_limite_fps() -> void:
+	_clique.play()
+	Config.definir_limite_fps(60 if Config.limite_fps == 30 else 30)
+	_sincronizar_opcoes()
+
+
+func _ao_restaurar_padroes() -> void:
+	_clique.play()
+	Config.restaurar_padroes()
+	_aplicar_sombra_menu(Config.nivel_atual())
+	_sincronizar_opcoes()
+
+
+## Tamanho do painel de opcoes p/ janela dada: 600x660 no padrao,
+## encolhe com respiro em janela baixa/estreita (nunca fora da
+## tela). Pura p/ QA.
+static func tamanho_painel_opcoes(tam: Vector2) -> Vector2:
+	return Vector2(minf(600.0, maxf(tam.x - 32.0, 320.0)),
+		minf(660.0, maxf(tam.y - 32.0, 360.0)))
+
+
 func _montar_confirmacao(camada: CanvasLayer) -> void:
 	_painel_confirmar = PanelContainer.new()
 	_painel_confirmar.name = "PainelConfirmarNovoJogo"
@@ -2735,6 +2841,14 @@ func _mostrar_carregando() -> void:
 		texto.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		_carregando.add_child(texto)
 		_camada_ui.add_child(_carregando)
+	var rotulo_carregando: Label = _carregando.get_node_or_null(
+		"TextoCarregando") as Label
+	if rotulo_carregando != null:
+		var aq: Dictionary = aquecimento_cc0()
+		rotulo_carregando.text = "Carregando…" if bool(aq["concluido"]) \
+			else "Carregando… (preparando a casa %d%%)" % int(
+				100.0 * float(aq["modelos"])
+				/ maxf(float(aq["total"]), 1.0))
 	_carregando.visible = true
 
 
@@ -2869,10 +2983,12 @@ func _process(delta: float) -> void:
 
 	# Deriva lenta de câmera: menu vivo, farol sempre no quadro.
 	if _camera != null:
+		# Reduzir tremor tambem acalma a deriva do menu (25%).
+		var deriva: float = 0.25 if Config.reduzir_tremor else 1.0
 		_camera.position = CAM_BASE + Vector3(
 			sin(_tempo * 0.07) * 1.7,
 			sin(_tempo * 0.11) * 0.38,
-			sin(_tempo * 0.05 + 1.2) * 0.9)
+			sin(_tempo * 0.05 + 1.2) * 0.9) * deriva
 		_camera.look_at(CAM_ALVO + Vector3(sin(_tempo * 0.06) * 0.7,
 			sin(_tempo * 0.09) * 0.3, 0), Vector3.UP)
 

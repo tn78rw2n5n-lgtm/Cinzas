@@ -1364,6 +1364,12 @@ func _pos_movimento(delta: float) -> void:
 				and personagem.has_method("aplicar_impacto"):
 			personagem.call("aplicar_impacto", Vector2(0.0, 1.0),
 				clampf((forca_pouso - 3.0) / 4.0, 0.3, 1.6))
+		# Frente 200: pouso tambem absorve em camadas no corpo
+		# (joelho->quadril->tronco->cabeca), nao so o impacto.
+		if personagem != null and is_instance_valid(personagem) \
+				and personagem.has_method("avisar_pouso"):
+			personagem.call("avisar_pouso",
+				clampf((forca_pouso - 2.0) / 4.5, 0.25, 1.8))
 	if no_chao and _estava_no_chao:
 		var dy: float = global_position.y - _y_anterior
 		if dy < -0.045 and dy > -0.5:
@@ -1539,6 +1545,14 @@ func _atualizar_personagem(velocidade_visual: float, delta: float) -> void:
 		1.0 - exp(-delta * 8.0))
 	personagem.set("inclinacao_terreno", _terreno_suave)
 	personagem.set("dor", 0.4 if ferido else 0.0)
+	# Frente 200: queda no ar vira pose (pernas buscam o chao,
+	# bracos equilibram); no chao/escalando zera sem salto.
+	var queda_alvo: float = 0.0
+	if not is_on_floor() and not escalando:
+		queda_alvo = clampf(velocity.y, -9.0, 4.0)
+	personagem.set("queda_visual", lerpf(
+		float(personagem.get("queda_visual")), queda_alvo,
+		1.0 - exp(-delta * 10.0)))
 	if _ultimo_mancando != int(ferido):
 		_ultimo_mancando = int(ferido)
 		personagem.set("mancando", ferido)
