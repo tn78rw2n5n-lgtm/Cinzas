@@ -41,7 +41,7 @@ static var _cache_falhas: int = 0
 
 const _SHADER := """
 shader_type spatial;
-render_mode diffuse_lambert_wrap, specular_schlick_ggx;
+render_mode diffuse_lambert_wrap, specular_schlick_ggx, cull_disabled;
 uniform sampler2D textura_difusa : source_color, filter_linear_mipmap_anisotropic, repeat_disable;
 uniform sampler2D textura_normal : hint_normal, filter_linear_mipmap_anisotropic, repeat_disable;
 uniform sampler2D textura_orm : filter_linear_mipmap_anisotropic, repeat_disable;
@@ -57,7 +57,10 @@ uniform vec3 base2 = vec3(0.70, 0.71, 0.71);
 uniform vec3 base3 = vec3(0.08, 0.08, 0.07);
 uniform vec3 base4 = vec3(0.92, 0.93, 0.94);
 uniform float sujeira = 0.05;
-varying float zona;
+// flat: sem interpolar a zona entre vertices. Interpolada, a
+// fronteira pele/camisa/cabelo passava pelas zonas do meio e
+// desenhava costura branca/marrom (print do sofa, 22/12).
+varying flat float zona;
 void vertex() { zona = COLOR.r * 5.0; }
 void fragment() {
 	vec3 tex = texture(textura_difusa, UV).rgb;
@@ -67,21 +70,26 @@ void fragment() {
 	else if (zona > 2.5 && zona < 3.5) { alvo = cor_cabelo.rgb; base = base3; rug = 0.82; }
 	else if (zona > 4.5) { alvo = cor_barba.rgb; base = base0; rug = 0.95; }
 	else if (zona > 3.5) { alvo = cor_calcado.rgb; base = base4; rug = 0.70; }
-	// Detalhe da textura Mint preservado: razao tex/base (clampada)
-	// modula a cor da identidade. Pele mantem mais da textura.
-	float forca = zona < 0.5 ? 0.90 : 0.88;
-	vec3 razao = clamp(tex / max(base, vec3(0.04)), vec3(0.55), vec3(2.2));
+	// Detalhe da textura Mint preservado sem aspereza: razao
+	// tex/base bem clampada (pele mais suave que roupa) modula a
+	// cor da identidade. Clamp largo deixava mancha/granito no rosto.
+	bool pele_z = zona < 0.5;
+	float forca = pele_z ? 1.0 : 0.96;
+	vec3 lim_lo = pele_z ? vec3(0.92) : vec3(0.72);
+	vec3 lim_hi = pele_z ? vec3(1.08) : vec3(1.28);
+	vec3 razao = clamp(tex / max(base, vec3(0.04)), lim_lo, lim_hi);
 	vec3 cor = mix(tex, alvo * razao, forca);
-	// Poeira de cinza pos-bomba, mais no alto e nas dobras (AO do ORM).
+	if (zona > 4.5) { cor = mix(cor, cor_pele.rgb, 0.45); }  // barba suave
+	// Poeira de cinza pos-bomba, discreta (rosto limpo antes da bomba).
 	vec3 orm = texture(textura_orm, UV).rgb;
-	cor = mix(cor, vec3(0.42, 0.40, 0.37), sujeira * (0.35 + 0.4 * (1.0 - orm.r)));
+	cor = mix(cor, vec3(0.42, 0.40, 0.37), sujeira * (0.25 + 0.3 * (1.0 - orm.r)));
 	ALBEDO = cor;
-	ROUGHNESS = clamp(rug * (0.75 + 0.5 * orm.g), 0.25, 1.0);
+	ROUGHNESS = clamp(rug * (0.82 + 0.36 * orm.g), 0.32, 1.0);
 	METALLIC = 0.0;
-	SPECULAR = zona < 0.5 ? 0.42 : 0.28;
+	SPECULAR = pele_z ? 0.32 : 0.24;
 	// Sem NORMAL_MAP: malha nao traz tangentes e o mapa apagava o
 	// rosto no renderer compativel. AO do ORM idem (regiao preta).
-	AO = mix(1.0, orm.r, 0.25);
+	AO = mix(1.0, orm.r, 0.12);
 }
 """
 
@@ -368,11 +376,16 @@ static func _malha(modelo: Dictionary, lod: String, op: Dictionary,
 	if quer_barba_m or quer_cav_m:
 		for i: int in nv:
 			var v: Vector3 = pos[i]
-			if quer_barba_m and v.y > 1.568 and v.y < 1.665 and v.z > 0.030 \
-					and absf(v.x) < 0.088 \
-					and not (v.y > 1.625 and absf(v.x) < 0.036 and v.z > 0.075):
+			# So na superficie do queixo/mandibula (z alto): a regra
+			# antiga pintava o pescoco e virava mancha fragmentada.
+			if quer_barba_m and v.y > 1.580 and v.y < 1.660 and v.z > 0.048 \
+					and absf(v.x) < 0.082 \
+					and not (v.y > 1.622 and absf(v.x) < 0.034 and v.z > 0.078):
 				cor[i] = Color(1.0, 0, 0)
-			elif quer_cav_m and v.y > 1.572 and v.y < 1.630 and absf(v.x) < 0.036 and v.z > 0.055:
+			elif quer_cav_m and ((v.y > 1.598 and v.y < 1.628 \
+					and absf(v.x) < 0.033 and v.z > 0.052) \
+					or (v.y > 1.900 and v.y < 1.901 and absf(v.x) < 0.028 \
+					and v.z > 0.088)):  # cavanhaque + bigode fino
 				cor[i] = Color(1.0, 0, 0)
 	pos = _morph(pos, op, par, escala)
 	var idx := PackedInt32Array()
@@ -489,11 +502,17 @@ static func _rosto(anexo: Node3D, modelo: Dictionary, op: Dictionary,
 		anexo.add_child(olho)
 		olhos.append(olho)
 		if detalhe:
-			# Palpebra: calota de pele que desce/estica no piscar.
-			_peca(olho, "Palpebra", _esfera(0.016 * s), mat_pele,
-				Vector3(0, 0.007 * s, -0.007 * s), Vector3(1.05, 0.45, 0.45))
-			_peca(olho, "Cilios", _caixa(Vector3(0.030, 0.0035, 0.004) * s),
-				mat_cabelo, Vector3(0, 0.004 * s, 0.006 * s), Vector3.ONE)
+			# Olho de verdade, discreto: branco + iris castanha,
+			# achatado na superficie. A calota/cilios antigos viravam
+			# barra preta e olho fechado (print 22/12).
+			_peca(olho, "Globo", _esfera(0.0095 * s),
+				_mat_cor(Color(0.88, 0.85, 0.80), 0.35),
+				Vector3(0, 0, -0.007 * s), Vector3(1.15, 0.68, 0.4))
+			_peca(olho, "Iris", _esfera(0.0056 * s),
+				_mat_cor(Color(0.23, 0.14, 0.08), 0.3),
+				Vector3(0, 0, -0.001 * s), Vector3(1.0, 1.0, 0.45))
+			_peca(olho, "Palpebra", _esfera(0.013 * s), mat_pele,
+				Vector3(0, 0.0085 * s, -0.006 * s), Vector3(1.1, 0.42, 0.4))
 		# Sobrancelha grossa/fina por identidade (expressao move o no).
 		var sob := Node3D.new()
 		sob.name = "SobrancelhaE" if lado == 0 else "SobrancelhaD"
@@ -502,9 +521,16 @@ static func _rosto(anexo: Node3D, modelo: Dictionary, op: Dictionary,
 			- Vector3(0, 1.54 * s, 0.01 * s)
 		anexo.add_child(sob)
 		var grossa: float = float(par["sobrancelha"])
-		_peca(sob, "Fio", _caixa(Vector3(0.038, 0.0048 * grossa, 0.005) * s),
-			mat_cabelo, Vector3.ZERO, Vector3.ONE,
-			Vector3(0, 0, (0.10 if lado == 0 else -0.10)))
+		# Sobrancelha em 3 segmentos achatados seguindo o arco
+		# (caixa unica virava barra/graveto).
+		for seg: int in 3:
+			var t_seg: float = float(seg - 1)
+			var sinal_seg: float = -1.0 if lado == 0 else 1.0
+			_peca(sob, "Fio%d" % seg, _esfera(0.0085 * s), mat_cabelo,
+				Vector3(t_seg * 0.0125 * s,
+					(0.0022 - absf(t_seg) * 0.0018) * s, -0.002 * s),
+				Vector3(1.55, 0.20 * grossa, 0.30),
+				Vector3(0, sinal_seg * t_seg * 0.35, sinal_seg * -t_seg * 0.10))
 	# Boca: labios + linha escura que abre na fala.
 	var boca := Node3D.new()
 	boca.name = "Boca"
@@ -513,20 +539,17 @@ static func _rosto(anexo: Node3D, modelo: Dictionary, op: Dictionary,
 		- Vector3(0, 1.54 * s, 0.01 * s)
 	anexo.add_child(boca)
 	if detalhe:
-		var mat_labio: Material = _mat_cor(
-			pele.lerp(Color(0.55, 0.28, 0.26), 0.55), 0.55)
-		var larg_labio: float = 1.0 + float(par["labio"]) * 0.35
-		_peca(boca, "LabioSuperior", _esfera(0.013 * s), mat_labio,
-			Vector3(0, 0.004 * s, 0.001 * s), Vector3(1.9 * larg_labio, 0.42, 0.5))
-		_peca(boca, "LabioInferior", _esfera(0.013 * s), mat_labio,
-			Vector3(0, -0.006 * s, 0.001 * s), Vector3(1.8 * larg_labio, 0.5, 0.55))
-		_peca(boca, "LinhaBoca", _caixa(Vector3(0.038, 0.0022, 0.003) * s),
-			_mat_cor(Color(0.16, 0.08, 0.07), 0.7),
-			Vector3(0, -0.001 * s, 0.003 * s), Vector3.ONE)
+		# Labios da textura/morph; esfera sobreposta caia no queixo.
+		# So a linha fina da boca p/ leitura da fala.
+		_peca(boca, "LinhaBoca", _esfera(0.010 * s),
+			_mat_cor(pele.lerp(Color(0.42, 0.20, 0.18), 0.65), 0.6),
+			Vector3(0, -0.001 * s, -0.004 * s), Vector3(1.85, 0.16, 0.35))
 	# Cabelo: o Mint ja traz cabelo texturizado; a camada extra da
 	# identidade (franja ondulada, comprido, coque, cacheado).
 	if detalhe:
 		match estilo:
+			# social/cacheado/curto/grisalho: cabelo do modelo, sem
+			# camada extra (esferas viravam capacete de bolinhas).
 			"comprido":
 				# Marquise: ondulado descendo pelas costas por fora da blusa.
 				for i: int in 6:

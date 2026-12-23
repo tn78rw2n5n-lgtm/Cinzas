@@ -16,6 +16,17 @@ boné, sem logo. O corpo MakeHuman anterior (`corpo_humano.gd/json`)
 fica no repo sem uso (snapshot não apaga arquivo); o histórico abaixo
 é dele.
 
+**Correção do print do sofá (2026-12-22 noite):** zona de cor no
+shader agora é `varying flat` (interpolada desenhava costura
+branca/marrom entre pele/camisa/cabelo); zonas do conversor por
+geometria (ombro da camisa não fura mais); pesos do pescoço com
+transição longa tronco↔cabeça; peças faciais antigas (calota,
+cílios-caixa, sobrancelha-caixa, lábios-esfera) removidas — olho
+discreto com íris, sobrancelha em segmentos, lábios da
+textura/morph; cavanhaque/barba só na superfície do queixo;
+pose sentada com mãos visíveis e cotovelo sem torção. Captura de
+regressão: `docs/ferramentas/qa_sofa.tscn` (enquadramento do print).
+
 ## Identidade: opção explícita ou inferência
 
 `montar(opcoes)` aceita `"identidade"` (`marley`, `amaric`, `marquise`,

@@ -69,8 +69,9 @@ def build(name,path,sexo):
     x,y,z=p[:,0],p[:,1],p[:,2]
     # tronco/bacia base
     wb=1-smoothstep(0.95,1.28,y); W[:,0]=wb; W[:,1]=1-wb
-    # cabeca
-    wh=smoothstep(1.50,1.60,y)*(1-smoothstep(0.13,0.20,np.abs(x)))
+    # cabeca: transicao longa no pescoco (antes 1.50-1.60 fragmentava
+    # a juncao cabeca/pescoco no print do sofa)
+    wh=smoothstep(1.46,1.68,y)*(1-smoothstep(0.14,0.22,np.abs(x)))
     W[:,2]=np.maximum(W[:,2],wh*1.6)
     # pernas
     for s,suf,base in [(-1,'e',9),(1,'d',12)]:
@@ -124,11 +125,22 @@ def build(name,path,sexo):
     adj=[[] for _ in range(N)]
     for a,b,c in tris:
         adj[a]+= [b,c]; adj[b]+=[a,c]; adj[c]+=[a,b]
-    for _ in range(7):
+    for _ in range(4):
         Wn=W.copy()
         for i in range(N):
             if adj[i]: Wn[i]=0.55*W[i]+0.45*np.mean(W[adj[i]],axis=0)
         W=Wn
+    # Pescoco: mistura forcada tronco<->cabeca por altura, sem degrau
+    # de peso entre vertices vizinhos (juncao suave em qualquer pose).
+    mn=(y>1.44)&(y<1.70)&(np.abs(x)<0.13)
+    if mn.any():
+        t=smoothstep(1.48,1.66,y[mn])
+        soma=W[mn,1]+W[mn,2]+1e-9
+        W[mn,2]=soma*t; W[mn,1]=soma*(1-t)
+    # Limpeza: braco nao puxa calca/quadril e perna nao puxa tronco
+    # (aba azul esticada ate a mao nas capturas).
+    W[(y<1.02)&(np.abs(x)<0.24),3:9]=0
+    W[y>1.06,9:15]=0
     W=np.maximum(W,0); W/=np.maximum(W.sum(1,keepdims=True),1e-9)
     # assar A-pose -> bracos ao lado (rotacao em z ao redor do ombro)
     ang=0.24 if sexo=="m" else 0.18
@@ -164,24 +176,43 @@ def build(name,path,sexo):
     u=np.clip((uv[:,0]%1.0)*(Wd-1),0,Wd-1).astype(int); v=np.clip((uv[:,1]%1.0)*(Hd-1),0,Hd-1).astype(int)
     col=px[v,u]; lum=col.mean(1)
     zona=np.zeros(N,dtype=np.uint8)  # 0 pele 1 camisa 2 calca 3 cabelo 4 calcado
+    # Zonas por GEOMETRIA + cor so como desempate: a regra antiga por
+    # luminancia furava o ombro (pele marrom no meio da camisa) e a
+    # linha do cabelo. Camisa masculina e preta (lum~0.09), pele
+    # lum~0.65: limiar 0.35 separa limpo. Feminino: blusa clara e
+    # pele tem lum parecida, entao manda a posicao.
     if sexo=='m':
-        zona[(y>1.60)&(lum<0.30)]=3
-        zona[(y>1.00)&(y<1.58)&(np.abs(x)<0.36)&(lum<0.45)]=1
         zona[(y<1.04)&(np.abs(x)<0.26)]=2
-        zona[y<0.10]=4
-        # bracos pele (fora do torso)
-        zona[(np.abs(x)>=0.25)&(y>0.68)&(y<1.30)]=0  # antebraco/mao; manga fica camisa
-        zona[(y>1.56)&(lum>=0.30)]=0
-        zona[(y>1.56)&(y<=1.60)]=0  # gola/pescoco nunca cabelo
+        zona[y<0.11]=4
+        # camisa: torso + ombro + manga curta (braco alto)
+        zona[(y>1.00)&(y<1.58)&(np.abs(x)<0.24)&(lum<0.35)]=1
+        zona[(y>1.28)&(y<1.58)&(np.abs(x)>=0.24)&(np.abs(x)<0.36)&(lum<0.35)]=1
+        zona[(y>1.42)&(y<1.62)&(np.abs(x)<0.30)&(np.abs(x)>0.055)&(lum<0.35)]=1
+        # antebraco/mao sempre pele
+        zona[(np.abs(x)>=0.27)&(y<1.28)]=0
+        # cabelo: topo/tras/laterais, nunca rosto/pescoco
+        zona[(y>1.64)&(lum<0.25)&((z<0.055)|(y>1.79)|(np.abs(x)>0.068))]=3
+        zona[(y>1.56)&(y<1.70)&(np.abs(x)<0.075)&(z>0.03)]=0  # rosto/pescoco
     else:
-        zona[(y>1.52)&(lum<0.38)]=3
-        zona[(y>0.98)&(y<1.60)]=1
-        zona[(y<1.02)]=2
-        zona[y<0.24]=4
-        zona[(np.abs(x)>=0.30)&(y<1.10)]=0  # maos
-        zona[(y>1.52)&(lum>=0.38)]=0
-        # pescoco/rosto pele
-        zona[(y>1.50)&(np.abs(x)<0.09)&(z>0.02)]=0
+        zona[y<1.02]=2
+        zona[(y<0.26)&(lum<0.35)]=4  # bota escura
+        # blusa: torso e bracos ate o punho, exceto pescoco/maos
+        zona[(y>0.98)&(y<1.52)]=1
+        zona[(y>1.40)&(y<1.56)&(np.abs(x)>0.10)]=1  # ombro/manga
+        zona[(np.abs(x)>=0.31)&(y<1.02)]=0  # maos
+        zona[(y>1.50)&(np.abs(x)<0.085)]=0  # pescoco/rosto
+        zona[(y>1.58)&(lum<0.25)&((z<0.05)|(y>1.78)|(np.abs(x)>0.065))]=3
+        zona[(y>1.56)&(y<1.72)&(np.abs(x)<0.07)&(z>0.03)]=0
+    # Suaviza fronteira de zona por maioria dos vizinhos (linha do
+    # cabelo/gola em zig-zag e triangulo solto preto no braco).
+    for _ in range(2):
+        nova=zona.copy()
+        for i in range(N):
+            if adj[i]:
+                cont=np.bincount(zona[adj[i]],minlength=5)
+                if cont.max()>=len(adj[i])*0.62:
+                    nova[i]=int(cont.argmax())
+        zona=nova
     base=[]
     for zz in range(5):
         m=zona==zz

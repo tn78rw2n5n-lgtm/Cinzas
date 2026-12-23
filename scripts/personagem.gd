@@ -2114,10 +2114,13 @@ func _animar(delta_bruto: float) -> void:
 	omb_d.x -= 0.35 * _p_curvado
 	omb_e.z -= 0.12 * _p_curvado
 	omb_d.z += 0.12 * _p_curvado
-	omb_e = omb_e.lerp(Vector3(-0.3, 0.0, -0.3), _p_sentado)
-	omb_d = omb_d.lerp(Vector3(-0.28, 0.0, 0.3), _p_sentado)
-	cot_e = cot_e.lerp(Vector3(-1.3, 0.6, 0.0), _p_sentado)
-	cot_d = cot_d.lerp(Vector3(-1.15, -0.55, 0.0), _p_sentado)
+	# Sentado: maos sobre as coxas, cotovelos junto ao corpo.
+	# Y grande no cotovelo torcia o antebraco p/ cima (mao sumia
+	# na almofada / braco quebrado no print do sofa).
+	omb_e = omb_e.lerp(Vector3(-0.52, 0.0, 0.02), _p_sentado)
+	omb_d = omb_d.lerp(Vector3(-0.50, 0.0, -0.02), _p_sentado)
+	cot_e = cot_e.lerp(Vector3(-0.95, 0.0, 0.0), _p_sentado)
+	cot_d = cot_d.lerp(Vector3(-0.92, 0.0, 0.0), _p_sentado)
 	omb_e = omb_e.lerp(Vector3(-0.55, 0.0, -0.22), peso_ag)
 	omb_d = omb_d.lerp(Vector3(-0.55, 0.0, 0.22), peso_ag)
 	cot_e = cot_e.lerp(Vector3(-0.35, 0.0, 0.0), peso_ag)
