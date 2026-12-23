@@ -62,6 +62,7 @@ signal qualidade_mudou(nivel: int)
 signal dificuldade_mudou(nivel: int)
 signal legenda_mudou(tamanho: int, fundo: bool)
 signal vibracao_mudou(ligada: bool)
+signal tremor_mudou(reduzido: bool)
 
 const Salvamento := preload("res://scripts/core/salvamento.gd")
 const Validacao := preload("res://scripts/core/validacao.gd")
@@ -78,7 +79,7 @@ const VERSAO_CONFIG: int = 1
 ## entendemos — a versão do formato continua 1, campos são opcionais).
 const CHAVES_CONHECIDAS: Array[String] = [
 	"sensibilidade", "volume", "dificuldade", "qualidade", "mostrar_fps",
-	"legenda_tamanho", "legenda_fundo", "vibracao",
+	"legenda_tamanho", "legenda_fundo", "vibracao", "reduzir_tremor",
 ]
 
 ## Alvo da Automática. 60 = suavidade primeiro (a escala cede antes do
@@ -157,6 +158,10 @@ var legenda_fundo: bool = true
 ## Vibração curta só em transição grave (ferido grave/contaminação
 ## crítica); desligável nas opções de acessibilidade.
 var vibracao: bool = true
+## Acessibilidade de movimento: reduz tremor de sintomas da camera
+## e a respiracao do enquadramento cinematografico (camera_rig le
+## daqui). Padrao desligado = apresentacao de sempre.
+var reduzir_tremor: bool = false
 
 const NOMES_DIFICULDADE: Array[String] = ["Fácil", "Normal", "Difícil"]
 const NOMES_LEGENDA_TAMANHO: Array[String] = ["Pequena", "Normal", "Grande"]
@@ -205,6 +210,7 @@ func _init() -> void:
 	eventos.definir_evento(&"dificuldade_mudou", [TYPE_INT])
 	eventos.definir_evento(&"legenda_mudou", [TYPE_INT, TYPE_BOOL])
 	eventos.definir_evento(&"vibracao_mudou", [TYPE_BOOL])
+	eventos.definir_evento(&"tremor_mudou", [TYPE_BOOL])
 
 
 func _ready() -> void:
@@ -262,6 +268,7 @@ func _aplicar_dados(dados: Dictionary) -> void:
 	legenda_tamanho = Validacao.inteiro(dados, "legenda_tamanho", legenda_tamanho, 0, 2)
 	legenda_fundo = Validacao.booleano(dados, "legenda_fundo", legenda_fundo)
 	vibracao = Validacao.booleano(dados, "vibracao", vibracao)
+	reduzir_tremor = Validacao.booleano(dados, "reduzir_tremor", reduzir_tremor)
 	_dados_extras = {}
 	for chave: Variant in dados.keys():
 		if typeof(chave) == TYPE_STRING and not CHAVES_CONHECIDAS.has(chave):
@@ -280,6 +287,7 @@ func _dados_para_salvar() -> Dictionary:
 	dados["legenda_tamanho"] = legenda_tamanho
 	dados["legenda_fundo"] = legenda_fundo
 	dados["vibracao"] = vibracao
+	dados["reduzir_tremor"] = reduzir_tremor
 	return dados
 
 
@@ -371,6 +379,61 @@ func definir_vibracao(ligada: bool) -> void:
 	salvar()
 	vibracao_mudou.emit(ligada)
 	eventos.emitir(&"vibracao_mudou", [ligada])
+
+
+## Reduzir tremor de camera: persiste e avisa; camera_rig le o valor
+## a cada frame (troca vale na hora, sem reiniciar). Repetido = no-op.
+func definir_reduzir_tremor(reduzido: bool) -> void:
+	if reduzido == reduzir_tremor:
+		return
+	reduzir_tremor = reduzido
+	salvar()
+	tremor_mudou.emit(reduzido)
+	eventos.emitir(&"tremor_mudou", [reduzido])
+
+
+## Vibracao curta por evento de gameplay (pisada/impacto/grave), com
+## cooldown proprio por tipo pra pisada nao virar vibracao continua e
+## impacto repetido nao empilhar. Respeita a opcao `vibracao`.
+## Retorna true se disparou. Integracao: player chama
+## Config.vibrar_evento("pisada") no contato do pe e
+## Config.vibrar_evento("impacto") em queda/golpe recebido.
+const _VIBRACAO_EVENTO: Dictionary = {
+	"pisada": [12, 180], "impacto": [45, 400], "grave": [70, 600]}
+var _vibracao_ultima_ms: Dictionary = {}
+var vibracoes_evento: int = 0  # disparos (QA/debug)
+
+
+func vibrar_evento(tipo: String) -> bool:
+	if not vibracao or not _VIBRACAO_EVENTO.has(tipo):
+		return false
+	var agora: int = Time.get_ticks_msec()
+	var def: Array = _VIBRACAO_EVENTO[tipo]
+	if agora - int(_vibracao_ultima_ms.get(tipo, -100000)) < int(def[1]):
+		return false
+	_vibracao_ultima_ms[tipo] = agora
+	vibracoes_evento += 1
+	Input.vibrate_handheld(int(def[0]))
+	return true
+
+
+## Economia de tela parada (pausa/menu sobre o mundo): teto de FPS
+## menor enquanto nada se move de verdade — menos calor/bateria sem
+## tocar em qualidade/escala. Desligar restaura os 60 de sempre.
+## Integracao: gameplay/menu chamam ao abrir/fechar pausa e opcoes.
+var _economia_tela: bool = false
+
+
+func definir_economia_tela(ativa: bool, fps: int = 30) -> void:
+	if ativa == _economia_tela and (not ativa
+			or Engine.max_fps == clampi(fps, 15, 60)):
+		return
+	_economia_tela = ativa
+	Engine.max_fps = clampi(fps, 15, 60) if ativa else 60
+
+
+func economia_tela_ativa() -> bool:
+	return _economia_tela
 
 
 func aplicar_volume() -> void:

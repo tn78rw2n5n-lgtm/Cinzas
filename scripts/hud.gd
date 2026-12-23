@@ -112,6 +112,7 @@ signal pausa_pressionado
 signal dificuldade_mudou(nivel: int)
 signal opcoes_legenda_mudou(tamanho: int, fundo: bool)
 signal vibracao_mudou(ligada: bool)
+signal tremor_mudou(reduzido: bool)
 ## Sobrevivência (Frente BT): toque num cartão do painel da pausa.
 ## O id é o mesmo que o gameplay já usa nos botões próprios dele.
 signal sobrevivencia_pressionado(id: String)
@@ -254,6 +255,10 @@ var _legenda_fundo: bool = true
 var _estilo_legenda_aplicado: bool = false
 var _dificuldade_atual: int = 1
 var _vibracao_ligada: bool = true
+var _tremor_reduzido: bool = false
+# Cor do nome de quem fala na legenda atual (contraste adaptativo).
+var _legenda_cor_nome: Color = Color(1.0, 0.91, 0.69)
+var _legenda_alfa_fundo: float = 0.62
 var _vibracoes: int = 0  # disparos (leitura pra teste/debug)
 # Painéis de opções já criados (pra sincronizar seleção entre eles);
 # só tocado em evento de troca, nunca por frame.
@@ -1043,9 +1048,11 @@ func mostrar_legenda(texto: String) -> void:
 	if m2 != null:
 		var nome2: String = m2.get_string(1)
 		var cor: String = String(CORES_FALA.get(nome2, "#ffe9b0"))
+		_legenda_cor_nome = Color.html(cor)
 		_legenda.text = "[center][color=%s][b]%s[/b][/color]  %s[/center]" % [cor, nome2, _escapar_bbcode(m2.get_string(2))]
 		texto_puro = nome2 + "  " + m2.get_string(2)
 	elif texto.begins_with("["):
+		_legenda_cor_nome = Color.html("#d8d0be")
 		# Rubrica de cena: itálico, tom mais baixo que a fala.
 		_legenda.text = "[center][i][color=#d8d0be]%s[/color][/i][/center]" % _escapar_bbcode(texto)
 	else:
@@ -1055,6 +1062,12 @@ func mostrar_legenda(texto: String) -> void:
 	_legenda_largura_texto = _legenda.get_theme_font("normal_font") \
 		.get_string_size(texto_puro, HORIZONTAL_ALIGNMENT_LEFT, -1,
 			FONTES_LEGENDA[_legenda_tamanho]).x
+	# Contraste adaptativo por fala (so apresentacao; texto intacto).
+	var alfa_novo: float = alfa_fundo_legenda(_legenda_cor_nome,
+		texto_puro.length())
+	if not is_equal_approx(alfa_novo, _legenda_alfa_fundo):
+		_legenda_alfa_fundo = alfa_novo
+		_aplicar_estilo_legenda()
 	_legenda_texto = texto
 	_legenda_alvo = 1.0
 	_legenda_alfa = minf(_legenda_alfa, 0.15)  # entra esmaecendo, sem salto
@@ -1112,6 +1125,7 @@ func _ligar_config() -> void:
 		_config_ligado = cfg
 	_dificuldade_atual = clampi(int(cfg.get("dificuldade")), 0, 2)
 	_vibracao_ligada = bool(cfg.get("vibracao"))
+	_tremor_reduzido = bool(cfg.get("reduzir_tremor"))
 	aplicar_opcoes_legenda(int(cfg.get("legenda_tamanho")),
 		bool(cfg.get("legenda_fundo")))
 	if not cfg.is_connected("legenda_mudou", aplicar_opcoes_legenda):
@@ -1120,6 +1134,10 @@ func _ligar_config() -> void:
 		cfg.connect("dificuldade_mudou", _ao_dificuldade_config)
 	if not cfg.is_connected("vibracao_mudou", definir_vibracao_ligada):
 		cfg.connect("vibracao_mudou", definir_vibracao_ligada)
+	if cfg.has_signal("tremor_mudou") \
+			and not cfg.is_connected("tremor_mudou",
+				definir_tremor_reduzido):
+		cfg.connect("tremor_mudou", definir_tremor_reduzido)
 
 
 ## Saiu da árvore: o autoload vive entre cenas, a HUD não — sem
@@ -1132,6 +1150,7 @@ func _desligar_config() -> void:
 			["legenda_mudou", aplicar_opcoes_legenda],
 			["dificuldade_mudou", _ao_dificuldade_config],
 			["vibracao_mudou", definir_vibracao_ligada],
+			["tremor_mudou", definir_tremor_reduzido],
 		]
 		for par: Array in pares:
 			if _config_ligado.is_connected(String(par[0]), par[1]):
@@ -1168,6 +1187,21 @@ func aplicar_opcoes_legenda(tamanho: int, fundo: bool) -> void:
 		_posicionar()
 
 
+## Alfa do fundo da legenda pra contraste garantido: nome em cor
+## escura/apagada (rubrica, tons frios) pede fundo mais fechado;
+## amarelo claro le sobre fundo mais leve, que cobre menos a cena.
+## Fala longa ganha +0,06 (mais area de texto sobre fundo variado).
+## Pura/estatica pra QA numerico.
+static func alfa_fundo_legenda(cor_nome: Color,
+		comprimento_texto: int) -> float:
+	var lum: float = 0.2126 * cor_nome.r + 0.7152 * cor_nome.g \
+		+ 0.0722 * cor_nome.b
+	var alfa: float = clampf(1.02 - 0.45 * lum, 0.62, 0.88)
+	if comprimento_texto > 90:
+		alfa = minf(alfa + 0.06, 0.90)
+	return alfa
+
+
 func _aplicar_estilo_legenda() -> void:
 	if _legenda == null or _legenda_painel == null:
 		return
@@ -1182,7 +1216,8 @@ func _aplicar_estilo_legenda() -> void:
 	_legenda.add_theme_color_override("font_outline_color",
 		Color(0, 0, 0, 0.9))
 	_legenda_painel.add_theme_stylebox_override("panel",
-		_estilo(Color(0.0, 0.0, 0.0, 0.62), 14, Color(1, 1, 1, 0.14), 1)
+		_estilo(Color(0.0, 0.0, 0.0, _legenda_alfa_fundo), 14,
+			Color(1, 1, 1, 0.14), 1)
 		if _legenda_fundo
 		else _estilo(Color(0, 0, 0, 0), 14))
 	_estilo_legenda_aplicado = true
@@ -1205,6 +1240,17 @@ func definir_vibracao_ligada(ligada: bool) -> void:
 		return
 	_vibracao_ligada = ligada
 	_sincronizar_seletores()
+
+
+func definir_tremor_reduzido(reduzido: bool) -> void:
+	if reduzido == _tremor_reduzido:
+		return
+	_tremor_reduzido = reduzido
+	_sincronizar_seletores()
+
+
+func tremor_reduzido() -> bool:
+	return _tremor_reduzido
 
 
 func vibracoes_disparadas() -> int:
@@ -1235,6 +1281,7 @@ func criar_painel_acessibilidade(incluir_dificuldade: bool = true,
 	if cfg != null:
 		_dificuldade_atual = clampi(int(cfg.get("dificuldade")), 0, 2)
 		_vibracao_ligada = bool(cfg.get("vibracao"))
+		_tremor_reduzido = bool(cfg.get("reduzir_tremor"))
 		if _legenda == null:
 			_legenda_tamanho = clampi(int(cfg.get("legenda_tamanho")), 0, 2)
 			_legenda_fundo = bool(cfg.get("legenda_fundo"))
@@ -1246,7 +1293,7 @@ func criar_painel_acessibilidade(incluir_dificuldade: bool = true,
 	painel.process_mode = Node.PROCESS_MODE_ALWAYS
 	painel.add_theme_constant_override("separation", 10)
 	var registro: Dictionary = {"dif": [], "leg": [],
-		"fundo": null, "vibracao": null}
+		"fundo": null, "vibracao": null, "tremor": null}
 	if incluir_dificuldade:
 		painel.add_child(_rotulo_opcao("Dificuldade"))
 		var linha_dif := HBoxContainer.new()
@@ -1288,6 +1335,10 @@ func criar_painel_acessibilidade(incluir_dificuldade: bool = true,
 		botao_vib.pressed.connect(_ao_alternar_vibracao)
 		painel.add_child(botao_vib)
 		registro["vibracao"] = botao_vib
+		var botao_tremor: Button = _botao_opcao("")
+		botao_tremor.pressed.connect(_ao_alternar_tremor)
+		painel.add_child(botao_tremor)
+		registro["tremor"] = botao_tremor
 	_seletores.append(registro)
 	_sincronizar_seletores()
 	return painel
@@ -1364,6 +1415,14 @@ func _ao_alternar_fundo_legenda() -> void:
 		cfg.call("definir_legenda", _legenda_tamanho, _legenda_fundo)
 
 
+func _ao_alternar_tremor() -> void:
+	definir_tremor_reduzido(not _tremor_reduzido)
+	tremor_mudou.emit(_tremor_reduzido)
+	var cfg: Node = _config()
+	if cfg != null and cfg.has_method("definir_reduzir_tremor"):
+		cfg.call("definir_reduzir_tremor", _tremor_reduzido)
+
+
 func _ao_alternar_vibracao() -> void:
 	definir_vibracao_ligada(not _vibracao_ligada)
 	vibracao_mudou.emit(_vibracao_ligada)
@@ -1384,6 +1443,7 @@ func _sincronizar_seletores() -> void:
 		var leg: Array = registro["leg"]
 		var fundo: Variant = registro["fundo"]
 		var vib: Variant = registro["vibracao"]
+		var tremor_btn: Variant = registro.get("tremor")
 		var algum_vivo: bool = false
 		for i: int in dif.size():
 			var b: Variant = dif[i]
@@ -1409,6 +1469,13 @@ func _sincronizar_seletores() -> void:
 				+ ("ligada" if _vibracao_ligada else "desligada")
 			if vib.text != texto_vib:
 				vib.text = texto_vib
+		if is_instance_valid(tremor_btn):
+			algum_vivo = true
+			tremor_btn.set_pressed_no_signal(_tremor_reduzido)
+			var texto_tremor: String = "Reduzir tremor da câmera: " \
+				+ ("ligado" if _tremor_reduzido else "desligado")
+			if tremor_btn.text != texto_tremor:
+				tremor_btn.text = texto_tremor
 		if algum_vivo:
 			vivos.append(registro)
 	_seletores = vivos

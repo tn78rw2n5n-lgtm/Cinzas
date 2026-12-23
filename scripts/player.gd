@@ -191,6 +191,8 @@ var _vel_visual: float = 0.0  # velocidade_visual com blend (sem corte seco)
 var _vel_local_visual: Vector2 = Vector2.ZERO  # x lateral, y frente
 var _yaw_vel: float = 0.0  # velocidade angular com inércia (rad/s)
 var _yaw_anterior: float = 0.0
+var _vel_xz_ant: float = 0.0  # parada brusca encostado = apoia a mão
+var _apoio_cd: float = 0.0
 var _embalo: float = 0.0  # rampa de aceleração (peso na arrancada)
 var _terreno_suave: Vector2 = Vector2.ZERO
 # Params de query reutilizados: shape/ray query alocava objeto + array
@@ -1035,6 +1037,10 @@ func _tentar_degrau(delta: float) -> void:
 	global_position += dir * 0.04 + Vector3.UP * (altura_degrau + 0.055)
 	velocity.y = maxf(velocity.y, 0.0)
 	_suave_y = clampf(_suave_y - altura_degrau, -0.45, 0.45)
+	# Corpo levanta a perna na medida do degrau (não só o Y suave).
+	if personagem != null and is_instance_valid(personagem) \
+			and personagem.has_method("avisar_degrau"):
+		personagem.call("avisar_degrau", altura_degrau)
 
 
 func _despenetrar() -> void:
@@ -1254,6 +1260,11 @@ func _virar_para(desejo: Vector3, delta: float) -> void:
 		* mult_velocidade_atual
 	var teto: float = lerpf(7.0, 3.4,
 		clampf(maxf(vel_xz, vel_pedida) / VELOCIDADE_CORRER, 0.0, 1.0))
+	# Virada grande parado: teto menor pro passo de pivô do corpo
+	# acompanhar (a 5,6 rad/s girava como pião de pé plantado).
+	# Correção pequena de direção continua ágil.
+	if vel_xz < 0.35 and absf(diff) > 0.45:
+		teto = minf(teto, 3.9)
 	if agachado_forcado:
 		teto = minf(teto, 4.2)
 	# Mola subamortecida leve: o corpo acelera a virada, desacelera
@@ -1357,11 +1368,37 @@ func _pos_movimento(delta: float) -> void:
 		var dy: float = global_position.y - _y_anterior
 		if dy < -0.045 and dy > -0.5:
 			_suave_y = clampf(_suave_y - dy, -0.45, 0.45)
+			# Descida de degrau/soleira: perna alcança com a
+			# ponta e o corpo cede, em vez de só suavizar o Y.
+			if personagem != null and is_instance_valid(personagem) \
+					and personagem.has_method("avisar_degrau"):
+				personagem.call("avisar_degrau", dy)
 	_velocidade_queda = 0.0 if no_chao else minf(_velocidade_queda, velocity.y)
 	_estava_no_chao = no_chao
 	_y_anterior = global_position.y
 
 	var real_xz: float = Vector2(get_real_velocity().x, get_real_velocity().z).length()
+	# Parou de repente encostado em parede/móvel: apoia a mão do
+	# lado do apoio pra segurar o peso (gesto no personagem).
+	_apoio_cd = maxf(_apoio_cd - delta, 0.0)
+	if no_chao and not escalando and _apoio_cd <= 0.0 \
+			and _vel_xz_ant > 1.25 and real_xz < 0.35 \
+			and personagem != null and is_instance_valid(personagem):
+		for i_col: int in get_slide_collision_count():
+			var normal_col: Vector3 = get_slide_collision(i_col) \
+				.get_normal()
+			if absf(normal_col.y) > 0.4:
+				continue
+			var lateral_col: float = normal_col.dot(global_basis.x)
+			if absf(lateral_col) > 0.45:
+				# Normal aponta pra longe da parede: parede à
+				# direita tem normal pra esquerda (lateral < 0).
+				personagem.set("gesto_pedido",
+					"apoia_parede_d" if lateral_col < 0.0
+					else "apoia_parede_e")
+				_apoio_cd = 2.5
+				break
+	_vel_xz_ant = real_xz
 	_atualizar_pisada(real_xz, no_chao)
 	_atualizar_estado(real_xz)
 	_atualizar_personagem(real_xz, delta)

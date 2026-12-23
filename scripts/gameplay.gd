@@ -1752,6 +1752,21 @@ func _animacao(nome: String, anim: String) -> void:
 					# nao interromper 0,1s antes do ultimo keyframe.
 					dur = 3.25
 			_anim_parar_em[nome] = dur
+			# Sons do gesto na casa (50b): rangido do móvel ao
+			# sentar/levantar e colher no prato ao comer, na
+			# posição de quem faz o gesto.
+			var pos_som: Vector3 = (corpo as Node3D).global_position \
+				if corpo is Node3D else Vector3.ZERO
+			match anim:
+				"sentar_sofa", "sentar_mesa":
+					_som_espacial(Audio.rangido_movel(true,
+						randi() % 3), pos_som, -16.0)
+				"levantar_sofa", "levantar_mesa":
+					_som_espacial(Audio.rangido_movel(false,
+						randi() % 3), pos_som, -16.0)
+				"comer":
+					_som_espacial(Audio.colher_prato(randi() % 3),
+						pos_som, -18.0)
 			return
 	var gesto: String = String(ANIM_FALLBACK.get(anim, ""))
 	if gesto != "":
@@ -3280,6 +3295,10 @@ func _alternar_pausa() -> void:
 	var pausar: bool = not get_tree().paused
 	get_tree().paused = pausar
 	_pausa.visible = pausar
+	# Pausa é tela parada: teto de 30 FPS economiza bateria/calor
+	# no iPhone; ao fechar volta ao teto normal (50b).
+	if Config.has_method("definir_economia_tela"):
+		Config.definir_economia_tela(pausar)
 	if pausar and _pausa_aviso != null:
 		_pausa_aviso.text = ""  # resultado velho não finge ser novo
 	if pausar:

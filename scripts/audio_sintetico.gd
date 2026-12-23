@@ -1688,6 +1688,83 @@ static func _louca_casa_impl(variacao: int) -> AudioStreamWAV:
 	return _finalizar(amostras)
 
 
+## Rangido de movel ao sentar/levantar (sofa da sala, cadeira da
+## mesa): madeira/estrutura cedendo em stick-slip (freq varre e a
+## amplitude pulsa irregular), tecido da almofada e baque macio do
+## peso no fim (sentar) ou soltura no comeco (levantar). Variacao
+## 0..2 muda altura/ritmo pra gesto repetido nao virar carimbo.
+## Integracao: encenacao chama no inicio do sentar/levantar.
+static func rangido_movel(sentar: bool = true,
+		variacao: int = 0) -> AudioStreamWAV:
+	var var_n: int = clampi(variacao, 0, 2)
+	var chave: String = "rangido_movel_%s_%d" % [
+		"sentar" if sentar else "levantar", var_n]
+	return _cacheado(chave, func() -> AudioStreamWAV:
+		return _rangido_movel_impl(sentar, var_n))
+
+
+static func _rangido_movel_impl(sentar: bool,
+		variacao: int) -> AudioStreamWAV:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 9100 + variacao * 211 + (0 if sentar else 57)
+	var dur: float = 0.85
+	var amostras := _novo(dur)
+	var base: float = [150.0, 185.0, 128.0][variacao]
+	var fase: float = 0.0
+	var suave: float = 0.0
+	for i: int in amostras.size():
+		var t: float = float(i) / float(TAXA)
+		var k: float = t / dur
+		# Peso entra (sentar: envelope cresce) ou sai (levantar: cai).
+		var peso: float = smoothstep(0.0, 0.75, k) if sentar \
+			else 1.0 - smoothstep(0.15, 0.95, k)
+		var freq: float = base * (1.0 + 0.35 * sin(TAU * 1.7 * t
+			+ float(variacao)) + 0.5 * peso)
+		fase += TAU * freq / float(TAXA)
+		# Stick-slip: pulsos irregulares em vez de tom liso.
+		var deslize: float = pow(0.5 + 0.5 * sin(TAU * 9.0 * t
+			+ 2.0 * sin(TAU * 2.3 * t)), 3.0)
+		suave = lerpf(suave, rng.randf() * 2.0 - 1.0, 0.06)
+		amostras[i] += peso * (0.055 * deslize * sin(fase)
+			+ 0.02 * deslize * sin(fase * 2.02)
+			+ 0.018 * suave)  # tecido/almofada
+	if sentar:
+		_corpo_grave(amostras, 0.62, 78.0, 0.16, 9.0)
+	else:
+		_corpo_grave(amostras, 0.05, 88.0, 0.10, 11.0)
+	_eco_sala(amostras, 0.05, 0.12)
+	return _finalizar(amostras)
+
+
+## Colher mexendo/raspando no prato ou xicara (jantar): 3-4 toques
+## metalicos irregulares + raspada curta entre eles. Diferente da
+## louca_casa (prato pousando): aqui e o gesto de comer/mexer.
+## Variacao 0..2. Integracao: encenacao do jantar, gesto de comer.
+static func colher_prato(variacao: int = 0) -> AudioStreamWAV:
+	var var_n: int = clampi(variacao, 0, 2)
+	var chave: String = "colher_prato_%d" % var_n
+	return _cacheado(chave, func() -> AudioStreamWAV:
+		return _colher_prato_impl(var_n))
+
+
+static func _colher_prato_impl(variacao: int) -> AudioStreamWAV:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 10300 + variacao * 173
+	var amostras := _novo(1.1)
+	var quando: float = 0.02
+	for toque: int in 3 + (variacao % 2):
+		_ping(amostras, quando, rng.randf_range(2900.0, 3900.0),
+			rng.randf_range(0.03, 0.055), 55.0)
+		_ping(amostras, quando + 0.015,
+			rng.randf_range(1500.0, 1900.0), 0.02, 40.0)
+		# Raspada da colher no fundo, entre um toque e outro.
+		_ruido_filtrado(amostras, quando + 0.05, 0.16, 0.035,
+			0.55, 10400 + variacao * 10 + toque, 0.03)
+		quando += rng.randf_range(0.22, 0.34)
+	_eco_sala(amostras, 0.04, 0.10)
+	return _finalizar(amostras)
+
+
 ## Porta interna da casa (não a porta_madeira pesada de fora):
 ## maçaneta gira (clique metálico), dobradiça curta e batente macio
 ## ao fechar / respiro ao abrir. `abrir` troca o final.
@@ -1904,7 +1981,9 @@ static func preaquecer_integracao() -> int:
 		contaminado_alerta(1), contaminado_ataque(),
 		contaminado_ferido(), dano_marley(), lanterna_clique(),
 		nota_checkpoint(), louca_casa(0), louca_casa(1),
-		porta_casa(true), porta_casa(false)]
+		porta_casa(true), porta_casa(false),
+		rangido_movel(true, 0), rangido_movel(false, 0),
+		colher_prato(0), colher_prato(1)]
 	return sons.size()
 
 
@@ -4590,12 +4669,17 @@ const TIPOS_EMISSOR: Dictionary = {
 		"prioridade": 1},
 	"tv_sala": {"db": -13.0, "alcance": 16.0, "unidade": 2.2,
 		"prioridade": 1},
+	# Chuva distante na telha: opcional por cena (so entra se quem
+	# monta a casa criar o emissor); prioridade 0 = cede voz pra
+	# assinatura da casa quando o orcamento aperta.
+	"chuva_telha": {"db": -18.0, "alcance": 18.0, "unidade": 3.0,
+		"prioridade": 0},
 }
 
 ## Tipos que moram dentro de casa: roteados pro bus Interior
 ## (reverb curto) e com oclusao por parede ligada.
 const TIPOS_EMISSOR_CASA: Array[String] = ["geladeira", "relogio",
-	"ventilador", "tv_sala"]
+	"ventilador", "tv_sala", "chuva_telha"]
 
 static var _emissores: Array = []  # WeakRef p/ EmissorLocalizado
 static var _nivel_emissores: int = 1
@@ -4724,6 +4808,46 @@ static func _tv_sala_local_impl() -> AudioStreamWAV:
 	return _wav(fechado, true)
 
 
+
+## Loop de chuva distante na telha (ouvida de dentro de casa):
+## cama de ruido grave filtrado com inchaco lento (rajada longe) +
+## gotas esparsas batendo na telha (ping curto abafado). Sem trovao,
+## sem chuva de rua: e telhado sobre a cabeca, presenca opcional.
+## Integracao: mundo cria emissor "chuva_telha" sobre a casa na era
+## antes quando a cena pede; sem criar, nada muda.
+static func chuva_telha_local() -> AudioStreamWAV:
+	return _cacheado("chuva_telha_local", _chuva_telha_impl)
+
+
+static func _chuva_telha_impl() -> AudioStreamWAV:
+	var dur: float = 12.0
+	var fade: float = 1.2
+	var amostras := PackedFloat32Array()
+	amostras.resize(int((dur + fade) * float(TAXA)))
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 12107
+	var grave: float = 0.0
+	var medio: float = 0.0
+	for i: int in amostras.size():
+		var t: float = float(i) / float(TAXA)
+		var branco: float = rng.randf() * 2.0 - 1.0
+		grave = lerpf(grave, branco, 0.012)   # ronco da telha
+		medio = lerpf(medio, branco, 0.10)    # chiado da agua
+		var rajada: float = 0.72 + 0.28 * sin(TAU * 0.07 * t + 1.3) \
+			* sin(TAU * 0.023 * t)
+		amostras[i] += rajada * (0.16 * grave + 0.045 * medio)
+	# Gotas individuais: ~2,2/s, ping cerâmico abafado e curto.
+	var total_s: float = float(amostras.size()) / float(TAXA)
+	var quando: float = 0.3
+	while quando < total_s - 0.2:
+		_ping(amostras, quando, rng.randf_range(700.0, 1250.0),
+			rng.randf_range(0.012, 0.03), 90.0)
+		quando += rng.randf_range(0.18, 0.75)
+	var fechado: PackedFloat32Array = _fechar_loop(amostras, fade)
+	_normalizar_rms(fechado, 0.032, 0.4)
+	return _wav(fechado, true)
+
+
 static func stream_emissor(tipo: String) -> AudioStreamWAV:
 	match tipo:
 		"fogo":
@@ -4740,6 +4864,8 @@ static func stream_emissor(tipo: String) -> AudioStreamWAV:
 			return ventilador_local()
 		"tv_sala":
 			return tv_sala_local()
+		"chuva_telha":
+			return chuva_telha_local()
 	return null
 
 

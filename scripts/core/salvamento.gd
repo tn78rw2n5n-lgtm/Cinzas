@@ -41,6 +41,17 @@ const _TETO_LEITURA_BYTES: int = 8 * 1024 * 1024
 ## mudar o significado dos campos; migre na leitura). Retorna OK ou o
 ## primeiro Error encontrado; em erro, o arquivo anterior fica intacto.
 static func salvar(caminho: String, dados: Dictionary, versao: int = VERSAO_ATUAL) -> Error:
+	return salvar_com_metadados(caminho, dados, versao, {})
+
+
+## Como salvar(), com metadados de apresentacao no envelope (fora do
+## payload/checksum dos dados): rotulo do checkpoint, capitulo,
+## tempo jogado, caminho da miniatura (thumbnail) etc. — pra tela de
+## "continuar" listar saves sem desserializar o estado inteiro.
+## Metadados nao-serializaveis ou gigantes sao recusados (mesma
+## regra dos dados); teto de 32 chaves/4 KB de JSON.
+static func salvar_com_metadados(caminho: String, dados: Dictionary,
+		versao: int, metadados: Dictionary) -> Error:
 	if caminho.is_empty() or versao <= 0:
 		# Versão <= 0 seria recusada pela própria leitura: gravar um
 		# save que nunca carrega é pior que recusar na escrita.
@@ -48,7 +59,9 @@ static func salvar(caminho: String, dados: Dictionary, versao: int = VERSAO_ATUA
 	# Recusa o que o JSON mutilaria em silencio (NaN/Inf viram null,
 	# Vector3/Object viram string/lixo, chave nao-String some):
 	# gravar save "ok" com dado trocado e pior que nao gravar.
-	if not _serializavel(dados):
+	if not _serializavel(dados) or not _serializavel(metadados) \
+			or metadados.size() > 32 \
+			or JSON.stringify(metadados).length() > 4096:
 		return ERR_INVALID_DATA
 	var payload: String = JSON.stringify(dados)
 	var envelope: Dictionary = {
@@ -56,6 +69,7 @@ static func salvar(caminho: String, dados: Dictionary, versao: int = VERSAO_ATUA
 		"salvo_em": int(Time.get_unix_time_from_system()),
 		"checksum": payload.sha256_text(),
 		"dados": payload,
+		"metadados": metadados,
 	}
 	var texto: String = JSON.stringify(envelope)
 	# Pasta pai pode nao existir (user://saves/...): cria antes,
@@ -101,7 +115,22 @@ static func carregar(caminho: String, versao_maxima: int = VERSAO_ATUAL,
 		"versao": 0,
 		"origem": "",
 		"erro": "principal: %s; backup: %s" % [principal["erro"], backup["erro"]],
+		"salvo_em": 0,
+		"metadados": {},
 	}
+
+
+## So os metadados do checkpoint (rotulo/capitulo/miniatura/versao/
+## quando salvou), sem entregar o payload: pra listar saves na tela
+## de continuar. Mesmo fallback pro backup do carregar().
+## Retorna {"ok", "versao", "salvo_em", "metadados", "origem", "erro"}.
+static func ler_metadados(caminho: String,
+		versao_maxima: int = VERSAO_ATUAL) -> Dictionary:
+	var r: Dictionary = carregar(caminho, versao_maxima)
+	return {"ok": bool(r["ok"]), "versao": int(r["versao"]),
+		"salvo_em": int(r.get("salvo_em", 0)),
+		"metadados": r.get("metadados", {}),
+		"origem": String(r["origem"]), "erro": String(r["erro"])}
 
 
 ## true se existe arquivo principal ou backup legível no caminho
@@ -158,7 +187,7 @@ static func _substituir(caminho_tmp: String, caminho: String) -> Error:
 ## Lê um arquivo e valida envelope + checksum + versão.
 static func _falha(motivo: String) -> Dictionary:
 	return {"ok": false, "dados": {}, "versao": 0, "origem": "",
-		"erro": motivo}
+		"erro": motivo, "salvo_em": 0, "metadados": {}}
 
 
 static func _ler_validado(caminho: String, versao_maxima: int) -> Dictionary:
@@ -193,7 +222,11 @@ static func _ler_validado(caminho: String, versao_maxima: int) -> Dictionary:
 	var dados: Variant = _parse_json(payload)
 	if typeof(dados) != TYPE_DICTIONARY:
 		return _falha("payload não é um Dictionary")
-	return {"ok": true, "dados": dados, "versao": versao, "origem": "", "erro": ""}
+	var meta: Variant = env.get("metadados", {})
+	return {"ok": true, "dados": dados, "versao": versao, "origem": "",
+		"erro": "", "salvo_em": Validacao.inteiro(env, "salvo_em", 0,
+			0, 4102444800),
+		"metadados": meta if typeof(meta) == TYPE_DICTIONARY else {}}
 
 
 static func _aplicar_migracao(resultado: Dictionary, versao_maxima: int,

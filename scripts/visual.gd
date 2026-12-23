@@ -847,6 +847,26 @@ static func material_vidro(cor: Color) -> StandardMaterial3D:
 	return m
 
 
+## Reflexo diagonal fake em vidro/tela/espelho: quad translucido
+## unshaded (sem SSR no Mobile, o reflexo do ambiente e so IBL).
+## Alpha baixo, sem depth write, dos dois lados; quem chama gira o
+## quad ~20 graus pra faixa ler como luz da janela no vidro.
+static func material_reflexo(cor: Color) -> StandardMaterial3D:
+	var chave: String = "reflexo|" + cor.to_html()
+	if _cache_materiais.has(chave):
+		return _cache_materiais[chave]
+	var m := StandardMaterial3D.new()
+	m.albedo_color = cor
+	m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	m.cull_mode = BaseMaterial3D.CULL_DISABLED
+	m.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+	m.render_priority = 2
+	_cache_materiais[chave] = m
+	_registrar("reflexo_vidro", m, false)
+	return m
+
+
 # ============================================================ DECALS
 ## Textura RGBA de decal procedural (alpha = forma). Tipos: mancha,
 ## rachadura, ferrugem (escorrido vertical), umidade, fuligem, oleo,

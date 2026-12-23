@@ -230,6 +230,7 @@ func montar() -> void:
 	_radio_escombros()
 	_decals_e_contato()
 	_feixes_e_poeira()
+	_casa_vida_50b()
 	_probes_reflexo()
 	_chao_planar()
 	_aplicar_lod()
@@ -2853,6 +2854,10 @@ func _emissores_audio_localizados() -> void:
 		["EmissorRelogio", "relogio", Vector3(-1.2, 2.0, -14.6), "antes"],
 		["EmissorVentilador", "ventilador", Vector3(-2.7, 1.6, -10.2), "antes"],
 		["EmissorTVSala", "tv_sala", Vector3(-4.2, 1.1, -8.8), "antes"],
+		# Chuva distante na telha sobre a casa (50b): prioridade
+		# baixa no pool, cede voz a geladeira/TV/ventilador.
+		["EmissorChuvaTelha", "chuva_telha",
+			Vector3(0.0, 3.4, -11.5), "antes"],
 	]
 	for definicao: Array in definicoes:
 		var emissor: AudioStreamPlayer3D = \
@@ -3961,7 +3966,9 @@ func _casa_detalhes_br() -> void:
 	# --- Interruptores e tomadas (malha unica, duas eras).
 	var eletrica := C.Malha.new()
 	var cor_placa := Color(0.9, 0.88, 0.82)
-	for pos_int: Vector3 in [Vector3(-0.28, 1.25, -7.2), Vector3(-1.05, 1.25, -10.05),
+	# O interruptor da sala (-0,28/-7,2) fica na parede so-antes:
+	# mora na malha antes de _casa_vida_50b, senao flutua no vao depois.
+	for pos_int: Vector3 in [Vector3(-1.05, 1.25, -10.05),
 			Vector3(0.25, 1.25, -11.26), Vector3(0.08, 1.25, -14.8)]:
 		eletrica.caixa(pos_int, Vector3(0.09, 0.13, 0.025), cor_placa)
 		eletrica.caixa(pos_int + Vector3(0, 0, 0.016), Vector3(0.035, 0.055, 0.012),
@@ -4913,7 +4920,10 @@ func _ao_mudar_qualidade_visual(nivel: int) -> void:
 	Audio.definir_qualidade_emissores(nivel)
 	for no: Node in get_tree().get_nodes_in_group("visual_feixe"):
 		var n3 := no as Node3D
-		if n3 != null and not era_antes:
+		if n3 != null:
+			# Vale pras duas eras (feixe/poeira da janela do antes
+			# tambem somem na Baixa); a era continua mandando na
+			# visibilidade da raiz pai e no emitting das particulas.
 			n3.visible = nivel > 0
 	# Probe custa amostra de cubemap por pixel nos objetos dentro do
 	# alcance: na Baixa o ambiente do ceu segura sozinho.
@@ -5064,6 +5074,15 @@ func _decals_e_contato() -> void:
 	contato.append([Vector3(3.1, 0.085, -13.4), Vector2(2.0, 1.4), 0.0])
 	contato.append([Vector3(-3.55, 0.085, -13.9), Vector2(2.0, 2.6), 0.0])
 	contato.append([Vector3(3.95, 0.085, -12.55), Vector2(1.3, 1.2), 0.0])
+	# Eletros/movel que faltavam (frente casa 50b): fogao, pia,
+	# estante, lixeira e, no quintal, maquina de lavar e botijao —
+	# sem o pe de sombra eles flutuavam na Media/Baixa.
+	contato.append([Vector3(4.0, 0.085, -11.9), Vector2(1.0, 1.0), 0.0])
+	contato.append([Vector3(3.95, 0.085, -14.3), Vector2(1.15, 1.55), 0.0])
+	contato.append([Vector3(4.08, 0.085, -8.35), Vector2(0.85, 1.55), 0.0])
+	contato.append([Vector3(1.15, 0.085, -14.55), Vector2(0.5, 0.5), 0.0])
+	contato.append([Vector3(-3.9, 0.055, -6.45), Vector2(0.75, 0.95), 0.0])
+	contato.append([Vector3(2.45, 0.055, -6.55), Vector2(0.62, 0.62), 0.0])
 	contato.append([Vector3(39, 0.1, -15.4), Vector2(9.4, 1.5), 0.0])
 	contato.append([Vector3(39, 0.1, -6.7), Vector2(9.4, 1.4), 0.0])
 	contato.append([Vector3(50.5, 0.26, 29.2), Vector2(5.2, 4.2), 0.0])
@@ -5114,7 +5133,7 @@ func _feixes_e_poeira() -> void:
 	_poeira_feixe(raiz, Vector3(39.5, 1.8, -8.2), Vector3(2.4, 1.6, 2.2), 150)
 
 
-func _poeira_feixe(pai: Node, pos: Vector3, extents: Vector3, quantidade: int) -> void:
+func _poeira_feixe(pai: Node, pos: Vector3, extents: Vector3, quantidade: int) -> GPUParticles3D:
 	var poeira: GPUParticles3D = _particulas_esfera(pai, "PoeiraFeixe", pos,
 		quantidade, 7.0, 40.0, Color(1.0, 0.88, 0.68, 0.5), 0.02, 5,
 		Vector3(0.4, -0.12, 0.3), 30.0, 0.05, 0.22, Vector3.ZERO, 0.5, 1.3, 0.7)
@@ -5123,6 +5142,386 @@ func _poeira_feixe(pai: Node, pos: Vector3, extents: Vector3, quantidade: int) -
 	var mat := poeira.process_material as ParticleProcessMaterial
 	mat.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_BOX
 	mat.emission_box_extents = extents
+	return poeira
+
+
+## Polilinha de vigas finas (corrente, cabide, rabisco, arco do fone).
+func _vida_viga(m: C.Malha, pts: Array, raio: float, cor: Color,
+		lados: int = 5) -> void:
+	for i: int in pts.size() - 1:
+		m.viga(pts[i], pts[i + 1], raio, cor, lados)
+
+
+## Anel fino de vigas: plano "xz" (horizontal, oculos) ou "yz"
+## (vertical encarando -X, sol do desenho na geladeira).
+func _vida_anel(m: C.Malha, centro: Vector3, raio: float, cor: Color,
+		plano: String, espessura: float = 0.005) -> void:
+	var pts: Array = []
+	for i: int in 13:
+		var ang: float = float(i) * TAU / 12.0
+		if plano == "yz":
+			pts.append(centro + Vector3(0, sin(ang) * raio, cos(ang) * raio))
+		else:
+			pts.append(centro + Vector3(cos(ang) * raio, 0, sin(ang) * raio))
+	_vida_viga(m, pts, espessura, cor, 4)
+
+
+## Quad de reflexo diagonal (vidro/TV/espelho), material cacheado.
+func _quad_reflexo(pai: Node, nome: String, pos: Vector3,
+		tamanho: Vector2, base: Basis, cor: Color) -> void:
+	var mi := MeshInstance3D.new()
+	mi.name = nome
+	mi.set_meta("rotulo", nome)
+	mi.mesh = Visual.quad_unitario()
+	mi.material_override = Visual.material_reflexo(cor)
+	mi.transform = Transform3D(
+		base.scaled(Vector3(tamanho.x, tamanho.y, 1.0)), pos)
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	mi.visibility_range_end = 30.0
+	mi.visibility_range_end_margin = 5.0
+	pai.add_child(mi)
+
+
+## Casa vivida, rodada 50b: 13 detalhes novos sem repetir as 77
+## atualizacoes anteriores. Tudo fundido em 3 malhas (antes/sempre/
+## depois) + poeira do feixe + 4 quads de reflexo = ~8 draws novos,
+## sem colisor, sem sombra projetada, material de vertice cacheado.
+## Era depois guarda a continuidade (o mesmo objeto caido/ressecado).
+func _casa_vida_50b() -> void:
+	var a := C.Malha.new()  # so-antes
+	var s := C.Malha.new()  # duas eras
+	var d := C.Malha.new()  # so-depois
+	var eixo_z := Basis(Vector3.RIGHT, PI * 0.5)
+	var eixo_x := Basis(Vector3.BACK, PI * 0.5)
+
+	# 1) Desgaste de uso: rodape encardido na base + riscos claros,
+	# canto vivo lascado, marca de mao junto ao interruptor e halo
+	# polido ao redor das macanetas (porta da frente e banheiro).
+	var cor_encardido := Color(0.44, 0.39, 0.33)
+	for faixa: Array in [
+			[Vector3(-3.05, 0.085, -7.252), Vector3(2.7, 0.05, 0.012)],
+			[Vector3(3.15, 0.085, -7.252), Vector3(2.5, 0.05, 0.012)],
+			[Vector3(-2.65, 0.085, -14.79), Vector3(3.5, 0.05, 0.012)],
+			[Vector3(2.2, 0.085, -14.79), Vector3(4.4, 0.05, 0.012)],
+			[Vector3(-4.29, 0.085, -11), Vector3(0.012, 0.05, 7.8)],
+			[Vector3(4.29, 0.085, -11), Vector3(0.012, 0.05, 7.8)],
+			[Vector3(2.2, 0.085, -11.24), Vector3(4.4, 0.05, 0.012)],
+			[Vector3(2.2, 0.085, -11.56), Vector3(4.4, 0.05, 0.012)],
+			[Vector3(-1.03, 0.085, -13.2), Vector3(0.012, 0.05, 3.0)],
+			[Vector3(-1.37, 0.085, -13.4), Vector3(0.012, 0.05, 2.6)]]:
+		s.caixa(faixa[0], faixa[1], cor_encardido)
+	# Riscos so sobre os trechos permanentes do rodape da frente
+	# (o vao x -1,7..1,9 nao tem rodape nem parede no depois).
+	var xs_risco: Array[float] = [-4.1, -3.3, -2.5, -1.95, 2.2, 3.0, 3.8, 4.25]
+	for i_risco: int in xs_risco.size():
+		s.caixa(Vector3(xs_risco[i_risco],
+			0.125 + 0.02 * float(i_risco % 3), -7.253),
+			Vector3(0.17, 0.012, 0.008), Color(0.88, 0.84, 0.74),
+			Basis(Vector3.BACK, 0.07 if i_risco % 2 == 0 else -0.05))
+	s.caixa(Vector3(-1.08, 0.9, -11.33), Vector3(0.03, 0.7, 0.03),
+		Color(0.9, 0.86, 0.76))
+	s.caixa(Vector3(-1.71, 0.75, -7.16), Vector3(0.035, 0.8, 0.035),
+		Color(0.9, 0.86, 0.76))
+	# Marca de mao junto ao interruptor: a parede ali e so-antes,
+	# entao a marca mora na malha antes (nao flutua no vao depois).
+	a.caixa(Vector3(-0.08, 1.14, -7.155), Vector3(0.11, 0.15, 0.008),
+		Color(0.81, 0.76, 0.67))
+	a.caixa(Vector3(-0.28, 1.25, -7.2), Vector3(0.09, 0.13, 0.025),
+		Color(0.9, 0.88, 0.82))
+	a.caixa(Vector3(-0.28, 1.25, -7.184), Vector3(0.035, 0.055, 0.012),
+		Color(0.75, 0.72, 0.66))
+	s.cilindro(Vector3(-0.16, 1.05, -14.758), 0.09, 0.09, 0.012,
+		Color(0.52, 0.46, 0.38), 14, eixo_z)
+	a.cilindro(Vector3(-0.58, 1.05, -7.032), 0.115, 0.115, 0.012,
+		Color(0.3, 0.19, 0.11), 16, eixo_z)
+	a.cilindro(Vector3(-0.58, 1.05, -7.04), 0.07, 0.07, 0.012,
+		Color(0.37, 0.25, 0.15), 14, eixo_z)
+
+	# 2) Vidros vivos da sala (antes): sujeira na borda inferior e
+	# escorrido nas janelas da frente; reflexo/poeira entram abaixo.
+	var cor_sujeira := Color(0.55, 0.48, 0.36)
+	a.caixa(Vector3(-3.1, 1.32, -6.872), Vector3(1.36, 0.09, 0.012), cor_sujeira)
+	a.caixa(Vector3(0.72, 1.28, -6.872), Vector3(1.2, 0.08, 0.012), cor_sujeira)
+	for cx_suj: float in [-3.72, -2.48]:
+		a.caixa(Vector3(cx_suj, 1.45, -6.872), Vector3(0.16, 0.34, 0.012),
+			cor_sujeira.lightened(0.08))
+	a.caixa(Vector3(-2.7, 1.78, -6.872), Vector3(0.05, 0.68, 0.01),
+		cor_sujeira.lightened(0.12))
+
+	# 4) Geladeira: desenho de crianca (casa/sol/grama em rabisco) e
+	# lista de compras com ima, somando aos imas/foto/recado que ja
+	# existiam. Depois: o desenho caido e chamuscado no piso.
+	a.caixa(Vector3(3.59, 0.82, -12.32), Vector3(0.015, 0.34, 0.42),
+		Color(0.94, 0.92, 0.86), Basis(Vector3.RIGHT, 0.05))
+	var xd: float = 3.578
+	_vida_viga(a, [Vector3(xd, 0.72, -12.4), Vector3(xd, 0.72, -12.24),
+		Vector3(xd, 0.86, -12.24), Vector3(xd, 0.86, -12.4),
+		Vector3(xd, 0.72, -12.4)], 0.006, Color(0.2, 0.35, 0.75), 4)
+	_vida_viga(a, [Vector3(xd, 0.86, -12.43), Vector3(xd, 0.95, -12.32),
+		Vector3(xd, 0.86, -12.21)], 0.006, Color(0.78, 0.25, 0.2), 4)
+	_vida_anel(a, Vector3(xd, 0.93, -12.47), 0.032,
+		Color(0.9, 0.72, 0.2), "yz", 0.006)
+	_vida_viga(a, [Vector3(xd, 0.68, -12.5), Vector3(xd, 0.68, -12.14)],
+		0.006, Color(0.3, 0.6, 0.3), 4)
+	a.caixa(Vector3(3.59, 1.38, -12.88), Vector3(0.015, 0.3, 0.17),
+		Color(0.93, 0.91, 0.84), Basis(Vector3.RIGHT, -0.04))
+	for i_linha: int in 5:
+		a.caixa(Vector3(3.58, 1.47 - float(i_linha) * 0.045, -12.88),
+			Vector3(0.008, 0.012, 0.12), Color(0.45, 0.48, 0.55))
+	a.cilindro(Vector3(3.575, 1.55, -12.88), 0.025, 0.025, 0.02,
+		Color(0.78, 0.25, 0.2), 10, eixo_x)
+	d.caixa(Vector3(2.95, 0.095, -12.15), Vector3(0.4, 0.012, 0.32),
+		Color(0.62, 0.55, 0.45), Basis(Vector3.UP, 0.5))
+	d.caixa(Vector3(2.98, 0.103, -12.18), Vector3(0.24, 0.008, 0.18),
+		Color(0.3, 0.27, 0.24), Basis(Vector3.UP, 0.5))
+
+	# 5) Fogao: luva termica pendurada, forma de pizza encostada no
+	# azulejo e colher de pau apoiada na panela. Depois: luva no chao.
+	a.esfera(Vector3(3.66, 0.6, -11.66), 0.11, Color(0.68, 0.3, 0.24),
+		Vector3(0.35, 1.25, 0.85), 12, 8)
+	a.cilindro(Vector3(3.66, 0.76, -11.66), 0.055, 0.06, 0.07,
+		Color(0.88, 0.84, 0.74), 10)
+	a.cilindro(Vector3(4.28, 1.08, -11.72), 0.17, 0.17, 0.02,
+		Color(0.72, 0.73, 0.74), 18, Basis(Vector3.BACK, PI * 0.5 - 0.18))
+	a.cilindro(Vector3(4.27, 1.08, -11.72), 0.13, 0.13, 0.026,
+		Color(0.66, 0.67, 0.68), 18, Basis(Vector3.BACK, PI * 0.5 - 0.18))
+	a.viga(Vector3(3.96, 1.13, -11.91), Vector3(3.79, 0.99, -12.01),
+		0.012, Color(0.72, 0.55, 0.36), 6)
+	a.esfera(Vector3(3.97, 1.14, -11.9), 0.035, Color(0.72, 0.55, 0.36),
+		Vector3(1.0, 0.35, 0.7), 10, 6)
+	d.esfera(Vector3(3.45, 0.1, -11.55), 0.11, Color(0.5, 0.36, 0.3),
+		Vector3(1.2, 0.3, 0.85), 12, 8)
+
+	# 6) Pia: detergente, esponja de duas faces e palha de aco na
+	# borda sul do tampo. Depois: esponja ressecada dentro da cuba.
+	a.cilindro(Vector3(3.66, 1.06, -14.78), 0.035, 0.04, 0.19,
+		Color(0.25, 0.62, 0.35), 12)
+	a.cilindro(Vector3(3.66, 1.18, -14.78), 0.014, 0.02, 0.05,
+		Color(0.25, 0.62, 0.35), 8)
+	a.cilindro(Vector3(3.66, 1.225, -14.78), 0.006, 0.014, 0.04,
+		Color(0.78, 0.25, 0.2), 8)
+	a.caixa(Vector3(3.622, 1.06, -14.78), Vector3(0.012, 0.09, 0.05),
+		Color(0.92, 0.9, 0.82))
+	a.caixa(Vector3(3.84, 0.985, -14.8), Vector3(0.13, 0.045, 0.09),
+		Color(0.88, 0.72, 0.25), Basis(Vector3.UP, 0.3))
+	a.caixa(Vector3(3.84, 1.012, -14.8), Vector3(0.125, 0.012, 0.085),
+		Color(0.3, 0.55, 0.32), Basis(Vector3.UP, 0.3))
+	a.esfera(Vector3(4.22, 0.99, -14.78), 0.04, Color(0.55, 0.56, 0.58),
+		Vector3.ONE * Vector3(1.0, 0.65, 1.0), 8, 5)
+	d.caixa(Vector3(3.9, 0.96, -14.42), Vector3(0.12, 0.035, 0.085),
+		Color(0.62, 0.55, 0.38), Basis(Vector3.UP, -0.4))
+
+	# 7) Guarda-roupa: caixas de papelao e mala sobre ele e cabides
+	# vazios no cabideiro. Depois: uma caixa caida no chao do quarto.
+	a.caixa(Vector3(-4.02, 2.28, -12.05), Vector3(0.55, 0.36, 0.7),
+		Color(0.66, 0.52, 0.36), Basis(Vector3.UP, 0.04))
+	a.caixa(Vector3(-4.02, 2.465, -12.05), Vector3(0.56, 0.012, 0.09),
+		Color(0.78, 0.7, 0.55), Basis(Vector3.UP, 0.04))
+	a.caixa(Vector3(-4.05, 2.24, -11.25), Vector3(0.48, 0.28, 0.55),
+		Color(0.6, 0.47, 0.33), Basis(Vector3.UP, -0.07))
+	a.caixa(Vector3(-3.98, 2.56, -12.02), Vector3(0.5, 0.18, 0.68),
+		Color(0.42, 0.28, 0.18), Basis(Vector3.UP, 0.1))
+	_vida_viga(a, [Vector3(-4.08, 2.65, -12.02), Vector3(-4.08, 2.73, -12.02),
+		Vector3(-3.88, 2.73, -12.02), Vector3(-3.88, 2.65, -12.02)],
+		0.014, Color(0.3, 0.2, 0.13), 6)
+	for fecho_z: float in [-12.28, -11.76]:
+		a.caixa(Vector3(-3.72, 2.56, fecho_z), Vector3(0.03, 0.07, 0.06),
+			Color(0.72, 0.6, 0.35))
+	for cab: Array in [[-11.82, 0.006, Color(0.6, 0.62, 0.64)],
+			[-12.5, 0.014, Color(0.55, 0.42, 0.28)]]:
+		var cz: float = cab[0]
+		_vida_viga(a, [Vector3(-1.32, 1.8, cz), Vector3(-1.32, 1.69, cz),
+			Vector3(-1.32, 1.57, cz - 0.19)], cab[1], cab[2], 5)
+		_vida_viga(a, [Vector3(-1.32, 1.69, cz),
+			Vector3(-1.32, 1.57, cz + 0.19)], cab[1], cab[2], 5)
+		_vida_viga(a, [Vector3(-1.32, 1.57, cz - 0.19),
+			Vector3(-1.32, 1.57, cz + 0.19)], cab[1], cab[2], 5)
+	d.caixa(Vector3(-3.3, 0.16, -10.95), Vector3(0.55, 0.32, 0.65),
+		Color(0.55, 0.46, 0.34),
+		Basis(Vector3.UP, 0.6) * Basis(Vector3.RIGHT, 0.12))
+	d.caixa(Vector3(-3.05, 0.3, -11.2), Vector3(0.4, 0.015, 0.3),
+		Color(0.6, 0.5, 0.37),
+		Basis(Vector3.UP, 0.6) * Basis(Vector3.BACK, -0.7))
+
+	# 8) Escrivaninha (duas eras): espiral do caderno, caneta, borracha
+	# e fone de ouvido deitado ao lado do porta-retrato.
+	var pts_espiral: Array = []
+	for i_esp: int in 9:
+		pts_espiral.append(Vector3(-3.51 + (0.012 if i_esp % 2 == 0 else -0.012),
+			0.805, -12.34 + float(i_esp) * 0.035))
+	_vida_viga(s, pts_espiral, 0.004, Color(0.62, 0.63, 0.65), 4)
+	s.viga(Vector3(-3.42, 0.815, -12.12), Vector3(-3.26, 0.815, -12.24),
+		0.009, Color(0.15, 0.3, 0.75), 6, 0.004)
+	s.caixa(Vector3(-3.12, 0.795, -12.32), Vector3(0.05, 0.018, 0.025),
+		Color(0.85, 0.65, 0.62), Basis(Vector3.UP, 0.4))
+	var pts_fone: Array = []
+	for i_fone: int in 9:
+		var ang_f: float = float(i_fone) * PI / 8.0
+		pts_fone.append(Vector3(-2.86 + cos(ang_f) * 0.09, 0.81,
+			-12.14 + sin(ang_f) * 0.075))
+	_vida_viga(s, pts_fone, 0.008, Color(0.12, 0.12, 0.14), 5)
+	for concha_x: float in [-2.95, -2.77]:
+		s.cilindro(Vector3(concha_x, 0.795, -12.14), 0.045, 0.045, 0.03,
+			Color(0.12, 0.12, 0.14), 12)
+		s.cilindro(Vector3(concha_x, 0.813, -12.14), 0.036, 0.036, 0.012,
+			Color(0.28, 0.28, 0.33), 12)
+
+	# 9) Sala (antes): revista dobrada com oculos de leitura no rack
+	# e almofada caida amassada encostada no sofa (vinco + botao).
+	a.caixa(Vector3(-3.28, 0.605, -7.88), Vector3(0.24, 0.012, 0.32),
+		Color(0.75, 0.35, 0.2), Basis(Vector3.UP, 0.32))
+	a.caixa(Vector3(-3.28, 0.613, -7.88), Vector3(0.22, 0.006, 0.3),
+		Color(0.92, 0.9, 0.84), Basis(Vector3.UP, 0.32))
+	a.caixa(Vector3(-3.36, 0.63, -7.97), Vector3(0.22, 0.008, 0.15),
+		Color(0.8, 0.42, 0.24),
+		Basis(Vector3.UP, 0.32) * Basis(Vector3.RIGHT, -0.38))
+	a.caixa(Vector3(-3.22, 0.618, -7.8), Vector3(0.16, 0.006, 0.05),
+		Color(0.95, 0.93, 0.88), Basis(Vector3.UP, 0.32))
+	_vida_anel(a, Vector3(-3.34, 0.63, -7.84), 0.028,
+		Color(0.2, 0.15, 0.12), "xz", 0.004)
+	_vida_anel(a, Vector3(-3.26, 0.63, -7.9), 0.028,
+		Color(0.2, 0.15, 0.12), "xz", 0.004)
+	_vida_viga(a, [Vector3(-3.31, 0.63, -7.86), Vector3(-3.29, 0.63, -7.88)],
+		0.004, Color(0.2, 0.15, 0.12), 4)
+	a.caixa(Vector3(-3.55, 0.24, -8.6), Vector3(0.46, 0.42, 0.14),
+		Color(0.62, 0.38, 0.28), Basis(Vector3.RIGHT, -0.32))
+	a.caixa(Vector3(-3.55, 0.27, -8.515), Vector3(0.4, 0.03, 0.02),
+		Color(0.47, 0.27, 0.19),
+		Basis(Vector3.RIGHT, -0.32) * Basis(Vector3.BACK, 0.5))
+	a.esfera(Vector3(-3.55, 0.25, -8.51), 0.03, Color(0.5, 0.3, 0.22),
+		Vector3(1.0, 1.0, 0.4), 10, 6)
+
+	# 10) Espelho do quarto: moldura de madeira, mancha na borda,
+	# prateleirinha com frasco e pente (reflexo entra como quad).
+	var cor_moldura := Color(0.4, 0.28, 0.17)
+	for mz: float in [-12.11, -11.45]:
+		s.caixa(Vector3(-1.31, 1.75, mz), Vector3(0.035, 1.34, 0.05), cor_moldura)
+	for my: float in [2.42, 1.08]:
+		s.caixa(Vector3(-1.31, my, -11.78), Vector3(0.035, 0.05, 0.71), cor_moldura)
+	s.caixa(Vector3(-1.315, 1.2, -11.6), Vector3(0.012, 0.14, 0.3),
+		Color(0.45, 0.5, 0.48))
+	s.caixa(Vector3(-1.24, 1.04, -11.78), Vector3(0.16, 0.03, 0.6), cor_moldura)
+	s.cilindro(Vector3(-1.24, 1.1, -11.95), 0.025, 0.03, 0.09,
+		Color(0.72, 0.5, 0.25), 10)
+	s.caixa(Vector3(-1.24, 1.065, -11.62), Vector3(0.03, 0.015, 0.16),
+		Color(0.2, 0.18, 0.2), Basis(Vector3.UP, 0.2))
+
+	# 11) Porta da frente (antes): corrente de seguranca com placas
+	# e ferrolho extra no topo, por dentro.
+	var cor_aco := Color(0.62, 0.63, 0.65)
+	a.caixa(Vector3(-0.42, 1.38, -7.16), Vector3(0.05, 0.14, 0.02), cor_aco)
+	a.caixa(Vector3(-0.64, 1.38, -7.035), Vector3(0.13, 0.05, 0.015), cor_aco)
+	var pts_corrente: Array = []
+	for i_elo: int in 8:
+		var t_elo: float = float(i_elo) / 7.0
+		pts_corrente.append(Vector3(lerpf(-0.44, -0.6, t_elo),
+			1.38 - sin(t_elo * PI) * 0.05, lerpf(-7.14, -7.05, t_elo)))
+	_vida_viga(a, pts_corrente, 0.008, cor_aco, 5)
+	a.caixa(Vector3(-0.58, 1.92, -7.04), Vector3(0.16, 0.035, 0.02), cor_aco)
+	a.cilindro(Vector3(-0.5, 1.92, -7.05), 0.014, 0.014, 0.05, cor_aco, 8, eixo_z)
+
+	# 12) Infiltracao sutil no forro (antes): aneis concentricos sobre
+	# a cozinha, escorrido na parede do fundo, bolha de tinta e uma
+	# mancha menor no quarto.
+	for anel_inf: Array in [[0.42, 2.99, Color(0.78, 0.68, 0.52)],
+			[0.3, 2.986, Color(0.72, 0.6, 0.44)],
+			[0.18, 2.982, Color(0.66, 0.52, 0.36)],
+			[0.07, 2.978, Color(0.58, 0.44, 0.3)]]:
+		a.cilindro(Vector3(3.55, anel_inf[1], -14.35), anel_inf[0],
+			anel_inf[0], 0.008, anel_inf[2], 20)
+	a.caixa(Vector3(3.55, 2.55, -14.845), Vector3(0.14, 0.85, 0.012),
+		Color(0.74, 0.64, 0.5))
+	a.caixa(Vector3(3.48, 2.3, -14.84), Vector3(0.035, 1.3, 0.01),
+		Color(0.7, 0.6, 0.46))
+	a.esfera(Vector3(3.3, 2.97, -14.1), 0.09, Color(0.84, 0.78, 0.66),
+		Vector3(1.0, 0.25, 1.0), 12, 6)
+	a.cilindro(Vector3(-3.8, 2.99, -14.5), 0.25, 0.25, 0.008,
+		Color(0.76, 0.66, 0.5), 16)
+	a.cilindro(Vector3(-3.8, 2.986, -14.5), 0.14, 0.14, 0.008,
+		Color(0.68, 0.56, 0.4), 14)
+
+	# 13) Rede de dormir no quintal (antes): tecido listrado com
+	# barriga entre gancho na parede e poste de madeira; o poste
+	# fica nas duas eras, a rede some depois da bomba.
+	s.cilindro(Vector3(3.95, 0.85, -4.15), 0.05, 0.06, 1.7,
+		Color(0.45, 0.33, 0.22), 10)
+	s.caixa(Vector3(3.95, 1.62, -4.15), Vector3(0.2, 0.05, 0.05),
+		Color(0.4, 0.29, 0.19))
+	a.caixa(Vector3(4.32, 1.62, -6.82), Vector3(0.06, 0.12, 0.06), cor_aco)
+	var rede_a := Vector3(4.26, 1.56, -6.76)
+	var rede_b := Vector3(3.95, 1.54, -4.24)
+	var dir_rede: Vector3 = (rede_b - rede_a).normalized()
+	var perp_rede: Vector3 = Vector3.UP.cross(dir_rede).normalized()
+	var cores_rede: Array[Color] = [Color(0.78, 0.62, 0.4),
+		Color(0.62, 0.32, 0.24), Color(0.35, 0.5, 0.55), Color(0.78, 0.62, 0.4)]
+	var grade_rede: Array = []
+	for i_rede: int in 11:
+		var t_rede: float = float(i_rede) / 10.0
+		var centro_rede: Vector3 = rede_a.lerp(rede_b, t_rede)
+		centro_rede.y -= sin(t_rede * PI) * 0.52
+		var linha: Array = []
+		for j_rede: int in 5:
+			var u_rede: float = float(j_rede) / 4.0 - 0.5
+			var p_rede: Vector3 = centro_rede + perp_rede * (u_rede * 0.95)
+			p_rede.y += (absf(u_rede) * 2.0) * (absf(u_rede) * 2.0) * 0.16 \
+				* sin(t_rede * PI)
+			linha.append(p_rede)
+		grade_rede.append(linha)
+	for i_rede2: int in 10:
+		for j_rede2: int in 4:
+			a.quad(grade_rede[i_rede2][j_rede2], grade_rede[i_rede2 + 1][j_rede2],
+				grade_rede[i_rede2 + 1][j_rede2 + 1],
+				grade_rede[i_rede2][j_rede2 + 1], cores_rede[j_rede2])
+	for j_corda: int in 5:
+		a.viga(rede_a, grade_rede[1][j_corda], 0.008,
+			Color(0.85, 0.8, 0.68), 4)
+		a.viga(rede_b, grade_rede[9][j_corda], 0.008,
+			Color(0.85, 0.8, 0.68), 4)
+
+	# Fecha as 3 malhas nas raizes de era (sem sombra, faixa curta).
+	var mat_vida: Material = C.material_vertice("generico", 0.85)
+	var raiz_antes := Node3D.new()
+	raiz_antes.name = "VidaCasa50bAntesRaiz"
+	_antes(raiz_antes)
+	add_child(raiz_antes)
+	var mi_antes: MeshInstance3D = a.fechar("VidaCasa50bAntes", mat_vida, false)
+	mi_antes.set_meta("otim_isento", true)
+	mi_antes.visibility_range_end = 48.0
+	mi_antes.visibility_range_end_margin = 6.0
+	raiz_antes.add_child(mi_antes)
+	var mi_sempre: MeshInstance3D = s.fechar("VidaCasa50bSempre", mat_vida, false)
+	mi_sempre.set_meta("otim_isento", true)
+	mi_sempre.visibility_range_end = 48.0
+	mi_sempre.visibility_range_end_margin = 6.0
+	add_child(mi_sempre)
+	var raiz_depois := Node3D.new()
+	raiz_depois.name = "VidaCasa50bDepoisRaiz"
+	_depois(raiz_depois)
+	add_child(raiz_depois)
+	var mi_depois: MeshInstance3D = d.fechar("VidaCasa50bDepois", mat_vida, false)
+	mi_depois.set_meta("otim_isento", true)
+	mi_depois.visibility_range_end = 48.0
+	mi_depois.visibility_range_end_margin = 6.0
+	raiz_depois.add_child(mi_depois)
+
+	# 2 cont.) Poeira suspensa no feixe da janela da sala e reflexos
+	# diagonais nos vidros, na tela da TV e no espelho do quarto.
+	var poeira_janela: GPUParticles3D = _poeira_feixe(raiz_antes,
+		Vector3(-2.75, 1.45, -8.15), Vector3(0.85, 0.65, 1.0), 80)
+	poeira_janela.name = "PoeiraJanelaSala"
+	_quad_reflexo(raiz_antes, "ReflexoJanelaSala", Vector3(-3.35, 1.85, -6.88),
+		Vector2(0.55, 1.25), Basis(Vector3.BACK, 0.42),
+		Color(0.85, 0.9, 1.0, 0.1))
+	_quad_reflexo(raiz_antes, "ReflexoJanelaFrente", Vector3(0.5, 1.8, -6.88),
+		Vector2(0.5, 1.15), Basis(Vector3.BACK, 0.42),
+		Color(0.85, 0.9, 1.0, 0.1))
+	_quad_reflexo(raiz_antes, "ReflexoTelaTV", Vector3(-3.05, 1.12, -8.02),
+		Vector2(0.5, 0.95), Basis(Vector3.BACK, 0.42),
+		Color(0.9, 0.95, 1.0, 0.07))
+	_quad_reflexo(self, "ReflexoEspelhoQuarto", Vector3(-1.305, 1.78, -11.85),
+		Vector2(0.28, 1.15),
+		Basis(Vector3.UP, PI * 0.5) * Basis(Vector3.BACK, 0.32),
+		Color(0.9, 0.97, 1.0, 0.13))
 
 
 ## ReflectionProbes estaticos (suportados no Mobile, ate 8/malha):

@@ -305,6 +305,18 @@ var _mochila_rot: Vector2 = Vector2.ZERO  # pitch/roll da mola
 var _mochila_rot_vel: Vector2 = Vector2.ZERO
 var _mochila_bounce: float = 0.0
 var _mochila_bounce_vel: float = 0.0
+var _pivo_fase: float = 0.0  # passo de pivô ao virar no lugar
+var _pivo_peso: float = 0.0
+var _degrau_t: float = 99.0  # tempo desde o aviso de degrau
+var _degrau_alt: float = 0.0  # + sobe / - desce (m)
+var _degrau_lado: int = 1  # alterna a perna que lidera
+var _compressao_peito: float = 0.0  # aperto do abraço (escala)
+var _taxa_fase_atual: float = 0.0  # cadência da passada (respiração)
+var _scroll_ativo: bool = false  # polegar rolando a tela
+var _scroll_k: float = 0.0
+var _scroll_pausa: float = 1.2  # lendo entre rolagens
+var _scroll_leitura: float = 0.0  # progresso da leitura 0..1
+var _scroll_ultimo: float = 0.0
 # --- Frente BM: fala/facial close ---
 var _rng_fala := RandomNumberGenerator.new()
 var _boca_pecas: Dictionary = {}  # nome -> [nó, pos_base, escala_base]
@@ -813,6 +825,18 @@ func aplicar_impacto(dir_local: Vector2, forca: float) -> void:
 	_mochila_rot_vel += Vector2(d.y, -d.x) * clampf(forca, 0.0, 3.0) * 0.55
 	if forca > 0.8:
 		definir_expressao("sofrimento", clampf(forca * 0.45, 0.0, 1.0), 1.4)
+
+
+## Degrau/soleira/escada da casa: o player avisa a altura real
+## (+ sobe, - desce, até ~0,36m) e a perna que lidera levanta na
+## medida (subir) ou alcança com a ponta e cede (descer), em vez
+## de a cápsula teleportar e o corpo só suavizar no eixo Y.
+func avisar_degrau(altura: float) -> void:
+	if absf(altura) < 0.03 or morto:
+		return
+	_degrau_alt = clampf(altura, -0.40, 0.40)
+	_degrau_t = 0.0
+	_degrau_lado = 1 - _degrau_lado
 
 
 ## Estados da IA (docs/ia-e-sistemas.md): repouso, patrulha, suspeita,
@@ -1677,6 +1701,7 @@ func _animar(delta_bruto: float) -> void:
 		# (direita, fase em [-PI/2, PI/2]) e demora no lado bom —
 		# tempo de apoio assimétrico é a assinatura do mancar.
 		taxa_fase *= 1.0 + 0.22 * _p_mancando * cos(_fase)
+		_taxa_fase_atual = taxa_fase
 		_fase += delta * taxa_fase
 		fase_marcha = _fase
 		if _gesto > 0 and not _gesto_saindo and v > 0.08:
@@ -1692,26 +1717,32 @@ func _animar(delta_bruto: float) -> void:
 			# sequência, lado espelhado ao acaso e duração/amplitude
 			# com jitter (antes: 5 gestos fixos, sempre mão direita,
 			# repetindo em sequência — o QA pegou [1,1,1]).
-			var pool: Array = [1, 2, 3, 6, 7] if _p_sentado > 0.5 \
-				else [1, 2, 3, 4, 5, 6, 7, 8]
+			var pool: Array = [1, 2, 3, 6, 7, 9, 10] if _p_sentado > 0.5 \
+				else [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
 			_gesto = int(pool[_rng.randi_range(0, pool.size() - 1)])
 			if _gesto == _gesto_ultimo and pool.size() > 1:
 				_gesto = int(pool[(pool.find(_gesto) + 1
 					+ _rng.randi_range(0, pool.size() - 2))
 					% pool.size()])
 			_gesto_ultimo = _gesto
-			_gesto_espelho = _gesto in [1, 2, 3, 5, 7] \
+			_gesto_espelho = _gesto in [1, 2, 3, 5, 7, 10] \
 				and _rng.randf() < 0.5
 			_gesto_amp_var = _rng.randf_range(0.8, 1.1)
 			_gesto_t = 0.0
 			_gesto_dur = [0.0, 2.6, 2.2, 3.0, 4.5, 3.6, 3.8, 2.4,
-				3.2][_gesto] * _rng.randf_range(0.85, 1.25)
+				3.2, 2.6, 3.4][_gesto] * _rng.randf_range(0.85, 1.25)
 			_gesto_saindo = false
 	elif _gesto > 0 and (carregando or falando or rindo or gesticulando) \
 			and not _gesto_saindo:
 		_gesto_saindo = true
 		_proximo_gesto = _rng.randf_range(3.5, 7.5)
 
+	if v <= 0.08 and _marcha_k <= 0.04:
+		_taxa_fase_atual = lerpf(_taxa_fase_atual, 0.0,
+			1.0 - exp(-delta * 3.0))
+	_degrau_t += delta
+	_compressao_peito = lerpf(_compressao_peito, 0.0,
+		1.0 - exp(-delta * 6.0))
 	var balanco: float = _onda_apoio(_fase)
 	var idle_k: float = (1.0 - movimento) * (1.0 - 0.45 * _p_sentado) * (1.0 - peso_ag)
 	# Transferência de peso: eventos irregulares (segura, transfere
@@ -1746,6 +1777,12 @@ func _animar(delta_bruto: float) -> void:
 			+ _cont_peso * (0.55 if cont_ativo else 0.25)) \
 		* (1.0 + (0.10 + 0.22 * _cont_peso)
 			* sin(_tempo * 0.23 + _fase_ind * 1.3))
+	# Acoplamento respiração×passada: correndo o corpo trava ~1
+	# respiração a cada 2 passos (entrainment real); sem isso o
+	# peito pulsava num ritmo e a passada noutro, dessincronizados.
+	if corrida > 0.05 and _taxa_fase_atual > 1.0:
+		resp_freq = lerpf(resp_freq, _taxa_fase_atual * 0.5,
+			0.78 * corrida)
 	_resp_fase += delta * resp_freq * (1.0 - _caido)
 	var resp_prof: float = clampf((1.0 - 0.35 * movimento)
 		* (1.0 + 0.9 * _p_cansaco + 0.5 * corrida + 0.55 * _ofego
@@ -1758,6 +1795,25 @@ func _animar(delta_bruto: float) -> void:
 	# Cabeça/ombros atrasam em relação ao peito (cadeia, não bloco).
 	var respirar_atrasado: float = sin(_resp_fase - 0.7) * resp_prof
 	var pose: Dictionary = {}
+	# Virar no lugar com passos: yaw rápido sem deslocar não gira
+	# como pião de perna plantada — os pés reposicionam alternados
+	# na direção da virada, tronco lidera e braços contra-balançam.
+	var pivo_alvo: float = clampf((absf(_curva_suave) - 0.55) / 1.6,
+		0.0, 1.0) * (1.0 - movimento) * (1.0 - _p_sentado) \
+		* (1.0 - _caido) * (0.0 if escalando else 1.0)
+	_pivo_peso = lerpf(_pivo_peso, pivo_alvo,
+		1.0 - exp(-delta * 5.0))
+	var dir_pivo: float = signf(_curva_suave) if _curva_suave != 0.0 \
+		else 1.0
+	if _pivo_peso > 0.01:
+		_pivo_fase += delta * clampf(absf(_curva_suave), 0.0, 4.5) \
+			* 1.55
+	# Degrau: envelope de ~0,55s (levanta, pousa, absorve).
+	var deg_k: float = 0.0
+	if _degrau_t < 0.65:
+		var deg_s: float = sin(PI * clampf(_degrau_t / 0.65, 0.0, 1.0))
+		deg_k = deg_s * deg_s  # derivada zero nas pontas (sem tranco)
+	var deg_norm: float = clampf(absf(_degrau_alt) / 0.30, 0.25, 1.2)
 
 	# ---- Pernas: oposição, joelho na passagem, pé rolando, peso.
 	# Amplitude vem da passada casada (amp_quad_x/z acima).
@@ -1821,8 +1877,33 @@ func _animar(delta_bruto: float) -> void:
 		# Terreno/escada: pé acompanha a inclinação, joelho absorve.
 		tx += inclinacao_terreno.x * movimento * 0.8
 		jx += maxf(inclinacao_terreno.x, 0.0) * 0.55 * movimento
+		if _pivo_peso > 0.01:
+			var phi_p: float = _pivo_fase + PI * float(i)
+			var levanta: float = pow(maxf(sin(phi_p), 0.0), 1.5)
+			jx += 0.58 * _pivo_peso * levanta
+			qx -= 0.30 * _pivo_peso * levanta
+			tx += 0.38 * _pivo_peso * levanta
+			qz += lado * 0.05 * _pivo_peso * levanta
+		if deg_k > 0.01:
+			if i == _degrau_lado:
+				if _degrau_alt > 0.0:
+					# Sobe: joelho levanta na medida do degrau e
+					# o pé chega plano pra pousar no topo.
+					jx += 0.72 * deg_k * deg_norm
+					qx -= 0.48 * deg_k * deg_norm
+					tx -= 0.22 * deg_k * deg_norm
+				else:
+					# Desce: perna alcança à frente com a ponta
+					# procurando o chão antes do peso cair.
+					qx -= 0.32 * deg_k * deg_norm
+					jx += 0.16 * deg_k * deg_norm
+					tx += 0.58 * deg_k * deg_norm
+			else:
+				jx += 0.26 * deg_k * deg_norm  # apoio absorve
 		quad[i] = Vector3(qx, lado * 0.03 + dir_lateral * 0.10 * ritmo
-			+ idle_k * lado * (1.0 - carga) * 0.10, qz)
+			+ idle_k * lado * (1.0 - carga) * 0.10
+			+ dir_pivo * 0.30 * _pivo_peso
+				* (0.5 + 0.5 * cos(_pivo_fase + PI * float(i))), qz)
 		joelho[i] = jx
 		tornozelo[i] = tx
 	var quad_sent: Array[Vector3] = [Vector3(-1.5, -0.09, -0.04),
@@ -1880,7 +1961,8 @@ func _animar(delta_bruto: float) -> void:
 		+ _p_gesticulando * 0.05 * sin(_tempo * 1.7 + _fase_ind) \
 		+ clampf(_curva_suave * 0.05, -0.16, 0.16) * movimento \
 		+ dir_lateral * 0.14 * movimento \
-		+ idle_k * apoio_vivo * 0.035
+		+ idle_k * apoio_vivo * 0.035 \
+		+ dir_pivo * 0.11 * _pivo_peso
 	var tronco_roll: float = balanco * 0.032 * movimento \
 		- _p_mancando * balanco * 0.06 * movimento \
 		- idle_k * apoio_vivo * 0.028 \
@@ -1892,6 +1974,7 @@ func _animar(delta_bruto: float) -> void:
 		+ clampf(-_acel_local.x * 0.022, -0.12, 0.12) \
 		+ inclinacao_terreno.y * 0.5 * movimento \
 		+ _impacto_pos.y * 0.55
+	tronco_pitch += deg_k * deg_norm * 0.10
 	tronco_pitch += _impacto_pos.x * 0.55 + _dor_pulso * 0.10 \
 		+ _suspiro * 0.05
 	pose["tronco"] = Vector3(tronco_pitch, tronco_yaw, tronco_roll)
@@ -1909,7 +1992,9 @@ func _animar(delta_bruto: float) -> void:
 		* (0.034 * movimento + 0.055 * corrida)
 		- 0.016 * movimento * (_pulso_fase(_fase, 1.72, 0.35)
 			+ _pulso_fase(_fase, 4.86, 0.35))) \
-		+ _p_mancando * maxf(0.0, balanco) * 0.025 * movimento
+		+ _p_mancando * maxf(0.0, balanco) * 0.025 * movimento \
+		+ _pivo_peso * 0.014 * absf(sin(_pivo_fase)) \
+		- deg_k * deg_norm * (0.020 if _degrau_alt > 0.0 else 0.036)
 	var bacia_y: float = (_juntas.get("bacia", Vector3(0, 0.95, 0)) as Vector3).y
 	var raiz_pos := Vector3(
 		-balanco * 0.026 * movimento + idle_k * apoio_vivo * 0.030
@@ -2289,6 +2374,15 @@ func _animar(delta_bruto: float) -> void:
 		+ idle_k * 0.03 * sin(_tempo * 0.97 + _fase_ind)
 	var pulso_d_x: float = -0.10 + 0.13 * sin(_fase - 1.05) * movimento \
 		+ idle_k * 0.03 * sin(_tempo * 0.97 + _fase_ind + 1.9)
+	if _pivo_peso > 0.01:
+		var contra: float = sin(_pivo_fase) * _pivo_peso
+		omb_e.x += dir_pivo * 0.20 * contra
+		omb_d.x -= dir_pivo * 0.20 * contra
+	# Ombros sobem/abrem ao inspirar no esforço (respiração
+	# torácica visível), sincronizados com o peito e atrasados.
+	var esforco_resp: float = clampf(corrida + 0.7 * _ofego, 0.0, 1.0)
+	omb_e.z -= 0.030 * respirar_atrasado * esforco_resp
+	omb_d.z += 0.030 * respirar_atrasado * esforco_resp
 	omb_e.x -= 0.35 * _p_curvado
 	omb_d.x -= 0.35 * _p_curvado
 	omb_e.z -= 0.12 * _p_curvado
@@ -2378,6 +2472,24 @@ func _animar(delta_bruto: float) -> void:
 				g_cot_d = Vector3(-0.35, 0.0, 0.0)
 				cabeca_pitch += 0.28 * peso_gesto
 				cabeca_yaw -= 0.18 * peso_gesto * s_esp
+			9:  # Encolher os ombros: sobem e fecham, queixo afunda
+				# entre eles (frio, vergonha, "sei lá" sem fala).
+				g_omb_e = Vector3(-0.02, 0.0, -0.44)
+				g_omb_d = Vector3(-0.02, 0.0, 0.44)
+				g_cot_e = Vector3(-0.60, 0.0, 0.0)
+				g_cot_d = Vector3(-0.60, 0.0, 0.0)
+				cabeca_pitch += 0.10 * peso_gesto
+				cabeca_roll += 0.05 * sin(_gesto_t * 1.9) * peso_gesto
+			10:  # Esfregar o antebraço: mão varre o outro braço
+				# (frio/ansiedade), olhar acompanha a mão.
+				g_omb_e = Vector3(-0.62, 0.0, -0.18)
+				g_cot_e = Vector3(-0.25, 0.0, 0.0)
+				g_omb_d = Vector3(-0.58 + 0.10 * sin(_gesto_t * 5.2),
+					0.28, 0.05)
+				g_cot_d = Vector3(-1.15 + 0.42 * sin(_gesto_t * 5.2),
+					-0.55, 0.0)
+				cabeca_pitch += 0.16 * peso_gesto
+				cabeca_yaw -= 0.14 * peso_gesto * s_esp
 			8:  # Alongar ombros/pescoço: abre o peito, cabeça rola.
 				g_omb_e = Vector3(0.28, 0.0, -0.55)
 				g_omb_d = Vector3(0.28, 0.0, 0.55)
@@ -2420,7 +2532,8 @@ func _animar(delta_bruto: float) -> void:
 		estado_gesto = {
 			"omb_e": omb_e, "omb_d": omb_d, "cot_e": cot_e, "cot_d": cot_d,
 			"cabeca_pitch": cabeca_pitch, "cabeca_yaw": cabeca_yaw,
-			"raiz_y": raiz_pos.y, "tronco": pose["tronco"]}
+			"raiz_y": raiz_pos.y, "raiz_x": raiz_pos.x,
+			"tronco": pose["tronco"], "bacia": pose["bacia"]}
 	if _gesto_dir_cross < 1.0 and _gesto_dir_ant_t < _gesto_dir_ant_dur:
 		var kc: float = _gesto_dir_cross
 		kc = kc * kc * kc * (kc * (kc * 6.0 - 15.0) + 10.0)
@@ -2439,7 +2552,9 @@ func _animar(delta_bruto: float) -> void:
 		cabeca_pitch = float(estado_gesto["cabeca_pitch"])
 		cabeca_yaw = float(estado_gesto["cabeca_yaw"])
 		raiz_pos.y = float(estado_gesto["raiz_y"])
+		raiz_pos.x = float(estado_gesto.get("raiz_x", raiz_pos.x))
 		pose["tronco"] = estado_gesto["tronco"]
+		pose["bacia"] = estado_gesto.get("bacia", pose["bacia"])
 
 	# Conversa e risada.
 	# Com arma na mão a conversa gesticula quase só com a cabeça:
@@ -2797,9 +2912,28 @@ func _animar(delta_bruto: float) -> void:
 			# misturada com a facial — mastigar/tossir/chamar sem
 			# inflar o nó inteiro.
 			var abertura_anim: float = _facial_abertura
+			var rot_anim: float = _facial_rot
 			match _anim_boca:
 				"mastigar":
-					abertura_anim = 0.12 + 0.38 * absf(sin(_anim_t * 7.0))
+					# Mastiga ENTRE garfadas: quando o garfo sobe
+					# (fase ~0,39 do loop) a boca abre pra receber
+					# e para de mastigar no ar; a mandíbula varre
+					# de lado sincronizada com a abertura e, no fim
+					# do ciclo, engole (boca fecha um instante).
+					var fase_comer: float = fmod(_anim_t
+						/ maxf(_anim_dur, 0.01), 1.0)
+					var garfada: float = smoothstep(0.24, 0.34,
+						fase_comer) * (1.0 - smoothstep(0.44, 0.54,
+						fase_comer))
+					var engole_comer: float = exp(-pow(
+						(fase_comer - 0.90) / 0.045, 2.0))
+					abertura_anim = lerpf(
+						0.12 + 0.38 * absf(sin(_anim_t * 7.0)), 0.62,
+						garfada)
+					abertura_anim = lerpf(abertura_anim, 0.05,
+						engole_comer)
+					rot_anim = 0.09 * sin(_anim_t * 7.0) \
+						* (1.0 - garfada) * (1.0 - engole_comer)
 				"tossir":
 					abertura_anim = 0.85 \
 						* pow(absf(sin(_anim_t * 5.2)), 3.0)
@@ -2809,7 +2943,8 @@ func _animar(delta_bruto: float) -> void:
 				"aberta":
 					abertura_anim = 0.55
 			_aplicar_boca(lerpf(_facial_abertura, abertura_anim,
-				peso_anim), _facial_largura, _facial_dy, _facial_rot)
+				peso_anim), _facial_largura, _facial_dy,
+				lerpf(_facial_rot, rot_anim, peso_anim))
 
 	# Variação viva sobre loops/seguras: o keyframe repete, a
 	# pessoa não — olhar ao redor entre garfadas, levantar os olhos
@@ -2820,8 +2955,11 @@ func _animar(delta_bruto: float) -> void:
 		# lado do comer saltava 0,22 rad no primeiro frame).
 		var pw: float = _anim_peso * _cross_t * _cross_t \
 			* (3.0 - 2.0 * _cross_t)
-		var fase_anim: float = clampf(_anim_t
-			/ maxf(_anim_dur, 0.01), 0.0, 1.0)
+		# Loop: fase dá a volta (senão goles/engolir só existiam
+		# no primeiro ciclo e depois a fase saturava em 1,0).
+		var fase_anim: float = fmod(_anim_t
+			/ maxf(_anim_dur, 0.01), 1.0) if _anim_loop else clampf(
+			_anim_t / maxf(_anim_dur, 0.01), 0.0, 1.0)
 		match _anim_nome:
 			"comer":
 				var olhar_lado: float = pow(maxf(0.0,
@@ -2834,12 +2972,36 @@ func _animar(delta_bruto: float) -> void:
 					pose["ombro_e"] = (pose["ombro_e"] as Vector3) \
 						+ Vector3(0.025 * sin(_anim_t * 0.91),
 							0.0, 0.015 * sin(_anim_t * 0.37)) * pw
+				var engole_c: float = exp(-pow(
+					(fase_anim - 0.90) / 0.045, 2.0))
+				if pose.has("cabeca"):
+					pose["cabeca"] = (pose["cabeca"] as Vector3) \
+						+ Vector3(0.07 * engole_c, 0.0, 0.0) * pw
+				if pose.has("tronco"):
+					pose["tronco"] = (pose["tronco"] as Vector3) \
+						+ Vector3(0.02 * engole_c, 0.0, 0.0) * pw
 			"beber":
 				var engole: float = pow(maxf(0.0,
 					sin(_anim_t * 1.85 + 0.6)), 8.0)
 				if pose.has("cabeca"):
 					pose["cabeca"] = (pose["cabeca"] as Vector3) \
 						+ Vector3(0.055 * engole, 0.0, 0.0) * pw
+				# Goles: o copo inclina um pouco mais a cada gole
+				# e a cabeça acompanha junto (sincronizados), em
+				# vez de uma pose inclinada congelada no contato.
+				var contato_b: float = smoothstep(0.30, 0.42,
+					fase_anim) * (1.0 - smoothstep(0.64, 0.76,
+					fase_anim))
+				var gole: float = sin(_anim_t * 7.6) * contato_b
+				if pose.has("pulso_d"):
+					pose["pulso_d"] = (pose["pulso_d"] as Vector3) \
+						+ Vector3(0.075 * gole, 0.0, 0.0) * pw
+				if pose.has("cabeca"):
+					pose["cabeca"] = (pose["cabeca"] as Vector3) \
+						+ Vector3(-0.055 * gole, 0.0, 0.0) * pw
+				if pose.has("ombro_d"):
+					pose["ombro_d"] = (pose["ombro_d"] as Vector3) \
+						+ Vector3(-0.03 * gole, 0.0, 0.0) * pw
 			"mexer_celular", "digitar":
 				var levanta_olhar: float = pow(maxf(0.0,
 					sin(_anim_t * 0.41 + 0.5)), 8.0)
@@ -2852,6 +3014,12 @@ func _animar(delta_bruto: float) -> void:
 						+ Vector3(-0.045 * levanta_olhar, 0.0,
 							0.012 * sin(_anim_t * 0.23)) * pw
 				raiz_pos.x += 0.012 * sin(_anim_t * 0.23) * pw
+				# Olhar desce pela tela enquanto lê e volta ao
+				# topo quando o polegar rola (ver scroll nos dedos).
+				if pose.has("cabeca"):
+					pose["cabeca"] = (pose["cabeca"] as Vector3) \
+						+ Vector3(0.07 * _scroll_leitura - 0.02,
+							0.0, 0.0) * pw
 			"abracar":
 				var contato: float = smoothstep(0.45, 0.60, fase_anim)
 				var tapinha: float = pow(maxf(0.0,
@@ -2867,29 +3035,157 @@ func _animar(delta_bruto: float) -> void:
 					pose["tronco"] = (pose["tronco"] as Vector3) \
 						+ Vector3(0.018 * sin(_anim_t * 1.4)
 							* contato, 0.0, 0.0) * pw
-			"sentar_sofa", "sentar_mesa", "deitar_cama":
+				# Compressão: apertos em ciclo — o peito cede
+				# (escala), os ombros fecham e o corpo aproxima
+				# junto, depois alivia. Abraço com peso, não pose.
+				var aperto: float = contato * pow(0.5 + 0.5
+					* sin(_anim_t * 2.6 - 1.2), 2.0)
+				_compressao_peito = 0.038 * aperto * pw
+				if pose.has("ombro_e"):
+					pose["ombro_e"] = (pose["ombro_e"] as Vector3) \
+						+ Vector3(0.0, 0.0, 0.055 * aperto) * pw
+				if pose.has("ombro_d"):
+					pose["ombro_d"] = (pose["ombro_d"] as Vector3) \
+						+ Vector3(0.0, 0.0, -0.055 * aperto) * pw
+				if pose.has("cotovelo_e"):
+					pose["cotovelo_e"] = (pose["cotovelo_e"]
+						as Vector3) + Vector3(-0.08 * aperto, 0.0,
+						0.0) * pw
+				if pose.has("cotovelo_d"):
+					pose["cotovelo_d"] = (pose["cotovelo_d"]
+						as Vector3) + Vector3(-0.08 * aperto, 0.0,
+						0.0) * pw
+				raiz_pos.z += 0.018 * aperto * pw
+			"sentar_sofa", "deitar_cama":
 				# Olha pra onde vai sentar/deitar no meio do gesto.
 				if pose.has("cabeca"):
 					pose["cabeca"] = (pose["cabeca"] as Vector3) \
 						+ Vector3(0.16 * sin(PI * fase_anim),
 							0.0, 0.0) * pw
-			"levantar_sofa", "levantar_mesa", "levantar_cama":
+			"sentar_mesa":
+				if pose.has("cabeca"):
+					pose["cabeca"] = (pose["cabeca"] as Vector3) \
+						+ Vector3(0.16 * sin(PI * fase_anim),
+							0.0, 0.0) * pw
+				# Puxa/acomoda a cadeira: a mão direita procura o
+				# encosto atrás e puxa antes de sentar; no fim o
+				# corpo desliza pra perto da mesa.
+				var puxa: float = smoothstep(0.02, 0.14, fase_anim) \
+					* (1.0 - smoothstep(0.26, 0.40, fase_anim))
+				if pose.has("ombro_d"):
+					pose["ombro_d"] = (pose["ombro_d"] as Vector3) \
+						+ Vector3(0.38 * puxa, 0.0, 0.10 * puxa) * pw
+				if pose.has("cotovelo_d"):
+					pose["cotovelo_d"] = (pose["cotovelo_d"]
+						as Vector3) + Vector3(0.25 * puxa, 0.0,
+						0.0) * pw
+				if pose.has("tronco"):
+					pose["tronco"] = (pose["tronco"] as Vector3) \
+						+ Vector3(0.0, -0.14 * puxa, 0.0) * pw
+				if pose.has("cabeca"):
+					pose["cabeca"] = (pose["cabeca"] as Vector3) \
+						+ Vector3(0.0, 0.18 * puxa, 0.0) * pw
+				var acomoda: float = smoothstep(0.68, 0.92, fase_anim)
+				raiz_pos.z += 0.055 * acomoda * pw
+				if pose.has("tronco"):
+					pose["tronco"] = (pose["tronco"] as Vector3) \
+						+ Vector3(0.07 * acomoda, 0.0, 0.0) * pw
+				if pose.has("ombro_e"):
+					pose["ombro_e"] = (pose["ombro_e"] as Vector3) \
+						+ Vector3(-0.12 * acomoda, 0.0, 0.0) * pw
+				if pose.has("ombro_d"):
+					pose["ombro_d"] = (pose["ombro_d"] as Vector3) \
+						+ Vector3(-0.12 * acomoda, 0.0, 0.0) * pw
+			"levantar_mesa", "levantar_cama":
 				if pose.has("cabeca"):
 					pose["cabeca"] = (pose["cabeca"] as Vector3) \
 						+ Vector3(-0.10 * sin(PI * fase_anim),
 							0.0, 0.0) * pw
+			"levantar_sofa":
+				if pose.has("cabeca"):
+					pose["cabeca"] = (pose["cabeca"] as Vector3) \
+						+ Vector3(-0.10 * sin(PI * fase_anim),
+							0.0, 0.0) * pw
+				# Passo de ajuste ao ficar em pé: um pé avança pra
+				# achar o equilíbrio e o corpo cede um tico antes
+				# de assentar — ninguém nasce plantado simétrico.
+				var ajuste: float = smoothstep(0.74, 0.86, fase_anim) \
+					* (1.0 - smoothstep(0.94, 1.0, fase_anim))
+				if pose.has("quadril_e"):
+					pose["quadril_e"] = (pose["quadril_e"]
+						as Vector3) + Vector3(-0.34 * ajuste, 0.0,
+						0.0) * pw
+				if pose.has("joelho_e"):
+					pose["joelho_e"] = (pose["joelho_e"] as Vector3) \
+						+ Vector3(0.30 * ajuste, 0.0, 0.0) * pw
+				if pose.has("tornozelo_e"):
+					pose["tornozelo_e"] = (pose["tornozelo_e"]
+						as Vector3) + Vector3(0.18 * ajuste, 0.0,
+						0.0) * pw
+				if pose.has("quadril_d"):
+					pose["quadril_d"] = (pose["quadril_d"]
+						as Vector3) + Vector3(0.10 * ajuste, 0.0,
+						0.0) * pw
+				if pose.has("ombro_e"):
+					pose["ombro_e"] = (pose["ombro_e"] as Vector3) \
+						+ Vector3(-0.15 * ajuste, 0.0, 0.0) * pw
+				if pose.has("ombro_d"):
+					pose["ombro_d"] = (pose["ombro_d"] as Vector3) \
+						+ Vector3(0.10 * ajuste, 0.0, 0.0) * pw
+				raiz_pos.z += 0.03 * ajuste * pw
+				raiz_pos.y -= 0.015 * ajuste * pw
+			"abrir_porta":
+				# Porta com peso: tensão no tronco/braço enquanto
+				# a maçaneta resiste e, quando ela cede, o corpo
+				# recua um passo pra não tomar a folha no peito.
+				var tensao_p: float = smoothstep(0.30, 0.46,
+					fase_anim) * (1.0 - smoothstep(0.50, 0.62,
+					fase_anim))
+				if pose.has("tronco"):
+					pose["tronco"] = (pose["tronco"] as Vector3) \
+						+ Vector3(0.11 * tensao_p, 0.0, 0.0) * pw
+				if pose.has("ombro_d"):
+					pose["ombro_d"] = (pose["ombro_d"] as Vector3) \
+						+ Vector3(-0.08 * tensao_p, 0.0,
+							0.012 * sin(_anim_t * 31.0)
+							* tensao_p) * pw
+				if pose.has("cotovelo_d"):
+					pose["cotovelo_d"] = (pose["cotovelo_d"]
+						as Vector3) + Vector3(-0.10 * tensao_p,
+						0.0, 0.0) * pw
+				var cede_p: float = smoothstep(0.50, 0.60, fase_anim) \
+					* (1.0 - smoothstep(0.68, 0.82, fase_anim))
+				raiz_pos.z -= 0.075 * cede_p * pw
+				raiz_pos.x += 0.02 * cede_p * pw
+				if pose.has("cabeca"):
+					pose["cabeca"] = (pose["cabeca"] as Vector3) \
+						+ Vector3(0.0, 0.15 * cede_p, 0.0) * pw
+				if pose.has("quadril_e"):
+					pose["quadril_e"] = (pose["quadril_e"]
+						as Vector3) + Vector3(0.15 * cede_p, 0.0,
+						0.0) * pw
+				if pose.has("joelho_e"):
+					pose["joelho_e"] = (pose["joelho_e"] as Vector3) \
+						+ Vector3(0.18 * cede_p, 0.0, 0.0) * pw
 
 	# Aplica nos ossos.
 	for nome: String in pose.keys():
 		if _ossos.has(nome):
 			_esqueleto.set_bone_pose_rotation(int(_ossos[nome]),
 				Quaternion.from_euler(pose[nome] as Vector3))
-	# Respiração no peito: expande mais na largura que na frente.
+	# Respiração no peito: no repouso expande mais na largura
+	# (abdominal); no esforço vira torácica — frente sobe mais,
+	# sincronizada com os ombros. O aperto do abraço comprime.
 	if _ossos.has("tronco"):
-		var esc_resp: float = 1.0 + 0.019 * respirar \
-			+ _p_falando * 0.006 * sin(_tempo * 2.2 + _fase_ind)
+		var esforco_esc: float = clampf(corrida + 0.7 * _ofego,
+			0.0, 1.0)
+		var esc_x: float = 1.0 + (0.019 - 0.008 * esforco_esc) \
+			* respirar + _p_falando * 0.006 \
+			* sin(_tempo * 2.2 + _fase_ind) - _compressao_peito
+		var esc_z: float = 1.0 + (0.013 + 0.016 * esforco_esc) \
+			* respirar - _compressao_peito * 0.7
 		_esqueleto.set_bone_pose_scale(int(_ossos["tronco"]),
-			Vector3(esc_resp, 1.0, 1.0 + (esc_resp - 1.0) * 0.75))
+			Vector3(esc_x, 1.0, esc_z))
 	# Dedos: relaxados em cascata (ver _fechar_dedos), fecham
 	# carregando/escalando/celular; cansado abre mais a mão.
 	var fechar: float = 0.085 + 0.04 * sin(_tempo * 0.9 + _fase_ind) \
@@ -3070,6 +3366,56 @@ func _aplicar_gesto_diretor(tipo: String, t: float, dur: float,
 	var env: float = smoothstep(0.0, 0.36, kd) \
 		* smoothstep(1.0, 0.64, kd) * peso
 	match tipo:
+		"nega":
+			# Negação: cabeça oscila em yaw 2x e pouco, amplitude
+			# caindo; tronco quase não acompanha (é a cabeça que diz).
+			var onda_nega: float = sin(kd * TAU * 2.25) \
+				* smoothstep(0.0, 0.12, kd) \
+				* (1.0 - smoothstep(0.78, 1.0, kd)) * peso
+			e["cabeca_yaw"] = float(e["cabeca_yaw"]) + 0.36 * onda_nega
+			e["cabeca_pitch"] = float(e["cabeca_pitch"]) + 0.03 * env
+			e["tronco"] = (e["tronco"] as Vector3) \
+				+ Vector3(0.0, 0.03 * onda_nega, 0.0)
+		"afirma":
+			# Afirmação: dois acenos de pitch, o segundo menor.
+			var aceno: float = pow(maxf(sin(kd * TAU * 1.5), 0.0),
+				1.5) * (1.0 - 0.35 * kd) \
+				* smoothstep(0.0, 0.10, kd) \
+				* (1.0 - smoothstep(0.85, 1.0, kd)) * peso
+			e["cabeca_pitch"] = float(e["cabeca_pitch"]) + 0.20 * aceno
+			e["tronco"] = (e["tronco"] as Vector3) \
+				+ Vector3(0.03 * aceno, 0.0, 0.0)
+		"encolhe_ombros":
+			e["omb_e"] = (e["omb_e"] as Vector3).lerp(
+				Vector3(-0.02, 0, -0.44), env)
+			e["omb_d"] = (e["omb_d"] as Vector3).lerp(
+				Vector3(-0.02, 0, 0.44), env)
+			e["cot_e"] = (e["cot_e"] as Vector3).lerp(
+				Vector3(-0.60, 0, 0), env)
+			e["cot_d"] = (e["cot_d"] as Vector3).lerp(
+				Vector3(-0.60, 0, 0), env)
+			e["cabeca_pitch"] = float(e["cabeca_pitch"]) + 0.10 * env
+			e["tronco"] = (e["tronco"] as Vector3) \
+				+ Vector3(0.05 * env, 0, 0)
+		"apoia_parede_d", "apoia_parede_e":
+			# Apoiar a mão na parede/mesa ao parar: braço estende
+			# pro apoio, tronco inclina pra ele e o peso transfere
+			# (raiz desloca) — não é só levantar o braço no ar.
+			var lado_ap: float = 1.0 if tipo == "apoia_parede_d" else -1.0
+			var chave_omb: String = "omb_d" if lado_ap > 0.0 else "omb_e"
+			var chave_cot: String = "cot_d" if lado_ap > 0.0 else "cot_e"
+			e[chave_omb] = (e[chave_omb] as Vector3).lerp(
+				Vector3(-0.15, 0, lado_ap * 1.05), env)
+			e[chave_cot] = (e[chave_cot] as Vector3).lerp(
+				Vector3(-0.12, 0, 0), env)
+			e["tronco"] = (e["tronco"] as Vector3) \
+				+ Vector3(0.04 * env, -lado_ap * 0.08 * env,
+					lado_ap * 0.13 * env)
+			e["raiz_x"] = float(e.get("raiz_x", 0.0)) \
+				+ lado_ap * 0.045 * env
+			e["raiz_y"] = float(e["raiz_y"]) - 0.012 * env
+			e["cabeca_yaw"] = float(e["cabeca_yaw"]) \
+				+ lado_ap * 0.22 * env
 		"apoia_maos":
 			# Cotovelos relaxam junto ao tronco; punhos descem sem travar
 			# os ombros, sugerindo mãos pousadas perto da borda da mesa.
@@ -3170,26 +3516,49 @@ func _aplicar_gesto_diretor(tipo: String, t: float, dur: float,
 ## Toques finos no ecrã: dois dedos alternam pressão, sem
 ## animar a mão inteira nem competir com a pose do pulso.
 func _animar_toques_dedos(lado: int, intensidade: float) -> void:
+	# Polegar rola a tela (varredura) e para pra ler, em eventos
+	# irregulares — o toque senoidal contínuo de antes lia robô
+	# tamborilando. A leitura avança _scroll_leitura (olhar desce).
 	var sufixo: String = "_d" if lado == 1 else "_e"
 	var sinal: float = -1.0 if lado == 1 else 1.0
-	var ciclo: float = fposmod(_tempo * 2.7 + _fase_ind, TAU)
-	var toque_polegar: float = pow(maxf(0.0, sin(ciclo)), 5.0) * intensidade
-	var toque_indice: float = pow(maxf(0.0, sin(ciclo + 2.1)), 7.0) * intensidade
+	var dt_s: float = clampf(_tempo - _scroll_ultimo, 0.0, 0.1)
+	_scroll_ultimo = _tempo
+	if _scroll_ativo:
+		_scroll_k += dt_s / 0.38
+		_scroll_leitura = lerpf(_scroll_leitura, 0.0,
+			1.0 - exp(-dt_s * 9.0))
+		if _scroll_k >= 1.0:
+			_scroll_ativo = false
+			_scroll_k = 0.0
+			_scroll_pausa = _rng.randf_range(0.9, 2.2)
+	else:
+		_scroll_pausa -= dt_s
+		_scroll_leitura = clampf(_scroll_leitura + dt_s * 0.45,
+			0.0, 1.0)
+		if _scroll_pausa <= 0.0:
+			_scroll_ativo = true
+			_scroll_k = 0.0
+	var arrasto: float = smoothstep(0.0, 1.0, _scroll_k) \
+		if _scroll_ativo else 0.0
 	var polegar: String = "polegar" + sufixo
 	var indicador: String = "indicador" + sufixo
 	if _ossos.has(polegar):
 		_esqueleto.set_bone_pose_rotation(int(_ossos[polegar]),
-			Quaternion.from_euler(Vector3(0, 0.10 * toque_polegar,
-				sinal * (0.28 + 0.34 * toque_polegar))))
+			Quaternion.from_euler(Vector3(0,
+				0.10 * arrasto * intensidade,
+				sinal * (0.15 + 0.70 * arrasto) * intensidade
+					+ sinal * 0.15 * (1.0 - intensidade))))
 	if _ossos.has(indicador):
+		# Indicador segura a lateral, micro-ajuste ao rolar.
 		_esqueleto.set_bone_pose_rotation(int(_ossos[indicador]),
-			Quaternion.from_euler(Vector3(0, -0.025 * toque_indice,
-				sinal * (0.30 + 0.22 * toque_indice))))
+			Quaternion.from_euler(Vector3(0,
+				-0.025 * arrasto,
+				sinal * (0.30 + 0.10 * arrasto) * intensidade)))
 	var meio_indice: String = indicador + "_meio"
 	if _ossos.has(meio_indice):
 		_esqueleto.set_bone_pose_rotation(int(_ossos[meio_indice]),
 			Quaternion.from_euler(Vector3(0, 0,
-				sinal * (0.18 + 0.16 * toque_indice))))
+				sinal * (0.18 + 0.08 * arrasto) * intensidade)))
 
 
 func _fechar_dedos(k: float, k_e: float = -1.0) -> void:

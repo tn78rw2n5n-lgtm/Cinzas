@@ -646,3 +646,22 @@ otimizacao-medicoes, qa).
   confirma; cabelo ainda camada sólida no close extremo; voz é
   sintética provisória, não dublagem; draws sobem com o volume de
   cenário pedido (medições em docs/otimizacao-medicoes.md).
+
+## Mais 52 atualizações reais (2026-12-23)
+
+Segunda rodada pedida pelo autor ("quero mais 50 melhorias"),
+sem repetir as 77 anteriores e sem tocar no roteiro. Lista
+numerada completa em `docs/atualizacoes-50b.md`: rostos/corpos
+(assimetria, orelha, nariz, dentes, expressão, sacada, piscar
+corrigido, unhas, mãos vivas, costeleta), animações (virar com
+passos, degrau, respiração, mastigação, beber em goles, celular,
+abraço com compressão, cadeira, porta com peso, nega/afirma,
+encolher ombros, esfregar antebraço, apoiar na parede), casa
+(desgaste, vidros/poeira, sombra de contato, geladeira/fogão/pia,
+guarda-roupa, escrivaninha, espelho, corrente, infiltração,
+rede no quintal) e áudio/câmera/HUD/performance (chuva na telha,
+rangido de móvel, colher no prato, enquadramento cinematográfico,
+teto baixo, reduzir tremor, vibração por evento, economia de
+tela na pausa, legenda adaptativa, metadados de checkpoint,
+LOD da casa, pool de poeira). QAs novos `qa_50b_*` verdes;
+FPS/calor/visual final só o iPhone 13 confirma.

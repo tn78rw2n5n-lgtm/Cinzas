@@ -209,6 +209,8 @@ var _candidatos_lod: Array[Dictionary] = []   # idem
 var _memo_personagem: Dictionary = {}         # nó -> bool, por auditoria
 var _setores_por_no: Dictionary = {}          # dedup O(1) no registro
 var _feixes: Array[Dictionary] = []          # {no, material, comprimento}
+var _objetos_casa: Array[Dictionary] = []    # {no, corte} LOD da casa
+var _pool_poeira_casa: Pool
 var _textura_particula: ImageTexture         # radial suave, gerada 1x
 # Ligação áudio (Frente V): nós do audio_sintetico filhos da raiz,
 # achados preguiçosamente e cacheados (inválido = procura de novo).
@@ -258,6 +260,7 @@ func definir_nivel(nivel: int) -> void:
 
 func _aplicar_nivel(nivel: int) -> void:
 	_nivel = clampi(nivel, 0, 2)
+	_aplicar_objetos_casa()  # barato e vale mesmo antes do iniciar()
 	if not _iniciado:
 		return
 	_aplicar_sombras()
@@ -403,6 +406,79 @@ func definir_modo_interior(modo: int) -> void:
 ## Decorativo extra pro sistema de setores (além dos grupos conhecidos).
 func registrar_decorativo(no: Node3D) -> void:
 	_registrar_setor(no)
+
+
+## LOD de objeto pequeno da casa (livro, copo, enfeite, utensilio):
+## some alem de `distancia_corte` (escalada pelo nivel: Baixa corta
+## antes) com margem de 18% — a margem e a histerese do motor, sem
+## piscar na fronteira ao andar pelo comodo. Objeto grande/estrutural
+## NAO entra aqui (parede/movel continua sempre). Integracao: quem
+## monta a casa registra os detalhes pequenos com corte ~6-10 m.
+## Retorna quantos objetos estao registrados.
+func registrar_objeto_casa(no: GeometryInstance3D,
+		distancia_corte: float = 8.0) -> int:
+	if no == null:
+		return _objetos_casa.size()
+	for entrada: Dictionary in _objetos_casa:
+		if entrada["no"] == no:
+			entrada["corte"] = maxf(distancia_corte, 1.0)
+			_aplicar_objetos_casa()
+			return _objetos_casa.size()
+	_objetos_casa.append({"no": no,
+		"corte": maxf(distancia_corte, 1.0)})
+	_aplicar_objetos_casa()
+	return _objetos_casa.size()
+
+
+func _aplicar_objetos_casa() -> void:
+	# Fator por nivel: detalhe pequeno e o primeiro a ceder na Baixa.
+	var fator: float = [0.55, 0.8, 1.0][_nivel]
+	_objetos_casa = _objetos_casa.filter(
+		func(e: Dictionary) -> bool: return is_instance_valid(e["no"]))
+	for entrada: Dictionary in _objetos_casa:
+		var no := entrada["no"] as GeometryInstance3D
+		var corte: float = float(entrada["corte"]) * fator
+		no.visibility_range_end = corte
+		no.visibility_range_end_margin = corte * 0.18
+		no.visibility_range_fade_mode = \
+			GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
+
+
+func objetos_casa_registrados() -> int:
+	return _objetos_casa.size()
+
+
+## Pool de rajadas de poeira da casa (sentar no sofa, mexer em
+## caixa, bater tapete): sistemas pequenos pre-aquecidos e reusados,
+## sem alocar GPUParticles no gesto. obter posiciona e dispara;
+## devolver apaga e recicla. Integracao: encenacao chama
+## obter_poeira_casa(pos) e devolve apos ~1 s (ou no fim do gesto).
+func criar_pool_poeira_casa(maximo: int = 6) -> Pool:
+	if _pool_poeira_casa != null:
+		return _pool_poeira_casa
+	_pool_poeira_casa = criar_pool("poeira_casa", func() -> Node:
+		var efeito: GPUParticles3D = criar_efeito("poeira", null, true)
+		efeito.amount = 18  # rajada domestica, nao nuvem de rua
+		efeito.lifetime = 1.1
+		return efeito, maxi(maximo, 1))
+	_pool_poeira_casa.preaquecer(mini(maxi(maximo, 1), 4))
+	return _pool_poeira_casa
+
+
+func obter_poeira_casa(posicao: Vector3) -> GPUParticles3D:
+	var pool: Pool = criar_pool_poeira_casa()
+	var efeito := pool.obter() as GPUParticles3D
+	if efeito == null:
+		return null
+	efeito.global_position = posicao
+	efeito.restart()
+	return efeito
+
+
+func devolver_poeira_casa(efeito: GPUParticles3D) -> bool:
+	if _pool_poeira_casa == null or efeito == null:
+		return false
+	return _pool_poeira_casa.devolver(efeito)
 
 
 ## O que a auditoria fez (pra log/coordenador conferir).

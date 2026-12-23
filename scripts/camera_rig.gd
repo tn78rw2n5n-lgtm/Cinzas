@@ -48,6 +48,20 @@ var _pitch: float = -0.14
 var _yaw_alvo: float = 0.0
 var _pitch_alvo: float = -0.14
 var _tempo_tremor: float = 0.0
+# Enquadramento cinematografico (dialogo/cutscene na casa): desloca
+# a camera pro lado (regra dos tercos, sujeito fora do centro) com
+# respiracao lenta de +-1,2 cm. Entra/sai suave; desligado = posicao
+# aprovada exata. Reduzir tremor (Config) zera a respiracao.
+var _cine_ativo: bool = false
+var _cine_lado: float = 1.0
+var _cine_peso: float = 0.0
+var _tempo_cine: float = 0.0
+const CINE_DESLOCAMENTO: float = 0.28
+const CINE_RESPIRACAO: float = 0.012
+# Teto do comodo (casa): Y de mundo que a camera nao pode passar.
+# -INF = sem teto (rua). Quem monta a cena informa por comodo.
+var _teto_y: float = -INF
+const TETO_FOLGA: float = 0.25
 var _alvo_tem_tremor: bool = false
 var _alvo_conhecido: Node3D
 var _arrastando_mouse: bool = false
@@ -115,6 +129,26 @@ func definir_yaw(yaw: float) -> void:
 		rotation = Vector3(_pitch, _yaw, 0.0)
 
 
+## Liga/desliga o enquadramento cinematografico. `lado` -1/+1 escolhe
+## de que lado o sujeito fica fora do centro. Integracao: diretor de
+## cutscene/dialogo chama (true, lado) ao entrar e (false) ao sair.
+func definir_enquadramento_cinematografico(ativo: bool,
+		lado: float = 1.0) -> void:
+	_cine_ativo = ativo
+	_cine_lado = -1.0 if lado < 0.0 else 1.0
+
+
+func peso_cinematografico() -> float:
+	return _cine_peso
+
+
+## Informa o teto do comodo atual (Y de mundo); INF/-INF limpa.
+## Com teto baixo o pitch que levantaria a camera pra dentro do
+## forro e limitado e a posicao final nunca passa de teto-folga.
+func definir_teto(y_mundo: float) -> void:
+	_teto_y = y_mundo if is_finite(y_mundo) else -INF
+
+
 func _unhandled_input(event: InputEvent) -> void:
 	# Durante cutscene a camera atual e a do diretor: arraste na
 	# tela nao pode girar o rig escondido e devolver o gameplay
@@ -174,7 +208,20 @@ func _process(delta: float) -> void:
 			_yaw = _yaw_alvo
 		if absf(_pitch - _pitch_alvo) < 0.0001:
 			_pitch = _pitch_alvo
+	if _teto_y > -INF:
+		# Pitch minimo (camera mais alta) que o teto permite com o
+		# braco atual: altura = ancora - sin(pitch)*comprimento.
+		var sobra: float = (_teto_y - TETO_FOLGA) - global_position.y
+		var pitch_min: float = -asin(clampf(
+			sobra / maxf(_comprimento, 0.2), -1.0, 1.0))
+		_pitch = maxf(_pitch, pitch_min)
+		_pitch_alvo = maxf(_pitch_alvo, pitch_min)
 	rotation = Vector3(_pitch, _yaw, 0.0)
+	# Peso cinematografico entra/sai em ~0,8 s, sem salto de posicao.
+	var cine_alvo: float = 1.0 if _cine_ativo else 0.0
+	if _cine_peso != cine_alvo:
+		_cine_peso = move_toward(_cine_peso, cine_alvo, delta * 1.25)
+	_tempo_cine += delta
 	# Colisão: encurta rápido (não clipa na parede), alonga suave
 	# (recuperação sem estalo quando sai do canto).
 	var desejado: float = clampf(_braco.get_hit_length(),
@@ -189,7 +236,18 @@ func _process(delta: float) -> void:
 		# teto antigo de 18ms deixá-la ~3x mais lenta (slow-motion).
 		_comprimento = lerpf(_comprimento, desejado,
 			1.0 - exp(-minf(delta, 0.05) * 3.2))
-	_camera.position = Vector3(0.0, 0.0, _comprimento)
+	var respiro: float = 0.0
+	if _cine_peso > 0.001 and not Config.reduzir_tremor:
+		respiro = sin(_tempo_cine * TAU * 0.22) * CINE_RESPIRACAO
+	_camera.position = Vector3(
+		CINE_DESLOCAMENTO * _cine_lado * _cine_peso,
+		respiro * _cine_peso, _comprimento)
+	if _teto_y > -INF and _camera.global_position.y > _teto_y - TETO_FOLGA:
+		# Ultima linha: desce a camera (local Y ~ mundo Y / cos pitch)
+		# em vez de entrar no forro; direcao do olhar nao muda.
+		var excesso: float = _camera.global_position.y \
+			- (_teto_y - TETO_FOLGA)
+		_camera.position.y -= excesso / maxf(cos(_pitch), 0.5)
 	_aplicar_tremor(delta)
 	# Espaco livre comprovado pelo braco (hit = braco cheio) com a
 	# ancora assentada no alvo: a esfera ja varreu esse caminho,
@@ -197,6 +255,7 @@ func _process(delta: float) -> void:
 	# duvida (parede perto, ancora atrasada, encurtando) varre.
 	if desejado >= COMPRIMENTO_BRACO - 0.001 \
 			and _comprimento >= COMPRIMENTO_BRACO - 0.001 \
+			and _cine_peso < 0.001 \
 			and global_position.distance_squared_to(destino) < 0.0004:
 		varreduras_evitadas += 1
 	else:
@@ -213,6 +272,8 @@ func _aplicar_tremor(delta: float) -> void:
 			and alvo.has_method("definir_multiplicadores_sistemas")
 	var tremor: float = float(alvo.get("tremor_atual")) \
 		if _alvo_tem_tremor else 0.0
+	if Config.reduzir_tremor:
+		tremor *= 0.2  # acessibilidade: sintoma presente, sem enjoo
 	if tremor < 0.001:
 		if _camera.rotation != Vector3.ZERO:
 			_camera.rotation = Vector3.ZERO
@@ -258,4 +319,5 @@ func _varredura_final() -> void:
 	# fracoes[0] = até onde a esfera vai sem tocar; encosta sem entrar.
 	var segura: float = maxf(fracoes[0] * movimento.length(), COMPRIMENTO_MINIMO * 0.5)
 	_comprimento = minf(_comprimento, segura)
-	_camera.position = Vector3(0.0, 0.0, _comprimento)
+	# Mantem deslocamento cinematografico/respiro ja aplicados.
+	_camera.position.z = _comprimento
