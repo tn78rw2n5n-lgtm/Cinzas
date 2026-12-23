@@ -2274,8 +2274,14 @@ func _animar(delta_bruto: float) -> void:
 	pose["ombro_d"] = omb_d
 	pose["cotovelo_e"] = cot_e
 	pose["cotovelo_d"] = cot_d
-	pose["pulso_e"] = Vector3(pulso_e_x, 0, -0.07 * idle_k)
-	pose["pulso_d"] = Vector3(pulso_d_x, 0, 0.07 * idle_k)
+	# Sentado: pulso gira p/ palma sobre a coxa (antes palma p/ cima,
+	# mao espalmada no print do sofa).
+	pulso_e_x = lerpf(pulso_e_x, -0.35, _p_sentado)
+	pulso_d_x = lerpf(pulso_d_x, -0.35, _p_sentado)
+	pose["pulso_e"] = Vector3(pulso_e_x, 0,
+		-0.07 * idle_k + 0.85 * _p_sentado)
+	pose["pulso_d"] = Vector3(pulso_d_x, 0,
+		0.07 * idle_k - 0.85 * _p_sentado)
 
 	# ---- Camada contaminado/cansaço/dor/morte sobre a pose montada.
 	if _cont_peso > 0.001 or _p_dor > 0.001 or _caido > 0.001:

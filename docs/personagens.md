@@ -525,3 +525,29 @@ não mira: disparo continua resolvido pelo gameplay como antes.
   entrar — opções esperadas: 1,75 m, cacheado, óculos, cavanhaque.
 - Veredito final é do aparelho: capturas Xvfb (llvmpipe) validam
   forma/cor/identidade, não FPS/calor nem a luz exata do Xogot.
+
+## Rodada casa+corpos (prints 22/12 23:45)
+
+- **Fronteira sem dente de serra**: zona dura por vértice + shader
+  flat desenhava serrilhado em nuca/ombro/cintura. O conversor agora
+  grava (zona, zona2, mistura) por vértice; o shader mistura só a
+  fronteira (~1 anel). Gola/ombro/costas forçados por geometria
+  (pescoço = cilindro central), orelha pele, gola da camisa como
+  anel no tronco.
+- **Rosto legível**: albedo de pele/cabelo das identidades clareado
+  (Marquise castanho, não massa preta), fill de rosto da mesa/sala
+  mais forte e do lado da câmera (`luz_rebote_familia.tscn`), íris
+  castanho-esverdeada p/ Marley/Marquise, peças do olho recuadas
+  (bits flutuando no perfil), óculos do Kaick encostados.
+- **Cabelo com volume**: calota paramétrica sobre o crânio (franja
+  irregular, laterais curtas, nuca baixa, cachos por deslocamento,
+  mechas claras por vértice — referência nova do Marley), comprido
+  da Marquise mais fino. Colar fino com pingente no Marley, sem logo.
+- **Mãos**: modelo encolhido além do pulso no conversor (×0,90/×0,92)
+  e pulso sentado girado p/ palma sobre a coxa.
+- **Casa**: mesinha rosa saiu do primeiro plano (atrás do braço do
+  sofá, tint madeira) e almofadas foram p/ as pontas/encosto, sem
+  atravessar a perna.
+- Limites: semelhança fina continua aproximação sobre modelo genérico
+  (sem escultura dos rostos); cabelo é calota com forma, não fios;
+  mãos seguem o ponto fraco do modelo. Veredito é do iPhone 13.

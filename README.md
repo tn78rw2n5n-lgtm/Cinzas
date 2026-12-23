@@ -118,6 +118,11 @@ Farolândia.
   médio/distante **~19,5 mil tris**, longe **~4,2–4,6 mil** + proxy
   de sombra. Qualidade percebida acima de contagem, com orçamento por
   qualidade (Baixa 0, Média 1, Alta 2) — o Marley é sempre o primeiro.
+  Rodada 22/12 23:45 (casa+corpos): fronteira pele/camisa/cabelo sem
+  serrilhado (mistura de zona por vértice), rosto legível com fill,
+  cabelo com volume/mechas, gola e colar do Marley, mãos menores,
+  mesinha/almofadas fora do enquadramento do sofá — ver
+  `docs/personagens.md`.
 - **Detalhe onde o olho vai** (passada final de polimento, a pedido do
   autor: usar bem os ~146 mil polígonos pra parecer gente de verdade,
   não bloco mais liso): rosto com íris natural (sem neon), anel

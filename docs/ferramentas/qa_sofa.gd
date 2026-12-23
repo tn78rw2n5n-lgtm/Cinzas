@@ -68,6 +68,12 @@ func _ready() -> void:
 	await _frames(8); await _capturar("sofa_marley_close")
 	cam.position = Vector3(3.85, 1.45, 4.4); cam.look_at(Vector3(3.85, 1.0, 0))
 	await _frames(8); await _capturar("familia_npcs")
+	# Enquadramentos dos prints 23:45: nuca de costas no sofa e
+	# Marquise/Josias de perto (rosto legivel, ombro, cabelo).
+	cam.position = Vector3(0.35, 1.62, -1.55); cam.look_at(Vector3(0, 1.32, 0))
+	await _frames(8); await _capturar("sofa_marley_costas")
+	cam.position = Vector3(3.5, 1.5, 1.9); cam.look_at(Vector3(3.5, 1.32, 0))
+	await _frames(8); await _capturar("marquise_josias_close")
 	print("QA_SOFA ok")
 	get_tree().quit(0)
 func _frames(n: int) -> void:

@@ -139,9 +139,20 @@ def build(name,path,sexo):
         W[mn,2]=soma*t; W[mn,1]=soma*(1-t)
     # Limpeza: braco nao puxa calca/quadril e perna nao puxa tronco
     # (aba azul esticada ate a mao nas capturas).
-    W[(y<1.02)&(np.abs(x)<0.24),3:9]=0
+    W[(y<1.06)&(np.abs(x)<0.38),3:9]=0
     W[y>1.06,9:15]=0
     W=np.maximum(W,0); W/=np.maximum(W.sum(1,keepdims=True),1e-9)
+    # Maos do modelo sao grandes/espalmadas no print: encolhe o que
+    # esta alem do pulso (comprimento x0.90, largura x0.92) antes do
+    # bake; pesos/juntas dos dedos acompanham o suficiente.
+    for s,suf in [(-1,'e'),(1,'d')]:
+        C=J[f'pulso_{suf}']; B=J[f'cotovelo_{suf}']
+        hd=(C-B)/np.linalg.norm(C-B); rel=p-C; along=rel@hd
+        mh=(p[:,0]*s>torso_w)&(along>0.015)&(along<0.26)&(p[:,1]<1.06)
+        if mh.any():
+            perp=rel[mh]-np.outer(along[mh],hd)
+            p[mh]=C+np.outer(along[mh]*0.90,hd)+perp*0.92
+    x,y,z=p[:,0],p[:,1],p[:,2]
     # assar A-pose -> bracos ao lado (rotacao em z ao redor do ombro)
     ang=0.24 if sexo=="m" else 0.18
     p2=p.copy(); n2=n.copy()
@@ -203,9 +214,29 @@ def build(name,path,sexo):
         zona[(y>1.50)&(np.abs(x)<0.085)]=0  # pescoco/rosto
         zona[(y>1.58)&(lum<0.25)&((z<0.05)|(y>1.78)|(np.abs(x)>0.065))]=3
         zona[(y>1.56)&(y<1.72)&(np.abs(x)<0.07)&(z>0.03)]=0
+    # Fronteiras forcadas por geometria (print 23:45: nuca com pele
+    # serrilhada invadindo a camisa e ombro da Marquise rasgado).
+    # Pescoco e um cilindro central; fora dele, ombro/costas e roupa.
+    if sexo=='m':
+        zona[(y>1.02)&(y<1.58)&(z<-0.035)&(np.abs(x)<0.30)]=1
+        zona[(y>1.36)&(y<1.58)&(np.abs(x)>0.055)&(np.abs(x)<0.34)&(lum<0.50)]=1
+        zona[(y>1.44)&(y<1.58)&(z>0.02)&(np.abs(x)>0.04)&(np.abs(x)<0.18)&(lum<0.50)]=1
+        zona[(y>1.50)&(y<1.68)&(np.abs(x)<0.05)&(np.abs(z)<0.075)]=0
+        zona[(y>1.60)&(z<-0.02)&(lum<0.30)]=3
+        zona[(y>1.56)&(y<1.80)&(z>0.045)&(np.abs(x)<0.075)]=0
+        zona[(np.abs(x)>0.078)&(y>1.66)&(y<1.78)&(z>-0.015)&(z<0.055)]=0  # orelha
+    else:
+        zona[(y>0.98)&(y<1.54)&((np.abs(x)>0.07)|(z<-0.04))]=1
+        zona[(y>1.34)&(y<1.56)&(np.abs(x)>0.065)]=1
+        zona[(y>1.42)&(y<1.56)&(z>0.02)&(np.abs(x)>0.038)&(np.abs(x)<0.16)]=1
+        zona[(y>1.48)&(y<1.68)&(np.abs(x)<0.048)&(np.abs(z)<0.07)]=0
+        zona[(np.abs(x)>=0.31)&(y<1.02)]=0
+        zona[(y>1.58)&(z<-0.02)&(lum<0.30)]=3
+        zona[(y>1.56)&(y<1.80)&(z>0.045)&(np.abs(x)<0.072)]=0
+        zona[(np.abs(x)>0.074)&(y>1.65)&(y<1.77)&(z>-0.015)&(z<0.05)]=0
     # Suaviza fronteira de zona por maioria dos vizinhos (linha do
     # cabelo/gola em zig-zag e triangulo solto preto no braco).
-    for _ in range(2):
+    for _ in range(1):
         nova=zona.copy()
         for i in range(N):
             if adj[i]:
@@ -250,6 +281,25 @@ def build(name,path,sexo):
         return out
     lp,ln_,luv=agg(p),agg(n),agg(uv)
     ln_/=np.maximum(np.linalg.norm(ln_,axis=1,keepdims=True),1e-9)
+    # Feather de fronteira: cada vertice guarda (zona, zona2, mistura).
+    # Zona dura por vertice + flat no shader = dente de serra em toda
+    # fronteira (nuca/ombro/cintura). Vertice de fronteira mistura
+    # com a zona vizinha; o shader interpola so a mistura.
+    def feather(zz,tt):
+        nn=len(zz); adjz=[[] for _ in range(nn)]
+        for a,b,c in tt:
+            adjz[a]+=[b,c]; adjz[b]+=[a,c]; adjz[c]+=[a,b]
+        out=np.zeros((nn,3),dtype=np.uint8); out[:,0]=zz; out[:,1]=zz
+        for i in range(nn):
+            if not adjz[i]: continue
+            cont=np.bincount(zz[adjz[i]],minlength=5).astype(np.float64)
+            cont[zz[i]]=0
+            if cont.max()>0:
+                out[i,1]=int(cont.argmax())
+                frac=cont.max()/len(adjz[i])
+                out[i,2]=int(round(255*np.clip(0.10+0.42*frac,0.10,0.36)))
+        return out
+    zona_f=feather(zona,tris)
     lz=np.zeros(nv,dtype=np.uint8)
     for i in range(nv):
         m=inv==i; lz[i]=np.bincount(zona[m],minlength=5).argmax()
@@ -269,8 +319,8 @@ def build(name,path,sexo):
     modelo={'sexo':sexo,'altura_base':1.9,
       'juntas':{k:[round(float(c),4) for c in v] for k,v in J.items()},
       'landmarks':lm,'base_zonas':base,
-      'perto':pack(p,n,uv,idx,zona,order,pesos),
-      'longe':pack(lp,ln_,luv,lt.ravel(),lz,lo,lpes),
+      'perto':pack(p,n,uv,idx,zona_f,order,pesos),
+      'longe':pack(lp,ln_,luv,lt.ravel(),feather(lz,lt),lo,lpes),
       'texturas':{'difusa':tex(imgs['diffuse'],2048,85),'normal':tex(imgs['normal'],1024,80),'orm':tex(imgs['orm'],512,80)}}
     print(name,'verts',N,'tris',len(idx)//3,'longe tris',len(lt),'zonas',np.bincount(zona,minlength=5),'base',base)
     print(' juntas pulso_e',J['pulso_e'],'cotovelo_e',J['cotovelo_e'])

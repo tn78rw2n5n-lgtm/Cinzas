@@ -3,17 +3,17 @@
 [node name="LuzReboteFamilia" type="Node3D"]
 
 [node name="ReboteRostoMesa" type="OmniLight3D" parent="."]
-position = Vector3(1.55, 1.65, -11.95)
+position = Vector3(1.30, 1.78, -12.55)
 light_color = Color(1, 0.9, 0.8, 1)
-light_energy = 0.34
-omni_range = 3.6
-omni_attenuation = 1.5
+light_energy = 0.62
+omni_range = 4.4
+omni_attenuation = 1.35
 shadow_enabled = false
 
 [node name="ReboteSala" type="OmniLight3D" parent="."]
-position = Vector3(-1.1, 1.6, -8.5)
+position = Vector3(-0.85, 1.72, -8.3)
 light_color = Color(1, 0.9, 0.8, 1)
-light_energy = 0.34
-omni_range = 3.6
-omni_attenuation = 1.5
+light_energy = 0.55
+omni_range = 4.2
+omni_attenuation = 1.35
 shadow_enabled = false

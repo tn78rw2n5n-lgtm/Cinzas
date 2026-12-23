@@ -3648,12 +3648,15 @@ func _decoracao_casa_extra() -> void:
 		{"cor": Color(0.74, 0.62, 0.5), "colisao": Vector3(1.15, 1.15, 0.6),
 		"fallback_tam": Vector3(1.19, 1.18, 0.62),
 		"fallback_cor": Color(0.8, 0.76, 0.68)})
-	C.modelo_cc0(self, "mesinha", "MesinhaSofa", Vector3(-1.45, 0.02, -9.35),
-		Vector3(0, -12, 0), Vector3.ONE * 0.95,
-		{"cor": Color(0.92, 0.88, 0.84), "colisao": Vector3(0.52, 0.52, 0.42),
+	# Mesinha atras do braco leste do sofa, tint madeira: no lugar
+	# antigo (-1,45/-9,35, tint quase branco sobre textura rosa)
+	# virava o objeto rosa gigante em primeiro plano do print 23:45.
+	C.modelo_cc0(self, "mesinha", "MesinhaSofa", Vector3(-1.32, 0.02, -10.18),
+		Vector3(0, -12, 0), Vector3.ONE * 0.85,
+		{"cor": Color(0.66, 0.50, 0.36), "colisao": Vector3(0.46, 0.46, 0.38),
 		"fallback_tam": Vector3(0.55, 0.55, 0.45),
 		"fallback_cor": Color(0.5, 0.37, 0.24)})
-	C.caixa(self, "LivroMesinha", Vector3(-1.45, 0.56, -9.35),
+	C.caixa(self, "LivroMesinha", Vector3(-1.32, 0.50, -10.18),
 		Vector3(0.3, 0.05, 0.22), Color(0.3, 0.5, 0.38), false,
 		Vector3(0, -24, 0))
 	var cores_livro: Array[Color] = [Color(0.65, 0.3, 0.25), Color(0.25, 0.42, 0.65), Color(0.3, 0.55, 0.35), Color(0.8, 0.62, 0.3), Color(0.5, 0.35, 0.6), Color(0.75, 0.72, 0.65)]

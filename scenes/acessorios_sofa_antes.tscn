@@ -37,16 +37,16 @@ material = SubResource("MatCostura")
 [node name="AcessoriosSofaAntes" type="Node3D"]
 
 [node name="AlmofadaTerracota" type="MeshInstance3D" parent="."]
-position = Vector3(-0.72, 0.6, -0.1)
+position = Vector3(-0.84, 0.58, -0.2)
 rotation_degrees = Vector3(-12, -7, -4)
-scale = Vector3(1, 0.95, 0.42)
+scale = Vector3(0.82, 0.82, 0.38)
 mesh = SubResource("AlmofadaMesh")
 surface_material_override/0 = SubResource("MatTerracota")
 
 [node name="AlmofadaVerde" type="MeshInstance3D" parent="."]
-position = Vector3(0.72, 0.6, -0.1)
+position = Vector3(0.84, 0.58, -0.2)
 rotation_degrees = Vector3(-12, 7, 4)
-scale = Vector3(1, 0.95, 0.42)
+scale = Vector3(0.82, 0.82, 0.38)
 mesh = SubResource("AlmofadaMesh")
 surface_material_override/0 = SubResource("MatVerde")
 
@@ -61,12 +61,12 @@ rotation_degrees = Vector3(0, 4, -3)
 mesh = SubResource("MantaCaidaMesh")
 
 [node name="CosturaAlmofadaTerracota" type="MeshInstance3D" parent="."]
-position = Vector3(-0.72, 0.71, -0.1)
+position = Vector3(-0.84, 0.67, -0.2)
 rotation_degrees = Vector3(-12, -7, -4)
 mesh = SubResource("CosturaMesh")
 
 [node name="CosturaAlmofadaVerde" type="MeshInstance3D" parent="."]
-position = Vector3(0.72, 0.71, -0.1)
+position = Vector3(0.84, 0.67, -0.2)
 rotation_degrees = Vector3(-12, 7, 4)
 mesh = SubResource("CosturaMesh")
 
