@@ -296,7 +296,7 @@ static func conjunto(tipo: String) -> Dictionary:
 	# Potencia de dois (128/96) em vez de 160/112: mipmap+repeat em
 	# NPOT custa banda/cache no TBDR do A15 e a textura e ruido com
 	# tiling — 128 vs 160 nao se percebe a 1 repeticao/1,4m. Baixa: 64.
-	var tamanho: int = 128 if tipo in ["asfalto", "reboco", "concreto", "ceramica", "ciclovia", "pedra_portuguesa", "asfalto_remendado", "madeira", "tecido", "tinta"] else 96
+	var tamanho: int = 128 if tipo in ["asfalto", "reboco", "concreto", "ceramica", "ciclovia", "pedra_portuguesa", "asfalto_remendado", "madeira", "tecido", "tinta", "azulejo", "chita"] else 96
 	if nivel() == 0:
 		tamanho = 64
 	elif nivel() >= 2 and tipo in ["madeira", "tecido", "ceramica", "reboco"]:
@@ -334,7 +334,7 @@ static func conjunto(tipo: String) -> Dictionary:
 				row_aux[k] = col_aux[k]
 			"madeira":
 				row_aux[k] = 1.0 if k % (tamanho / 4) < 2 else 0.0
-			"ceramica":
+			"ceramica", "azulejo":
 				col_aux[k] = 1.0 if k % (tamanho / 4) < 1 else 0.0
 				row_aux[k] = col_aux[k]
 	for y: int in tamanho:
@@ -410,14 +410,14 @@ static func conjunto(tipo: String) -> Dictionary:
 					# granito no guarda-roupa/armario do print.
 					# Variacao mora na escala larga (b/md); o fino
 					# so quebra o brilho.
-					var veio_warp: float = (md - 0.5) * 1.8 + (f - 0.5) * 0.35
+					var veio_warp: float = (md - 0.5) * 1.8 + (f - 0.5) * 0.2
 					var fibra: float = 0.5 + 0.5 * sin((u * 13.0 + veio_warp) * TAU)
 					var fibra_fina: float = 0.5 + 0.5 * sin((u * 41.0 + (b - 0.5) * 2.4) * TAU)
-					var poro_madeira: float = smoothstep(0.82, 0.96, ce) * (0.4 + f * 0.3)
-					var no_madeira: float = smoothstep(0.86, 0.98, b + (md - 0.5) * 0.18)
+					var poro_madeira: float = smoothstep(0.88, 0.98, ce) * (0.25 + f * 0.2)
+					var no_madeira: float = smoothstep(0.9, 0.99, b + (md - 0.5) * 0.18)
 					var veio: float = fibra * 0.85 + fibra_fina * 0.15
-					h = 0.54 + (veio - 0.5) * 0.09 + (f - 0.5) * 0.03 - poro_madeira * 0.02 - no_madeira * 0.07
-					tom = 0.905 + veio * 0.085 + (b - 0.5) * 0.06 - poro_madeira * 0.022 - no_madeira * 0.05
+					h = 0.54 + (veio - 0.5) * 0.05 + (f - 0.5) * 0.015 - poro_madeira * 0.01 - no_madeira * 0.04
+					tom = 0.935 + veio * 0.045 + (b - 0.5) * 0.04 - poro_madeira * 0.012 - no_madeira * 0.03
 					if row_aux[y] > 0.0:  # junta entre tabuas
 						h -= 0.08
 						tom *= 0.9
@@ -474,22 +474,24 @@ static func conjunto(tipo: String) -> Dictionary:
 					var cruzamento: float = urdume * trama_fio
 					var fiapo: float = smoothstep(0.82, 0.98, f + (b - 0.5) * 0.22)
 					var trama: float = 0.5 + cruzamento * 0.32 + urdume * 0.12
-					h = 0.5 + cruzamento * 0.035 + (md - 0.5) * 0.045 + fiapo * 0.012
-					tom = 0.955 + cruzamento * 0.025 + (b - 0.5) * 0.055 - fiapo * 0.018
+					h = 0.5 + cruzamento * 0.02 + (md - 0.5) * 0.03 + fiapo * 0.008
+					tom = 0.968 + cruzamento * 0.014 + (b - 0.5) * 0.04 - fiapo * 0.01
 					rug = 0.94 + trama * 0.06
 				"ceramica":
 					# Esmalte com nuvens tonais suaves, microcasca de laranja,
 					# juntas e raras marcas de uso; placa continua legivel.
 					var rejunte: float = maxf(col_aux[x], row_aux[y])
 					var placa: float = float(((x >> 5) * 7 + (y >> 5) * 13) % 5) / 5.0
-					var trinca: float = smoothstep(0.989, 0.9995, 1.0 - absf(b * 2.0 - 1.0))
-					var esmalte: float = (md - 0.5) * 0.045 + (f - 0.5) * 0.008
-					# Poro raro/fraco: o piso da casa salpicava granito.
-					var poro_esmalte: float = smoothstep(0.96, 0.995, ce) * 0.012
-					h = 0.66 + esmalte * 0.14 - rejunte * 0.12 - trinca * 0.1 - poro_esmalte
-					tom = 0.965 + placa * 0.022 + esmalte - poro_esmalte * 0.45
-					tom = lerpf(tom, 0.86, rejunte)
-					tom *= (1.0 - trinca * 0.28) * (0.96 + 0.07 * smoothstep(0.3, 0.8, md))
+					var trinca: float = smoothstep(0.994, 0.9998, 1.0 - absf(b * 2.0 - 1.0))
+					# Esmalte LISO (frente casa): variacao so na escala
+					# larga e fraca; campo fino fora — era o salpico
+					# tipo granito do piso nos prints.
+					var esmalte: float = (md - 0.5) * 0.02 + (b - 0.5) * 0.012
+					var poro_esmalte: float = smoothstep(0.985, 0.999, ce) * 0.005
+					h = 0.66 + esmalte * 0.06 - rejunte * 0.1 - trinca * 0.06 - poro_esmalte
+					tom = 0.975 + placa * 0.01 + esmalte - poro_esmalte * 0.3
+					tom = lerpf(tom, 0.9, rejunte)
+					tom *= (1.0 - trinca * 0.18) * (0.985 + 0.03 * smoothstep(0.3, 0.8, md))
 					rug = lerpf(0.3 + f * 0.12 + poro_esmalte, 0.92, rejunte)
 				"folhagem":
 					# Massa de folhas: celulas = tufos, variacao verde seca.
@@ -592,6 +594,63 @@ static func conjunto(tipo: String) -> Dictionary:
 					rug = lerpf(0.5 + (f - 0.5) * 0.08, 0.95, ferr_p)
 					rug = lerpf(rug, 0.32, risco_p * (1.0 - ferr_p))
 					met = lerpf(0.0, 0.85, risco_p * (1.0 - ferr_p))
+				"azulejo":
+					# Azulejo de cozinha/banheiro BR (frente casa):
+					# placa 20x20 azul-petroleo gasto com desenho
+					# simples (losango claro) e rejunte claro.
+					# Albedo colorido; cor do material ~branca.
+					var rej_a: float = maxf(col_aux[x], row_aux[y])
+					var placa_a: float = float(((x >> 5) * 3 + (y >> 5) * 7) % 4) / 4.0
+					var lu: float = absf(fmod(u * 4.0, 1.0) - 0.5)
+					var lv: float = absf(fmod(v * 4.0, 1.0) - 0.5)
+					var losango: float = smoothstep(0.3, 0.24, lu + lv)
+					var gasto_a: float = smoothstep(0.62, 0.92, md + (b - 0.5) * 0.3)
+					h = 0.66 - rej_a * 0.1 + losango * 0.012
+					var azul_a: float = 0.34 + placa_a * 0.05 + (b - 0.5) * 0.03
+					cr = lerpf(azul_a * 0.55, 0.82, losango * 0.75)
+					cg = lerpf(azul_a * 0.95, 0.86, losango * 0.75)
+					cb = lerpf(azul_a * 1.05, 0.8, losango * 0.75)
+					cr = lerpf(cr, 0.78, gasto_a * 0.35)
+					cg = lerpf(cg, 0.79, gasto_a * 0.35)
+					cb = lerpf(cb, 0.74, gasto_a * 0.35)
+					cr = lerpf(cr, 0.88, rej_a)
+					cg = lerpf(cg, 0.86, rej_a)
+					cb = lerpf(cb, 0.8, rej_a)
+					rug = lerpf(0.28 + f * 0.08, 0.9, rej_a)
+				"chita":
+					# Chita brasileira (frente casa): fundo creme,
+					# flor vermelha/laranja de miolo amarelo e
+					# folha verde, estampa grande e alegre sem
+					# virar salpico. Albedo colorido.
+					var gu: float = fmod(u * 3.0, 1.0)
+					var gv: float = fmod(v * 3.0, 1.0)
+					var d_flor: float = Vector2(gu - 0.5, gv - 0.5).length()
+					var petala: float = 0.5 + 0.5 * sin(atan2(gv - 0.5, gu - 0.5) * 5.0)
+					var raio_flor: float = 0.2 + petala * 0.09
+					var flor: float = smoothstep(raio_flor, raio_flor - 0.035, d_flor)
+					var miolo: float = smoothstep(0.085, 0.06, d_flor)
+					var d_folha: float = Vector2(gu - 0.06, gv - 0.94).length()
+					var folha: float = smoothstep(0.17, 0.13, d_folha)
+					var trama_c: float = 0.5 + 0.5 * sin(u * 160.0 * TAU) * sin(v * 150.0 * TAU)
+					h = 0.5 + trama_c * 0.012
+					cr = 0.9
+					cg = 0.84
+					cb = 0.7
+					cr = lerpf(cr, 0.24, folha)
+					cg = lerpf(cg, 0.46, folha)
+					cb = lerpf(cb, 0.26, folha)
+					var laranja_f: float = float((int(u * 3.0) + int(v * 3.0)) % 2)
+					cr = lerpf(cr, lerpf(0.72, 0.85, laranja_f), flor)
+					cg = lerpf(cg, lerpf(0.2, 0.42, laranja_f), flor)
+					cb = lerpf(cb, 0.16, flor)
+					cr = lerpf(cr, 0.92, miolo)
+					cg = lerpf(cg, 0.72, miolo)
+					cb = lerpf(cb, 0.2, miolo)
+					var luz_c: float = 0.97 + (b - 0.5) * 0.04
+					cr *= luz_c
+					cg *= luz_c
+					cb *= luz_c
+					rug = 0.95
 				_:  # generico (parede/tecido liso): sujeira suave
 					h = 0.56 + (md - 0.5) * 0.1 + (f - 0.5) * 0.05
 					tom = 0.965 + (b - 0.5) * 0.08 + (f - 0.5) * 0.035
@@ -631,9 +690,12 @@ static func conjunto(tipo: String) -> Dictionary:
 		"madeira":
 			forca = 0.7
 			escala_cavidade = 1.4
-		"ceramica":
-			forca = 0.35
-			escala_cavidade = 0.7
+		"ceramica", "azulejo":
+			forca = 0.3
+			escala_cavidade = 0.55
+		"chita":
+			forca = 0.25
+			escala_cavidade = 0.5
 		"asfalto", "asfalto_remendado":
 			# Frente AW: relevo de agregado sem faiscar no rasante.
 			forca = 0.8
@@ -700,12 +762,12 @@ static func material_superficie(tipo: String, cor: Color, escala_uv: float = 2.0
 	match tipo:
 		"tinta":
 			m.normal_scale = 0.18
-		"ceramica":
+		"ceramica", "azulejo":
+			m.normal_scale = 0.14
+		"reboco", "generico", "tecido", "chita":
 			m.normal_scale = 0.22
-		"reboco", "generico", "tecido":
-			m.normal_scale = 0.3
 		"madeira":
-			m.normal_scale = 0.32
+			m.normal_scale = 0.24
 		"ciclovia", "meio_fio":
 			m.normal_scale = 0.34
 		"faixa_pintura", "metal_pintado":
@@ -730,9 +792,9 @@ static func material_superficie(tipo: String, cor: Color, escala_uv: float = 2.0
 	match tipo:
 		"tinta":
 			m.ao_light_affect = 0.25
-		"reboco", "generico", "tecido":
-			m.ao_light_affect = 0.35
-		"madeira", "ceramica", "ciclovia", "pedra_portuguesa", "meio_fio", "asfalto", "asfalto_remendado", "calcada", "concreto", "telha", "faixa_pintura", "metal_pintado":
+		"reboco", "generico", "tecido", "ceramica", "azulejo", "chita":
+			m.ao_light_affect = 0.3
+		"madeira", "ciclovia", "pedra_portuguesa", "meio_fio", "asfalto", "asfalto_remendado", "calcada", "concreto", "telha", "faixa_pintura", "metal_pintado":
 			m.ao_light_affect = 0.5
 		_:
 			m.ao_light_affect = 0.7

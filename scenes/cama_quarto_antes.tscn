@@ -91,19 +91,19 @@ mesh = SubResource("ColchaMesh")
 
 [node name="DobraLencol" type="MeshInstance3D" parent="."]
 position = Vector3(0, 0.64, -0.22)
-scale = Vector3(0.973, 0.429, 0.172)
+scale = Vector3(0.8, 0.32, 0.16)
 mesh = SubResource("TravesseiroMesh")
 
 [node name="TravesseiroEsquerdo" type="MeshInstance3D" parent="."]
-position = Vector3(-0.33, 0.66, -0.62)
+position = Vector3(-0.34, 0.68, -0.64)
 rotation_degrees = Vector3(-14, -3, 0)
-scale = Vector3(1, 1, 0.78)
+scale = Vector3(0.52, 0.36, 0.58)
 mesh = SubResource("TravesseiroMesh")
 
 [node name="TravesseiroDireito" type="MeshInstance3D" parent="."]
-position = Vector3(0.33, 0.66, -0.62)
+position = Vector3(0.34, 0.68, -0.64)
 rotation_degrees = Vector3(-14, 3, 0)
-scale = Vector3(1, 1, 0.78)
+scale = Vector3(0.52, 0.36, 0.58)
 mesh = SubResource("TravesseiroMesh")
 
 [node name="PeFrontalEsquerdo" type="MeshInstance3D" parent="."]
@@ -125,3 +125,15 @@ mesh = SubResource("PeMesh")
 [node name="TravessaPes" type="MeshInstance3D" parent="."]
 position = Vector3(0, 0.32, 0.99)
 mesh = SubResource("TravessaPesMesh")
+
+[node name="FaixaColcha1" type="MeshInstance3D" parent="."]
+position = Vector3(0, 0.642, 0.72)
+scale = Vector3(0.94, 0.16, 0.1)
+mesh = SubResource("ColchaMesh")
+surface_material_override/0 = SubResource("MatLinho")
+
+[node name="FaixaColcha2" type="MeshInstance3D" parent="."]
+position = Vector3(0, 0.642, 0.08)
+scale = Vector3(0.94, 0.16, 0.05)
+mesh = SubResource("ColchaMesh")
+surface_material_override/0 = SubResource("MatLinho")

@@ -5,11 +5,11 @@ albedo_color = Color(0.68, 0.39, 0.23, 1)
 roughness = 0.98
 
 [sub_resource type="StandardMaterial3D" id="MatVerde"]
-albedo_color = Color(0.36, 0.49, 0.41, 1)
+albedo_color = Color(0.27, 0.39, 0.31, 1)
 roughness = 0.98
 
 [sub_resource type="StandardMaterial3D" id="MatManta"]
-albedo_color = Color(0.46, 0.29, 0.27, 1)
+albedo_color = Color(0.4, 0.26, 0.19, 1)
 roughness = 0.99
 
 [sub_resource type="SphereMesh" id="AlmofadaMesh"]
@@ -37,14 +37,14 @@ material = SubResource("MatCostura")
 [node name="AcessoriosSofaAntes" type="Node3D"]
 
 [node name="AlmofadaTerracota" type="MeshInstance3D" parent="."]
-position = Vector3(-0.84, 0.58, -0.2)
+position = Vector3(-0.95, 0.56, -0.27)
 rotation_degrees = Vector3(-12, -7, -4)
 scale = Vector3(0.82, 0.82, 0.38)
 mesh = SubResource("AlmofadaMesh")
 surface_material_override/0 = SubResource("MatTerracota")
 
 [node name="AlmofadaVerde" type="MeshInstance3D" parent="."]
-position = Vector3(0.84, 0.58, -0.2)
+position = Vector3(0.95, 0.56, -0.27)
 rotation_degrees = Vector3(-12, 7, 4)
 scale = Vector3(0.82, 0.82, 0.38)
 mesh = SubResource("AlmofadaMesh")
@@ -61,12 +61,12 @@ rotation_degrees = Vector3(0, 4, -3)
 mesh = SubResource("MantaCaidaMesh")
 
 [node name="CosturaAlmofadaTerracota" type="MeshInstance3D" parent="."]
-position = Vector3(-0.84, 0.67, -0.2)
+position = Vector3(-0.95, 0.65, -0.27)
 rotation_degrees = Vector3(-12, -7, -4)
 mesh = SubResource("CosturaMesh")
 
 [node name="CosturaAlmofadaVerde" type="MeshInstance3D" parent="."]
-position = Vector3(0.84, 0.67, -0.2)
+position = Vector3(0.95, 0.65, -0.27)
 rotation_degrees = Vector3(-12, 7, 4)
 mesh = SubResource("CosturaMesh")
 

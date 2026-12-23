@@ -215,6 +215,9 @@ var _textura_particula: ImageTexture         # radial suave, gerada 1x
 var _audio_ambiente: Node                    # "AmbienteCidade"
 var _audio_sons: Node                        # "SonsEspaciais"
 var _audio_ducking: bool = false             # último diálogo espelhado
+var _pos_ultima_avaliacao: Vector3 = Vector3.INF
+var _tempo_desde_avaliacao: float = 99.0
+var avaliacoes_evitadas: int = 0  # ticks de setor pulados parado (QA)
 var _audio_zona_farol: bool = false          # alvo na zona do farol
 
 
@@ -295,11 +298,29 @@ func atualizar_agora() -> void:
 	if not _iniciado:
 		return
 	var pos: Vector3 = _posicao_referencia()
+	_pos_ultima_avaliacao = pos
+	_tempo_desde_avaliacao = 0.0
 	_avaliar_interior(pos)
 	_avaliar_setores(pos)
 	_avaliar_sombras_distancia(pos)
 	_aplicar_luzes()
 	atualizar_audio_agora()
+
+
+## Tick periodico (4x/s): parado (cutscene na casa, dialogo, menu
+## sobre o mundo) setor/luz/sombra nao mudam — pular a varredura
+## inteira e so espelhar o audio (ducking muda com o jogador
+## parado!). Forca a cada 2 s pra mudanca externa (era/visible)
+## nao ficar velha; andar 0,35 m reavalia na hora.
+func _atualizar_periodico(delta: float) -> void:
+	_tempo_desde_avaliacao += delta
+	var pos: Vector3 = _posicao_referencia()
+	if _tempo_desde_avaliacao < 2.0 \
+			and pos.distance_squared_to(_pos_ultima_avaliacao) < 0.1225:
+		avaliacoes_evitadas += 1
+		atualizar_audio_agora()
+		return
+	atualizar_agora()
 
 
 ## Registra personagem pro LOD por distância+orçamento. `trocar(lod)` é
@@ -1772,17 +1793,20 @@ func _exit_tree() -> void:
 func _process(delta: float) -> void:
 	if not _iniciado:
 		return
+	# Timers com resto (nao zeram): a FPS baixo o intervalo real
+	# nao escorrega pra 1,5x o nominal a cada tick.
 	_tempo_setor += delta
 	if _tempo_setor >= INTERVALO_SETOR:
-		_tempo_setor = 0.0
-		atualizar_agora()
+		var passo_setor: float = _tempo_setor
+		_tempo_setor = fmod(_tempo_setor, INTERVALO_SETOR)
+		_atualizar_periodico(passo_setor)
 	_tempo_lod += delta
 	if _tempo_lod >= INTERVALO_LOD:
-		_tempo_lod = 0.0
+		_tempo_lod = fmod(_tempo_lod, INTERVALO_LOD)
 		_avaliar_lods()
 	_tempo_debug += delta
 	if _tempo_debug >= 0.5:
-		_tempo_debug = 0.0
+		_tempo_debug = fmod(_tempo_debug, 0.5)
 		_atualizar_debug()
 	# Subida da Automática sustentada: promove depois do tempo de
 	# histerese; se o Config desistiu (manual/desceu), definir_nivel

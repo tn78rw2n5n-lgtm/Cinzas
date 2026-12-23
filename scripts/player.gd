@@ -166,6 +166,7 @@ var _fila_i: int = 0
 # ferido, passada curta do lado machucado (mancar audível).
 var _distancia_passo: float = 0.0
 var _lado_passo: int = 0
+var _contato_idx: int = -1000000  # último contato de pé (fase_marcha)
 var _pos_passo_anterior: Vector3 = Vector3.INF
 var _cache_superficie: Dictionary = {}  # instance_id -> [superfície, WeakRef]
 # Superfície sob o pé não precisa de raycast+classificação a 60Hz:
@@ -514,7 +515,11 @@ func _superficie_do_colisor(colisor: Object) -> String:
 	elif "asfalto" in r or "rua" in r or "ciclovia" in r or "lombada" in r \
 			or "faixa" in r or "rachadura" in r or "mancha" in r:
 		superficie = "asfalto"
-	elif "piso" in r or "tapete" in r or "ceramica" in r or "soleira" in r:
+	elif "tapete" in r:
+		superficie = "tapete"
+	elif "ceramica" in r or "azulejo" in r:
+		superficie = "ceramica"
+	elif "piso" in r or "soleira" in r:
 		superficie = "piso"
 	elif "grama" in r or "mato" in r or "arbusto" in r or "canteiro" in r \
 			or "planta" in r or "folha" in r or "copa" in r:
@@ -1182,10 +1187,12 @@ func _integrar_velocidade(delta: float, entrada: Vector2, desejo: Vector3) -> vo
 	var atual_xz := Vector3(velocity.x, 0.0, velocity.z)
 	var taxa: float
 	if alvo_xz.length() < 0.05:
-		# Soltou: para onde o pé está (parada medida). A frenagem NÃO
-		# escala com sintomas/carga — controle de parada é segurança,
-		# e com vmax menor a distância até encurta.
-		taxa = 15.0
+		# Soltou: frenagem com peso — forte no início, assentando no
+		# fim (o taxa constante antigo parava de soco no último
+		# frame). Distância de parada da corrida ~0,35m, como antes.
+		# A frenagem NÃO escala com sintomas/carga: é segurança.
+		taxa = 9.0 + 7.0 * clampf(atual_xz.length()
+			/ VELOCIDADE_CORRER, 0.0, 1.0)
 		_embalo = 0.0
 	elif atual_xz.length() < alvo_xz.length() \
 			and atual_xz.normalized().dot(alvo_xz.normalized()) > 0.7:
@@ -1198,7 +1205,18 @@ func _integrar_velocidade(delta: float, entrada: Vector2, desejo: Vector3) -> vo
 	else:
 		taxa = 12.0 * clampf(mult_velocidade_atual, 0.5, 1.15)
 		_embalo = maxf(_embalo - delta * 3.0, 0.0)
-	atual_xz = atual_xz.move_toward(alvo_xz, delta * taxa)
+	# Aceleração lateral menor que a longitudinal: virar é arco com
+	# transferência de peso, não deslize diagonal instantâneo.
+	var delta_v: Vector3 = alvo_xz - atual_xz
+	if atual_xz.length() > 0.25 and delta_v.length() > 0.001:
+		var dir_atual: Vector3 = atual_xz.normalized()
+		var comp_long: Vector3 = dir_atual * delta_v.dot(dir_atual)
+		var comp_lat: Vector3 = delta_v - comp_long
+		var taxa_lat: float = taxa * 0.62
+		atual_xz += comp_long.limit_length(delta * taxa) \
+			+ comp_lat.limit_length(delta * taxa_lat)
+	else:
+		atual_xz = atual_xz.move_toward(alvo_xz, delta * taxa)
 	velocity.x = atual_xz.x
 	velocity.z = atual_xz.z
 	var vel_xz: Vector2 = Vector2(velocity.x, velocity.z)
@@ -1238,10 +1256,13 @@ func _virar_para(desejo: Vector3, delta: float) -> void:
 		clampf(maxf(vel_xz, vel_pedida) / VELOCIDADE_CORRER, 0.0, 1.0))
 	if agachado_forcado:
 		teto = minf(teto, 4.2)
-	var yaw_alvo: float = clampf(diff * 11.0, -teto, teto)
-	_yaw_vel = move_toward(_yaw_vel, yaw_alvo, delta * 30.0)
+	# Mola subamortecida leve: o corpo acelera a virada, desacelera
+	# e assenta na direção (o move_toward antigo girava em rampa
+	# linear e parava seco — cabeça/corpo de robô).
+	var yaw_acel: float = diff * 60.0 - _yaw_vel * 13.5
+	_yaw_vel = clampf(_yaw_vel + yaw_acel * delta, -teto, teto)
 	var passo: float = _yaw_vel * delta
-	if absf(passo) > absf(diff) and absf(diff) < 0.06:
+	if absf(diff) < 0.02 and absf(_yaw_vel) < 0.12:
 		passo = diff
 		_yaw_vel = 0.0
 	rotation.y = wrapf(rotation.y + passo, -PI, PI)
@@ -1368,10 +1389,27 @@ func _atualizar_pisada(velocidade_real: float, no_chao: bool) -> void:
 		# Parando: guarda só um resto pra primeira pisada da próxima
 		# arrancada não sair atrasada nem imediata demais.
 		_distancia_passo = minf(_distancia_passo, 0.25)
+		_contato_idx = -1000000
 		return
+	# Pisada no CONTATO do pé visível (fase_marcha do personagem:
+	# calcanhar em 1,22 + k*PI), não numa distância média que
+	# dessincronizava do pé em poucos passos.
+	if personagem != null and is_instance_valid(personagem):
+		var fase_v: Variant = personagem.get("fase_marcha")
+		if fase_v != null:
+			var idx: int = int(floor((float(fase_v) - 1.22) / PI))
+			if _contato_idx == -1000000:
+				_contato_idx = idx
+			elif idx != _contato_idx:
+				_contato_idx = idx
+				_lado_passo = absi(idx) % 2
+				_emitir_pisada(velocidade_real)
+			return
 	_distancia_passo += deslocamento.length()
-	var corrida: float = clampf((velocidade_real - 1.9) / 1.7, 0.0, 1.0)
-	var passada: float = lerpf(0.72, 1.18, corrida)
+	# Mesma passada do personagem.gd (0,38 + 0,22*v): período do
+	# som igual ao período do pé mesmo sem fase disponível.
+	var passada: float = clampf(0.38 + 0.22 * velocidade_real,
+		0.38, 1.12)
 	if ferido:
 		passada *= 0.8 if _lado_passo == 0 else 1.14
 	if agachado_forcado:
@@ -1379,6 +1417,11 @@ func _atualizar_pisada(velocidade_real: float, no_chao: bool) -> void:
 	if _distancia_passo < passada:
 		return
 	_distancia_passo -= passada
+	_emitir_pisada(velocidade_real)
+	_lado_passo = 1 - _lado_passo
+
+
+func _emitir_pisada(velocidade_real: float) -> void:
 	_variacao_som = (_variacao_som + 1) % 3
 	var volume: float = lerpf(-17.0, -10.5,
 		clampf(velocidade_real / VELOCIDADE_CORRER, 0.0, 1.0))
@@ -1391,7 +1434,6 @@ func _atualizar_pisada(velocidade_real: float, no_chao: bool) -> void:
 	_tocar_som(Audio.passo_superficie(superficie_atual, _variacao_som),
 		volume, pitch)
 	passo_dado.emit(superficie_atual, velocidade_real, _lado_passo)
-	_lado_passo = 1 - _lado_passo
 
 
 ## Personagem trocado/liberado por fora: recacheia has_method e

@@ -1,11 +1,11 @@
-[gd_scene load_steps=6 format=3]
+[gd_scene load_steps=7 format=3]
 
 [sub_resource type="StandardMaterial3D" id="TecidoClaro"]
-albedo_color = Color(0.78, 0.7, 0.58, 1)
+albedo_color = Color(0.72, 0.61, 0.47, 1)
 roughness = 0.96
 
 [sub_resource type="StandardMaterial3D" id="TecidoSombra"]
-albedo_color = Color(0.67, 0.6, 0.5, 1)
+albedo_color = Color(0.6, 0.5, 0.39, 1)
 roughness = 0.98
 
 [sub_resource type="BoxMesh" id="PregaMesh"]
@@ -22,6 +22,15 @@ inner_radius = 0.018
 outer_radius = 0.027
 rings = 6
 ring_segments = 10
+
+[sub_resource type="StandardMaterial3D" id="VoilCortina"]
+albedo_color = Color(0.95, 0.88, 0.72, 0.4)
+roughness = 0.95
+transparency = 1
+depth_draw_mode = 1
+emission_enabled = true
+emission = Color(1, 0.82, 0.55, 1)
+emission_energy_multiplier = 0.22
 
 [node name="CortinaSala" type="Node3D"]
 
@@ -118,3 +127,22 @@ position = Vector3(-2.1, 2.66, -7.24)
 rotation_degrees = Vector3(90, 0, 0)
 mesh = SubResource("ArgolaMesh")
 surface_material_override/0 = SubResource("TecidoSombra")
+
+[node name="PregaFaltante" type="MeshInstance3D" parent="Pregas"]
+position = Vector3(-2.88, 1.82, -7.24)
+rotation_degrees = Vector3(0, 0, 1.5)
+mesh = SubResource("PregaMesh")
+surface_material_override/0 = SubResource("TecidoClaro")
+
+[node name="BarraCortina" type="MeshInstance3D" parent="."]
+position = Vector3(-3.04, 1.06, -7.22)
+scale = Vector3(11.4, 0.035, 1)
+mesh = SubResource("PregaMesh")
+surface_material_override/0 = SubResource("TecidoSombra")
+
+
+[node name="VoilCortinaSala" type="MeshInstance3D" parent="."]
+position = Vector3(-3.04, 1.82, -7.27)
+scale = Vector3(11.8, 1, 0.5)
+mesh = SubResource("PregaMesh")
+surface_material_override/0 = SubResource("VoilCortina")

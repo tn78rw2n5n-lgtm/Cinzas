@@ -71,18 +71,18 @@ position = Vector3(2.0, 1.4, -14.82)
 mesh = SubResource("SuporteMesh")
 surface_material_override/0 = SubResource("Madeira")
 
-[node name="XicaraRosa" type="MeshInstance3D" parent="."]
+[node name="XicaraVermelha" type="MeshInstance3D" parent="."]
 position = Vector3(1.22, 1.59, -14.78)
 mesh = SubResource("XicaraMesh")
 surface_material_override/0 = SubResource("CeramicaRosa")
 
-[node name="InteriorRosa" type="MeshInstance3D" parent="."]
+[node name="InteriorVermelha" type="MeshInstance3D" parent="."]
 position = Vector3(1.22, 1.635, -14.78)
 mesh = SubResource("XicaraMesh")
 scale = Vector3(0.78, 0.08, 0.78)
 surface_material_override/0 = SubResource("InteriorEscuro")
 
-[node name="AlcaRosa" type="MeshInstance3D" parent="."]
+[node name="AlcaVermelha" type="MeshInstance3D" parent="."]
 position = Vector3(1.275, 1.59, -14.78)
 rotation_degrees = Vector3(90, 0, 0)
 mesh = SubResource("AlcaXicaraMesh")

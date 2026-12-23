@@ -153,7 +153,13 @@ func _texturizar_movel(no: Node, tipo_raiz: String = "") -> void:
 			# entra por cima. Sem material na cena, cai no padrao.
 			var cor: Color = Color.WHITE
 			var tem_cor: bool = false
-			var mat_cena: Material = mi.material_override
+			# surface_material_override/0 das cenas .tscn NAO e
+			# material_override nem material da malha: sem ler
+			# aqui, armario da cozinha/cabeceira da cama perdiam
+			# a cor autoral e viravam branco chapado (print).
+			var mat_cena: Material = mi.get_surface_override_material(0)
+			if mat_cena == null:
+				mat_cena = mi.material_override
 			if mat_cena == null and mi.mesh != null \
 					and mi.mesh.get_surface_count() > 0:
 				mat_cena = mi.mesh.surface_get_material(0)
@@ -2841,6 +2847,12 @@ func _emissores_audio_localizados() -> void:
 		["EmissorMarFarol", "mar", Vector3(78, 1.0, 42), "ambas"],
 		["EmissorTVJanela", "tv_janela", Vector3(-10.5, 1.8, -6.9),
 			"antes"],
+		# Casa (era antes): geladeira/relogio/ventilador/TV localizados,
+		# com oclusao por parede no emissor (TV abafada da cozinha).
+		["EmissorGeladeira", "geladeira", Vector3(3.4, 1.0, -13.6), "antes"],
+		["EmissorRelogio", "relogio", Vector3(-1.2, 2.0, -14.6), "antes"],
+		["EmissorVentilador", "ventilador", Vector3(-2.7, 1.6, -10.2), "antes"],
+		["EmissorTVSala", "tv_sala", Vector3(-4.2, 1.1, -8.8), "antes"],
 	]
 	for definicao: Array in definicoes:
 		var emissor: AudioStreamPlayer3D = \
@@ -3169,7 +3181,7 @@ func aplicar_era(antes: bool) -> void:
 	if _luz_casa != null:
 		# Antes: so respiro (0,22) — a 0,40 esta omni central
 		# duplicava os plafons e lavava o gradiente da parede.
-		_luz_casa.light_energy = 0.22 if antes else 0.7
+		_luz_casa.light_energy = 0.15 if antes else 0.7
 	# Atmosfera da era pelo perfil unico (Frente Z): ceu/fog/ACES/
 	# glow/grading e as 3 luzes existentes; exposicao do perfil
 	# (antes 1,08 / depois 1,0) vira o ponto de partida do adaptativo.
@@ -3206,6 +3218,23 @@ func _depois(raiz: Node3D) -> Node3D:
 	return raiz
 
 
+## Colisao de movel so-antes (cama/guarda-roupa/rack/mesa de
+## cabeceira): aplicar_era desliga junto com a era, sem parede
+## invisivel no depois.
+func _colisao_antes(nome: String, pos: Vector3, tamanho: Vector3) -> void:
+	var corpo := StaticBody3D.new()
+	corpo.name = nome
+	corpo.set_meta("rotulo", nome)
+	corpo.position = pos
+	var forma := BoxShape3D.new()
+	forma.size = tamanho
+	var cs := CollisionShape3D.new()
+	cs.shape = forma
+	corpo.add_child(cs)
+	_antes(corpo)
+	add_child(corpo)
+
+
 func _era_antes_props() -> void:
 	# Telhado inteiro da casa do Marley + calha.
 	var telhado_casa_malha := C.Malha.new()
@@ -3221,13 +3250,21 @@ func _era_antes_props() -> void:
 	telhado_casa_antes.set_meta("otim_isento", true)
 	add_child(telhado_casa_antes)
 	_antes(telhado_casa_antes)
-	_antes(C.caixa(self, "ForroCasaAntes", Vector3(0, 3.04, -11), Vector3(9.2, 0.09, 8.2), Color(0.88, 0.85, 0.79), false, Vector3.ZERO, 0.94, 0.0, 0.0, 0.0, "tinta"))
+	var forro_antes: Node3D = C.caixa(self, "ForroCasaAntes", Vector3(0, 3.04, -11), Vector3(9.2, 0.09, 8.2), Color(0.88, 0.85, 0.79), false)
+	# UV larga: com a escala padrao o forro lia grade de PVC
+	# salpicada; tinta lisa com variacao de ~2m segura o gradiente.
+	C.definir_material(forro_antes,
+		Visual.material_superficie("tinta", Color(0.88, 0.85, 0.79), 0.5))
+	forro_antes.set_meta("otim_isento", true)
+	for filho_forro: Node in forro_antes.get_children():
+		filho_forro.set_meta("otim_isento", true)
+	_antes(forro_antes)
 	# TV ligada na sala (tela emissiva de noticiário) sobre o rack.
 	var tv: Node3D = _antes(Node3D.new())
 	tv.name = "TVLigada"
 	tv.position = Vector3(-2.7, 0.0, -7.9)
 	add_child(tv)
-	C.caixa(tv, "RackTV", Vector3(0, 0.3, 0), Vector3(1.7, 0.52, 0.45), Color(0.46, 0.33, 0.21), false, Vector3.ZERO, 0.82, 0.0, 0.0, 0.0, "madeira")
+	C.caixa(tv, "RackTV", Vector3(0, 0.3, 0), Vector3(1.7, 0.52, 0.45), Color(0.46, 0.33, 0.21), true, Vector3.ZERO, 0.82, 0.0, 0.0, 0.0, "madeira")
 	C.caixa(tv, "TampoRackTV", Vector3(0, 0.575, 0), Vector3(1.78, 0.04, 0.5), Color(0.52, 0.38, 0.24), false, Vector3.ZERO, 0.75, 0.0, 0.0, 0.0, "madeira")
 	for lado_rack: float in [-1.0, 1.0]:
 		C.caixa(tv, "PortaRackTV", Vector3(lado_rack * 0.54, 0.3, -0.235), Vector3(0.56, 0.42, 0.03), Color(0.4, 0.28, 0.18), false, Vector3.ZERO, 0.82, 0.0, 0.0, 0.0, "madeira")
@@ -3311,14 +3348,44 @@ func _era_antes_props() -> void:
 	add_child(frente_antes)
 	# Vão da frente é x -1,7..1,9: parede + porta cobrem tudo, sem fresta.
 	C.caixa(frente_antes, "ParedeFrenteAntes", Vector3(0.72, 1.2, -7), Vector3(2.36, 2.4, 0.28), Color(0.84, 0.78, 0.67), false, Vector3.ZERO, 0.94, 0.0, 0.0, 0.0, "tinta")
-	C.caixa(frente_antes, "PortaCasaAntes", Vector3(-1.08, 1.05, -6.98), Vector3(1.24, 2.1, 0.09), Color(0.38, 0.24, 0.15), false, Vector3.ZERO, 0.85, 0.0, 0.0, 0.0, "madeira")
+	C.caixa(frente_antes, "PortaCasaAntes", Vector3(-1.08, 1.05, -6.98), Vector3(1.24, 2.1, 0.09), Color(0.38, 0.24, 0.15), true, Vector3.ZERO, 0.85, 0.0, 0.0, 0.0, "madeira")
+	# Fecha o vao acima da folha (2,10..2,40 vazava pra rua) e
+	# da batente/molduras/ferragens dos dois lados da porta.
+	C.caixa(frente_antes, "ParedeSobrePorta", Vector3(-1.08, 2.25, -7), Vector3(1.24, 0.3, 0.28), Color(0.84, 0.78, 0.67), false, Vector3.ZERO, 0.94, 0.0, 0.0, 0.0, "tinta")
+	for lado_bat: float in [-1.0, 1.0]:
+		C.caixa(frente_antes, "BatentePortaFrente", Vector3(-1.08 + lado_bat * 0.66, 1.08, -7), Vector3(0.1, 2.16, 0.34), Color(0.5, 0.37, 0.24), false, Vector3.ZERO, 0.85, 0.0, 0.0, 0.0, "madeira")
+	C.caixa(frente_antes, "BatentePortaFrenteTopo", Vector3(-1.08, 2.16, -7), Vector3(1.42, 0.1, 0.34), Color(0.5, 0.37, 0.24), false, Vector3.ZERO, 0.85, 0.0, 0.0, 0.0, "madeira")
+	for mz: float in [-7.06, -6.9]:
+		C.caixa(frente_antes, "MolduraPortaFrente", Vector3(-1.08, 1.42, mz), Vector3(0.92, 0.95, 0.03), Color(0.43, 0.28, 0.17), false, Vector3.ZERO, 0.85, 0.0, 0.0, 0.0, "madeira")
+		C.caixa(frente_antes, "MolduraPortaFrenteBaixa", Vector3(-1.08, 0.52, mz), Vector3(0.92, 0.72, 0.03), Color(0.43, 0.28, 0.17), false, Vector3.ZERO, 0.85, 0.0, 0.0, 0.0, "madeira")
 	C.esfera(frente_antes, "MacanetaCasa", Vector3(-0.58, 1.05, -6.9), 0.04, Color(0.65, 0.58, 0.42), Vector3.ONE, false, 0.35)
-	C.caixa(frente_antes, "JanelaFrenteAntes", Vector3(0.72, 1.75, -6.84), Vector3(1.25, 1.05, 0.05), Color(1.0, 0.8, 0.5, 0.55), false, Vector3.ZERO, 0.15, 0.3, 0.55)
-	C.caixa(frente_antes, "JanelaEsqAntes", Vector3(-3.1, 1.8, -6.84), Vector3(1.4, 1.1, 0.05), Color(1.0, 0.8, 0.5, 0.5), false, Vector3.ZERO, 0.15, 0.3, 0.5)
-	C.caixa(frente_antes, "MolduraJanelaEsq", Vector3(-3.1, 1.8, -6.87), Vector3(1.52, 1.22, 0.04), Color(0.85, 0.82, 0.76), false)
+	C.esfera(frente_antes, "MacanetaCasaDentro", Vector3(-0.58, 1.05, -7.08), 0.04, Color(0.65, 0.58, 0.42), Vector3.ONE, false, 0.35)
+	C.cilindro(frente_antes, "OlhoMagico", Vector3(-1.08, 1.62, -6.92), 0.018, 0.018, 0.03, Color(0.55, 0.48, 0.32), false, Vector3(90, 0, 0), 10, 0.35)
+	C.caixa(frente_antes, "FechaduraPorta", Vector3(-0.58, 0.92, -7.06), Vector3(0.07, 0.16, 0.025), Color(0.6, 0.55, 0.42), false, Vector3.ZERO, 0.4, 0.6)
+	for hy: float in [0.35, 1.05, 1.78]:
+		C.cilindro(frente_antes, "DobradicaPortaFrente", Vector3(-1.68, hy, -7.05), 0.02, 0.02, 0.14, Color(0.5, 0.47, 0.4), false, Vector3.ZERO, 8, 0.4)
+	C.caixa(frente_antes, "JanelaFrenteAntes", Vector3(0.72, 1.75, -6.84), Vector3(1.25, 1.05, 0.05), Color(1.0, 0.8, 0.5, 0.55), false, Vector3.ZERO, 0.15, 0.3, 0.38)
+	C.caixa(frente_antes, "JanelaEsqAntes", Vector3(-3.1, 1.8, -6.84), Vector3(1.4, 1.1, 0.05), Color(1.0, 0.8, 0.5, 0.5), false, Vector3.ZERO, 0.15, 0.3, 0.34)
+	# Caixilhos em cruz + peitoris: sem eles o vidro emissivo
+	# lia placa amarela colada na parede.
+	for janela_f: Array in [[0.72, 1.75, 1.25, 1.05], [-3.1, 1.8, 1.4, 1.1]]:
+		var jx: float = janela_f[0]
+		var jy: float = janela_f[1]
+		var jw: float = janela_f[2]
+		var jh: float = janela_f[3]
+		for lado_j: float in [-1.0, 1.0]:
+			C.caixa(frente_antes, "CaixilhoJanela", Vector3(jx + lado_j * (jw * 0.5 + 0.03), jy, -6.85), Vector3(0.07, jh + 0.12, 0.09), Color(0.82, 0.79, 0.72), false)
+			C.caixa(frente_antes, "CaixilhoJanela", Vector3(jx, jy + lado_j * (jh * 0.5 + 0.03), -6.85), Vector3(jw + 0.12, 0.07, 0.09), Color(0.82, 0.79, 0.72), false)
+		C.caixa(frente_antes, "TravessaJanela", Vector3(jx, jy, -6.83), Vector3(0.045, jh, 0.06), Color(0.78, 0.75, 0.68), false)
+		C.caixa(frente_antes, "TravessaJanela", Vector3(jx, jy, -6.83), Vector3(jw, 0.045, 0.06), Color(0.78, 0.75, 0.68), false)
+		C.caixa(frente_antes, "PeitorilJanela", Vector3(jx, jy - jh * 0.5 - 0.09, -6.8), Vector3(jw + 0.24, 0.06, 0.22), Color(0.8, 0.76, 0.68), false)
+	# Feixe sutil da luz da rua entrando pela janela da sala.
+	Visual.feixe(frente_antes, Vector3(-3.05, 1.95, -7.2),
+		Vector3(0.32, -0.52, -1.0), 2.7, 1.05, 0.32,
+		Color(1.0, 0.82, 0.55, 0.1))
 	# Portão fechado no muro da frente + bicicleta encostada na parede.
-	C.caixa(frente_antes, "PortaoMarleyAntes", Vector3(0.15, 0.72, -2.9), Vector3(1.78, 1.35, 0.05),
-		Color(0.34, 0.34, 0.36, 0.6), false, Vector3.ZERO, 0.5, 0.6)
+	# Portao de grade de verdade em _exterior_imediato (a placa
+	# translucida antiga lia vidro fume no muro).
 	for i: int in 2:
 		C.cilindro(frente_antes, "RodaBicicleta", Vector3(3.68 + float(i) * 0.72, 0.36, -6.52), 0.34, 0.34, 0.045, Color(0.1, 0.1, 0.11), false, Vector3(90, 0, 0), 18, 0.6)
 	C.caixa(frente_antes, "QuadroBicicletaAntes", Vector3(4.04, 0.58, -6.52), Vector3(0.78, 0.05, 0.05), Color(0.55, 0.22, 0.2), false, Vector3(0, 0, 6), 0.5, 0.5)
@@ -3365,6 +3432,10 @@ func _era_antes_props() -> void:
 	var mesa_post_scene: Node3D = MesaPostaFamilia.instantiate() as Node3D
 	mesa_post_scene.name = "DetalhesMesaPosta"
 	jantar.add_child(mesa_post_scene)
+	var centro_mesa: Node = mesa_post_scene.get_node_or_null("CentroMesa")
+	if centro_mesa is MeshInstance3D:
+		(centro_mesa as MeshInstance3D).material_override = \
+			Visual.material_superficie("chita", Color.WHITE, 1.7)
 	# Lugares da mesa: oeste (Marquise/Marley, Josias) e cabeceiras
 	# norte/sul (Amaric, Marquise) — cadeiras de madeira CC0 nos
 	# mesmos lugares dos atores (norte encara -Z, sul encara +Z).
@@ -3373,7 +3444,8 @@ func _era_antes_props() -> void:
 		C.modelo_cc0(jantar, "cadeira_madeira", "CadeiraMesa",
 			pos_cadeira + Vector3(0, 0.02, 0),
 			Vector3(0, 0 if encara_sul else 180, 0), Vector3.ONE,
-			{"cor": Color(0.96, 0.92, 0.88),
+			# Tint madeira clara: ~branco lia cadeira de plastico.
+			{"cor": Color(0.82, 0.72, 0.6), "colisao": Vector3(0.42, 0.9, 0.5),
 			"fallback_tam": Vector3(0.43, 0.96, 0.54),
 			"fallback_cor": Color(0.5, 0.36, 0.22)})
 	# Janelas acesas nas vizinhas: bairro vivo na noite do prólogo.
@@ -3420,6 +3492,9 @@ func _decoracao_casa() -> void:
 	tapete_sala.name = "TapeteSala"
 	tapete_sala.position = Vector3(-2.7, 0, -8.8)
 	tapete_sala.rotation_degrees.y = 3.0
+	# So-depois: no antes quem cobre o piso e o TapeteLimpo;
+	# os dois juntos viravam tapete rosa duplo em degrau.
+	_depois(tapete_sala)
 	add_child(tapete_sala)
 	# Quadros na parede da sala (um é a foto da família emoldurada).
 	for i: int in 3:
@@ -3501,9 +3576,31 @@ func _decoracao_casa() -> void:
 		{"cor": Color(0.72, 0.69, 0.65), "sombra": false,
 		"fallback_tam": Vector3(0.2, 0.89, 0.61),
 		"fallback_cor": Color(0.6, 0.42, 0.3)}))
-	C.cilindro(self, "BaseAbajur", Vector3(-3.9, 0.8, -12.3), 0.09, 0.11, 0.05, Color(0.4, 0.36, 0.3), false, Vector3.ZERO, 12, 0.5)
-	C.cilindro(self, "Abajur", Vector3(-3.9, 1.02, -12.3), 0.11, 0.15, 0.3, Color(0.85, 0.7, 0.45), false, Vector3.ZERO, 12, 0.9)
-	_plano_imagem(self, "PosterQuarto", Vector3(-4.3, 2.0, -13.8), Vector2(0.8, 1.1),
+	# Abajur da escrivaninha: par antes aceso/depois apagado no
+	# canto oeste (a luminaria CC0 some dentro do tampo).
+	for antes_ab: bool in [true, false]:
+		var abajur_esc := Node3D.new()
+		abajur_esc.name = "AbajurEscrivaninhaAntes" if antes_ab else "AbajurEscrivaninhaDepois"
+		abajur_esc.position = Vector3(-3.94, 0.77, -12.44)
+		if antes_ab:
+			_antes(abajur_esc)
+		else:
+			_depois(abajur_esc)
+		add_child(abajur_esc)
+		C.cilindro(abajur_esc, "BaseAbajurEsc", Vector3(0, 0.025, 0), 0.07, 0.085, 0.05,
+			Color(0.35, 0.3, 0.26), false, Vector3.ZERO, 12, 0.5)
+		C.cilindro(abajur_esc, "HasteAbajurEsc", Vector3(0, 0.17, 0), 0.014, 0.014, 0.26,
+			Color(0.45, 0.38, 0.28), false, Vector3.ZERO, 8, 0.4)
+		var cupula_esc: Node3D = C.cilindro(abajur_esc, "CupulaAbajurEsc",
+			Vector3(0, 0.36, 0), 0.085, 0.125, 0.17,
+			Color(0.9, 0.78, 0.58) if antes_ab else Color(0.62, 0.56, 0.48),
+			false, Vector3.ZERO, 14, 0.9)
+		if antes_ab:
+			C.definir_material(cupula_esc,
+				C.material(Color(0.95, 0.8, 0.55), 0.9, 0.0, 0.55))
+	_luz_omni(Vector3(-3.9, 1.18, -12.4), Color(1.0, 0.82, 0.58),
+		0.22, 2.2, 1.7, 1, "LuzAbajurEscrivaninha")
+	_plano_imagem(self, "PosterQuarto", Vector3(-4.3, 2.0, -14.18), Vector2(0.8, 1.1),
 		Vector3(0, 90, 0), "poster")
 	var violao := C.Malha.new()
 	violao.esfera(Vector3(-4.05, 0.36, -10.42), 0.3, Color(0.58, 0.38, 0.21),
@@ -3645,7 +3742,7 @@ func _decoracao_casa_extra() -> void:
 		Vector3(0, 90, 0), Vector3.ONE,
 		# Tint quente: a textura CC0 e branca desgastada e lia
 		# granito claro ao lado da TV; tingida le movel de madeira.
-		{"cor": Color(0.74, 0.62, 0.5), "colisao": Vector3(1.15, 1.15, 0.6),
+		{"cor": Color(0.58, 0.44, 0.33), "colisao": Vector3(1.15, 1.15, 0.6),
 		"fallback_tam": Vector3(1.19, 1.18, 0.62),
 		"fallback_cor": Color(0.8, 0.76, 0.68)})
 	# Mesinha atras do braco leste do sofa, tint madeira: no lugar
@@ -3656,8 +3753,11 @@ func _decoracao_casa_extra() -> void:
 		{"cor": Color(0.66, 0.50, 0.36), "colisao": Vector3(0.46, 0.46, 0.38),
 		"fallback_tam": Vector3(0.55, 0.55, 0.45),
 		"fallback_cor": Color(0.5, 0.37, 0.24)})
-	C.caixa(self, "LivroMesinha", Vector3(-1.32, 0.50, -10.18),
-		Vector3(0.3, 0.05, 0.22), Color(0.3, 0.5, 0.38), false,
+	C.caixa(self, "LivroMesinha", Vector3(-1.32, 0.495, -10.18),
+		Vector3(0.3, 0.045, 0.22), Color(0.24, 0.38, 0.3), false,
+		Vector3(0, -24, 0))
+	C.caixa(self, "PaginasLivroMesinha", Vector3(-1.315, 0.495, -10.18),
+		Vector3(0.285, 0.032, 0.205), Color(0.9, 0.87, 0.78), false,
 		Vector3(0, -24, 0))
 	var cores_livro: Array[Color] = [Color(0.65, 0.3, 0.25), Color(0.25, 0.42, 0.65), Color(0.3, 0.55, 0.35), Color(0.8, 0.62, 0.3), Color(0.5, 0.35, 0.6), Color(0.75, 0.72, 0.65)]
 	for prateleira: int in 3:
@@ -3675,8 +3775,8 @@ func _decoracao_casa_extra() -> void:
 	C.esfera(self, "MacanetaBanheiro", Vector3(-0.16, 1.05, -14.72), 0.035, Color(0.62, 0.58, 0.45), Vector3.ONE, false, 0.35)
 	# Cozinha: torneira, escorredor, calendário (bocas/forno são do
 	# modelo CC0 do fogão).
-	C.cilindro(self, "TorneiraPia", Vector3(4.18, 1.12, -14.3), 0.025, 0.025, 0.3, Color(0.7, 0.72, 0.75), false, Vector3.ZERO, 8, 0.3)
-	C.cilindro(self, "BicaPia", Vector3(4.02, 1.26, -14.3), 0.02, 0.02, 0.32, Color(0.7, 0.72, 0.75), false, Vector3(0, 0, 90), 8, 0.3)
+	# (Torneira e a da cena PiaCozinha; a procedural duplicava
+	# uma segunda bica preta/prata sobre a cuba.)
 	for i: int in 3:
 		C.cilindro(self, "PratoEscorredor", Vector3(3.8, 1.08, -14.62 + float(i) * 0.13), 0.13, 0.13, 0.02, Color(0.88, 0.87, 0.83), false, Vector3(78, 0, 0), 16, 0.35)
 	C.caixa(self, "CalendarioCozinha", Vector3(2.7, 1.95, -14.82), Vector3(0.55, 0.75, 0.03), Color(0.9, 0.88, 0.82), false)
@@ -3685,24 +3785,31 @@ func _decoracao_casa_extra() -> void:
 		C.caixa(self, "LinhaCalendario", Vector3(2.7, 1.92 - float(i) * 0.13, -14.8), Vector3(0.44, 0.045, 0.012), Color(0.55, 0.58, 0.62), false)
 	C.cilindro(self, "LixeiraCozinha", Vector3(1.15, 0.26, -14.55), 0.17, 0.14, 0.52, Color(0.44, 0.55, 0.56), true, Vector3.ZERO, 12, 0.6)
 	C.cilindro(self, "TampaLixeira", Vector3(1.15, 0.535, -14.55), 0.175, 0.175, 0.035, Color(0.38, 0.48, 0.5), false, Vector3.ZERO, 12, 0.55)
-	C.caixa(self, "PanoPrato", Vector3(3.56, 0.56, -11.95), Vector3(0.025, 0.34, 0.22), Color(0.86, 0.82, 0.72), false, Vector3(0, 0, 3), 0.99, 0.0, 0.0, 0.0, "tecido")
+	var pano_prato: Node3D = C.caixa(self, "PanoPrato", Vector3(3.56, 0.56, -11.95), Vector3(0.025, 0.34, 0.22), Color.WHITE, false, Vector3(0, 0, 3))
+	C.definir_material(pano_prato,
+		Visual.material_superficie("chita", Color.WHITE, 1.4))
 	C.caixa(self, "BarraPanoPrato", Vector3(3.545, 0.44, -11.95), Vector3(0.012, 0.05, 0.22), Color(0.68, 0.34, 0.3), false)
 	# Quarto: criado-mudo, livros/caderno na escrivaninha, tapete, espelho.
-	C.modelo_cc0(self, "mesinha", "CriadoMudo", Vector3(-1.7, 0.02, -14.45),
+	_depois(C.modelo_cc0(self, "mesinha", "CriadoMudo", Vector3(-1.7, 0.02, -14.45),
 		Vector3.ZERO, Vector3(1.0, 1.08, 1.0),
 		{"cor": Color(0.9, 0.86, 0.82), "colisao": Vector3(0.52, 0.55, 0.42),
 		"fallback_tam": Vector3(0.55, 0.55, 0.45),
-		"fallback_cor": Color(0.44, 0.31, 0.2)})
+		"fallback_cor": Color(0.44, 0.31, 0.2)}))
 	# Livro na frente do criado-mudo: o fundo do tampo é do boombox
 	# CC0 (Frente BV, em _cc0_novos_bv).
-	C.caixa(self, "LivroCriado", Vector3(-1.7, 0.63, -14.32), Vector3(0.3, 0.05, 0.22), Color(0.3, 0.42, 0.62), false, Vector3(0, 14, 0))
+	# Livro no tampo certo de cada era (mesa de cabeceira antes
+	# a 0,76m; criado-mudo depois a ~0,60m).
+	_antes(C.caixa(self, "LivroCriadoAntes", Vector3(-1.78, 0.785, -14.55), Vector3(0.3, 0.05, 0.22), Color(0.3, 0.42, 0.62), false, Vector3(0, 14, 0)))
+	_depois(C.caixa(self, "LivroCriado", Vector3(-1.7, 0.63, -14.32), Vector3(0.3, 0.05, 0.22), Color(0.3, 0.42, 0.62), false, Vector3(0, 14, 0)))
 	C.caixa(self, "CadernoEscrivaninha", Vector3(-3.3, 0.79, -12.2), Vector3(0.42, 0.03, 0.3), Color(0.92, 0.9, 0.84), false, Vector3(0, -8, 0))
 	C.caixa(self, "LivroEscrivaninha", Vector3(-3.68, 0.82, -12.02), Vector3(0.3, 0.09, 0.22), Color(0.62, 0.3, 0.26), false, Vector3(0, 20, 0))
 	C.caixa(self, "TapeteQuarto", Vector3(-2.6, 0.09, -12.3), Vector3(1.7, 0.03, 1.15), Color(0.36, 0.46, 0.54), false, Vector3(0, -2, 0), 0.99, 0.0, 0.0, 0.0, "tecido")
 	C.caixa(self, "EspelhoQuarto", Vector3(-1.34, 1.75, -11.78), Vector3(0.04, 1.25, 0.62), Color(0.62, 0.72, 0.78), false, Vector3.ZERO, 0.12, 0.6)
 	_plano_imagem(self, "PosterQuarto2", Vector3(-1.34, 2.0, -13.7), Vector2(0.8, 1.05),
 		Vector3(0, -90, 0), "farol")
-	C.caixa(self, "RoupaCadeira", Vector3(-3.3, 0.82, -11.38), Vector3(0.44, 0.52, 0.06), Color(0.38, 0.52, 0.74), false, Vector3(4, 0, 2), 0.99, 0.0, 0.0, 0.0, "tecido")
+	C.caixa(self, "RoupaCadeira", Vector3(-3.3, 0.98, -11.4), Vector3(0.4, 0.05, 0.16), Color(0.24, 0.32, 0.48), false, Vector3(0, 3, 0), 0.99, 0.0, 0.0, 0.0, "tecido")
+	C.caixa(self, "PernaCalcaCadeira", Vector3(-3.41, 0.72, -11.33), Vector3(0.16, 0.52, 0.035), Color(0.26, 0.35, 0.52), false, Vector3(3, 2, 1), 0.99, 0.0, 0.0, 0.0, "tecido")
+	C.caixa(self, "PernaCalcaCadeira2", Vector3(-3.2, 0.76, -11.47), Vector3(0.16, 0.44, 0.035), Color(0.22, 0.3, 0.45), false, Vector3(-3, -2, -1), 0.99, 0.0, 0.0, 0.0, "tecido")
 	# Porta-retrato da família, caneca e carregador na escrivaninha
 	# (o celular do Marley carrega aqui; loot pano apoia a oeste).
 	C.caixa(self, "PortaRetrato", Vector3(-2.95, 0.88, -12.42),
@@ -3725,8 +3832,12 @@ func _decoracao_casa_extra() -> void:
 	add_child(cabo_mi)
 	# Rodapes de madeira clara em todos os comodos + soleira da porta.
 	var cor_rodape := Color(0.78, 0.7, 0.58)
-	C.caixa(self, "RodapeSala", Vector3(0, 0.13, -7.22), Vector3(8.8, 0.14, 0.05), cor_rodape, false)
-	C.caixa(self, "RodapeFundo", Vector3(0, 0.13, -14.82), Vector3(8.8, 0.14, 0.05), cor_rodape, false)
+	# Rodape partido nos vaos: inteiro, ele atravessava a porta
+	# da frente e a do banheiro como uma regua no chao.
+	C.caixa(self, "RodapeSalaE", Vector3(-3.05, 0.13, -7.22), Vector3(2.7, 0.14, 0.05), cor_rodape, false)
+	C.caixa(self, "RodapeSalaD", Vector3(3.15, 0.13, -7.22), Vector3(2.5, 0.14, 0.05), cor_rodape, false)
+	C.caixa(self, "RodapeFundoE", Vector3(-2.65, 0.13, -14.82), Vector3(3.5, 0.14, 0.05), cor_rodape, false)
+	C.caixa(self, "RodapeFundoD", Vector3(2.2, 0.13, -14.82), Vector3(4.4, 0.14, 0.05), cor_rodape, false)
 	C.caixa(self, "RodapeOeste", Vector3(-4.32, 0.13, -11), Vector3(0.05, 0.14, 7.8), cor_rodape, false)
 	C.caixa(self, "RodapeLeste", Vector3(4.32, 0.13, -11), Vector3(0.05, 0.14, 7.8), cor_rodape, false)
 	C.caixa(self, "RodapeDivisoriaSala", Vector3(2.2, 0.13, -11.27), Vector3(4.4, 0.14, 0.05), cor_rodape, false)
@@ -3734,6 +3845,323 @@ func _decoracao_casa_extra() -> void:
 	C.caixa(self, "RodapeCorredor", Vector3(-1.06, 0.13, -13.2), Vector3(0.05, 0.14, 3.0), cor_rodape, false)
 	C.caixa(self, "RodapeQuarto", Vector3(-1.34, 0.13, -13.4), Vector3(0.05, 0.14, 2.6), cor_rodape, false)
 	C.caixa(self, "SoleiraPorta", Vector3(0.1, 0.08, -7.0), Vector3(2.2, 0.05, 0.5), Color(0.55, 0.5, 0.44), false)
+	_casa_detalhes_br()
+
+
+## Detalhes de casa brasileira vivida (frente casa): azulejo da
+## cozinha, filtro de barro, garrafa termica, copos americanos,
+## banheiro/corredor com batente e toalha, janelas laterais,
+## sanca, interruptores e o exterior imediato (caminho, canteiro,
+## capacho, numero, grade do portao). Era marcada item a item;
+## o que e estrutura vale pras duas eras, o resto so-antes.
+func _casa_detalhes_br() -> void:
+	# --- Cozinha: faixa de azulejo atras da pia/fogao (parede leste).
+	var azulejo: Node3D = C.caixa(self, "AzulejoCozinha",
+		Vector3(4.335, 1.27, -13.15), Vector3(0.03, 0.64, 3.3),
+		Color.WHITE, false)
+	C.definir_material(azulejo, Visual.material_superficie(
+		"azulejo", Color.WHITE, 4.1, false, false, 1.0, 0.8))
+	# Filtro de barro sobre a pia (antes; depois vira caco no chao).
+	var filtro := Node3D.new()
+	filtro.name = "FiltroBarro"
+	filtro.position = Vector3(3.7, 0.965, -13.86)
+	_antes(filtro)
+	add_child(filtro)
+	C.cilindro(filtro, "BaseFiltro", Vector3(0, 0.09, 0), 0.095, 0.115, 0.18,
+		Color(0.68, 0.42, 0.28), false, Vector3.ZERO, 16, 0.92, "ceramica")
+	C.cilindro(filtro, "CinturaFiltro", Vector3(0, 0.2, 0), 0.115, 0.095, 0.05,
+		Color(0.6, 0.36, 0.23), false, Vector3.ZERO, 16, 0.92, "ceramica")
+	C.cilindro(filtro, "CorpoFiltro", Vector3(0, 0.31, 0), 0.1, 0.115, 0.18,
+		Color(0.7, 0.44, 0.29), false, Vector3.ZERO, 16, 0.92, "ceramica")
+	C.cilindro(filtro, "TampaFiltro", Vector3(0, 0.42, 0), 0.075, 0.105, 0.045,
+		Color(0.62, 0.38, 0.24), false, Vector3.ZERO, 16, 0.92, "ceramica")
+	C.cilindro(filtro, "TorneirinhaFiltro", Vector3(-0.13, 0.07, 0), 0.016, 0.016, 0.07,
+		Color(0.85, 0.82, 0.75), false, Vector3(0, 0, 90), 8, 0.5)
+	C.cilindro(filtro, "CopoFiltro", Vector3(-0.2, 0.035, 0.05), 0.032, 0.027, 0.07,
+		Color(0.78, 0.86, 0.9, 0.5), false, Vector3.ZERO, 12, 0.15)
+	# Garrafa termica + copos americanos na outra ponta da pia.
+	var termica := Node3D.new()
+	termica.name = "GarrafaTermica"
+	termica.position = Vector3(4.14, 0.965, -14.7)
+	_antes(termica)
+	add_child(termica)
+	C.cilindro(termica, "CorpoTermica", Vector3(0, 0.14, 0), 0.055, 0.062, 0.28,
+		Color(0.72, 0.3, 0.24), false, Vector3.ZERO, 14, 0.45)
+	C.cilindro(termica, "TampaTermica", Vector3(0, 0.3, 0), 0.045, 0.055, 0.06,
+		Color(0.88, 0.85, 0.8), false, Vector3.ZERO, 14, 0.5)
+	C.cilindro(termica, "FaixaTermica", Vector3(0, 0.2, 0), 0.063, 0.063, 0.035,
+		Color(0.9, 0.87, 0.8), false, Vector3.ZERO, 14, 0.5)
+	for i_copo: int in 2:
+		C.cilindro(termica, "CopoAmericano",
+			Vector3(-0.16 - float(i_copo) * 0.11, 0.045, 0.06 - float(i_copo) * 0.13),
+			0.034, 0.028, 0.09, Color(0.8, 0.87, 0.9, 0.5), false,
+			Vector3.ZERO, 12, 0.15)
+	# Piso da cozinha um tom mais frio + soleira na divisoria.
+	C.caixa(self, "PisoCozinha", Vector3(2.85, 0.072, -13.25),
+		Vector3(3.0, 0.016, 3.4), Color(0.66, 0.64, 0.58), false,
+		Vector3.ZERO, 0.5, 0.0, 0.0, 0.0, "ceramica")
+	C.caixa(self, "SoleiraCozinha", Vector3(2.85, 0.082, -11.42),
+		Vector3(3.0, 0.02, 0.14), Color(0.52, 0.47, 0.4), false)
+	# --- Banheiro/corredor: batente, moldura, dobradicas, toalha,
+	# chinelos e tapete com faixa (a porta em si ja existia).
+	var banheiro := Node3D.new()
+	banheiro.name = "DetalhesBanheiro"
+	add_child(banheiro)
+	for lado_b: float in [-1.0, 1.0]:
+		C.caixa(banheiro, "BatenteBanheiro", Vector3(-0.45 + lado_b * 0.46, 1.06, -14.78),
+			Vector3(0.09, 2.12, 0.12), Color(0.6, 0.5, 0.38), false, Vector3.ZERO, 0.85, 0.0, 0.0, 0.0, "madeira")
+	C.caixa(banheiro, "BatenteBanheiroTopo", Vector3(-0.45, 2.14, -14.78),
+		Vector3(1.0, 0.09, 0.12), Color(0.6, 0.5, 0.38), false, Vector3.ZERO, 0.85, 0.0, 0.0, 0.0, "madeira")
+	C.caixa(banheiro, "MolduraPortaBanheiro", Vector3(-0.45, 1.45, -14.755),
+		Vector3(0.6, 0.95, 0.025), Color(0.62, 0.57, 0.48), false)
+	C.caixa(banheiro, "MolduraPortaBanheiroBaixa", Vector3(-0.45, 0.52, -14.755),
+		Vector3(0.6, 0.7, 0.025), Color(0.62, 0.57, 0.48), false)
+	for hy_b: float in [0.4, 1.7]:
+		C.cilindro(banheiro, "DobradicaBanheiro", Vector3(-0.85, hy_b, -14.74),
+			0.018, 0.018, 0.12, Color(0.52, 0.5, 0.44), false, Vector3.ZERO, 8, 0.4)
+	C.caixa(banheiro, "SoleiraBanheiro", Vector3(-0.45, 0.075, -14.72),
+		Vector3(0.92, 0.03, 0.2), Color(0.55, 0.5, 0.44), false)
+	# Toalha de rosto no gancho ao lado da porta (so-antes limpa).
+	var toalha := Node3D.new()
+	toalha.name = "ToalhaBanheiro"
+	toalha.position = Vector3(0.28, 0, -14.8)
+	_antes(toalha)
+	add_child(toalha)
+	C.cilindro(toalha, "GanchoToalha", Vector3(0, 1.62, 0.05), 0.014, 0.014, 0.1,
+		Color(0.62, 0.6, 0.55), false, Vector3(90, 0, 0), 8, 0.4)
+	C.caixa(toalha, "ToalhaRosto", Vector3(0, 1.28, 0.07), Vector3(0.34, 0.62, 0.035),
+		Color(0.42, 0.58, 0.62), false, Vector3(2, 0, 1), 0.99, 0.0, 0.0, 0.0, "tecido")
+	C.caixa(toalha, "BarraToalha", Vector3(0, 1.02, 0.09), Vector3(0.34, 0.06, 0.012),
+		Color(0.88, 0.85, 0.76), false, Vector3(2, 0, 1))
+	# Par de chinelos na porta do banheiro + faixa do tapete.
+	for lado_ch: float in [-1.0, 1.0]:
+		C.caixa(banheiro, "ChineloBanheiro", Vector3(-0.45 + lado_ch * 0.13, 0.085, -14.42),
+			Vector3(0.11, 0.03, 0.29), Color(0.25, 0.42, 0.62), false,
+			Vector3(0, lado_ch * 7.0, 0), 0.9)
+		C.caixa(banheiro, "TiraChinelo", Vector3(-0.45 + lado_ch * 0.13, 0.11, -14.47),
+			Vector3(0.09, 0.025, 0.05), Color(0.85, 0.83, 0.78), false,
+			Vector3(0, lado_ch * 7.0, 0), 0.9)
+	for lado_f: float in [-1.0, 1.0]:
+		C.caixa(banheiro, "FaixaTapeteCorredor", Vector3(-0.45 + lado_f * 0.4, 0.108, -12.6),
+			Vector3(0.07, 0.008, 2.55), Color(0.62, 0.46, 0.34), false)
+	# --- Janelas laterais basculantes: cozinha (leste) e quarto
+	# (oeste). Antes vidro quente com grade; depois escura quebrada.
+	_janela_lateral(Vector3(4.34, 2.0, -11.95), -90.0)
+	_janela_lateral(Vector3(-4.34, 2.05, -13.1), 90.0)
+	# --- Sanca do forro (so-antes, junto do forro) na sala/quarto.
+	var sanca := Node3D.new()
+	sanca.name = "SancaForro"
+	_antes(sanca)
+	add_child(sanca)
+	var cor_sanca := Color(0.84, 0.8, 0.72)
+	C.caixa(sanca, "SancaFrente", Vector3(0, 2.94, -7.28), Vector3(8.7, 0.12, 0.14), cor_sanca, false)
+	C.caixa(sanca, "SancaFundo", Vector3(0, 2.94, -14.72), Vector3(8.7, 0.12, 0.14), cor_sanca, false)
+	C.caixa(sanca, "SancaOeste", Vector3(-4.28, 2.94, -11), Vector3(0.14, 0.12, 7.6), cor_sanca, false)
+	C.caixa(sanca, "SancaLeste", Vector3(4.28, 2.94, -11), Vector3(0.14, 0.12, 7.6), cor_sanca, false)
+	# --- Interruptores e tomadas (malha unica, duas eras).
+	var eletrica := C.Malha.new()
+	var cor_placa := Color(0.9, 0.88, 0.82)
+	for pos_int: Vector3 in [Vector3(-0.28, 1.25, -7.2), Vector3(-1.05, 1.25, -10.05),
+			Vector3(0.25, 1.25, -11.26), Vector3(0.08, 1.25, -14.8)]:
+		eletrica.caixa(pos_int, Vector3(0.09, 0.13, 0.025), cor_placa)
+		eletrica.caixa(pos_int + Vector3(0, 0, 0.016), Vector3(0.035, 0.055, 0.012),
+			Color(0.75, 0.72, 0.66))
+	for pos_tom: Vector3 in [Vector3(-4.33, 0.35, -8.6), Vector3(4.33, 0.35, -12.2),
+			Vector3(-1.32, 0.35, -12.9), Vector3(1.2, 0.35, -11.26)]:
+		var giro_tom: Basis = Basis(Vector3.UP, PI * 0.5) \
+			if absf(pos_tom.x) > 4.0 or pos_tom.x < -1.0 else Basis.IDENTITY
+		eletrica.caixa(pos_tom, Vector3(0.09, 0.13, 0.025), cor_placa, giro_tom)
+	var eletrica_mi: MeshInstance3D = eletrica.fechar("InterruptoresTomadas",
+		C.material_vertice("generico", 0.55))
+	eletrica_mi.set_meta("otim_isento", true)
+	add_child(eletrica_mi)
+	# --- Quarto: tenis sob a cama + cabideiro atras da porta.
+	var quarto_extra := Node3D.new()
+	quarto_extra.name = "DetalhesQuarto"
+	_antes(quarto_extra)
+	add_child(quarto_extra)
+	for lado_t: float in [-1.0, 1.0]:
+		C.caixa(quarto_extra, "TenisQuarto", Vector3(-2.72 + lado_t * 0.14, 0.11, -12.78),
+			Vector3(0.12, 0.09, 0.31), Color(0.78, 0.76, 0.72), false,
+			Vector3(0, lado_t * 10.0, 0), 0.9)
+		C.caixa(quarto_extra, "SolaTenis", Vector3(-2.72 + lado_t * 0.14, 0.075, -12.78),
+			Vector3(0.13, 0.03, 0.32), Color(0.85, 0.3, 0.22), false,
+			Vector3(0, lado_t * 10.0, 0), 0.9)
+		C.caixa(quarto_extra, "CadarcoTenis", Vector3(-2.72 + lado_t * 0.14, 0.16, -12.82),
+			Vector3(0.08, 0.02, 0.14), Color(0.9, 0.88, 0.84), false,
+			Vector3(0, lado_t * 10.0, 0), 0.95)
+	for i_gancho: int in 3:
+		C.cilindro(quarto_extra, "GanchoCabideiro",
+			Vector3(-1.3, 1.78, -12.5 + float(i_gancho) * 0.34),
+			0.013, 0.013, 0.09, Color(0.55, 0.42, 0.28), false,
+			Vector3(0, 0, 90), 8, 0.5)
+	C.caixa(quarto_extra, "CamisaCabideiro", Vector3(-1.34, 1.38, -12.16),
+		Vector3(0.04, 0.72, 0.44), Color(0.55, 0.62, 0.55), false,
+		Vector3(0, 0, 2), 0.99, 0.0, 0.0, 0.0, "tecido")
+	C.caixa(quarto_extra, "BoneCabideiro", Vector3(-1.36, 1.74, -12.84),
+		Vector3(0.05, 0.09, 0.24), Color(0.2, 0.28, 0.45), false,
+		Vector3(0, 0, -4), 0.95)
+	_exterior_imediato()
+
+
+## Janela basculante lateral com grade: par antes/depois no mesmo
+## lugar (vidro quente x vao escuro com caco).
+func _janela_lateral(centro: Vector3, giro_y: float) -> void:
+	for antes_j: bool in [true, false]:
+		var raiz := Node3D.new()
+		raiz.name = "JanelaLateralAntes" if antes_j else "JanelaLateralDepois"
+		raiz.position = centro
+		raiz.rotation_degrees.y = giro_y
+		if antes_j:
+			_antes(raiz)
+		else:
+			_depois(raiz)
+		add_child(raiz)
+		var cor_moldura := Color(0.8, 0.77, 0.7) if antes_j else Color(0.55, 0.52, 0.47)
+		for lado_j: float in [-1.0, 1.0]:
+			C.caixa(raiz, "MolduraJanelaLateral", Vector3(lado_j * 0.48, 0, 0),
+				Vector3(0.07, 0.86, 0.1), cor_moldura, false)
+			C.caixa(raiz, "MolduraJanelaLateral", Vector3(0, lado_j * 0.43, 0),
+				Vector3(1.03, 0.07, 0.1), cor_moldura, false)
+		C.caixa(raiz, "PeitorilJanelaLateral", Vector3(0, -0.5, 0.06),
+			Vector3(1.16, 0.06, 0.24), cor_moldura, false)
+		if antes_j:
+			C.caixa(raiz, "VidroJanelaLateral", Vector3(0, 0, -0.01),
+				Vector3(0.9, 0.8, 0.03), Color(1.0, 0.82, 0.55, 0.5), false,
+				Vector3.ZERO, 0.15, 0.3, 0.32)
+			for i_lam: int in 4:
+				C.caixa(raiz, "LamelaBasculante", Vector3(0, -0.3 + float(i_lam) * 0.2, 0.03),
+					Vector3(0.88, 0.1, 0.015), Color(0.88, 0.84, 0.72, 0.42), false,
+					Vector3(38, 0, 0), 0.3)
+		else:
+			C.caixa(raiz, "VaoJanelaLateral", Vector3(0, 0, -0.02),
+				Vector3(0.9, 0.8, 0.03), Color(0.08, 0.08, 0.09), false)
+			C.caixa(raiz, "CacoJanelaLateral", Vector3(-0.24, -0.28, 0.01),
+				Vector3(0.4, 0.24, 0.015), Color(0.5, 0.62, 0.66, 0.5), false,
+				Vector3(0, 0, 18), 0.15, 0.3)
+		for i_grade: int in 5:
+			C.cilindro(raiz, "GradeJanelaLateral",
+				Vector3(-0.36 + float(i_grade) * 0.18, 0, 0.07),
+				0.011, 0.011, 0.84, Color(0.22, 0.23, 0.25), false,
+				Vector3.ZERO, 6, 0.5)
+
+
+## Exterior imediato da casa: caminho de cimento porta->portao,
+## canteiros com plantas de quintal, capacho, numero da casa,
+## luminaria da varanda e grade de verdade no portao (antes).
+func _exterior_imediato() -> void:
+	var ext := Node3D.new()
+	ext.name = "ExteriorImediato"
+	add_child(ext)
+	# Caminho de cimento com juntas (duas eras; depois so sujo).
+	C.caixa(ext, "CaminhoQuintal", Vector3(-0.35, 0.045, -4.95),
+		Vector3(1.5, 0.09, 4.3), Color(0.62, 0.59, 0.53), true,
+		Vector3.ZERO, 0.95, 0.0, 0.0, 0.0, "calcada")
+	for i_junta: int in 5:
+		C.caixa(ext, "JuntaCaminho", Vector3(-0.35, 0.095, -6.7 + float(i_junta) * 0.88),
+			Vector3(1.5, 0.012, 0.045), Color(0.42, 0.4, 0.36), false)
+	# Capacho + chinelos na porta (antes).
+	var porta_ext := Node3D.new()
+	porta_ext.name = "PortaExteriorAntes"
+	_antes(porta_ext)
+	add_child(porta_ext)
+	C.caixa(porta_ext, "Capacho", Vector3(-1.08, 0.1, -6.55),
+		Vector3(0.95, 0.03, 0.55), Color(0.45, 0.36, 0.26), false,
+		Vector3(0, 2, 0), 0.99, 0.0, 0.0, 0.0, "tecido")
+	C.caixa(porta_ext, "FaixaCapacho", Vector3(-1.08, 0.118, -6.55),
+		Vector3(0.8, 0.008, 0.1), Color(0.68, 0.34, 0.26), false, Vector3(0, 2, 0))
+	for lado_ch2: float in [-1.0, 1.0]:
+		C.caixa(porta_ext, "ChineloPorta", Vector3(-0.35 + lado_ch2 * 0.13, 0.105, -6.5),
+			Vector3(0.11, 0.03, 0.29), Color(0.3, 0.5, 0.35), false,
+			Vector3(0, lado_ch2 * -9.0, 0), 0.9)
+	# Numero da casa + luminaria da varanda (fixture da luz que ja
+	# existia solta) na parede da frente.
+	C.caixa(porta_ext, "PlacaNumero", Vector3(-0.18, 2.05, -6.82),
+		Vector3(0.34, 0.24, 0.03), Color(0.16, 0.3, 0.5), false, Vector3.ZERO, 0.4, 0.2)
+	C.texto_3d(porta_ext, "214", Vector3(-0.18, 2.05, -6.79), Vector3.ZERO,
+		72, 0.0022, Color(0.95, 0.93, 0.88), 20.0)
+	C.caixa(porta_ext, "SuporteLuminariaVaranda", Vector3(-0.95, 2.52, -6.78),
+		Vector3(0.08, 0.16, 0.08), Color(0.2, 0.2, 0.22), false, Vector3.ZERO, 0.5, 0.5)
+	C.cilindro(porta_ext, "CupulaVaranda", Vector3(-0.95, 2.44, -6.68),
+		0.05, 0.13, 0.12, Color(0.25, 0.35, 0.32), false, Vector3.ZERO, 14, 0.5)
+	C.esfera(porta_ext, "LampadaVaranda", Vector3(-0.95, 2.36, -6.68), 0.045,
+		Color(1.0, 0.85, 0.6), Vector3.ONE, false, 0.4)
+	C.definir_material(porta_ext.get_child(porta_ext.get_child_count() - 1),
+		C.material(Color(1.0, 0.85, 0.6), 0.4, 0.0, 1.4))
+	# Canteiros laterais com espada-de-sao-jorge e comigo-ninguem-
+	# pode (antes verdes; depois secas no mesmo canteiro).
+	for lado_cant: float in [-1.0, 1.0]:
+		var cx: float = -0.35 + lado_cant * 2.35
+		C.caixa(ext, "CanteiroQuintal", Vector3(cx, 0.14, -5.1),
+			Vector3(2.6, 0.28, 3.4), Color(0.42, 0.34, 0.26), true,
+			Vector3.ZERO, 0.98, 0.0, 0.0, 0.0, "terra")
+		C.caixa(ext, "MuretaCanteiro", Vector3(cx - lado_cant * 1.32, 0.18, -5.1),
+			Vector3(0.12, 0.36, 3.4), Color(0.6, 0.53, 0.44), true,
+			Vector3.ZERO, 0.95, 0.0, 0.0, 0.0, "reboco")
+		for i_planta: int in 7:
+			var px: float = cx + sin(float(i_planta) * 2.7 + lado_cant) * 0.95
+			var pz: float = -6.35 + float(i_planta) * 0.42
+			for antes_p: bool in [true, false]:
+				var planta := Node3D.new()
+				planta.name = "PlantaCanteiroAntes" if antes_p else "PlantaCanteiroDepois"
+				planta.position = Vector3(px, 0.28, pz)
+				if antes_p:
+					_antes(planta)
+				else:
+					_depois(planta)
+				add_child(planta)
+				var cor_folha := Color(0.2, 0.42, 0.24) if antes_p else Color(0.45, 0.42, 0.28)
+				if i_planta % 2 == 0:
+					# Espada-de-sao-jorge: laminas verticais.
+					for i_lam2: int in 5:
+						var ang_l: float = float(i_lam2) * TAU / 5.0
+						C.caixa(planta, "EspadaSaoJorge",
+							Vector3(cos(ang_l) * 0.07, 0.3, sin(ang_l) * 0.07),
+							Vector3(0.045, 0.62, 0.012),
+							cor_folha.lightened(0.08 * float(i_lam2 % 2)), false,
+							Vector3(sin(ang_l) * 9.0, -rad_to_deg(ang_l), cos(ang_l) * 9.0),
+							0.95, 0.0, 0.0, 0.0, "folhagem")
+				else:
+					# Comigo-ninguem-pode: folhas largas em leque.
+					for i_folha: int in 5:
+						var ang_f: float = float(i_folha) * TAU / 5.0 + 0.4
+						var folha_comigo: Node3D = C.esfera(planta, "FolhaComigo",
+							Vector3(cos(ang_f) * 0.14, 0.36 + 0.06 * float(i_folha % 2), sin(ang_f) * 0.14),
+							0.13, cor_folha.lightened(0.06 * float(i_folha % 3)),
+							Vector3(1.15, 0.22, 0.62), false, 0.95, "folhagem")
+						folha_comigo.rotation_degrees = Vector3(
+							sin(ang_f) * 26.0, -rad_to_deg(ang_f), cos(ang_f) * 26.0)
+					C.cilindro(planta, "CauleComigo", Vector3(0, 0.16, 0),
+						0.025, 0.035, 0.34, cor_folha.darkened(0.25), false,
+						Vector3.ZERO, 8, 0.95)
+	# Grade do portao (antes): barras de verdade no lugar da placa
+	# translucida que lia vidro fumê no muro.
+	var portao := Node3D.new()
+	portao.name = "PortaoGradeAntes"
+	_antes(portao)
+	add_child(portao)
+	var grade := C.Malha.new()
+	var cor_grade := Color(0.18, 0.19, 0.21)
+	for i_barra: int in 13:
+		var bx: float = -0.72 + float(i_barra) * 0.145
+		grade.viga(Vector3(bx, 0.12, -2.9), Vector3(bx, 1.42, -2.9), 0.014, cor_grade, 5)
+	for hy_g: float in [0.22, 0.82, 1.38]:
+		grade.viga(Vector3(-0.75, hy_g, -2.9), Vector3(1.02, hy_g, -2.9), 0.02, cor_grade, 5)
+	var grade_mi: MeshInstance3D = grade.fechar("GradePortao",
+		C.material_vertice("metal_pintado", 0.5, 0.4))
+	grade_mi.set_meta("otim_isento", true)
+	portao.add_child(grade_mi)
+	C.caixa(portao, "TrincoPortao", Vector3(0.92, 0.95, -2.84),
+		Vector3(0.16, 0.05, 0.05), Color(0.55, 0.52, 0.45), false, Vector3.ZERO, 0.4, 0.6)
+	_colisao_antes("ColisaoPortaoAntes", Vector3(0.15, 0.75, -2.9),
+		Vector3(1.8, 1.5, 0.12))
+	# Torneira do quintal + balde (area de servico, duas eras).
+	C.cilindro(ext, "TorneiraQuintal", Vector3(-4.28, 0.75, -5.2),
+		0.025, 0.025, 0.5, Color(0.6, 0.62, 0.64), false, Vector3.ZERO, 8, 0.4)
+	C.cilindro(ext, "BicaQuintal", Vector3(-4.12, 0.98, -5.2),
+		0.02, 0.02, 0.34, Color(0.6, 0.62, 0.64), false, Vector3(0, 0, 90), 8, 0.4)
+	C.cilindro(ext, "BaldeQuintal", Vector3(-3.95, 0.17, -5.2),
+		0.17, 0.13, 0.34, Color(0.3, 0.45, 0.6), true, Vector3.ZERO, 14, 0.6)
 
 
 ## Muros baixos de frente das casas (z=-2,9) com portões: a porta de
@@ -4055,14 +4483,19 @@ func _moveis_antes() -> void:
 	# nele, Amaric senta — assento ~0,45m como o procedural antigo.
 	C.modelo_cc0(raiz, "sofa", "SofaAntes", Vector3(-2.9, 0.02, -9.2),
 		Vector3.ZERO, Vector3(0.79, 0.88, 0.85),
-		{"cor": Color(1.03, 0.99, 0.95),
+		# Tint quente/marrom: com tint ~branco o console
+		# porta-copos do modelo lia caixa ROSA no meio da sala.
+		{"cor": Color(0.84, 0.72, 0.62), "colisao": Vector3(2.6, 0.95, 0.85),
 		"fallback_tam": Vector3(2.66, 0.85, 1.06),
 		"fallback_cor": Color(0.42, 0.5, 0.6)})
 	var acessorios_sofa: Node3D = AcessoriosSofaAntesScene.instantiate() as Node3D
 	acessorios_sofa.name = "AcessoriosSofaAntes"
 	acessorios_sofa.position = Vector3(-2.9, 0.02, -9.2)
 	raiz.add_child(acessorios_sofa)
-	C.caixa(raiz, "TapeteLimpo", Vector3(-2.7, 0.115, -8.8), Vector3(2.45, 0.02, 1.65), Color(0.56, 0.33, 0.35), false, Vector3.ZERO, 0.99, 0.0, 0.0, 0.0, "tecido")
+	C.caixa(raiz, "TapeteLimpo", Vector3(-2.7, 0.082, -8.8), Vector3(2.55, 0.025, 1.75), Color(0.44, 0.25, 0.23), false, Vector3.ZERO, 0.99, 0.0, 0.0, 0.0, "tecido")
+	for lado_tap: float in [-1.0, 1.0]:
+		C.caixa(raiz, "BordaTapeteLimpo", Vector3(-2.7 + lado_tap * 1.16, 0.097, -8.8), Vector3(0.09, 0.008, 1.6), Color(0.62, 0.44, 0.3), false)
+		C.caixa(raiz, "BordaTapeteLimpo", Vector3(-2.7, 0.097, -8.8 + lado_tap * 0.78), Vector3(2.4, 0.008, 0.09), Color(0.62, 0.44, 0.3), false)
 	C.modelo_cc0(raiz, "planta_vaso", "PlantaVerdeAntes",
 		Vector3(0.9, 0.02, -7.7), Vector3(0, 20, 0), Vector3.ONE * 1.18,
 		{"cor": Color(1.02, 1.05, 0.98),
@@ -4072,7 +4505,7 @@ func _moveis_antes() -> void:
 	# tampo a 0,75m, mesmo lugar da mesa procedural antiga).
 	C.modelo_cc0(raiz, "mesa_jantar", "MesaCozinhaAntes",
 		Vector3(3.1, 0.02, -13.4), Vector3.ZERO, Vector3(0.66, 0.85, 0.66),
-		{"cor": Color(1.02, 1.0, 0.97),
+		{"cor": Color(1.02, 1.0, 0.97), "colisao": Vector3(2.2, 0.85, 1.35),
 		"fallback_tam": Vector3(2.26, 0.88, 1.39),
 		"fallback_cor": Color(0.56, 0.41, 0.26)})
 	# Geladeira duplex CC0 em pé (Frente BV, substitui a procedural:
@@ -4086,6 +4519,7 @@ func _moveis_antes() -> void:
 		Vector3(3.97, 0.02, -12.55), Vector3(0, -90, 0),
 		Vector3(1.08, 1.0, 0.95),
 		{"cor": Color(1.0, 0.99, 0.97), "lod": 42.0,
+		"colisao": Vector3(0.68, 1.87, 0.76),
 		"fallback_tam": Vector3(0.65, 1.85, 0.73),
 		"fallback_cor": Color(0.88, 0.88, 0.85)})
 	_plano_imagem(raiz, "FotoGeladeira", Vector3(3.595, 1.52, -12.72), Vector2(0.26, 0.2),
@@ -4105,6 +4539,8 @@ func _moveis_antes() -> void:
 	cama_antes.position = Vector3(-3.55, 0.0, -13.9)
 	raiz.add_child(cama_antes)
 	_texturizar_movel(cama_antes, "madeira")
+	_colisao_antes("ColisaoCamaAntes", Vector3(-3.55, 0.36, -13.9),
+		Vector3(1.46, 0.72, 2.06))
 	# Mochila de lona com bolsos, alças e fivelas, apoiada junto à cama.
 	var mochila_antes: Node3D = MochilaQuartoAntesScene.instantiate() as Node3D
 	mochila_antes.name = "MochilaAntes"
@@ -4134,14 +4570,31 @@ func _moveis_antes() -> void:
 	guarda_roupa_antes.position = Vector3(-4.02, 0.0, -11.6)
 	raiz.add_child(guarda_roupa_antes)
 	_texturizar_movel(guarda_roupa_antes, "madeira")
-	# Mesa de cabeceira completa: gaveta, ferragens, pés, prateleira e abajur.
+	_colisao_antes("ColisaoGuardaRoupaAntes", Vector3(-4.02, 1.05, -11.6),
+		Vector3(0.72, 2.1, 1.64))
+	# Mesa de cabeceira completa ao lado da cama (antes ela nascia
+	# DENTRO da escrivaninha, com o abajur furando o tampo). Ocupa
+	# o lugar do criado-mudo CC0, que vira so-depois; gaveta
+	# encarando o quarto (+Z) e abajur com luz quente propria.
 	var mesa_cabeceira: Node3D = MesaCabeceiraAntesScene.instantiate() as Node3D
 	mesa_cabeceira.name = "MesaCabeceiraAntes"
-	mesa_cabeceira.position = Vector3(-3.2, 0.0, -12.3)
+	mesa_cabeceira.position = Vector3(-1.72, 0.0, -14.42)
+	mesa_cabeceira.rotation_degrees.y = 180.0
 	raiz.add_child(mesa_cabeceira)
 	_texturizar_movel(mesa_cabeceira, "madeira")
+	_colisao_antes("ColisaoMesaCabeceira", Vector3(-1.72, 0.38, -14.42),
+		Vector3(0.72, 0.76, 0.62))
+	_luz_omni(Vector3(-1.74, 1.22, -14.4), Color(1.0, 0.8, 0.55),
+		0.32, 2.7, 1.7, 1, "LuzAbajurQuarto")
+	# Copo d'agua + despertador no tampo da mesa de cabeceira.
+	C.cilindro(raiz, "CopoAguaCabeceira", Vector3(-1.48, 0.82, -14.28),
+		0.035, 0.03, 0.1, Color(0.75, 0.85, 0.9, 0.55), false, Vector3.ZERO, 12, 0.15)
+	C.caixa(raiz, "Despertador", Vector3(-1.95, 0.815, -14.3),
+		Vector3(0.13, 0.09, 0.05), Color(0.12, 0.12, 0.14), false, Vector3(0, -18, 0), 0.45)
+	C.caixa(raiz, "MostradorDespertador", Vector3(-1.945, 0.815, -14.272),
+		Vector3(0.1, 0.055, 0.012), Color(0.95, 0.45, 0.2), false, Vector3(0, -18, 0), 0.4, 0.0, 1.1)
 	# Luz vazando embaixo da porta do banheiro.
-	C.caixa(raiz, "LuzBanheiro", Vector3(-0.45, 0.1, -14.74), Vector3(0.78, 0.035, 0.05), Color(1.0, 0.82, 0.52), false, Vector3.ZERO, 0.6, 0.0, 1.2)
+	C.caixa(raiz, "LuzBanheiro", Vector3(-0.45, 0.085, -14.74), Vector3(0.78, 0.022, 0.05), Color(1.0, 0.8, 0.5), false, Vector3.ZERO, 0.6, 0.0, 0.65)
 	# Carros estacionados na rua (a rua não nasce vazia): hatch do kit
 	# + um sob lona CC0 em frente a casa vizinha oeste.
 	for dados: Array in [[Vector3(24.5, 0, 8.7), 178.0, Color(0.35, 0.45, 0.6)], [Vector3(44.5, 0, 3.4), -3.0, Color(0.72, 0.7, 0.66)]]:
@@ -6644,7 +7097,7 @@ func _cc0_novos_bv() -> void:
 		"fallback_tam": Vector3(0.32, 0.32, 0.05),
 		"fallback_cor": Color(0.7, 0.68, 0.64)})
 	_cc0_era(true, "boombox", "BoomboxAntes",
-		Vector3(-1.7, 0.62, -14.56), Vector3(0, -6, 0),
+		Vector3(-4.02, 2.18, -11.6), Vector3(0, 90, 0),
 		Vector3.ONE * 0.65,
 		{"cor": limpo, "sombra": false, "lod": 30.0,
 		"fallback_tam": Vector3(0.72, 0.47, 0.19),
@@ -6663,7 +7116,7 @@ func _cc0_novos_bv() -> void:
 	_cc0_era(true, "maquina_lavar", "MaquinaLavarAntes",
 		Vector3(-3.9, 0.02, -6.45), Vector3(0, 4, 0),
 		Vector3(1.35, 1.05, 0.95),
-		{"cor": limpo, "lod": 40.0,
+		{"cor": limpo, "lod": 40.0, "colisao": Vector3(0.44, 0.87, 0.71),
 		"fallback_tam": Vector3(0.44, 0.87, 0.71),
 		"fallback_cor": Color(0.88, 0.88, 0.86)})
 	_cc0_era(false, "maquina_lavar", "MaquinaLavarDepois",
@@ -6695,7 +7148,7 @@ func _cc0_novos_bv() -> void:
 		"fallback_cor": Color(0.6, 0.65, 0.7)})
 	_cc0_era(true, "banquinho", "BanquinhoAntes",
 		Vector3(-0.95, 0.02, -4.55), Vector3(0, 30, 0), Vector3.ONE,
-		{"cor": Color(0.25, 0.6, 1.4), "lod": 36.0,
+		{"cor": Color(0.4, 0.55, 0.85), "lod": 36.0,
 		"fallback_tam": Vector3(0.34, 0.44, 0.34),
 		"fallback_cor": Color(0.3, 0.45, 0.8)})
 	_cc0_era(false, "banquinho", "BanquinhoDepois",
@@ -6705,7 +7158,7 @@ func _cc0_novos_bv() -> void:
 		"fallback_cor": Color(0.45, 0.52, 0.68)})
 	_cc0_era(true, "botijao_gas", "BotijaoAntes",
 		Vector3(2.45, 0.02, -6.55), Vector3(0, 15, 0), Vector3.ONE,
-		{"cor": Color(1.18, 0.78, 0.48), "lod": 40.0,
+		{"cor": Color(0.92, 0.68, 0.48), "lod": 40.0,
 		"colisao": Vector3(0.4, 0.64, 0.4),
 		"fallback_tam": Vector3(0.41, 0.64, 0.41),
 		"fallback_cor": Color(0.85, 0.45, 0.18)})

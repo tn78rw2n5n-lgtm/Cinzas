@@ -143,15 +143,19 @@ def build(name,path,sexo):
     W[y>1.06,9:15]=0
     W=np.maximum(W,0); W/=np.maximum(W.sum(1,keepdims=True),1e-9)
     # Maos do modelo sao grandes/espalmadas no print: encolhe o que
-    # esta alem do pulso (comprimento x0.90, largura x0.92) antes do
-    # bake; pesos/juntas dos dedos acompanham o suficiente.
+    # esta alem do pulso (comprimento x0.84, largura x0.88, com taper
+    # extra nos dedos) antes do bake. ATENCAO: corpo_mint.gd encolhe
+    # em runtime (dedo 0.86/palma 0.93) enquanto o asset e o antigo;
+    # ao regenerar com este conversor, zerar o encolhimento runtime
+    # p/ nao encolher duas vezes.
     for s,suf in [(-1,'e'),(1,'d')]:
         C=J[f'pulso_{suf}']; B=J[f'cotovelo_{suf}']
         hd=(C-B)/np.linalg.norm(C-B); rel=p-C; along=rel@hd
         mh=(p[:,0]*s>torso_w)&(along>0.015)&(along<0.26)&(p[:,1]<1.06)
         if mh.any():
             perp=rel[mh]-np.outer(along[mh],hd)
-            p[mh]=C+np.outer(along[mh]*0.90,hd)+perp*0.92
+            taper=np.clip(1.0-0.10*np.clip((along[mh]-0.09)/0.12,0,1),0.90,1.0)
+            p[mh]=C+np.outer(along[mh]*0.84,hd)+perp*(0.88*taper)[:,None]
     x,y,z=p[:,0],p[:,1],p[:,2]
     # assar A-pose -> bracos ao lado (rotacao em z ao redor do ombro)
     ang=0.24 if sexo=="m" else 0.18
@@ -173,6 +177,7 @@ def build(name,path,sexo):
             J[jn]=np.array([rel[0]*ca-rel[1]*sa, rel[0]*sa+rel[1]*ca, rel[2]])+J[f'ombro_{suf}']
     p,n=p2,n2
     n/=np.maximum(np.linalg.norm(n,axis=1,keepdims=True),1e-9)
+    x,y,z=p[:,0],p[:,1],p[:,2]  # zonas usam posicao pos-bake, nao a da A-pose
     # juntas dedos
     for s,suf in [(-1,'e'),(1,'d')]:
         wrp=J[f'pulso_{suf}']; elp=J[f'cotovelo_{suf}']
@@ -234,9 +239,39 @@ def build(name,path,sexo):
         zona[(y>1.58)&(z<-0.02)&(lum<0.30)]=3
         zona[(y>1.56)&(y<1.80)&(z>0.045)&(np.abs(x)<0.072)]=0
         zona[(np.abs(x)>0.074)&(y>1.65)&(y<1.77)&(z>-0.015)&(z<0.05)]=0
+    # Pescoco e cilindro fino: fora do raio, na faixa da gola, e
+    # roupa (frente/lado) ou cabelo (nuca) — sem triangulo de pele
+    # serrilhado invadindo a camisa (nuca do print).
+    raio_pesc=np.sqrt(x**2+(z-0.01)**2)
+    faixa_gola=(y>1.44)&(y<1.62)&(raio_pesc>0.058)&(np.abs(x)<0.20)
+    zona[faixa_gola&(z>=-0.03)]=1
+    zona[faixa_gola&(z<-0.03)&(y>1.54)]=3
+    zona[(y>1.48)&(y<1.66)&(raio_pesc<=0.058)]=0
+    # Corte da manga reto, perpendicular ao braco: camisa so ate a
+    # fracao do ombro->cotovelo (masc. manga curta; fem. ate o pulso
+    # pela projecao cotovelo->pulso). Fronteira por luminancia
+    # rasgava a manga no ombro da Marquise.
+    for sgn,suf in [(-1,'e'),(1,'d')]:
+        A,B,Cc=J[f'ombro_{suf}'],J[f'cotovelo_{suf}'],J[f'pulso_{suf}']
+        # juntas ja rotacionadas pelo bake da A-pose; projecao ok
+        ab=B-A; proj=((p-A)@ab)/(ab@ab)
+        no_braco=(x*sgn>torso_w*0.80)&(y<1.54)&(y>0.80)
+        if sexo=='m':
+            zona[no_braco&(proj>0.46)]=0   # antebraco/mao pele
+            zona[no_braco&(proj<=0.46)&(proj>0.05)&(lum<0.55)]=1
+        else:
+            bc=Cc-B; proj2=((p-B)@bc)/(bc@bc)
+            zona[no_braco&(proj>0.95)&(proj2>0.92)]=0  # so a mao
+            zona[no_braco&~((proj>0.95)&(proj2>0.92))]=1
+    # Costeleta: faixa de cabelo a frente da orelha (masc.).
+    if sexo=='m':
+        zona[(y>1.64)&(y<1.74)&(np.abs(x)>0.066)&(np.abs(x)<0.082)
+             &(z>0.018)&(z<0.05)&(lum<0.35)]=3
     # Suaviza fronteira de zona por maioria dos vizinhos (linha do
     # cabelo/gola em zig-zag e triangulo solto preto no braco).
-    for _ in range(1):
+    # Duas passadas, reaplicando rosto/orelha/pescoco no fim p/ a
+    # maioria nao comer a orelha nem a linha da testa.
+    for _ in range(2):
         nova=zona.copy()
         for i in range(N):
             if adj[i]:
@@ -244,10 +279,13 @@ def build(name,path,sexo):
                 if cont.max()>=len(adj[i])*0.62:
                     nova[i]=int(cont.argmax())
         zona=nova
+    zona[(y>1.56)&(y<1.80)&(z>0.045)&(np.abs(x)<0.075)]=0  # rosto
+    zona[(np.abs(x)>0.074)&(y>1.65)&(y<1.78)&(z>-0.015)&(z<0.055)]=0  # orelha
+    zona[(y>1.48)&(y<1.66)&(raio_pesc<=0.058)]=0  # pescoco
     base=[]
     for zz in range(5):
         m=zona==zz
-        base.append([round(float(c),3) for c in (col[m].mean(0) if m.any() else [0.5,0.5,0.5])])
+        base.append([round(float(c),3) for c in (np.median(col[m],axis=0) if m.any() else [0.5,0.5,0.5])])
     # top4 pesos
     order=np.argsort(-W,axis=1)[:,:4]
     pesos=np.take_along_axis(W,order,axis=1); pesos/=pesos.sum(1,keepdims=True)
@@ -297,7 +335,7 @@ def build(name,path,sexo):
             if cont.max()>0:
                 out[i,1]=int(cont.argmax())
                 frac=cont.max()/len(adjz[i])
-                out[i,2]=int(round(255*np.clip(0.10+0.42*frac,0.10,0.36)))
+                out[i,2]=int(round(255*np.clip(0.14+0.50*frac,0.14,0.45)))
         return out
     zona_f=feather(zona,tris)
     lz=np.zeros(nv,dtype=np.uint8)
@@ -311,6 +349,22 @@ def build(name,path,sexo):
     if sexo=='f':
         lm={'olho_e':[-0.032,1.73,0.10],'olho_d':[0.032,1.73,0.10],'boca':[0,1.64,0.105],
             'sobrancelha_e':[-0.034,1.76,0.102],'sobrancelha_d':[0.034,1.76,0.102],'queixo':[0,1.58,0.08],'testa':[0,1.795,0.09]}
+    # Refina o z de cada landmark na superficie real (max z na caixa
+    # ao redor) p/ peca de rosto nao flutuar nem afundar; adiciona
+    # nariz/orelhas/pescoco p/ uso futuro sem quebrar o formato.
+    def z_superficie(cx,cy,rx=0.02,ry=0.02):
+        m=(np.abs(x-cx)<rx)&(np.abs(y-cy)<ry)
+        return round(float(z[m].max()),4) if m.any() else None
+    # z nominal dos landmarks fica como esta: corpo_mint.gd compensa
+    # o recuo medido (olho +6mm, sobrancelha +13mm, boca +11mm);
+    # refinar aqui empurraria as pecas p/ fora do rosto.
+    lm['nariz']=[0,1.695,z_superficie(0,1.695) or 0.12]
+    lm['orelha_e']=[-0.082,1.715,0.02]; lm['orelha_d']=[0.082,1.715,0.02]
+    lm['pescoco']=[0,1.52,z_superficie(0,1.52,0.03,0.03) or 0.06]
+    # QA numerico de fronteira: pele na nuca/gola tem que ser ~0.
+    nuca_pele=int(((zona==0)&(y>1.44)&(y<1.62)&(z<-0.04)&(np.abs(x)>0.06)).sum())
+    print(' QA zonas',name,'nuca_pele_fora_pescoco',nuca_pele,
+          'landmarks_z',{k:v[2] for k,v in lm.items()})
     def pack(pp,nn,uu,ii,zz,oo,pe):
         return {'pos':b64(np.round(pp*1000).astype('<i2')),'nor':b64(np.round(nn*127).astype('i1')),
                 'uv':b64(np.round(np.clip(uu,0,1)*65535).astype('<u2')),'idx':b64(ii.astype('<u4')),

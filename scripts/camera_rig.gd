@@ -56,9 +56,16 @@ var _camera: Camera3D
 var _comprimento: float = COMPRIMENTO_BRACO  # comprimento suavizado atual
 var _esfera: SphereShape3D
 var _params_varredura: PhysicsShapeQueryParameters3D
+var _excluido_varredura: RID
+## Contadores pra QA: varreduras de esfera feitas x evitadas em
+## espaco livre assentado (cast_motion e o custo fixo do rig).
+var varreduras_feitas: int = 0
+var varreduras_evitadas: int = 0
 
 
 func montar() -> void:
+	if _braco != null:
+		return  # remontar duplicava braco/camera e vazava nos
 	_braco = SpringArm3D.new()
 	_braco.spring_length = COMPRIMENTO_BRACO
 	_esfera = SphereShape3D.new()
@@ -89,14 +96,32 @@ func montar() -> void:
 	rotation = Vector3(_pitch, _yaw, 0.0)
 
 
-## Corte/teleporte: snap do yaw atual E do alvo (sem giro residual
-## perseguindo alvo velho depois da troca de cena).
+## Corte/teleporte/transicao cutscene->gameplay: snap do yaw atual
+## E do alvo (sem giro residual), do pitch (sem deriva do arraste
+## feito durante a cutscene), da ancora no alvo (sem deslizar
+## atraves da parede do comodo quando o corte e curto, < 1,2 m) e
+## do comprimento (recomeca no braco cheio e a colisao encurta no
+## primeiro frame se precisar — nunca nasce dentro da geometria
+## porque a varredura final roda antes de desenhar).
 func definir_yaw(yaw: float) -> void:
 	_yaw = yaw
 	_yaw_alvo = yaw
+	_pitch_alvo = _pitch
+	_arrastando_mouse = false
+	if alvo != null and is_instance_valid(alvo) and _braco != null:
+		global_position = alvo.global_position \
+			+ Vector3.UP * altura_ancora
+		_comprimento = COMPRIMENTO_BRACO
+		rotation = Vector3(_pitch, _yaw, 0.0)
 
 
 func _unhandled_input(event: InputEvent) -> void:
+	# Durante cutscene a camera atual e a do diretor: arraste na
+	# tela nao pode girar o rig escondido e devolver o gameplay
+	# olhando pra parede. Sem camera montada, idem.
+	if _camera == null or not _camera.current:
+		_arrastando_mouse = false
+		return
 	if event is InputEventScreenDrag:
 		var arrasto := event as InputEventScreenDrag
 		var metade: float = get_viewport().get_visible_rect().size.x * 0.5
@@ -166,7 +191,16 @@ func _process(delta: float) -> void:
 			1.0 - exp(-minf(delta, 0.05) * 3.2))
 	_camera.position = Vector3(0.0, 0.0, _comprimento)
 	_aplicar_tremor(delta)
-	_varredura_final()
+	# Espaco livre comprovado pelo braco (hit = braco cheio) com a
+	# ancora assentada no alvo: a esfera ja varreu esse caminho,
+	# cast_motion de novo e custo fixo sem informacao nova. Qualquer
+	# duvida (parede perto, ancora atrasada, encurtando) varre.
+	if desejado >= COMPRIMENTO_BRACO - 0.001 \
+			and _comprimento >= COMPRIMENTO_BRACO - 0.001 \
+			and global_position.distance_squared_to(destino) < 0.0004:
+		varreduras_evitadas += 1
+	else:
+		_varredura_final()
 
 
 ## Tremor visual de sintomas: só rotação local da câmera (posição e
@@ -206,10 +240,17 @@ func _varredura_final() -> void:
 		_params_varredura = PhysicsShapeQueryParameters3D.new()
 		_params_varredura.shape = _esfera
 		_params_varredura.collision_mask = 1
-		if alvo is CollisionObject3D:
-			_params_varredura.exclude = [(alvo as CollisionObject3D).get_rid()]
+	# Exclude acompanha o alvo atual (troca de alvo nao pode deixar
+	# o corpo novo colidindo com a propria camera).
+	var rid_alvo: RID = (alvo as CollisionObject3D).get_rid() \
+		if alvo is CollisionObject3D else RID()
+	if rid_alvo != _excluido_varredura:
+		_excluido_varredura = rid_alvo
+		_params_varredura.exclude = [rid_alvo] \
+			if rid_alvo.is_valid() else []
 	_params_varredura.transform = Transform3D(Basis.IDENTITY, de)
 	_params_varredura.motion = movimento
+	varreduras_feitas += 1
 	var fracoes: PackedFloat32Array = get_world_3d().direct_space_state \
 		.cast_motion(_params_varredura)
 	if fracoes.is_empty() or fracoes[0] >= 1.0:

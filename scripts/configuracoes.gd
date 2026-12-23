@@ -374,9 +374,10 @@ func definir_vibracao(ligada: bool) -> void:
 
 
 func aplicar_volume() -> void:
-	var db: float = -60.0
-	if volume > 0.01:
-		db = linear_to_db(volume)
+	# Taper continuo ate o silencio: sem o degrau de -40 -> -60 dB
+	# que o limiar antigo fazia no fim do slider.
+	var db: float = clampf(linear_to_db(maxf(volume, 0.0001)),
+		-60.0, 0.0)
 	AudioServer.set_bus_volume_db(0, db)
 
 
@@ -433,6 +434,11 @@ func _aplicar_viewport(escala: float) -> void:
 
 
 func aplicar_qualidade() -> void:
+	# _process so existe pra Automática: manual = zero custo/frame.
+	# Quem troca qualidade chama aplicar_qualidade (menu/boot), que
+	# religa/desliga aqui; _process tambem se desliga sozinho se a
+	# qualidade mudar por fora sem passar por aqui.
+	set_process(qualidade == 3)
 	_sincronizar_modo()
 	var nivel: int = _nivel_efetivo()
 	var escala: float = escala_atual()
@@ -525,6 +531,7 @@ func _nivel_da_escala(escala: float, nivel_referencia: int) -> int:
 func _process(delta: float) -> void:
 	if qualidade != 3:
 		_qualidade_anterior = qualidade
+		set_process(false)
 		return
 	_sincronizar_modo()
 	# Automática: avalia a cada 0,5s pelo delta real (Engine FPS é

@@ -1,11 +1,11 @@
 [gd_scene load_steps=7 format=3]
 
 [sub_resource type="StandardMaterial3D" id="TecidoVinho"]
-albedo_color = Color(0.5, 0.3, 0.32, 1)
+albedo_color = Color(0.4, 0.24, 0.22, 1)
 roughness = 0.98
 
 [sub_resource type="StandardMaterial3D" id="BordaTerracota"]
-albedo_color = Color(0.62, 0.44, 0.36, 1)
+albedo_color = Color(0.55, 0.38, 0.29, 1)
 roughness = 0.99
 
 [sub_resource type="StandardMaterial3D" id="FioClaro"]

@@ -162,6 +162,18 @@ void vertex() {
 			disp += NORMAL * (onda * 0.010 * clamp(rapidez / 5.0, 0.0, 1.0));
 		}
 
+		// Respiracao idle: parado, a borda livre sobe/desce 2-3 mm
+		// no ritmo do folego (dessincronizado por semente/zona) —
+		// close de cutscene na casa nao parece estatua. Some ao
+		// andar/correr (a ondulacao assume) e nao custa seno novo
+		// alem deste; nivel 0 mantem (silhueta barata).
+		float idle = 1.0 - clamp(rapidez / 0.6, 0.0, 1.0);
+		if (idle > 0.01) {
+			disp += NORMAL * (sin(t * 1.75 + fase * 1.3) * 0.0026 * idle);
+			disp += baixo_m * (sin(t * 1.75 + fase * 1.3 + 1.2)
+				* 0.0016 * idle);
+		}
+
 		// Mola de impulso: barra/manga/ponta atrasam na arrancada da
 		// escalada, continuam no pouso e balançam até assentar.
 		disp += inv_modelo * impulso;

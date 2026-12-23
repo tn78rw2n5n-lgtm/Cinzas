@@ -33,6 +33,7 @@ const Validacao := preload("res://scripts/core/validacao.gd")
 
 const _SUFIXO_TMP: String = ".tmp"
 const _SUFIXO_BAK: String = ".bak"
+const _TETO_LEITURA_BYTES: int = 8 * 1024 * 1024
 
 
 ## Salva [param dados] em [param caminho] (ex.: "user://progresso.json").
@@ -44,6 +45,11 @@ static func salvar(caminho: String, dados: Dictionary, versao: int = VERSAO_ATUA
 		# Versão <= 0 seria recusada pela própria leitura: gravar um
 		# save que nunca carrega é pior que recusar na escrita.
 		return ERR_INVALID_PARAMETER
+	# Recusa o que o JSON mutilaria em silencio (NaN/Inf viram null,
+	# Vector3/Object viram string/lixo, chave nao-String some):
+	# gravar save "ok" com dado trocado e pior que nao gravar.
+	if not _serializavel(dados):
+		return ERR_INVALID_DATA
 	var payload: String = JSON.stringify(dados)
 	var envelope: Dictionary = {
 		"versao": versao,
@@ -52,6 +58,15 @@ static func salvar(caminho: String, dados: Dictionary, versao: int = VERSAO_ATUA
 		"dados": payload,
 	}
 	var texto: String = JSON.stringify(envelope)
+	# Pasta pai pode nao existir (user://saves/...): cria antes,
+	# senao o primeiro save numa subpasta falha sem explicacao.
+	var pasta: String = caminho.get_base_dir()
+	if pasta != "" and not DirAccess.dir_exists_absolute(
+			ProjectSettings.globalize_path(pasta)):
+		var erro_pasta: Error = DirAccess.make_dir_recursive_absolute(
+			ProjectSettings.globalize_path(pasta))
+		if erro_pasta != OK:
+			return erro_pasta
 	var caminho_tmp: String = caminho + _SUFIXO_TMP
 	var arquivo: FileAccess = FileAccess.open(caminho_tmp, FileAccess.WRITE)
 	if arquivo == null:
@@ -152,6 +167,11 @@ static func _ler_validado(caminho: String, versao_maxima: int) -> Dictionary:
 	var arquivo: FileAccess = FileAccess.open(caminho, FileAccess.READ)
 	if arquivo == null:
 		return _falha("não abriu (erro %d)" % FileAccess.get_open_error())
+	# Arquivo gigante nao e save nosso: nao carrega pra memoria.
+	var tamanho: int = arquivo.get_length()
+	if tamanho > _TETO_LEITURA_BYTES:
+		arquivo.close()
+		return _falha("arquivo grande demais (%d bytes)" % tamanho)
 	var texto: String = arquivo.get_as_text()
 	arquivo.close()
 	var envelope: Variant = _parse_json(texto)
@@ -183,6 +203,28 @@ static func _aplicar_migracao(resultado: Dictionary, versao_maxima: int,
 		if typeof(migrado) == TYPE_DICTIONARY:
 			resultado["dados"] = migrado
 	return resultado
+
+
+## true se o valor sobrevive ao JSON sem mutilacao: Dictionary com
+## chaves String, Array, String, bool, null, int e float finito.
+static func _serializavel(valor: Variant) -> bool:
+	match typeof(valor):
+		TYPE_NIL, TYPE_BOOL, TYPE_INT, TYPE_STRING:
+			return true
+		TYPE_FLOAT:
+			return is_finite(float(valor))
+		TYPE_ARRAY:
+			for item: Variant in valor:
+				if not _serializavel(item):
+					return false
+			return true
+		TYPE_DICTIONARY:
+			for chave: Variant in valor.keys():
+				if typeof(chave) != TYPE_STRING \
+						or not _serializavel(valor[chave]):
+					return false
+			return true
+	return false
 
 
 ## JSON.parse_string() imprime ERROR no log pra arquivo corrompido —

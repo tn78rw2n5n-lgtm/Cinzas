@@ -177,6 +177,7 @@ var _legenda_alfa: float = 0.0
 # entre falas é do diretor/fila; aqui é só a saída/entrada suave).
 var _legenda_alvo: float = 0.0
 var _legenda_texto: String = ""
+var _legenda_largura_texto: float = -1.0  # medida da fala atual (cache)
 var _botao_interagir: Button
 var _interagir_alfa: float = 0.0
 var _pausa: Button
@@ -793,8 +794,15 @@ func _posicionar() -> void:
 		_status_painel.position = Vector2(
 			tam.x - 22.0 - _status_painel.size.x,
 			barra + 16.0 + pausa_tam.y + 10.0)
-	# Legenda acima da barra de baixo, largura de cinema.
-	var largura_legenda: float = minf(tam.x * 0.74, 1020.0)
+	# Legenda acima da barra de baixo: o painel encolhe pra largura
+	# da fala (fala curta nao vira caixa de 74% da tela cobrindo o
+	# rosto/corpo no close da casa); fala longa mantem o teto de
+	# cinema e quebra em linhas como antes.
+	var teto_legenda: float = minf(tam.x * 0.74, 1020.0)
+	var largura_legenda: float = teto_legenda
+	if _legenda_largura_texto > 0.0:
+		largura_legenda = clampf(_legenda_largura_texto + 72.0,
+			minf(340.0, teto_legenda), teto_legenda)
 	_legenda.custom_minimum_size.x = largura_legenda - 36.0
 	_legenda_painel.reset_size()
 	var legenda_y: float = tam.y - barra - 18.0 - _legenda_painel.size.y
@@ -1031,15 +1039,22 @@ func mostrar_legenda(texto: String) -> void:
 		_posicionar()
 		return
 	var m2: RegExMatch = _regex_fala.search(texto)
+	var texto_puro: String = texto
 	if m2 != null:
 		var nome2: String = m2.get_string(1)
 		var cor: String = String(CORES_FALA.get(nome2, "#ffe9b0"))
 		_legenda.text = "[center][color=%s][b]%s[/b][/color]  %s[/center]" % [cor, nome2, _escapar_bbcode(m2.get_string(2))]
+		texto_puro = nome2 + "  " + m2.get_string(2)
 	elif texto.begins_with("["):
 		# Rubrica de cena: itálico, tom mais baixo que a fala.
 		_legenda.text = "[center][i][color=#d8d0be]%s[/color][/i][/center]" % _escapar_bbcode(texto)
 	else:
 		_legenda.text = "[center]%s[/center]" % _escapar_bbcode(texto)
+	# Medida 1x por fala (fonte do tamanho acessivel atual): o
+	# _posicionar usa o cache, nunca mede por frame.
+	_legenda_largura_texto = _legenda.get_theme_font("normal_font") \
+		.get_string_size(texto_puro, HORIZONTAL_ALIGNMENT_LEFT, -1,
+			FONTES_LEGENDA[_legenda_tamanho]).x
 	_legenda_texto = texto
 	_legenda_alvo = 1.0
 	_legenda_alfa = minf(_legenda_alfa, 0.15)  # entra esmaecendo, sem salto
@@ -1140,6 +1155,14 @@ func aplicar_opcoes_legenda(tamanho: int, fundo: bool) -> void:
 	_legenda_tamanho = tamanho
 	_legenda_fundo = fundo
 	_aplicar_estilo_legenda()
+	if _legenda != null and _legenda_texto != "":
+		var m: RegExMatch = _regex_fala.search(_legenda_texto) \
+			if _regex_fala != null else null
+		var puro: String = (m.get_string(1) + "  " + m.get_string(2)) \
+			if m != null else _legenda_texto
+		_legenda_largura_texto = _legenda.get_theme_font("normal_font") \
+			.get_string_size(puro, HORIZONTAL_ALIGNMENT_LEFT, -1,
+				FONTES_LEGENDA[_legenda_tamanho]).x
 	_sincronizar_seletores()
 	if _legenda_painel != null:
 		_posicionar()

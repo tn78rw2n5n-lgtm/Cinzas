@@ -535,6 +535,58 @@ static func _somar_ventilador(amostras: PackedFloat32Array, ganho: float, rng: R
 		amostras[i] += suave * ganho * pas
 
 
+## Geladeira: compressor liga/desliga em ciclo lento (clique do relé,
+## zumbido 100/120 Hz + sopro filtrado enquanto ligado, silêncio de
+## verdade desligado). É o som que faz a cozinha parecer viva à noite
+## sem virar drone contínuo. `ciclo_s` dessincroniza loops vizinhos.
+static func _somar_geladeira(amostras: PackedFloat32Array,
+		ganho: float, ciclo_s: float, fase_s: float,
+		rng: RandomNumberGenerator) -> void:
+	var suave: float = 0.0
+	var ligado_antes: bool = false
+	for i: int in amostras.size():
+		var t: float = float(i) / float(TAXA)
+		var ciclo: float = fmod(t + fase_s, ciclo_s)
+		var ligado: bool = ciclo < ciclo_s * 0.62
+		if ligado and not ligado_antes and i > 0:
+			# Relé do compressor: clique seco curto.
+			for j: int in mini(90, amostras.size() - i):
+				amostras[i + j] += ganho * 0.55 * exp(-float(j) * 0.16) \
+					* sin(TAU * 2400.0 * float(j) / float(TAXA))
+		ligado_antes = ligado
+		if not ligado:
+			suave = lerpf(suave, 0.0, 0.01)
+			continue
+		# Entrada/saída do ciclo sem degrau (rampa de ~0,4 s).
+		var rampa: float = clampf(minf(ciclo, ciclo_s * 0.62 - ciclo)
+			/ 0.4, 0.0, 1.0)
+		suave = lerpf(suave, rng.randf() * 2.0 - 1.0, 0.012)
+		amostras[i] += ganho * rampa * (0.55 * sin(TAU * 100.0 * t)
+			+ 0.30 * sin(TAU * 120.0 * t + 0.7)
+			+ 0.16 * sin(TAU * 200.0 * t) + suave * 0.35)
+
+
+## Relógio de parede: tic/tac alternado a 1 Hz (tom e ganho levemente
+## diferentes), bem baixo — presença de casa quieta, some sob diálogo
+## pelo ducking como o resto do ambiente.
+static func _somar_relogio(amostras: PackedFloat32Array,
+		ganho: float, fase_s: float) -> void:
+	var total_s: float = float(amostras.size()) / float(TAXA)
+	var k: int = 0
+	var quando: float = fase_s
+	while quando < total_s:
+		var inicio: int = int(quando * float(TAXA))
+		var freq: float = 2100.0 if k % 2 == 0 else 1750.0
+		var g: float = ganho if k % 2 == 0 else ganho * 0.82
+		for j: int in mini(int(0.03 * float(TAXA)),
+				amostras.size() - inicio):
+			var t: float = float(j) / float(TAXA)
+			amostras[inicio + j] += g * exp(-t * 260.0) \
+				* sin(TAU * freq * t)
+		k += 1
+		quando = fase_s + float(k) * 1.0
+
+
 # ------------------------------------------------------------------ cordas
 static func _render_cordas(notas: Array, acordes: Array, duracao: float, loop: bool, ganho_violino: float, ganho_colchao: float, troca_acorde: float) -> AudioStreamWAV:
 	var total: int = int(duracao * float(TAXA))
@@ -692,11 +744,12 @@ static func _tv_noticias_impl() -> AudioStreamWAV:
 
 
 static func ambiente_sala() -> AudioStreamWAV:
-	return _com_trim("ambiente_sala", _cacheado("ambiente_sala", _ambiente_sala_impl), 3.0)
+	return _com_trim("ambiente_sala_v2", _cacheado("ambiente_sala_v2", _ambiente_sala_impl), 3.0)
 
 
 static func _ambiente_sala_impl() -> AudioStreamWAV:
-	# Noite na sala: ventilador, TV num programa qualquer (abafada) e
+	# Noite na sala: ventilador, TV num programa qualquer (abafada),
+	# geladeira ligando/desligando na cozinha, relógio de parede e
 	# grilos lá fora. Normalidade — sem música. Loop de 9s.
 	var dur: float = 9.0
 	var fade: float = 0.8
@@ -707,6 +760,8 @@ static func _ambiente_sala_impl() -> AudioStreamWAV:
 	rng.seed = 2027
 	_somar_ventilador(amostras, 0.055, rng)
 	_somar_voz_tv(amostras, 0.05, 0.07, 1.9)
+	_somar_geladeira(amostras, 0.020, 13.0, 4.0, rng)
+	_somar_relogio(amostras, 0.012, 0.35)
 	for i: int in total:
 		var t: float = float(i) / float(TAXA)
 		# Grilos: tremolo agudo bem baixinho, com pausas.
@@ -717,7 +772,7 @@ static func _ambiente_sala_impl() -> AudioStreamWAV:
 
 
 static func jantar() -> AudioStreamWAV:
-	return _com_trim("jantar", _cacheado("jantar", _jantar_impl), 4.0)
+	return _com_trim("jantar_v2", _cacheado("jantar_v2", _jantar_impl), 4.0)
 
 
 static func _jantar_impl() -> AudioStreamWAV:
@@ -733,6 +788,7 @@ static func _jantar_impl() -> AudioStreamWAV:
 	rng.seed = 31415
 	_somar_ventilador(amostras, 0.04, rng)
 	_somar_voz_tv(amostras, 0.042, 0.035, 2.6)  # TV na sala, atrás da parede
+	_somar_geladeira(amostras, 0.016, 15.0, 9.0, rng)
 	# Talheres: pings metálicos curtos, espaçados como gente comendo.
 	for k: int in 30:
 		var quando: float = rng.randf() * (dur + fade)
@@ -1145,7 +1201,7 @@ static func passo() -> AudioStreamWAV:
 ## cacheado (repetir não ressintetiza).
 const SUPERFICIES: Array[String] = ["asfalto", "concreto", "entulho",
 	"terra", "madeira", "metal", "piso", "vegetacao",
-	"vidro", "areia", "agua"]
+	"vidro", "areia", "agua", "tapete", "ceramica"]
 
 
 static func _normalizar_superficie(superficie: String) -> String:
@@ -1270,13 +1326,30 @@ const TRIM_PASSO_DB: Dictionary = {
 	"asfalto": 0.2, "concreto": 1.0, "entulho": -0.3, "terra": -1.0,
 	"madeira": 2.2, "metal": 2.0, "piso": 4.2, "vegetacao": 0.3,
 	"vidro": 2.6, "areia": -2.1, "agua": -1.6,
+	"tapete": -1.6, "ceramica": 3.6,
 }
+
+
+## Eco curto de cômodo: duas reflexões fracas (parede perto + parede
+## longe) somadas ao passo — é o que separa "piso dentro de casa" de
+## "calçada". Ganho baixo: presença, não catedral.
+static func _eco_sala(amostras: PackedFloat32Array,
+		atraso_s: float, ganho: float) -> void:
+	for reflexao: Array in [[atraso_s, ganho], [atraso_s * 2.3, ganho * 0.45]]:
+		var atraso: int = int(float(reflexao[0]) * float(TAXA))
+		var g: float = float(reflexao[1])
+		for i: int in range(amostras.size() - 1, atraso, -1):
+			amostras[i] += amostras[i - atraso] * g
 
 
 static func passo_superficie(superficie: String, variacao: int = 0) -> AudioStreamWAV:
 	var sup: String = _normalizar_superficie(superficie)
 	var var_n: int = clampi(variacao, 0, 2)
+	# Casa (piso/tapete/ceramica) ganhou sintese nova: chave v2 pra o
+	# cache em disco nao servir o passo velho; rua continua v1.
 	var chave: String = "passo_%s_%d" % [sup, var_n]
+	if sup in ["piso", "tapete", "ceramica"]:
+		chave += "_v2"
 	return _com_trim(chave, _cacheado(chave,
 		func() -> AudioStreamWAV: return _passo_superficie_impl(sup, var_n)),
 		float(TRIM_PASSO_DB.get(sup, 0.0)))
@@ -1304,9 +1377,19 @@ static func _passo_superficie_impl(sup: String, variacao: int) -> AudioStreamWAV
 		"metal":  # chapa/caçamba: ping grave + baque
 			_somar_impacto(amostras, 0.0, 0.22, 110.0, 28.0, 0.45, rng)
 			_ping(amostras, 0.0, rng.randf_range(620.0, 780.0), 0.05, 34.0)
-		"piso":  # cerâmica de casa/mercado: toque claro e curto
-			_somar_impacto(amostras, 0.0, 0.22, 130.0, 44.0, 0.55, rng)
-			_ping(amostras, 0.0, rng.randf_range(1500.0, 1900.0), 0.018, 60.0)
+		"piso":  # piso de casa: calcanhar + ponta + eco curto da sala
+			_somar_impacto(amostras, 0.0, 0.20, 118.0, 40.0, 0.42, rng)
+			_somar_impacto(amostras, 0.055, 0.10, 150.0, 52.0, 0.38, rng)
+			_ping(amostras, 0.0, rng.randf_range(1300.0, 1650.0), 0.012, 55.0)
+			_eco_sala(amostras, 0.045, 0.30)
+		"ceramica":  # cerâmica fria (cozinha/banheiro): toque duro e claro
+			_somar_impacto(amostras, 0.0, 0.20, 142.0, 50.0, 0.62, rng)
+			_somar_impacto(amostras, 0.05, 0.09, 175.0, 58.0, 0.5, rng)
+			_ping(amostras, 0.0, rng.randf_range(1900.0, 2400.0), 0.022, 70.0)
+			_eco_sala(amostras, 0.038, 0.38)
+		"tapete":  # tapete/quarto: baque macio, sem agudo, sem eco
+			_somar_impacto(amostras, 0.0, 0.24, 72.0, 30.0, 0.10, rng)
+			_somar_arrasto(amostras, 0.01, 0.07, 0.03, 0.06, rng)
 		"vegetacao":  # grama/mato: quase só arrasto
 			_somar_impacto(amostras, 0.0, 0.13, 60.0, 18.0, 0.1, rng)
 			_somar_arrasto(amostras, 0.0, 0.2, 0.10, 0.08, rng)
@@ -1581,6 +1664,66 @@ static func _porta_madeira_impl() -> AudioStreamWAV:
 	return _finalizar(amostras)
 
 
+## Louça da casa: prato/copo pousando + talher encostando. Variação
+## 0..2 alterna o gesto pra interação repetida não virar carimbo.
+static func louca_casa(variacao: int = 0) -> AudioStreamWAV:
+	var var_n: int = clampi(variacao, 0, 2)
+	var chave: String = "louca_casa_%d" % var_n
+	return _com_trim(chave, _cacheado(chave,
+		func() -> AudioStreamWAV: return _louca_casa_impl(var_n)), 1.0)
+
+
+static func _louca_casa_impl(variacao: int) -> AudioStreamWAV:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 6100 + variacao * 137
+	var amostras := _novo(0.7)
+	# Prato pousando: ping cerâmico grave + baque curto da base.
+	_ping(amostras, 0.0, rng.randf_range(980.0, 1180.0), 0.10, 26.0)
+	_ping(amostras, 0.0, rng.randf_range(2300.0, 2700.0), 0.035, 40.0)
+	_corpo_grave(amostras, 0.0, 210.0, 0.10, 30.0)
+	# Talher encostando no prato, um instante depois.
+	var quando: float = rng.randf_range(0.14, 0.3)
+	_ping(amostras, quando, rng.randf_range(3200.0, 4100.0), 0.045, 60.0)
+	_ping(amostras, quando + 0.05, rng.randf_range(2600.0, 3300.0), 0.03, 70.0)
+	return _finalizar(amostras)
+
+
+## Porta interna da casa (não a porta_madeira pesada de fora):
+## maçaneta gira (clique metálico), dobradiça curta e batente macio
+## ao fechar / respiro ao abrir. `abrir` troca o final.
+static func porta_casa(abrir: bool = true) -> AudioStreamWAV:
+	var chave: String = "porta_casa_abrir" if abrir else "porta_casa_fechar"
+	return _com_trim(chave, _cacheado(chave,
+		func() -> AudioStreamWAV: return _porta_casa_impl(abrir)), 1.5)
+
+
+static func _porta_casa_impl(abrir: bool) -> AudioStreamWAV:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 7200 if abrir else 7300
+	var amostras := _novo(0.85)
+	# Maçaneta: dois cliques metálicos curtos.
+	_ping(amostras, 0.0, 1750.0, 0.06, 90.0)
+	_ping(amostras, 0.07, 1350.0, 0.05, 90.0)
+	_ruido_filtrado(amostras, 0.0, 0.09, 0.05, 0.5, 7201, 0.004)
+	# Folha girando: rangido discreto de dobradiça doméstica.
+	var fase: float = 0.0
+	for i: int in amostras.size():
+		var t: float = float(i) / float(TAXA)
+		if t > 0.1 and t < 0.55:
+			fase += TAU * (320.0 + 60.0 * sin(TAU * 3.1 * t)) / float(TAXA)
+			amostras[i] += 0.018 * sin(fase) * sin(PI * (t - 0.1) / 0.45)
+	if abrir:
+		# Ar do cômodo + folha encostando leve na parede.
+		_ruido_filtrado(amostras, 0.12, 0.4, 0.035, 0.12, 7202, 0.05)
+		_corpo_grave(amostras, 0.62, 120.0, 0.08, 16.0)
+	else:
+		# Batente + trinco encaixando.
+		_corpo_grave(amostras, 0.56, 105.0, 0.22, 14.0)
+		_ping(amostras, 0.58, 1500.0, 0.07, 80.0)
+		_eco_sala(amostras, 0.04, 0.16)
+	return _finalizar(amostras)
+
+
 ## Golpe de faca no ar: whoosh curto descendente (silencioso por design).
 static func faca_golpe() -> AudioStreamWAV:
 	return _com_trim("faca_golpe", _cacheado("faca_golpe", _faca_golpe_impl), 2.0)
@@ -1760,7 +1903,8 @@ static func preaquecer_integracao() -> int:
 		tiro_espingarda(), recarga_arma(), contaminado_alerta(0),
 		contaminado_alerta(1), contaminado_ataque(),
 		contaminado_ferido(), dano_marley(), lanterna_clique(),
-		nota_checkpoint()]
+		nota_checkpoint(), louca_casa(0), louca_casa(1),
+		porta_casa(true), porta_casa(false)]
 	return sons.size()
 
 
@@ -3212,6 +3356,7 @@ class AmbienteCidade extends Node:
 	var _dialogo: bool = false
 	var _duck: float = 1.0
 	var _duck_alvo: float = 1.0
+	var _duck_espera: float = 0.0  # hold pos-fala: nao bombeia entre falas
 	var _intensidade: float = 1.0
 	var _master: float = 1.0
 	var _silencio: bool = false
@@ -3286,6 +3431,10 @@ class AmbienteCidade extends Node:
 	func definir_dialogo(ativo: bool, reducao_db: float = -7.0) -> void:
 		_dialogo = ativo
 		_duck_alvo = db_to_linear(reducao_db) if ativo else 1.0
+		# Hold de 0,45 s ao sair da fala: o intervalo real entre falas
+		# nao pode virar sobe-desce do ambiente (pumping). Nova fala
+		# dentro do hold cancela a volta sem nenhum degrau.
+		_duck_espera = 0.0 if ativo else 0.45
 
 	## Intensidade geral 0..1 (ex.: 0,4 dentro de casa, 1 na rua).
 	func definir_intensidade(valor: float) -> void:
@@ -3455,10 +3604,17 @@ class AmbienteCidade extends Node:
 			var fade: float = float(_pendente.get("fade", 2.8))
 			_pendente = {}
 			_crossfade_para(fade)
-		# Fatores suaves: ducking entra rápido e sai devagar;
-		# silêncio fecha em ~0,25s sem clique e reabre devagar.
-		var taxa_duck: float = 5.0 if _duck_alvo < _duck else 1.6
-		_duck = move_toward(_duck, _duck_alvo, taxa_duck * delta)
+		# Ducking em dominio dB (taxa constante percebida, sem o
+		# tranco inicial da rampa linear): entra em ~0,3 s, volta em
+		# ~1,2 s depois do hold. Silencio idem, sem clique.
+		if _duck_espera > 0.0 and not _dialogo:
+			_duck_espera -= delta
+		else:
+			var duck_db: float = linear_to_db(maxf(_duck, 0.001))
+			var alvo_db: float = linear_to_db(maxf(_duck_alvo, 0.001))
+			var taxa_db: float = 24.0 if alvo_db < duck_db else 6.0
+			_duck = db_to_linear(move_toward(duck_db, alvo_db,
+				taxa_db * delta))
 		_master = move_toward(_master, _intensidade, 1.8 * delta)
 		var alvo_silencio: float = 0.0 if _silencio else 1.0
 		var taxa_silencio: float = 4.5 if _silencio else 1.8
@@ -3527,6 +3683,29 @@ class AmbienteCidade extends Node:
 ##   sons.tocar(Audio.tiro_pistola(), pos, -6.0, 40.0, 2)  # prioridade 2
 ##   sons.definir_qualidade(nivel)   # ligar no Config.qualidade_mudou
 ##   sons.definir_ducking(dialogo)   # -4 dB sob fala, volta suave
+## Bus "Interior": reverb curto de comodo (sala/cozinha), wet baixo,
+## compartilhado por emissores da casa e pelo pool espacial em modo
+## interior. Criado 1x, idempotente; custo = 1 efeito de bus, nao
+## por voz. Retorna o nome do bus (Master se algo falhar).
+static func bus_interior() -> StringName:
+	var indice: int = AudioServer.get_bus_index("Interior")
+	if indice >= 0:
+		return &"Interior"
+	AudioServer.add_bus()
+	indice = AudioServer.bus_count - 1
+	AudioServer.set_bus_name(indice, "Interior")
+	AudioServer.set_bus_send(indice, "Master")
+	var reverb := AudioEffectReverb.new()
+	reverb.room_size = 0.35
+	reverb.damping = 0.65
+	reverb.spread = 0.6
+	reverb.dry = 0.92
+	reverb.wet = 0.16
+	reverb.predelay_msec = 18.0
+	AudioServer.add_bus_effect(indice, reverb)
+	return &"Interior"
+
+
 static func criar_sons_espaciais() -> Node3D:
 	var pool := SonsEspaciais.new()
 	pool.name = "SonsEspaciais"
@@ -3543,6 +3722,8 @@ class SonsEspaciais extends Node3D:
 	var _teto: int = 6
 	var _duck_db: float = 0.0
 	var _duck_alvo_db: float = 0.0
+	var _duck_espera: float = 0.0
+	var _interior: bool = false
 	var _tocados: int = 0
 	var _roubados: int = 0
 	var _recusados: int = 0
@@ -3587,11 +3768,27 @@ class SonsEspaciais extends Node3D:
 	## audível, ambiente de combate recua). Ataque rápido, volta lenta.
 	func definir_ducking(dialogo: bool) -> void:
 		_duck_alvo_db = -4.0 if dialogo else 0.0
+		_duck_espera = 0.0 if dialogo else 0.4
+
+	## Interior (casa): vozes espaciais passam pelo bus de reverb
+	## curto de comodo; fora, Master direto. Troca de bus nao corta
+	## som em curso. Quem chama: gameplay ao entrar/sair da casa.
+	func definir_interior(interior: bool) -> void:
+		_interior = interior
+		var bus: StringName = &"Master"
+		if interior:
+			bus = load("res://scripts/audio_sintetico.gd") \
+				.call("bus_interior")
+		for p: AudioStreamPlayer3D in _players:
+			p.bus = bus
 
 	func _process(delta: float) -> void:
+		if _duck_espera > 0.0 and _duck_alvo_db > _duck_db:
+			_duck_espera -= delta
+			return
 		if is_equal_approx(_duck_db, _duck_alvo_db):
 			return
-		var taxa: float = 18.0 if _duck_alvo_db < _duck_db else 7.0
+		var taxa: float = 16.0 if _duck_alvo_db < _duck_db else 4.5
 		_duck_db = move_toward(_duck_db, _duck_alvo_db, taxa * delta)
 		for i: int in _players.size():
 			if _players[i].playing:
@@ -3654,6 +3851,7 @@ class SonsEspaciais extends Node3D:
 				ativos += 1
 		return {"vozes": _players.size(), "ativos": ativos,
 			"teto": _teto, "nivel": _nivel, "duck_db": _duck_db,
+			"interior": _interior,
 			"tocados": _tocados, "roubados": _roubados,
 			"recusados": _recusados}
 
@@ -4381,7 +4579,23 @@ const TIPOS_EMISSOR: Dictionary = {
 		"prioridade": 0},
 	"tv_janela": {"db": -14.0, "alcance": 20.0, "unidade": 2.0,
 		"prioridade": 0},
+	# Casa (prologo): fonte com lugar no comodo, alcance curto pra
+	# atravessar a casa sem vazar pra rua; prioridade 1 (geladeira/
+	# TV/ventilador sao a assinatura da casa, nao fundo descartavel).
+	"geladeira": {"db": -16.0, "alcance": 14.0, "unidade": 1.6,
+		"prioridade": 1},
+	"relogio": {"db": -20.0, "alcance": 9.0, "unidade": 1.2,
+		"prioridade": 0},
+	"ventilador": {"db": -15.0, "alcance": 13.0, "unidade": 1.8,
+		"prioridade": 1},
+	"tv_sala": {"db": -13.0, "alcance": 16.0, "unidade": 2.2,
+		"prioridade": 1},
 }
+
+## Tipos que moram dentro de casa: roteados pro bus Interior
+## (reverb curto) e com oclusao por parede ligada.
+const TIPOS_EMISSOR_CASA: Array[String] = ["geladeira", "relogio",
+	"ventilador", "tv_sala"]
 
 static var _emissores: Array = []  # WeakRef p/ EmissorLocalizado
 static var _nivel_emissores: int = 1
@@ -4443,6 +4657,73 @@ static func _tv_janela_local_impl() -> AudioStreamWAV:
 	return _wav(fechado, true)
 
 
+## Loop localizado de geladeira (compressor em ciclo, ver
+## _somar_geladeira): na cozinha ela liga, ronca e desliga.
+static func geladeira_local() -> AudioStreamWAV:
+	return _cacheado("geladeira_local", _geladeira_local_impl)
+
+
+static func _geladeira_local_impl() -> AudioStreamWAV:
+	var dur: float = 16.0
+	var fade: float = 0.8
+	var amostras := PackedFloat32Array()
+	amostras.resize(int((dur + fade) * float(TAXA)))
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 8811
+	_somar_geladeira(amostras, 0.16, 16.0, 1.5, rng)
+	var fechado: PackedFloat32Array = _fechar_loop(amostras, fade)
+	_normalizar_rms(fechado, 0.035, 0.4)
+	return _wav(fechado, true)
+
+
+## Loop localizado de relogio de parede (tic/tac 1 Hz).
+static func relogio_local() -> AudioStreamWAV:
+	return _cacheado("relogio_local", _relogio_local_impl)
+
+
+static func _relogio_local_impl() -> AudioStreamWAV:
+	var amostras := PackedFloat32Array()
+	amostras.resize(int(4.0 * float(TAXA)))
+	_somar_relogio(amostras, 0.14, 0.25)
+	_normalizar_rms(amostras, 0.02, 0.35)
+	return _wav(amostras, true)
+
+
+## Loop localizado de ventilador (pas + sopro, sem TV/grilos).
+static func ventilador_local() -> AudioStreamWAV:
+	return _cacheado("ventilador_local", _ventilador_local_impl)
+
+
+static func _ventilador_local_impl() -> AudioStreamWAV:
+	var dur: float = 7.0
+	var fade: float = 0.8
+	var amostras := PackedFloat32Array()
+	amostras.resize(int((dur + fade) * float(TAXA)))
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 9917
+	_somar_ventilador(amostras, 0.20, rng)
+	var fechado: PackedFloat32Array = _fechar_loop(amostras, fade)
+	_normalizar_rms(fechado, 0.04, 0.4)
+	return _wav(fechado, true)
+
+
+## TV na mesma sala (jornal presente, alfa alto = pouco abafada);
+## atras da parede quem abafa e a oclusao do emissor, nao a sintese.
+static func tv_sala_local() -> AudioStreamWAV:
+	return _cacheado("tv_sala_local", _tv_sala_local_impl)
+
+
+static func _tv_sala_local_impl() -> AudioStreamWAV:
+	var dur: float = 10.0
+	var fade: float = 0.8
+	var amostras := PackedFloat32Array()
+	amostras.resize(int((dur + fade) * float(TAXA)))
+	_somar_voz_tv(amostras, 0.16, 0.16, 0.9)
+	var fechado: PackedFloat32Array = _fechar_loop(amostras, fade)
+	_normalizar_rms(fechado, 0.045, 0.45)
+	return _wav(fechado, true)
+
+
 static func stream_emissor(tipo: String) -> AudioStreamWAV:
 	match tipo:
 		"fogo":
@@ -4451,6 +4732,14 @@ static func stream_emissor(tipo: String) -> AudioStreamWAV:
 			return mar_local()
 		"tv_janela":
 			return tv_janela_local()
+		"geladeira":
+			return geladeira_local()
+		"relogio":
+			return relogio_local()
+		"ventilador":
+			return ventilador_local()
+		"tv_sala":
+			return tv_sala_local()
 	return null
 
 
@@ -4483,6 +4772,9 @@ static func criar_emissor_localizado(tipo: String,
 	emissor.max_db = 0.0
 	emissor.volume_db = -60.0
 	emissor.position = posicao
+	if tipo in TIPOS_EMISSOR_CASA:
+		emissor.bus = bus_interior()
+		emissor.set("_oclusao", true)
 	return emissor
 
 
@@ -4585,6 +4877,9 @@ class EmissorLocalizado extends AudioStreamPlayer3D:
 	var _alvo: float = 0.0
 	var _timer: float = 0.0
 	var _posicao_salva: float = 0.0
+	var _oclusao: bool = false
+	var _ocluido: float = 0.0  # 0 livre, 1 atras de parede (suavizado)
+	var _ocluido_alvo: float = 0.0
 
 	func _ready() -> void:
 		if _audio != null:
@@ -4615,7 +4910,8 @@ class EmissorLocalizado extends AudioStreamPlayer3D:
 			"alcance": alcance, "ativo": _ativo,
 			"permitido": _permitido, "fator": _fator,
 			"distancia": distancia_ouvinte(),
-			"tocando": playing, "volume_db": volume_db}
+			"tocando": playing, "volume_db": volume_db,
+			"ocluido": _ocluido}
 
 	func _atualizar_alvo() -> void:
 		if not _ativo or not _permitido:
@@ -4628,6 +4924,32 @@ class EmissorLocalizado extends AudioStreamPlayer3D:
 		# seco do max_distance e o pop ao entrar no alcance).
 		_alvo = 1.0 - smoothstep(0.7, 1.0, fracao)
 
+	## Oclusao: raio ouvinte->emissor na mascara do cenario; parede
+	## no caminho abafa (cutoff do filtro de atenuacao desce e o
+	## volume cai um pouco) — TV da sala ouvida da cozinha. 1 raio
+	## por emissor a cada 0,15 s, so tipos da casa.
+	func _avaliar_oclusao() -> void:
+		if not _oclusao or _audio == null or not is_inside_tree():
+			_ocluido_alvo = 0.0
+			return
+		var ouvinte: Vector3 = _audio.call(
+			"posicao_ouvinte_emissores", self)
+		var destino: Vector3 = global_position
+		if ouvinte.distance_squared_to(destino) < 1.44:
+			_ocluido_alvo = 0.0
+			return
+		var params := PhysicsRayQueryParameters3D.create(
+			ouvinte, destino, 1)
+		var batida: Dictionary = get_world_3d().direct_space_state \
+			.intersect_ray(params)
+		if batida.is_empty():
+			_ocluido_alvo = 0.0
+		else:
+			var dist_batida: float = ouvinte.distance_to(
+				batida["position"])
+			_ocluido_alvo = 1.0 if dist_batida \
+				< ouvinte.distance_to(destino) - 0.35 else 0.0
+
 	func _process(delta: float) -> void:
 		_timer -= delta
 		if _timer <= 0.0:
@@ -4635,7 +4957,15 @@ class EmissorLocalizado extends AudioStreamPlayer3D:
 			if _audio != null:
 				_audio.call("_reavaliar_emissores", false)
 			_atualizar_alvo()
-		if _fator == _alvo and (_alvo > 0.0 or not playing):
+			_avaliar_oclusao()
+		if _ocluido != _ocluido_alvo:
+			_ocluido = move_toward(_ocluido, _ocluido_alvo,
+				2.2 * delta)
+			attenuation_filter_cutoff_hz = lerpf(12000.0, 650.0,
+				_ocluido)
+			attenuation_filter_db = lerpf(-6.0, -26.0, _ocluido)
+		if _fator == _alvo and _ocluido == _ocluido_alvo \
+				and (_alvo > 0.0 or not playing):
 			return
 		# Entrada ~0,8 s, saída ~0,5 s: fade, nunca clique.
 		var velocidade: float = 1.25 if _alvo > _fator else 2.0
@@ -4651,4 +4981,5 @@ class EmissorLocalizado extends AudioStreamPlayer3D:
 			if stream != null and retomar >= stream.get_length():
 				retomar = 0.0
 			play(retomar)
-		volume_db = db_base + linear_to_db(maxf(_fator, 0.0001))
+		volume_db = db_base + linear_to_db(maxf(_fator, 0.0001)) \
+			- 5.0 * _ocluido

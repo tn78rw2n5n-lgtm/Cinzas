@@ -642,6 +642,8 @@ func _audio_era_area(antes: bool, area: String, intensidade: float = 1.0) -> voi
 	if chave != _area_audio:
 		_area_audio = chave
 		_ambiente_cidade.definir_era_area(antes, area)
+		if _sons_espaciais != null and _sons_espaciais.has_method("definir_interior"):
+			_sons_espaciais.definir_interior(area == "casa")
 	_ambiente_cidade.definir_intensidade(intensidade)
 
 
