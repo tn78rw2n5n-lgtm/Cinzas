@@ -391,3 +391,35 @@ func carregar(d: Dictionary) -> void:
 		and Validacao.booleano(d, "mascara_equipada", false)
 	_recarga_restante_s = 0.0
 	_cadencia_restante_s = 0.0
+
+
+## 497: simulacao sem mutar (UI pergunta antes de pegar: quanto
+## cabe, peso depois) + transferencia entre inventarios.
+func simular_adicionar(item: String, qtd: int = 1) -> Dictionary:
+	if qtd <= 0 or item.is_empty():
+		return {"entra": 0, "peso_depois_kg": peso_total_kg()}
+	var entra: int = 0
+	if ARMAS.has(item) or item == "mascara":
+		entra = 0 if tem(item) else 1
+	else:
+		var teto: int = Validacao.inteiro(TETOS, item, 99, 0, 1000000)
+		entra = mini(qtd, maxi(teto - quantidade(item), 0))
+	var peso_item: float = Validacao.numero(PESOS_KG, item, 0.1,
+		0.0, 100.0)
+	return {"entra": entra,
+		"peso_depois_kg": peso_total_kg() + peso_item * float(entra),
+		"carga_depois": (peso_total_kg()
+			+ peso_item * float(entra)) / CAPACIDADE_KG}
+
+
+func transferir_para(outro: RefCounted, item: String,
+		qtd: int = 1) -> int:
+	if outro == null or not outro.has_method("adicionar"):
+		return 0
+	var pode: int = mini(qtd, quantidade(item))
+	if pode <= 0:
+		return 0
+	var entrou: int = int(outro.call("adicionar", item, pode))
+	if entrou > 0:
+		remover(item, entrou)
+	return entrou

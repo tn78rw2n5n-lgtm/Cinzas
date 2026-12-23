@@ -23,6 +23,7 @@ const GuardaRoupaAntesScene := preload("res://scenes/guarda_roupa_antes.tscn")
 const MochilaQuartoAntesScene := preload("res://scenes/mochila_quarto_antes.tscn")
 const Visual := preload("res://scripts/visual.gd")
 const Audio := preload("res://scripts/audio_sintetico.gd")
+const TecidoCasa := preload("res://scripts/tecido.gd")
 
 var porta: Node3D
 var escombros_marta: Node3D
@@ -78,6 +79,14 @@ var _marley_no: Node3D
 var _papagaio: Dictionary = {}  # corpo/cabeca/asa_e/asa_d/cauda
 var _trafego_rua: Array = []  # [{no, velocidade, faixa_z}] so-antes
 var _feixe_farol: Node3D  # feixe girando do farol (so-antes)
+## Onda 2 casa (itens 351-425): malhas fundidas por era + tecido,
+## nós animados da rua/casa e materiais emissivos que respiram.
+var _m500a: C.Malha
+var _m500s: C.Malha
+var _m500d: C.Malha
+var _m500t: C.Malha  # tecido antes (cortina/tapete/manta)
+var _m500td: C.Malha  # tecido depois (rasgado/empoeirado)
+var _anim500: Dictionary = {}
 
 
 ## OmniLight padrão do mundo (antes: bloco de 7 linhas copiado em 8
@@ -241,6 +250,7 @@ func montar() -> void:
 	_casa_vida_50b()
 	_casa_ampliada_200()
 	_casa_segundo_andar_200()
+	_casa_500()
 	_probes_reflexo()
 	_chao_planar()
 	_aplicar_lod()
@@ -302,6 +312,7 @@ func _process(delta: float) -> void:
 	_atualizar_portas_casa(delta)
 	_atualizar_papagaio(delta)
 	_atualizar_rua_viva(delta)
+	_atualizar_casa_500(delta)
 	# LOD dos vizinhos + efeitos de cena: registra/cria quando a
 	# otimizacao do gameplay existir (irma do mundo, nasce depois do
 	# montar); checagem barata 2x/s ate os dois ligarem.
@@ -7402,6 +7413,1407 @@ func _moto_rua(pos: Vector3, velocidade: float) -> void:
 	feixe_moto.name = "FeixeFarolMoto"
 	_marcar_isento(moto)
 	_trafego_rua.append({"no": moto, "velocidade": velocidade})
+
+## ================================================================
+## ONDA 2 CASA/CENÁRIO — itens 351-425 (docs/atualizacoes-500-casa.md)
+## Aprofunda a casa de 2 andares à noite sem repetir 129+50: luz
+## azul de janela com feixe/spot, práticos curtos sem sombra,
+## tecido com shader próprio, objetos inspecionáveis novos, rua
+## viva com ônibus/skate/entrega e colisões auditadas. Detalhe
+## miúdo vai em 5 malhas fundidas por era (antes/sempre/depois +
+## tecido antes/depois), sem sombra projetada e faixa curta.
+## Roteiro/falas intactos; textos de exame são descrição de objeto.
+func _no500(nome: String, pos: Vector3, era: int = 1) -> Node3D:
+	var no := Node3D.new()
+	no.name = nome
+	no.position = pos
+	if era == 1:
+		_antes(no)
+	elif era == 2:
+		_depois(no)
+	add_child(no)
+	return no
+
+
+func _insp500(no: Node3D, item: int, nome_exibicao: String,
+		tipo: String, texto: String, pode_pegar: bool = false) -> void:
+	no.set_meta("item_500", item)
+	no.set_meta("interacao", tipo)
+	no.set_meta("texto_interacao", "Examinar " + nome_exibicao.to_lower())
+	_meta_inspecao(no, nome_exibicao, tipo, texto, pode_pegar)
+	no.add_to_group("interativos_casa")
+	no.add_to_group("casa_500")
+
+
+func _luz500(pos: Vector3, cor: Color, energia: float,
+		alcance: float, nome: String) -> OmniLight3D:
+	# Prático curto e sem sombra: orçamento do iPhone 13 (item 425).
+	var luz: OmniLight3D = _luz_omni(pos, cor, energia,
+		minf(alcance, 4.5), 1.8, 1, nome)
+	luz.shadow_enabled = false
+	luz.add_to_group("luzes_500")
+	return luz
+
+
+func _spot500(pos: Vector3, rot_graus: Vector3, cor: Color,
+		energia: float, alcance: float, angulo: float,
+		nome: String) -> SpotLight3D:
+	var spot := SpotLight3D.new()
+	spot.name = nome
+	spot.position = pos
+	spot.rotation_degrees = rot_graus
+	spot.light_color = cor
+	spot.light_energy = energia
+	spot.spot_range = minf(alcance, 7.0)
+	spot.spot_angle = angulo
+	spot.spot_attenuation = 1.6
+	spot.shadow_enabled = false
+	_antes(spot)
+	add_child(spot)
+	spot.add_to_group("luzes_500")
+	return spot
+
+
+func _fechar500(malha: C.Malha, nome: String, era: int,
+		faixa: float, material: Material) -> MeshInstance3D:
+	var raiz := Node3D.new()
+	raiz.name = nome + "Raiz"
+	if era == 1:
+		_antes(raiz)
+	elif era == 2:
+		_depois(raiz)
+	add_child(raiz)
+	var mi: MeshInstance3D = malha.fechar(nome, material, false)
+	mi.set_meta("otim_isento", true)
+	mi.set_meta("nao_fundir", true)
+	mi.visibility_range_end = faixa
+	mi.visibility_range_end_margin = 6.0
+	raiz.add_child(mi)
+	return mi
+
+
+func _casa_500() -> void:
+	_m500a = C.Malha.new()
+	_m500s = C.Malha.new()
+	_m500d = C.Malha.new()
+	_m500t = C.Malha.new()
+	_m500td = C.Malha.new()
+	var a: C.Malha = _m500a
+	var s: C.Malha = _m500s
+	var d: C.Malha = _m500d
+	var t: C.Malha = _m500t
+	var madeira := Color(0.52, 0.38, 0.24)
+	var madeira_esc := Color(0.4, 0.29, 0.18)
+	var metal := Color(0.55, 0.57, 0.6)
+	var eixo_z := Basis(Vector3.RIGHT, PI * 0.5)
+	var eixo_x := Basis(Vector3.BACK, PI * 0.5)
+
+	# ---------- 351) Feixe azul da janela da sala -----------------
+	# Spot azul frio entrando pela janela da frente + volume de
+	# feixe com poeira implícita: o azul manda, o prático é curto.
+	_spot500(Vector3(-3.1, 2.05, -6.75), Vector3(-34, 8, 0),
+		Color(0.45, 0.62, 0.98), 1.6, 6.5, 34.0, "SpotAzulJanelaSala")
+	var raiz_feixe := _no500("FeixesAzul500", Vector3.ZERO)
+	var feixe_sala: Node3D = Visual.feixe(raiz_feixe,
+		Vector3(-3.1, 2.0, -6.9), Vector3(0.18, -0.52, -1.0),
+		3.4, 1.25, 0.35, Color(0.5, 0.68, 1.0, 0.15))
+	feixe_sala.name = "FeixeAzulJanelaSala"
+	# ---------- 352) Feixe azul da janela do quarto do Marley -----
+	_spot500(Vector3(-4.25, 2.0, -13.4), Vector3(-30, -88, 0),
+		Color(0.45, 0.62, 0.98), 0.95, 5.5, 30.0,
+		"SpotAzulJanelaQuarto")
+	var feixe_quarto: Node3D = Visual.feixe(raiz_feixe,
+		Vector3(-4.3, 1.95, -13.4), Vector3(1.0, -0.5, 0.12),
+		2.8, 1.0, 0.3, Color(0.5, 0.68, 1.0, 0.09))
+	feixe_quarto.name = "FeixeAzulJanelaQuarto"
+	_marcar_isento(raiz_feixe)
+
+	# ---------- 353) Prático do fogão: coifa com luz quente -------
+	a.caixa(Vector3(4.18, 1.72, -11.9), Vector3(0.34, 0.07, 0.78),
+		Color(0.78, 0.79, 0.8))
+	a.caixa(Vector3(4.3, 2.15, -11.9), Vector3(0.2, 0.8, 0.42),
+		Color(0.72, 0.73, 0.75))
+	a.caixa(Vector3(4.05, 1.68, -11.9), Vector3(0.06, 0.02, 0.6),
+		Color(1.0, 0.85, 0.6))
+	_luz500(Vector3(3.85, 1.55, -11.9), Color(1.0, 0.8, 0.55),
+		0.55, 3.2, "LuzPraticaFogao")
+	# ---------- 354) Arandela quente da sacada --------------------
+	a.caixa(Vector3(-2.9, 4.85, -6.82), Vector3(0.16, 0.3, 0.07),
+		Color(0.3, 0.29, 0.28))
+	a.cilindro(Vector3(-2.9, 4.9, -6.68), 0.09, 0.13, 0.18,
+		Color(1.0, 0.86, 0.62), 14)
+	_luz500(Vector3(-2.9, 4.85, -6.45), Color(1.0, 0.8, 0.55),
+		0.5, 3.6, "LuzArandelaSacada")
+	# ---------- 355) Arandela fria do quintal ---------------------
+	a.caixa(Vector3(3.9, 2.35, -6.82), Vector3(0.14, 0.26, 0.07),
+		Color(0.28, 0.3, 0.33))
+	a.esfera(Vector3(3.9, 2.38, -6.66), 0.085,
+		Color(0.82, 0.9, 1.0), Vector3.ONE, 12, 9)
+	_luz500(Vector3(3.9, 2.35, -6.35), Color(0.62, 0.76, 1.0),
+		0.45, 4.2, "LuzArandelaQuintal")
+
+	# ---------- 356) Cornija do 2º andar e do anexo ---------------
+	for cornija: Array in [
+			[Vector3(0, 5.9, -7.22), Vector3(9.0, 0.14, 0.1)],
+			[Vector3(0, 5.9, -14.78), Vector3(9.0, 0.14, 0.1)],
+			[Vector3(-4.28, 5.9, -11), Vector3(0.1, 0.14, 7.8)],
+			[Vector3(4.28, 5.9, -11), Vector3(0.1, 0.14, 7.8)],
+			[Vector3(-2.7, 2.96, -18.2), Vector3(3.4, 0.12, 0.09)],
+			[Vector3(2.7, 2.96, -18.2), Vector3(3.4, 0.12, 0.09)],
+			[Vector3(0, 2.96, -17.0), Vector3(1.7, 0.12, 0.09)]]:
+		a.caixa(cornija[0], cornija[1], Color(0.9, 0.87, 0.8))
+	# ---------- 357) Vigas aparentes do forro da sala -------------
+	for vz: float in [-8.2, -9.6, -11.0]:
+		a.caixa(Vector3(-0.6, 2.92, vz), Vector3(7.4, 0.16, 0.18),
+			madeira_esc)
+	d.caixa(Vector3(-1.4, 0.32, -9.4), Vector3(4.6, 0.18, 0.2),
+		Color(0.42, 0.34, 0.26), Basis(Vector3.UP, 0.35)
+		* Basis(Vector3.BACK, 0.08))
+	# ---------- 358) Tábua corrida da sala (antes) ----------------
+	for i_tabua: int in 14:
+		var tx: float = -4.05 + float(i_tabua) * 0.62
+		var tom_tabua: Color = Color(0.6, 0.46, 0.32).darkened(
+			0.05 * float(i_tabua % 3))
+		a.caixa(Vector3(tx, 0.082, -9.35), Vector3(0.58, 0.025, 4.5),
+			tom_tabua)
+		a.caixa(Vector3(tx, 0.096, -8.1 - 0.7 * float(i_tabua % 4)),
+			Vector3(0.58, 0.004, 0.03), madeira_esc)
+	# ---------- 359) Passadeira da entrada (tecido) ---------------
+	t.caixa(Vector3(-1.08, 0.1, -6.15), Vector3(1.05, 0.025, 1.5),
+		Color(0.55, 0.36, 0.3))
+	t.caixa(Vector3(-1.08, 0.116, -6.15), Vector3(0.88, 0.006, 1.32),
+		Color(0.68, 0.5, 0.38))
+	for franja_x: float in [-1.5, -1.08, -0.66]:
+		t.caixa(Vector3(franja_x, 0.1, -5.36), Vector3(0.03, 0.012, 0.09),
+			Color(0.8, 0.7, 0.55))
+	# ---------- 360) Voil pregueado da janela da sala -------------
+	t.cortina(Vector3(-3.1, 1.78, -6.68), 1.5, 1.35,
+		Color(0.88, 0.9, 0.94), Basis.IDENTITY, 11)
+	# ---------- 361) Blackout pregueado do quarto dos pais --------
+	t.cortina(Vector3(-2.7, 1.8, -18.08), 1.55, 1.5,
+		Color(0.42, 0.52, 0.44), Basis.IDENTITY, 9)
+	# ---------- 362) Persiana veneziana da cozinha ----------------
+	for i_lamina: int in 11:
+		a.caixa(Vector3(1.55, 2.42 - float(i_lamina) * 0.105, -14.8),
+			Vector3(1.15, 0.085, 0.015), Color(0.82, 0.8, 0.74),
+			Basis(Vector3.RIGHT, 0.62))
+	for corda_x: float in [1.08, 2.02]:
+		a.viga(Vector3(corda_x, 2.52, -14.78),
+			Vector3(corda_x, 1.28, -14.78), 0.006,
+			Color(0.7, 0.66, 0.58), 5)
+	a.caixa(Vector3(1.55, 2.56, -14.8), Vector3(1.25, 0.09, 0.07),
+		Color(0.75, 0.73, 0.68))
+	# ---------- 363) Condensação no vidro da sala -----------------
+	a.quad_gradiente(Vector3(-3.72, 1.28, -6.79),
+		Vector3(-2.48, 1.28, -6.79), Vector3(-2.48, 1.62, -6.79),
+		Vector3(-3.72, 1.62, -6.79), Color(0.75, 0.85, 0.95),
+		Color(0.75, 0.85, 0.95), Color(0.35, 0.48, 0.66),
+		Color(0.35, 0.48, 0.66))
+	for i_gota: int in 9:
+		a.esfera(Vector3(-3.6 + 0.14 * float(i_gota),
+			1.36 + 0.05 * float(i_gota % 3), -6.775), 0.011,
+			Color(0.85, 0.92, 1.0), Vector3(1, 1.5, 0.4), 8, 6)
+	# ---------- 364) Lambris de meia parede da sala ---------------
+	for i_painel: int in 5:
+		var px_painel: float = -3.9 + float(i_painel) * 1.55
+		if px_painel > -1.9 and px_painel < -0.2:
+			continue  # vão da porta da frente
+		s.caixa(Vector3(px_painel, 0.52, -7.2),
+			Vector3(1.38, 0.92, 0.04), madeira)
+		s.caixa(Vector3(px_painel, 0.52, -7.17),
+			Vector3(1.18, 0.72, 0.02), madeira.darkened(0.1))
+	# Moldura em dois trechos: nunca atravessa o vão da porta.
+	s.caixa(Vector3(-3.05, 1.02, -7.19), Vector3(2.7, 0.07, 0.06),
+		madeira_esc)
+	s.caixa(Vector3(1.85, 1.02, -7.19), Vector3(4.7, 0.07, 0.06),
+		madeira_esc)
+	# ---------- 365) Forro ripado e viga do 2º andar --------------
+	for i_ripa: int in 16:
+		a.caixa(Vector3(-4.0 + float(i_ripa) * 0.53, 5.92, -11),
+			Vector3(0.09, 0.05, 7.9), Color(0.68, 0.55, 0.4))
+	a.caixa(Vector3(0, 5.78, -11), Vector3(0.22, 0.24, 8.0),
+		madeira_esc)
+	_casa_500_sala_cozinha(a, s, d, t, madeira, madeira_esc, metal,
+		eixo_z, eixo_x)
+	_casa_500_quartos(a, s, d, t, madeira, madeira_esc, metal,
+		eixo_z, eixo_x)
+	_casa_500_garagem_quintal(a, s, d, t, madeira, madeira_esc,
+		metal, eixo_z, eixo_x)
+	_casa_500_rua(a, s, d, t, madeira, madeira_esc, metal,
+		eixo_z, eixo_x)
+	# Continuidade no depois: o que a onda pôs na casa aparece
+	# caído/quebrado nos mesmos lugares, sem selar rota.
+	d.caixa(Vector3(-2.7, 0.18, -8.5), Vector3(0.95, 0.09, 0.12),
+		Color(0.3, 0.3, 0.32), Basis(Vector3.UP, 0.7))
+	d.caixa(Vector3(1.55, 0.14, -10.5), Vector3(2.2, 0.07, 0.85),
+		Color(0.55, 0.48, 0.38), Basis(Vector3.UP, -0.25))
+	d.caixa(Vector3(2.7, 3.28, -16.7), Vector3(0.5, 0.06, 0.5),
+		Color(0.5, 0.46, 0.42), Basis(Vector3.UP, 0.9))
+	d.caixa(Vector3(6.1, 0.2, -14.4), Vector3(0.55, 0.12, 1.5),
+		Color(0.44, 0.36, 0.28), Basis(Vector3.UP, 0.35)
+		* Basis(Vector3.BACK, 0.1))
+	d.caixa(Vector3(0.9, 0.16, -4.2), Vector3(1.0, 0.06, 1.0),
+		Color(0.62, 0.6, 0.56), Basis(Vector3.UP, 0.5)
+		* Basis(Vector3.RIGHT, 0.12))
+	d.caixa(Vector3(3.35, 0.3, -3.65), Vector3(0.9, 0.55, 0.75),
+		Color(0.46, 0.38, 0.3), Basis(Vector3.UP, -0.4)
+		* Basis(Vector3.BACK, 0.22))
+	for i_entulho500: int in 8:
+		d.caixa(Vector3(-3.4 + 0.85 * float(i_entulho500),
+			0.14, -7.65 - 0.3 * float(i_entulho500 % 2)),
+			Vector3(0.42, 0.16, 0.3), Color(0.52, 0.48, 0.43),
+			Basis(Vector3.UP, 0.45 * float(i_entulho500)))
+	_m500td.cortina(Vector3(-3.55, 1.55, -6.7), 0.55, 1.15,
+		Color(0.5, 0.5, 0.48), Basis.IDENTITY, 5)
+	_m500td.cortina(Vector3(-2.15, 1.6, -18.08), 0.6, 1.25,
+		Color(0.36, 0.42, 0.38), Basis.IDENTITY, 5)
+	_m500td.caixa(Vector3(-1.08, 0.1, -6.1), Vector3(1.0, 0.025, 1.35),
+		Color(0.42, 0.34, 0.3), Basis(Vector3.UP, 0.14))
+	_m500td.caixa_chanfrada(Vector3(-2.45, 0.16, -8.35),
+		Vector3(0.48, 0.14, 0.42), Color(0.48, 0.4, 0.36), 0.05,
+		Basis(Vector3.UP, 0.6))
+	# ---------- 421) Registro de inspecionáveis da onda -----------
+	# Cada nó novo carrega item_500 + meta completa (grupo casa_500);
+	# a contagem é auditada no QA, sem inventar fala do roteiro.
+	# ---------- 422) Colisões novas (auditadas por raycast) -------
+	_colisao_antes("Colisao500PlantaSala", Vector3(2.55, 0.55, -7.75),
+		Vector3(0.62, 1.1, 0.62))
+	_colisao_antes("Colisao500BancadaGaragem",
+		Vector3(6.18, 0.5, -14.3), Vector3(0.62, 1.0, 1.7))
+	_colisao_antes("Colisao500Churrasqueira",
+		Vector3(-3.85, 0.6, -3.55), Vector3(0.95, 1.2, 0.7))
+	_colisao_antes("Colisao500CasinhaCachorro",
+		Vector3(3.35, 0.42, -3.7), Vector3(1.05, 0.84, 0.85))
+	_colisao_antes("Colisao500MesaQuintal",
+		Vector3(0.9, 0.42, -4.2), Vector3(1.05, 0.84, 1.05))
+	# ---------- 423/424) Faixas, fusão e materiais ----------------
+	# 5 malhas fundidas (antes/sempre/depois/tecido antes/depois),
+	# sem sombra, faixa curta dentro e maior só na rua (malha s).
+	_fechar500(a, "Casa500Antes", 1, 42.0,
+		C.material_vertice("generico", 0.85))
+	_fechar500(s, "Casa500Sempre", 0, 70.0,
+		C.material_vertice("generico", 0.88))
+	_fechar500(d, "Casa500Depois", 2, 42.0,
+		C.material_vertice("generico", 0.95))
+	_fechar500(t, "Casa500TecidoAntes", 1, 38.0,
+		TecidoCasa.material_casa({"vento": 0.55, "topo_y": 2.5,
+			"base_y": 0.0, "escala": 110.0, "semente": 3.1,
+			"translucidez": 0.35}))
+	_fechar500(_m500td, "Casa500TecidoDepois", 2, 38.0,
+		TecidoCasa.material_casa({"vento": 0.15, "topo_y": 2.5,
+			"base_y": 0.0, "escala": 90.0, "semente": 5.7,
+			"rugosidade": 0.98}))
+	# ---------- 425) Orçamento de luzes novas ---------------------
+	# Todas em luzes_500: sem sombra, alcance curto (spot azul é a
+	# única longa, ângulo fechado) — conferido no QA.
+
+
+func _casa_500_sala_cozinha(a: C.Malha, s: C.Malha, d: C.Malha,
+		t: C.Malha, madeira: Color, madeira_esc: Color,
+		metal: Color, eixo_z: Basis, eixo_x: Basis) -> void:
+	# ---------- 366) Relógio cuco com pêndulo (cozinha) -----------
+	var cuco := _no500("RelogioCucoCozinha", Vector3(1.55, 2.02, -14.8))
+	_insp500(cuco, 366, "Relógio cuco", "relogio",
+		"Madeira escura, telhadinho e o pêndulo marcando a noite.")
+	C.caixa(cuco, "CorpoCuco", Vector3.ZERO, Vector3(0.34, 0.44, 0.14),
+		madeira_esc, false, Vector3.ZERO, 0.8, 0, 0, 0, "madeira")
+	C.cilindro(cuco, "MostradorCuco", Vector3(0, 0.05, 0.08),
+		0.11, 0.11, 0.03, Color(0.93, 0.9, 0.82), false,
+		Vector3(90, 0, 0), 18, 0.5)
+	C.caixa(cuco, "TelhadoCuco", Vector3(0, 0.3, 0),
+		Vector3(0.46, 0.05, 0.2), madeira, false, Vector3(0, 0, 0))
+	var pendulo := Node3D.new()
+	pendulo.name = "PenduloCuco"
+	pendulo.position = Vector3(0, -0.22, 0.03)
+	cuco.add_child(pendulo)
+	C.cilindro(pendulo, "HastePendulo", Vector3(0, -0.16, 0),
+		0.008, 0.008, 0.32, metal, false, Vector3.ZERO, 6, 0.4)
+	C.cilindro(pendulo, "PesoPendulo", Vector3(0, -0.36, 0),
+		0.045, 0.045, 0.025, Color(0.72, 0.6, 0.35), false,
+		Vector3(90, 0, 0), 14, 0.35)
+	_anim500["pendulo"] = pendulo
+	_marcar_isento(cuco)
+	# ---------- 367) Vitrola com disco girando --------------------
+	var vitrola := _no500("VitrolaSala", Vector3(-4.0, 1.18, -8.02))
+	_insp500(vitrola, 367, "Vitrola da sala", "vitrola",
+		"Disco girando baixinho, agulha no sulco, capa encostada.")
+	C.caixa(vitrola, "CaixaVitrola", Vector3.ZERO,
+		Vector3(0.46, 0.09, 0.38), madeira, false, Vector3(0, 90, 0),
+		0.7, 0, 0, 0, "madeira")
+	var disco := Node3D.new()
+	disco.name = "DiscoVitrola"
+	disco.position = Vector3(0, 0.055, 0)
+	vitrola.add_child(disco)
+	C.cilindro(disco, "Vinil", Vector3.ZERO, 0.155, 0.155, 0.008,
+		Color(0.08, 0.08, 0.09), false, Vector3.ZERO, 28, 0.35)
+	C.cilindro(disco, "RotuloVinil", Vector3(0, 0.006, 0),
+		0.05, 0.05, 0.004, Color(0.75, 0.35, 0.25), false,
+		Vector3.ZERO, 18, 0.6)
+	_anim500["disco"] = disco
+	a.viga(Vector3(-4.14, 1.28, -8.18), Vector3(-4.02, 1.25, -8.05),
+		0.012, metal, 6)
+	a.caixa(Vector3(-4.22, 1.38, -7.78), Vector3(0.03, 0.34, 0.34),
+		Color(0.35, 0.45, 0.62), Basis(Vector3.BACK, -0.16))
+	_marcar_isento(vitrola)
+	# ---------- 368) Pendente sobre a mesa da cozinha -------------
+	a.viga(Vector3(3.1, 2.95, -13.4), Vector3(3.1, 2.18, -13.4),
+		0.008, Color(0.2, 0.2, 0.21), 5)
+	a.cilindro(Vector3(3.1, 2.08, -13.4), 0.07, 0.24, 0.2,
+		Color(0.32, 0.42, 0.4), 18, Basis.IDENTITY, false)
+	a.esfera(Vector3(3.1, 1.99, -13.4), 0.045,
+		Color(1.0, 0.88, 0.66), Vector3.ONE, 12, 9)
+	# ---------- 369) Almofadas do sofá com botão e costura --------
+	for i_alm: int in 3:
+		var alm_pos := Vector3(-3.55 + float(i_alm) * 0.68, 0.78, -9.48)
+		t.caixa_chanfrada(alm_pos, Vector3(0.5, 0.46, 0.16),
+			[Color(0.72, 0.5, 0.34), Color(0.45, 0.58, 0.52),
+			Color(0.62, 0.42, 0.48)][i_alm], 0.06,
+			Basis(Vector3.RIGHT, -0.18) * Basis(Vector3.UP, 0.06))
+		t.esfera(alm_pos + Vector3(0, 0, 0.085), 0.022,
+			Color(0.35, 0.28, 0.22), Vector3(1, 1, 0.4), 8, 6)
+	# ---------- 370) Rede de descanso na sala ---------------------
+	var rede := _no500("RedeSala", Vector3(1.55, 1.05, -10.55))
+	_insp500(rede, 370, "Rede da sala", "rede",
+		"Rede de algodão entre a divisória e o pilar, balançando leve.")
+	var malha_rede := C.Malha.new()
+	for i_fio: int in 9:
+		var fz: float = -0.42 + float(i_fio) * 0.105
+		malha_rede.tubo_curvo([Vector3(-1.25, 0.42, fz * 0.25),
+			Vector3(-0.6, -0.05, fz), Vector3(0.0, -0.16, fz),
+			Vector3(0.6, -0.05, fz), Vector3(1.25, 0.42, fz * 0.25)],
+			0.012, Color(0.82, 0.74, 0.6), 5, 16)
+	for i_trama: int in 7:
+		var fx: float = -0.9 + float(i_trama) * 0.3
+		var fy: float = -0.02 - 0.13 * cos(fx * 1.5)
+		malha_rede.viga(Vector3(fx, fy, -0.44), Vector3(fx, fy, 0.44),
+			0.007, Color(0.72, 0.62, 0.48), 4)
+	var rede_mi: MeshInstance3D = malha_rede.fechar("TecidoRedeSala",
+		TecidoCasa.material_casa({"vento": 0.25, "topo_y": 1.6,
+			"base_y": 0.8, "escala": 70.0, "semente": 1.4}), false)
+	rede_mi.visibility_range_end = 34.0
+	rede.add_child(rede_mi)
+	a.viga(Vector3(0.28, 1.5, -10.55), Vector3(0.32, 1.5, -10.55),
+		0.02, metal, 6)
+	_anim500["rede"] = rede
+	_marcar_isento(rede)
+	# ---------- 371) Bandeja, revistas e óculos na mesa de centro -
+	a.caixa_chanfrada(Vector3(-2.75, 0.56, -8.55),
+		Vector3(0.52, 0.035, 0.36), madeira_esc, 0.015)
+	a.livro(Vector3(-2.86, 0.6, -8.58), Vector3(0.3, 0.025, 0.22),
+		Color(0.7, 0.4, 0.3), Basis(Vector3.UP, 0.3)
+		* Basis(Vector3.RIGHT, PI * 0.5))
+	a.livro(Vector3(-2.84, 0.628, -8.56), Vector3(0.28, 0.02, 0.2),
+		Color(0.35, 0.5, 0.65), Basis(Vector3.UP, -0.15)
+		* Basis(Vector3.RIGHT, PI * 0.5))
+	for aro_x: float in [-2.62, -2.52]:
+		a.viga(Vector3(aro_x - 0.035, 0.585, -8.42),
+			Vector3(aro_x + 0.035, 0.585, -8.42), 0.004,
+			Color(0.25, 0.22, 0.2), 4)
+	# ---------- 372) Soundbar, LED e cabos da TV ------------------
+	a.caixa_chanfrada(Vector3(-2.7, 0.64, -7.68),
+		Vector3(0.95, 0.07, 0.09), Color(0.12, 0.12, 0.14), 0.02)
+	a.esfera(Vector3(-2.28, 0.64, -7.63), 0.008,
+		Color(0.4, 0.9, 0.5), Vector3.ONE, 8, 6)
+	a.tubo_curvo([Vector3(-2.35, 0.62, -7.72),
+		Vector3(-2.2, 0.35, -7.8), Vector3(-2.3, 0.1, -7.7)],
+		0.011, Color(0.1, 0.1, 0.11), 5, 12)
+	a.tubo_curvo([Vector3(-3.05, 0.62, -7.72),
+		Vector3(-3.2, 0.3, -7.85), Vector3(-3.1, 0.08, -7.75)],
+		0.009, Color(0.16, 0.15, 0.16), 5, 12)
+	# ---------- 373) Costela-de-adão no canto da sala -------------
+	var planta := _no500("PlantaSala500", Vector3(2.55, 0, -7.75))
+	_insp500(planta, 373, "Costela-de-adão", "planta",
+		"Folhas largas viradas pra janela, terra ainda úmida.")
+	C.cilindro(planta, "VasoPlantaSala", Vector3(0, 0.26, 0),
+		0.24, 0.18, 0.52, Color(0.62, 0.38, 0.28), false,
+		Vector3.ZERO, 16, 0.85, "ceramica")
+	var malha_planta := C.Malha.new()
+	for i_folha: int in 9:
+		var ang_f: float = TAU * float(i_folha) / 9.0 + 0.4
+		var base_f := Vector3(0, 0.55, 0)
+		var dir_f := Vector3(cos(ang_f) * 0.75,
+			0.75 + 0.18 * float(i_folha % 3), sin(ang_f) * 0.75)
+		malha_planta.viga(base_f, base_f + dir_f * 0.45, 0.014,
+			Color(0.3, 0.48, 0.3), 5)
+		malha_planta.folha_planta(base_f + dir_f * 0.45, dir_f,
+			0.52, 0.34, Color(0.24, 0.52, 0.3), 0.3)
+	var planta_mi: MeshInstance3D = malha_planta.fechar(
+		"FolhasPlantaSala", C.material_vertice("folhagem", 0.9), false)
+	planta_mi.visibility_range_end = 34.0
+	planta.add_child(planta_mi)
+	_marcar_isento(planta)
+	d.caixa(Vector3(2.55, 0.16, -7.75), Vector3(0.44, 0.3, 0.44),
+		Color(0.5, 0.4, 0.34), Basis(Vector3.UP, 0.5)
+		* Basis(Vector3.BACK, 0.4))
+	# ---------- 374) Adega de garrafas e taças (cozinha) ----------
+	var adega := _no500("AdegaCozinha500", Vector3(0.75, 1.62, -14.72))
+	_insp500(adega, 374, "Garrafas da cozinha", "adega",
+		"Garrafas sem rótulo e taças penduradas de cabeça pra baixo.")
+	var malha_adega := C.Malha.new()
+	malha_adega.caixa(Vector3(0, -0.03, 0), Vector3(0.95, 0.05, 0.3),
+		madeira_esc)
+	for i_gar: int in 4:
+		malha_adega.garrafa(Vector3(-0.34 + float(i_gar) * 0.2, 0.0, 0),
+			0.34, 0.045,
+			[Color(0.2, 0.38, 0.26), Color(0.42, 0.3, 0.16),
+			Color(0.55, 0.62, 0.5), Color(0.3, 0.22, 0.3)][i_gar])
+	for i_taca: int in 3:
+		var tx_taca: float = -0.25 + float(i_taca) * 0.25
+		malha_adega.cilindro(Vector3(tx_taca, -0.16, 0.02),
+			0.055, 0.02, 0.11, Color(0.8, 0.88, 0.92), 12)
+		malha_adega.viga(Vector3(tx_taca, -0.1, 0.02),
+			Vector3(tx_taca, -0.04, 0.02), 0.005,
+			Color(0.8, 0.88, 0.92), 5)
+	var adega_mi: MeshInstance3D = malha_adega.fechar("AdegaMalha",
+		C.material_vertice("generico", 0.4), false)
+	adega_mi.visibility_range_end = 30.0
+	adega.add_child(adega_mi)
+	_marcar_isento(adega)
+	# ---------- 375) Panela de pressão e frigideira ---------------
+	a.cilindro(Vector3(3.82, 0.98, -11.68), 0.11, 0.115, 0.17,
+		Color(0.72, 0.73, 0.75), 16)
+	a.cilindro(Vector3(3.82, 1.085, -11.68), 0.115, 0.1, 0.04,
+		Color(0.62, 0.63, 0.65), 16)
+	a.viga(Vector3(3.82, 1.02, -11.68), Vector3(3.55, 1.06, -11.68),
+		0.014, Color(0.15, 0.15, 0.16), 6)
+	a.cilindro(Vector3(4.3, 1.45, -12.35), 0.14, 0.13, 0.035,
+		Color(0.18, 0.18, 0.2), 18, eixo_x)
+	a.viga(Vector3(4.3, 1.58, -12.35), Vector3(4.3, 1.82, -12.35),
+		0.013, Color(0.15, 0.15, 0.16), 6)
+	# ---------- 376) Filtro acoplado, copo e escova na pia --------
+	a.cilindro(Vector3(3.45, 1.02, -14.68), 0.05, 0.055, 0.16,
+		Color(0.85, 0.87, 0.88), 12)
+	a.garrafa(Vector3(3.62, 0.92, -14.55), 0.2, 0.035,
+		Color(0.35, 0.65, 0.45), Color(0.9, 0.85, 0.3), 12)
+	a.caixa(Vector3(3.3, 0.94, -14.5), Vector3(0.14, 0.035, 0.06),
+		Color(0.9, 0.75, 0.3), Basis(Vector3.UP, 0.4))
+	# ---------- 377) Tábua, facas no ímã e rolo de massa ----------
+	a.caixa_chanfrada(Vector3(2.15, 0.94, -14.62),
+		Vector3(0.44, 0.03, 0.3), Color(0.72, 0.58, 0.4), 0.01)
+	a.caixa(Vector3(2.7, 1.5, -14.8), Vector3(0.7, 0.05, 0.03),
+		metal)
+	for i_faca: int in 4:
+		var fx_faca: float = 2.45 + float(i_faca) * 0.17
+		a.caixa(Vector3(fx_faca, 1.32, -14.78),
+			Vector3(0.035, 0.3, 0.012), Color(0.78, 0.8, 0.82))
+		a.caixa(Vector3(fx_faca, 1.52, -14.78),
+			Vector3(0.04, 0.11, 0.025), madeira_esc)
+	a.cilindro(Vector3(1.85, 0.96, -14.6), 0.035, 0.035, 0.42,
+		Color(0.76, 0.62, 0.44), 12, eixo_x)
+	# ---------- 378) Despensa aberta na divisória -----------------
+	a.caixa(Vector3(1.15, 1.68, -11.68), Vector3(1.15, 0.045, 0.3),
+		madeira)
+	a.caixa(Vector3(1.15, 2.08, -11.68), Vector3(1.15, 0.045, 0.3),
+		madeira)
+	for i_pote: int in 5:
+		a.garrafa(Vector3(0.72 + float(i_pote) * 0.22, 1.7, -11.68),
+			0.26, 0.055,
+			[Color(0.85, 0.78, 0.6), Color(0.7, 0.5, 0.32),
+			Color(0.6, 0.68, 0.55), Color(0.8, 0.62, 0.42),
+			Color(0.66, 0.58, 0.48)][i_pote],
+			Color(0.55, 0.35, 0.25), 12)
+	for i_caixa_d: int in 3:
+		a.caixa(Vector3(0.82 + float(i_caixa_d) * 0.34, 2.24, -11.68),
+			Vector3(0.28, 0.26, 0.24),
+			[Color(0.75, 0.55, 0.35), Color(0.5, 0.62, 0.7),
+			Color(0.68, 0.6, 0.45)][i_caixa_d])
+	# ---------- 379) Garrafão de água com suporte -----------------
+	a.cilindro(Vector3(0.55, 0.42, -14.35), 0.17, 0.19, 0.84,
+		Color(0.82, 0.8, 0.76), 16)
+	a.garrafa(Vector3(0.55, 0.84, -14.35), 0.48, 0.155,
+		Color(0.55, 0.72, 0.85), Color(0.3, 0.5, 0.75), 16)
+	a.caixa(Vector3(0.42, 0.72, -14.18), Vector3(0.05, 0.09, 0.05),
+		Color(0.35, 0.55, 0.85))
+	a.caixa(Vector3(0.68, 0.72, -14.18), Vector3(0.05, 0.09, 0.05),
+		Color(0.85, 0.4, 0.35))
+	_colisao_antes("Colisao500GarrafaAgua", Vector3(0.55, 0.6, -14.35),
+		Vector3(0.42, 1.2, 0.42))
+	# ---------- 380) Avental pendurado (tecido balançando) --------
+	t.cortina(Vector3(3.52, 1.25, -11.55), 0.42, 0.72,
+		Color(0.62, 0.42, 0.36), Basis(Vector3.UP, PI * 0.5), 5)
+	a.viga(Vector3(3.52, 1.66, -11.55), Vector3(3.52, 1.74, -11.55),
+		0.01, metal, 5)
+	d.caixa(Vector3(3.4, 0.12, -11.7), Vector3(0.4, 0.04, 0.55),
+		Color(0.45, 0.36, 0.32), Basis(Vector3.UP, 0.6))
+
+
+func _casa_500_quartos(a: C.Malha, s: C.Malha, d: C.Malha,
+		t: C.Malha, madeira: Color, madeira_esc: Color,
+		metal: Color, eixo_z: Basis, eixo_x: Basis) -> void:
+	# ---------- 381) Caderno de desenho e lápis de cor ------------
+	var desenho := _no500("CadernoDesenho500",
+		Vector3(-3.25, 0.8, -12.15))
+	_insp500(desenho, 381, "Caderno de desenho", "caderno",
+		"Desenho do farol a lápis de cor, página ainda aberta.", true)
+	C.caixa(desenho, "PaginaDesenho", Vector3.ZERO,
+		Vector3(0.4, 0.012, 0.3), Color(0.94, 0.92, 0.86), false,
+		Vector3(0, -8, 0), 0.9)
+	C.caixa(desenho, "DesenhoFarol", Vector3(0.02, 0.009, 0),
+		Vector3(0.2, 0.004, 0.2), Color(0.55, 0.68, 0.85), false,
+		Vector3(0, -8, 0), 0.9)
+	for i_lapis: int in 5:
+		C.cilindro(desenho, "LapisCor",
+			Vector3(-0.28, 0.012, -0.1 + float(i_lapis) * 0.045),
+			0.006, 0.006, 0.16,
+			[Color(0.85, 0.3, 0.25), Color(0.3, 0.5, 0.85),
+			Color(0.35, 0.7, 0.4), Color(0.95, 0.8, 0.3),
+			Color(0.6, 0.4, 0.75)][i_lapis], false,
+			Vector3(0, 0, 90), 6, 0.7)
+	_marcar_isento(desenho)
+	# ---------- 382) Luz prática da escrivaninha do Marley --------
+	_luz500(Vector3(-3.75, 1.12, -12.3), Color(1.0, 0.82, 0.58),
+		0.5, 3.0, "LuzPraticaEscrivaninha")
+	a.quad_gradiente(Vector3(-4.32, 0.85, -12.75),
+		Vector3(-4.32, 0.85, -11.85), Vector3(-4.32, 1.55, -11.85),
+		Vector3(-4.32, 1.55, -12.75), Color(0.98, 0.85, 0.62),
+		Color(0.98, 0.85, 0.62), Color(0.55, 0.48, 0.4),
+		Color(0.55, 0.48, 0.4))
+	# ---------- 383) Prateleira do quarto: troféu, bola, livros ---
+	a.caixa(Vector3(-2.15, 1.95, -14.78), Vector3(1.25, 0.045, 0.26),
+		madeira)
+	a.cilindro(Vector3(-2.62, 2.08, -14.78), 0.055, 0.035, 0.16,
+		Color(0.85, 0.68, 0.3), 12)
+	a.cilindro(Vector3(-2.62, 1.99, -14.78), 0.05, 0.06, 0.035,
+		madeira_esc, 12)
+	a.esfera(Vector3(-2.32, 2.06, -14.78), 0.085,
+		Color(0.9, 0.88, 0.85), Vector3.ONE, 14, 10)
+	for i_livro_q: int in 4:
+		a.livro(Vector3(-2.05 + float(i_livro_q) * 0.11, 2.12, -14.78),
+			Vector3(0.24, 0.3, 0.07),
+			[Color(0.62, 0.3, 0.26), Color(0.3, 0.45, 0.62),
+			Color(0.35, 0.55, 0.4), Color(0.8, 0.65, 0.3)][i_livro_q],
+			Basis(Vector3.UP, PI * 0.5))
+	# ---------- 384) Chinelos, meias e livro no chão do quarto ----
+	for lado_ch: float in [-1.0, 1.0]:
+		t.caixa_chanfrada(Vector3(-2.75 + lado_ch * 0.14, 0.11, -12.85),
+			Vector3(0.11, 0.035, 0.3), Color(0.35, 0.5, 0.72), 0.015,
+			Basis(Vector3.UP, lado_ch * 0.18))
+		t.viga(Vector3(-2.75 + lado_ch * 0.14 - 0.05, 0.14, -12.78),
+			Vector3(-2.75 + lado_ch * 0.14 + 0.05, 0.14, -12.78),
+			0.012, Color(0.3, 0.44, 0.65), 5)
+	t.esfera(Vector3(-2.45, 0.12, -12.6), 0.055,
+		Color(0.88, 0.86, 0.82), Vector3(1, 0.55, 1.3), 10, 7)
+	a.livro(Vector3(-2.3, 0.115, -13.05), Vector3(0.26, 0.04, 0.19),
+		Color(0.45, 0.35, 0.6), Basis(Vector3.UP, 0.5)
+		* Basis(Vector3.RIGHT, PI * 0.5))
+	# ---------- 385) Espelho e adesivos no guarda-roupa -----------
+	a.caixa(Vector3(-1.38, 1.45, -13.15), Vector3(0.03, 1.35, 0.52),
+		Color(0.66, 0.76, 0.84))
+	a.caixa(Vector3(-1.4, 2.16, -13.15), Vector3(0.04, 0.06, 0.6),
+		madeira_esc)
+	for i_adesivo: int in 4:
+		a.esfera(Vector3(-1.36, 1.15 + 0.28 * float(i_adesivo),
+			-13.32 + 0.11 * float(i_adesivo % 2)), 0.032,
+			[Color(0.9, 0.55, 0.3), Color(0.4, 0.7, 0.85),
+			Color(0.95, 0.85, 0.35), Color(0.55, 0.8, 0.5)][i_adesivo],
+			Vector3(0.25, 1, 1), 10, 7)
+	# ---------- 386) Banco pé de cama, robe e chinelos (pais) -----
+	a.caixa_chanfrada(Vector3(-2.7, 0.42, -15.85),
+		Vector3(1.25, 0.16, 0.42), Color(0.58, 0.66, 0.58), 0.05)
+	for px_banco: float in [-3.22, -2.18]:
+		a.caixa(Vector3(px_banco, 0.18, -15.85),
+			Vector3(0.09, 0.36, 0.36), madeira_esc)
+	t.cortina(Vector3(-1.08, 1.35, -16.55), 0.44, 1.05,
+		Color(0.72, 0.62, 0.55), Basis(Vector3.UP, PI * 0.5), 6)
+	for lado_ch2: float in [-1.0, 1.0]:
+		t.caixa_chanfrada(Vector3(-3.35 + lado_ch2 * 0.13, 0.1, -16.55),
+			Vector3(0.1, 0.03, 0.27), Color(0.72, 0.5, 0.42), 0.014,
+			Basis(Vector3.UP, lado_ch2 * 0.12))
+	_colisao_antes("Colisao500BancoPais", Vector3(-2.7, 0.3, -15.85),
+		Vector3(1.3, 0.6, 0.46))
+	# ---------- 387) Porta-joias e relógio no criado --------------
+	var joias := _no500("PortaJoias500", Vector3(-1.58, 0.63, -18.0))
+	_insp500(joias, 387, "Caixinha de madeira", "caixinha",
+		"Caixinha com tampa entalhada e um relógio de pulso ao lado.",
+		true)
+	C.caixa(joias, "CaixaJoias", Vector3.ZERO,
+		Vector3(0.24, 0.09, 0.17), madeira_esc, false,
+		Vector3(0, 14, 0), 0.65, 0, 0, 0, "madeira")
+	C.caixa(joias, "TampaJoias", Vector3(0, 0.055, 0),
+		Vector3(0.25, 0.025, 0.18), madeira, false,
+		Vector3(0, 14, 0), 0.6, 0, 0, 0, "madeira")
+	C.cilindro(joias, "RelogioPulso", Vector3(0.24, 0.01, 0.05),
+		0.035, 0.035, 0.015, Color(0.85, 0.83, 0.8), false,
+		Vector3.ZERO, 16, 0.3)
+	_marcar_isento(joias)
+	# ---------- 388) Móbile girando e caixa de brinquedos ---------
+	var mobile := _no500("MobileQuarto3", Vector3(2.7, 2.78, -16.7))
+	_insp500(mobile, 388, "Móbile do quarto", "mobile",
+		"Estrelinhas e lua de feltro girando devagar no teto.")
+	C.cilindro(mobile, "FioMobile", Vector3(0, 0.14, 0),
+		0.004, 0.004, 0.28, Color(0.7, 0.66, 0.58), false,
+		Vector3.ZERO, 5, 0.8)
+	var giro_mobile := Node3D.new()
+	giro_mobile.name = "GiroMobile"
+	mobile.add_child(giro_mobile)
+	for i_mob: int in 5:
+		var ang_m: float = TAU * float(i_mob) / 5.0
+		var pos_m := Vector3(cos(ang_m) * 0.24, -0.22, sin(ang_m) * 0.24)
+		C.cilindro(giro_mobile, "FioEstrela",
+			Vector3(pos_m.x, -0.1, pos_m.z), 0.003, 0.003, 0.24,
+			Color(0.7, 0.66, 0.58), false, Vector3.ZERO, 4, 0.8)
+		C.esfera(giro_mobile, "EstrelaMobile", pos_m, 0.045,
+			[Color(0.95, 0.82, 0.4), Color(0.55, 0.7, 0.9),
+			Color(0.9, 0.6, 0.55), Color(0.6, 0.85, 0.6),
+			Color(0.85, 0.75, 0.95)][i_mob],
+			Vector3(1, 1, 0.35), false, 0.9)
+	_anim500["mobile"] = giro_mobile
+	_marcar_isento(mobile)
+	a.caixa(Vector3(3.95, 0.26, -15.75), Vector3(0.62, 0.52, 0.48),
+		Color(0.45, 0.6, 0.72))
+	for i_bloco: int in 6:
+		a.caixa(Vector3(3.78 + 0.17 * float(i_bloco % 3),
+			0.58 + 0.13 * float(i_bloco / 3),
+			-15.82 + 0.14 * float(i_bloco % 2)),
+			Vector3(0.13, 0.13, 0.13),
+			[Color(0.85, 0.4, 0.32), Color(0.95, 0.8, 0.35),
+			Color(0.4, 0.65, 0.85), Color(0.45, 0.75, 0.5),
+			Color(0.75, 0.55, 0.85), Color(0.9, 0.65, 0.4)][i_bloco],
+			Basis(Vector3.UP, 0.3 * float(i_bloco)))
+	# ---------- 389) Mural de cortiça do quarto 3 -----------------
+	var mural := _no500("MuralCortica500", Vector3(1.55, 1.85, -15.28))
+	_insp500(mural, 389, "Mural de cortiça", "mural",
+		"Desenhos, fotos e bilhetes presos com alfinetes coloridos.")
+	C.caixa(mural, "Cortica", Vector3.ZERO, Vector3(0.95, 0.7, 0.035),
+		Color(0.72, 0.55, 0.38), false, Vector3.ZERO, 0.95)
+	for i_papel: int in 6:
+		C.caixa(mural, "PapelMural",
+			Vector3(-0.32 + 0.32 * float(i_papel % 3),
+				0.16 - 0.34 * float(i_papel / 3), 0.03),
+			Vector3(0.24, 0.28, 0.008),
+			[Color(0.94, 0.92, 0.86), Color(0.85, 0.9, 0.95),
+			Color(0.95, 0.88, 0.78)][i_papel % 3], false,
+			Vector3(0, 0, float(i_papel % 3) - 1.0), 0.9)
+		C.esfera(mural, "Alfinete",
+			Vector3(-0.32 + 0.32 * float(i_papel % 3),
+				0.28 - 0.34 * float(i_papel / 3), 0.045), 0.012,
+			Color(0.85, 0.3, 0.28), Vector3.ONE, false, 0.5)
+	_marcar_isento(mural)
+	# ---------- 390) Toalhas na argola e cesto de roupa -----------
+	t.cortina(Vector3(-0.78, 1.28, -17.55), 0.34, 0.62,
+		Color(0.82, 0.86, 0.84), Basis(Vector3.UP, PI * 0.5), 6)
+	a.viga(Vector3(-0.8, 1.62, -17.55), Vector3(-0.72, 1.62, -17.55),
+		0.01, metal, 6)
+	a.cilindro(Vector3(-0.55, 0.3, -16.45), 0.24, 0.2, 0.6,
+		Color(0.62, 0.55, 0.45), 14, Basis.IDENTITY, false)
+	t.esfera(Vector3(-0.55, 0.62, -16.45), 0.19,
+		Color(0.7, 0.75, 0.8), Vector3(1, 0.45, 1), 12, 8)
+	# ---------- 391) Box: prateleira, papel e lixeira inox --------
+	a.caixa(Vector3(0.68, 1.55, -18.18), Vector3(0.42, 0.03, 0.16),
+		Color(0.85, 0.87, 0.88))
+	for i_frasco: int in 3:
+		a.garrafa(Vector3(0.55 + float(i_frasco) * 0.14, 1.57, -18.18),
+			0.24, 0.04,
+			[Color(0.55, 0.75, 0.85), Color(0.9, 0.85, 0.75),
+			Color(0.65, 0.8, 0.6)][i_frasco], Color.WHITE, 12)
+	a.cilindro(Vector3(-0.78, 0.78, -17.85), 0.055, 0.055, 0.11,
+		Color(0.95, 0.94, 0.92), 14, eixo_x)
+	a.cilindro(Vector3(-0.62, 0.24, -18.05), 0.13, 0.11, 0.48,
+		metal, 14)
+	# ---------- 392) Cabideiro do corredor sul --------------------
+	a.caixa(Vector3(0.78, 1.72, -15.65), Vector3(0.05, 0.14, 0.95),
+		madeira_esc)
+	for i_gancho: int in 4:
+		var gz_gancho: float = -16.0 + float(i_gancho) * 0.24
+		a.tubo_curvo([Vector3(0.76, 1.7, gz_gancho),
+			Vector3(0.66, 1.68, gz_gancho),
+			Vector3(0.64, 1.78, gz_gancho)], 0.009, metal, 5, 8)
+	t.cortina(Vector3(0.66, 1.28, -15.9), 0.36, 0.68,
+		Color(0.45, 0.55, 0.68), Basis(Vector3.UP, PI * 0.5), 5)
+	a.cilindro(Vector3(0.66, 1.74, -15.42), 0.16, 0.17, 0.03,
+		Color(0.82, 0.72, 0.52), 16)
+	a.cilindro(Vector3(0.66, 1.82, -15.42), 0.1, 0.11, 0.13,
+		Color(0.78, 0.68, 0.48), 14)
+	# ---------- 393) Arandela do corredor sul ---------------------
+	a.caixa(Vector3(-0.78, 2.25, -16.05), Vector3(0.06, 0.22, 0.14),
+		Color(0.32, 0.3, 0.28))
+	a.cilindro(Vector3(-0.68, 2.3, -16.05), 0.07, 0.11, 0.15,
+		Color(1.0, 0.87, 0.64), 14, Basis.IDENTITY, false)
+	# ---------- 394) Passadeira da escada e balizadores -----------
+	for i_degrau500: int in 15:
+		var dz500: float = -7.85 - float(i_degrau500) * 0.24
+		var dy500: float = 0.1 + float(i_degrau500) * 0.2
+		t.caixa(Vector3(3.95, dy500 + 0.055, dz500),
+			Vector3(0.52, 0.018, 0.24), Color(0.58, 0.4, 0.36))
+		if i_degrau500 % 3 == 0:
+			a.caixa(Vector3(3.56, dy500 + 0.16, dz500),
+				Vector3(0.025, 0.07, 0.12), Color(1.0, 0.85, 0.58))
+	# ---------- 395) Escrivaninha do 2º andar junto à janela ------
+	var mesa2 := _no500("EscrivaninhaSuperior500",
+		Vector3(1.45, 3.13, -7.85))
+	_insp500(mesa2, 395, "Mesa junto à janela", "mesa",
+		"Notebook fechado, caneca e a Farolândia acesa lá fora.")
+	C.caixa(mesa2, "TampoMesaSuperior", Vector3(0, 0.74, 0),
+		Vector3(1.25, 0.05, 0.55), madeira, true, Vector3.ZERO,
+		0.75, 0, 0, 0, "madeira")
+	for px_m2: float in [-0.55, 0.55]:
+		for pz_m2: float in [-0.2, 0.2]:
+			C.cilindro(mesa2, "PeMesaSuperior",
+				Vector3(px_m2, 0.37, pz_m2), 0.025, 0.022, 0.72,
+				madeira_esc, false, Vector3.ZERO, 8, 0.8)
+	C.caixa(mesa2, "NotebookFechado", Vector3(-0.15, 0.785, 0),
+		Vector3(0.36, 0.025, 0.25), Color(0.32, 0.34, 0.38), false,
+		Vector3(0, -8, 0), 0.45, 0.4)
+	C.cilindro(mesa2, "CanecaMesaSuperior", Vector3(0.38, 0.82, 0.1),
+		0.04, 0.035, 0.1, Color(0.75, 0.4, 0.32), false,
+		Vector3.ZERO, 14, 0.4)
+	_marcar_isento(mesa2)
+	_colisao_antes("Colisao500MesaSuperior",
+		Vector3(1.45, 3.55, -7.85), Vector3(1.3, 0.85, 0.6))
+
+
+func _casa_500_garagem_quintal(a: C.Malha, s: C.Malha, d: C.Malha,
+		t: C.Malha, madeira: Color, madeira_esc: Color,
+		metal: Color, eixo_z: Basis, eixo_x: Basis) -> void:
+	# ---------- 396) Suporte de bicicleta, bomba e capacete -------
+	a.viga(Vector3(4.72, 0.05, -13.1), Vector3(4.72, 1.15, -13.1),
+		0.025, metal, 7)
+	a.viga(Vector3(4.72, 1.15, -13.1), Vector3(4.95, 1.15, -13.1),
+		0.02, metal, 6)
+	a.cilindro(Vector3(4.78, 0.35, -12.78), 0.035, 0.045, 0.7,
+		Color(0.75, 0.35, 0.28), 12)
+	a.tubo_curvo([Vector3(4.78, 0.68, -12.78),
+		Vector3(4.9, 0.5, -12.9), Vector3(4.85, 0.18, -12.82)],
+		0.009, Color(0.15, 0.15, 0.16), 5, 10)
+	a.esfera(Vector3(4.92, 1.28, -13.1), 0.14,
+		Color(0.3, 0.5, 0.75), Vector3(1, 0.72, 1.15), 14, 10)
+	# ---------- 397) Bancada de trabalho com morsa e luminária ----
+	var bancada := _no500("BancadaGaragem500", Vector3(6.18, 0, -14.3))
+	_insp500(bancada, 397, "Bancada da garagem", "bancada",
+		"Morsa, madeira cortada e a luminária acesa sobre o trabalho.")
+	C.caixa(bancada, "TampoBancada", Vector3(0, 0.92, 0),
+		Vector3(0.58, 0.07, 1.7), madeira, true, Vector3.ZERO,
+		0.8, 0, 0, 0, "madeira")
+	for pz_banc: float in [-0.75, 0.75]:
+		C.caixa(bancada, "PeBancada", Vector3(0, 0.45, pz_banc),
+			Vector3(0.5, 0.9, 0.09), madeira_esc, false)
+	C.caixa(bancada, "Morsa", Vector3(-0.18, 1.03, -0.55),
+		Vector3(0.22, 0.16, 0.3), Color(0.3, 0.42, 0.55), false,
+		Vector3.ZERO, 0.45, 0.5)
+	C.caixa(bancada, "MadeiraMorsa", Vector3(-0.18, 1.14, -0.55),
+		Vector3(0.07, 0.09, 0.7), Color(0.76, 0.62, 0.44), false)
+	_marcar_isento(bancada)
+	a.viga(Vector3(6.38, 1.55, -15.0), Vector3(6.15, 1.35, -14.75),
+		0.014, metal, 6)
+	a.cilindro(Vector3(6.1, 1.32, -14.7), 0.05, 0.11, 0.14,
+		Color(0.85, 0.9, 0.95), 14, Basis(Vector3.BACK, 0.5), false)
+	_luz500(Vector3(6.0, 1.3, -14.65), Color(0.82, 0.9, 1.0),
+		0.5, 3.0, "LuzBancadaGaragem")
+	# ---------- 398) Caixa de ferramentas aberta ------------------
+	a.caixa(Vector3(5.0, 0.18, -16.6), Vector3(0.52, 0.3, 0.3),
+		Color(0.72, 0.3, 0.25))
+	a.caixa(Vector3(5.0, 0.42, -16.82), Vector3(0.52, 0.26, 0.04),
+		Color(0.65, 0.27, 0.22), Basis(Vector3.RIGHT, -0.5))
+	for i_chave: int in 4:
+		a.viga(Vector3(4.85 + float(i_chave) * 0.1, 0.36, -16.6),
+			Vector3(4.82 + float(i_chave) * 0.11, 0.52, -16.58),
+			0.011, metal, 5)
+	# ---------- 399) Ventilador de pé oscilando na garagem --------
+	var vent := _no500("VentiladorGaragem500", Vector3(4.95, 0, -17.7))
+	_insp500(vent, 399, "Ventilador da garagem", "ventilador",
+		"Ventilador de pé oscilando, grade vibrando de leve.")
+	C.cilindro(vent, "BaseVentilador", Vector3(0, 0.04, 0),
+		0.24, 0.27, 0.08, Color(0.35, 0.37, 0.4), 16,
+		Vector3.ZERO, 0.6)
+	C.cilindro(vent, "HasteVentilador", Vector3(0, 0.65, 0),
+		0.025, 0.025, 1.2, metal, false, Vector3.ZERO, 8, 0.4)
+	var cabeca_vent := Node3D.new()
+	cabeca_vent.name = "CabecaVentiladorGaragem"
+	cabeca_vent.position = Vector3(0, 1.32, 0)
+	vent.add_child(cabeca_vent)
+	var malha_vent := C.Malha.new()
+	malha_vent.cilindro(Vector3(0, 0, -0.05), 0.09, 0.11, 0.2,
+		Color(0.4, 0.42, 0.45), 12, eixo_z)
+	for i_pa: int in 3:
+		var ang_pa: float = TAU * float(i_pa) / 3.0
+		malha_vent.esfera(Vector3(cos(ang_pa) * 0.16,
+			sin(ang_pa) * 0.16, 0.03), 0.13,
+			Color(0.75, 0.78, 0.8), Vector3(1, 0.72, 0.18), 12, 8)
+	malha_vent.grade(Vector3(0, 0, 0.09), 0.58, 0.58,
+		Color(0.6, 0.62, 0.64), Basis.IDENTITY, 0.07)
+	var vent_mi: MeshInstance3D = malha_vent.fechar(
+		"GradeVentilador", C.material_vertice("metal_pintado", 0.5),
+		false)
+	vent_mi.visibility_range_end = 30.0
+	cabeca_vent.add_child(vent_mi)
+	_anim500["ventilador_pe"] = cabeca_vent
+	_marcar_isento(vent)
+	# ---------- 400) Latas de tinta, rolo e bandeja ---------------
+	for i_lata: int in 4:
+		a.cilindro(Vector3(6.3, 0.16, -17.35 + float(i_lata) * 0.34),
+			0.11, 0.11, 0.32,
+			[Color(0.85, 0.82, 0.78), Color(0.55, 0.68, 0.6),
+			Color(0.62, 0.7, 0.82), Color(0.88, 0.8, 0.66)][i_lata], 14)
+		a.cilindro(Vector3(6.3, 0.33, -17.35 + float(i_lata) * 0.34),
+			0.115, 0.115, 0.025, metal, 14)
+	a.cilindro(Vector3(6.05, 0.12, -16.15), 0.045, 0.045, 0.26,
+		Color(0.9, 0.88, 0.84), 12, eixo_x)
+	a.caixa(Vector3(6.05, 0.05, -15.85), Vector3(0.34, 0.06, 0.42),
+		Color(0.4, 0.42, 0.45))
+	# ---------- 401) Churrasqueira de tijolo no quintal -----------
+	var churras := _no500("ChurrasqueiraQuintal500",
+		Vector3(-3.85, 0, -3.55))
+	_insp500(churras, 401, "Churrasqueira do quintal",
+		"churrasqueira", "Tijolo, grelha limpa e carvão esperando.")
+	C.caixa(churras, "CorpoChurrasqueira", Vector3(0, 0.5, 0),
+		Vector3(0.9, 1.0, 0.62), Color(0.62, 0.36, 0.28), true,
+		Vector3.ZERO, 0.95, 0, 0, 0, "reboco")
+	C.caixa(churras, "BocaChurrasqueira", Vector3(0, 0.72, 0.2),
+		Vector3(0.62, 0.42, 0.3), Color(0.16, 0.14, 0.13), false)
+	C.caixa(churras, "ChamineChurrasqueira", Vector3(0, 1.35, -0.08),
+		Vector3(0.42, 0.75, 0.42), Color(0.58, 0.34, 0.27), false,
+		Vector3.ZERO, 0.95, 0, 0, 0, "reboco")
+	var malha_churras := C.Malha.new()
+	malha_churras.grade(Vector3(0, 0.62, 0.3), 0.6, 0.34,
+		Color(0.35, 0.35, 0.37), Basis(Vector3.RIGHT, PI * 0.5), 0.07)
+	for i_carvao: int in 7:
+		malha_churras.esfera(Vector3(-0.22 + 0.08 * float(i_carvao % 4),
+			0.55, 0.18 + 0.09 * float(i_carvao / 4)), 0.045,
+			Color(0.12, 0.11, 0.11), Vector3(1, 0.7, 1), 8, 6)
+	var churras_mi: MeshInstance3D = malha_churras.fechar(
+		"GrelhaCarvao", C.material_vertice("generico", 0.9), false)
+	churras.add_child(churras_mi)
+	_marcar_isento(churras)
+	d.caixa(Vector3(-3.8, 0.25, -3.5), Vector3(0.8, 0.45, 0.55),
+		Color(0.45, 0.36, 0.32), Basis(Vector3.UP, 0.4))
+	# ---------- 402) Mesa plástica, cadeiras e guarda-sol fechado -
+	a.cilindro(Vector3(0.9, 0.72, -4.2), 0.52, 0.52, 0.045,
+		Color(0.9, 0.89, 0.86), 20)
+	a.cilindro(Vector3(0.9, 0.36, -4.2), 0.05, 0.07, 0.7,
+		Color(0.85, 0.84, 0.81), 12)
+	for ang_cad: float in [0.4, 2.5, 4.4]:
+		var pos_cad := Vector3(0.9 + cos(ang_cad) * 0.82, 0,
+			-4.2 + sin(ang_cad) * 0.82)
+		a.caixa(pos_cad + Vector3(0, 0.45, 0),
+			Vector3(0.46, 0.05, 0.44), Color(0.88, 0.87, 0.84),
+			Basis(Vector3.UP, -ang_cad))
+		a.caixa(pos_cad + Vector3(cos(ang_cad) * 0.22, 0.72,
+			sin(ang_cad) * 0.22), Vector3(0.46, 0.55, 0.05),
+			Color(0.86, 0.85, 0.82), Basis(Vector3.UP, -ang_cad + PI * 0.5))
+	a.cilindro(Vector3(1.75, 0.85, -4.85), 0.035, 0.05, 1.7,
+		Color(0.45, 0.62, 0.55), 10, Basis(Vector3.BACK, 0.1))
+	a.cilindro(Vector3(1.68, 1.45, -4.85), 0.05, 0.16, 0.85,
+		Color(0.5, 0.68, 0.6), 12, Basis(Vector3.BACK, 0.1), false)
+	# ---------- 403) Bandeirinhas e luzinhas do quintal -----------
+	a.tubo_curvo([Vector3(-3.9, 2.55, -6.6), Vector3(-1.2, 2.25, -5.2),
+		Vector3(1.4, 2.3, -4.6), Vector3(3.9, 2.6, -6.4)],
+		0.008, Color(0.2, 0.2, 0.21), 4, 24)
+	var mat_luzinha := StandardMaterial3D.new()
+	mat_luzinha.albedo_color = Color(1.0, 0.85, 0.55)
+	mat_luzinha.emission_enabled = true
+	mat_luzinha.emission = Color(1.0, 0.8, 0.45)
+	mat_luzinha.emission_energy_multiplier = 1.6
+	_anim500["luzinhas_mat"] = mat_luzinha
+	var malha_luzinhas := C.Malha.new()
+	var malha_bandeirinhas := C.Malha.new()
+	for i_luzinha: int in 13:
+		var tt: float = float(i_luzinha) / 12.0
+		var pos_luzinha := Vector3(lerpf(-3.7, 3.7, tt),
+			2.52 - 0.32 * sin(PI * tt), lerpf(-6.45, -6.3, tt)
+			+ 1.55 * sin(PI * tt))
+		malha_luzinhas.esfera(pos_luzinha, 0.032,
+			Color(1.0, 0.86, 0.58), Vector3.ONE, 10, 8)
+		if i_luzinha < 12:
+			malha_bandeirinhas.tri(pos_luzinha + Vector3(0.1, 0.02, 0),
+				pos_luzinha + Vector3(0.34, 0.0, 0.05),
+				pos_luzinha + Vector3(0.22, -0.24, 0.02),
+				[Color(0.85, 0.4, 0.35), Color(0.95, 0.82, 0.4),
+				Color(0.45, 0.7, 0.85), Color(0.55, 0.8, 0.55)][i_luzinha % 4])
+	var raiz_luzinhas := _no500("LuzinhasQuintal500", Vector3.ZERO)
+	var luzinhas_mi: MeshInstance3D = malha_luzinhas.fechar(
+		"BulbosLuzinhas", mat_luzinha, false)
+	luzinhas_mi.visibility_range_end = 40.0
+	raiz_luzinhas.add_child(luzinhas_mi)
+	var bandeirinhas_mi: MeshInstance3D = malha_bandeirinhas.fechar(
+		"BandeirinhasQuintal",
+		TecidoCasa.material_casa({"vento": 0.7, "topo_y": 2.6,
+			"base_y": 2.0, "escala": 60.0, "semente": 2.2}), false)
+	bandeirinhas_mi.visibility_range_end = 40.0
+	raiz_luzinhas.add_child(bandeirinhas_mi)
+	_marcar_isento(raiz_luzinhas)
+	# ---------- 404) Horta com alface, tomate e regador -----------
+	s.caixa(Vector3(2.35, 0.18, -3.55), Vector3(1.5, 0.36, 0.62),
+		madeira_esc)
+	s.caixa(Vector3(2.35, 0.38, -3.55), Vector3(1.4, 0.06, 0.52),
+		Color(0.32, 0.24, 0.18))
+	for i_muda: int in 6:
+		var pos_muda := Vector3(1.85 + 0.2 * float(i_muda), 0.42, -3.55)
+		for i_folha_h: int in 5:
+			var ang_h: float = TAU * float(i_folha_h) / 5.0
+			a.folha_planta(pos_muda,
+				Vector3(cos(ang_h) * 0.8, 0.55, sin(ang_h) * 0.8),
+				0.2, 0.13, Color(0.4, 0.68, 0.38), 0.25)
+	a.viga(Vector3(2.95, 0.4, -3.55), Vector3(2.95, 1.05, -3.55),
+		0.014, madeira, 6)
+	for i_tomate: int in 4:
+		a.esfera(Vector3(2.88 + 0.06 * float(i_tomate % 2),
+			0.72 + 0.13 * float(i_tomate / 2),
+			-3.48 + 0.1 * float(i_tomate % 2)), 0.038,
+			Color(0.82, 0.28, 0.22), Vector3.ONE, 10, 8)
+	a.cilindro(Vector3(1.45, 0.16, -3.35), 0.11, 0.13, 0.3,
+		Color(0.4, 0.62, 0.5), 14)
+	a.tubo_curvo([Vector3(1.45, 0.28, -3.35), Vector3(1.28, 0.34, -3.3),
+		Vector3(1.18, 0.24, -3.28)], 0.016, Color(0.36, 0.56, 0.45),
+		6, 8)
+	# ---------- 405) Casinha e cachorro dormindo ------------------
+	var casinha := _no500("CasinhaCachorro500", Vector3(3.35, 0, -3.7))
+	_insp500(casinha, 405, "Casinha do cachorro", "casinha",
+		"Casinha de madeira, tigela cheia e o cachorro dormindo.")
+	C.caixa(casinha, "CorpoCasinha", Vector3(0, 0.38, 0),
+		Vector3(0.95, 0.76, 0.8), madeira, true, Vector3.ZERO,
+		0.85, 0, 0, 0, "madeira")
+	C.caixa(casinha, "PortaCasinha", Vector3(0, 0.34, 0.41),
+		Vector3(0.44, 0.56, 0.04), Color(0.18, 0.15, 0.12), false)
+	C.telhado(casinha, "TelhadoCasinha", Vector3(0, 0.76, 0),
+		1.1, 0.34, 0.95, Color(0.6, 0.34, 0.24), false)
+	C.cilindro(casinha, "TigelaCachorro", Vector3(-0.75, 0.06, 0.45),
+		0.14, 0.1, 0.11, Color(0.75, 0.35, 0.3), 16,
+		Vector3.ZERO, 0.5)
+	var cao_dorme := Node3D.new()
+	cao_dorme.name = "CachorroDormindo500"
+	cao_dorme.position = Vector3(0.05, 0.14, 0.55)
+	casinha.add_child(cao_dorme)
+	C.esfera(cao_dorme, "CorpoCaoDorme", Vector3.ZERO, 0.24,
+		Color(0.72, 0.55, 0.38), Vector3(1.15, 0.55, 0.85), false, 0.95)
+	C.esfera(cao_dorme, "CabecaCaoDorme", Vector3(0.28, 0.02, 0.08),
+		0.13, Color(0.75, 0.58, 0.4), Vector3.ONE, false, 0.95)
+	var cauda_cao := Node3D.new()
+	cauda_cao.name = "CaudaCaoDorme"
+	cauda_cao.position = Vector3(-0.27, 0.05, 0)
+	cao_dorme.add_child(cauda_cao)
+	C.cilindro(cauda_cao, "Cauda", Vector3(-0.12, 0, 0),
+		0.025, 0.035, 0.26, Color(0.66, 0.5, 0.34), false,
+		Vector3(0, 0, 78), 8, 0.95)
+	_anim500["cao_dorme"] = cao_dorme
+	_anim500["cauda_cao"] = cauda_cao
+	_marcar_isento(casinha)
+	# ---------- 406) Gato no muro da frente -----------------------
+	var gato := _no500("GatoMuro500", Vector3(-2.35, 1.28, -2.9))
+	_insp500(gato, 406, "Gato no muro", "gato",
+		"Gato sentado no muro, cauda balançando, olhando a rua.")
+	C.esfera(gato, "CorpoGato", Vector3(0, 0.2, 0), 0.17,
+		Color(0.42, 0.4, 0.42), Vector3(0.8, 1.05, 0.85), false, 0.95)
+	var cabeca_gato := Node3D.new()
+	cabeca_gato.name = "CabecaGato500"
+	cabeca_gato.position = Vector3(0, 0.46, 0.03)
+	gato.add_child(cabeca_gato)
+	C.esfera(cabeca_gato, "CabecaGato", Vector3.ZERO, 0.105,
+		Color(0.46, 0.44, 0.46), Vector3.ONE, false, 0.95)
+	for lado_orelha_g: float in [-1.0, 1.0]:
+		C.cilindro(cabeca_gato, "OrelhaGato",
+			Vector3(lado_orelha_g * 0.065, 0.1, 0),
+			0.005, 0.04, 0.09, Color(0.42, 0.4, 0.42), false,
+			Vector3(0, 0, lado_orelha_g * -14), 8, 0.95)
+	for lado_pata_g: float in [-1.0, 1.0]:
+		C.cilindro(gato, "PataGato",
+			Vector3(lado_pata_g * 0.08, 0.1, 0.13),
+			0.032, 0.036, 0.22, Color(0.44, 0.42, 0.44), false,
+			Vector3.ZERO, 8, 0.95)
+	var cauda_gato := Node3D.new()
+	cauda_gato.name = "CaudaGato500"
+	cauda_gato.position = Vector3(0.14, 0.1, -0.05)
+	gato.add_child(cauda_gato)
+	C.cilindro(cauda_gato, "CaudaGato", Vector3(0.05, -0.14, 0),
+		0.02, 0.028, 0.34, Color(0.4, 0.38, 0.4), false,
+		Vector3(0, 0, 16), 8, 0.95)
+	_anim500["gato_cabeca"] = cabeca_gato
+	_anim500["gato_cauda"] = cauda_gato
+	_marcar_isento(gato)
+	# ---------- 407) Sino de vento da varanda ---------------------
+	var sino := _no500("SinoVento500", Vector3(-3.65, 2.72, -6.55))
+	_insp500(sino, 407, "Sino de vento", "sino",
+		"Tubinhos de metal balançando na brisa da noite.")
+	sino.set_meta("som_interacao", "sino_vento")
+	C.cilindro(sino, "FioSino", Vector3(0, 0.12, 0),
+		0.004, 0.004, 0.24, Color(0.4, 0.36, 0.3), false,
+		Vector3.ZERO, 5, 0.8)
+	C.cilindro(sino, "DiscoSino", Vector3.ZERO, 0.09, 0.09, 0.025,
+		madeira_esc, false, Vector3.ZERO, 14, 0.8)
+	for i_tubo_sino: int in 5:
+		var ang_sino: float = TAU * float(i_tubo_sino) / 5.0
+		C.cilindro(sino, "TuboSino",
+			Vector3(cos(ang_sino) * 0.065,
+				-0.16 - 0.02 * float(i_tubo_sino % 3),
+				sin(ang_sino) * 0.065),
+			0.011, 0.011, 0.26 + 0.03 * float(i_tubo_sino % 3),
+			metal, false, Vector3.ZERO, 8, 0.35)
+	_anim500["sino"] = sino
+	_marcar_isento(sino)
+	# ---------- 408) Campainha e interfone da fachada -------------
+	a.caixa(Vector3(-0.28, 1.5, -6.8), Vector3(0.11, 0.2, 0.05),
+		Color(0.82, 0.82, 0.8))
+	a.esfera(Vector3(-0.28, 1.55, -6.76), 0.018,
+		Color(0.85, 0.35, 0.3), Vector3(1, 1, 0.5), 10, 8)
+	a.caixa(Vector3(-0.28, 1.38, -6.765), Vector3(0.07, 0.05, 0.012),
+		Color(0.35, 0.38, 0.42))
+	# ---------- 409) Jardineira da janela e trepadeira ------------
+	a.caixa(Vector3(-3.1, 1.12, -6.62), Vector3(1.35, 0.2, 0.26),
+		Color(0.6, 0.36, 0.27))
+	for i_flor_j: int in 8:
+		var pos_flor := Vector3(-3.65 + float(i_flor_j) * 0.16,
+			1.28, -6.62)
+		a.esfera(pos_flor, 0.07, Color(0.3, 0.52, 0.32),
+			Vector3(1, 0.7, 1), 10, 7)
+		a.esfera(pos_flor + Vector3(0.03, 0.07, 0.04), 0.032,
+			[Color(0.9, 0.45, 0.5), Color(0.95, 0.8, 0.4),
+			Color(0.85, 0.55, 0.75)][i_flor_j % 3],
+			Vector3.ONE, 8, 6)
+	for i_trep: int in 7:
+		var pos_trep := Vector3(-4.32, 0.45 + float(i_trep) * 0.34,
+			-6.55 + 0.12 * sin(float(i_trep) * 1.7))
+		a.folha_planta(pos_trep, Vector3(0.35, 0.8, 0.45),
+			0.34, 0.2, Color(0.28, 0.5, 0.3), 0.18)
+	# ---------- 410) Vasos de ervas no peitoril da sacada ---------
+	for i_erva: int in 4:
+		var pos_erva := Vector3(0.85 + float(i_erva) * 0.42, 3.98, -6.78)
+		a.cilindro(pos_erva, 0.09, 0.07, 0.16,
+			Color(0.64, 0.4, 0.3), 12)
+		for i_folha_e: int in 4:
+			var ang_e: float = TAU * float(i_folha_e) / 4.0 \
+				+ float(i_erva)
+			a.folha_planta(pos_erva + Vector3(0, 0.09, 0),
+				Vector3(cos(ang_e) * 0.6, 0.85, sin(ang_e) * 0.6),
+				0.2, 0.1, Color(0.38, 0.64, 0.36), 0.2)
+	a.cilindro(Vector3(2.62, 4.0, -6.78), 0.06, 0.075, 0.18,
+		Color(0.45, 0.62, 0.55), 12)
+
+
+func _casa_500_rua(a: C.Malha, s: C.Malha, d: C.Malha,
+		t: C.Malha, madeira: Color, madeira_esc: Color,
+		metal: Color, eixo_z: Basis, eixo_x: Basis) -> void:
+	# ---------- 411) Senhor lendo jornal no banco da calçada ------
+	_vizinho(true, {"identidade": "senhor_jornal_500",
+		"altura": 1.7, "pele": Color(0.66, 0.5, 0.4),
+		"camisa": Color(0.82, 0.8, 0.74), "calca": Color(0.38, 0.36, 0.34),
+		"cabelo": Color(0.75, 0.74, 0.72), "estilo_cabelo": "curto",
+		"idade": 0.85}, Vector3(-8.6, 0.12, 0.55), 8.0, "sentado",
+		[], 0.0, true)
+	a.caixa(Vector3(-8.6, 0.42, 0.55), Vector3(1.7, 0.08, 0.5),
+		madeira)
+	for px_banco_r: float in [-9.3, -7.9]:
+		a.caixa(Vector3(px_banco_r, 0.2, 0.55),
+			Vector3(0.09, 0.4, 0.46), madeira_esc)
+	a.caixa(Vector3(-8.6, 1.02, 0.86), Vector3(0.58, 0.42, 0.015),
+		Color(0.9, 0.88, 0.82), Basis(Vector3.RIGHT, -0.35))
+	# ---------- 412) Adolescente de skate na calçada --------------
+	var skate := _no500("SkateRua500", Vector3(-4.0, 0.12, 1.15))
+	skate.set_meta("item_500", 412)
+	skate.add_to_group("casa_500")
+	C.caixa(skate, "PranchaSkate", Vector3(0, 0.09, 0),
+		Vector3(0.82, 0.03, 0.22), Color(0.75, 0.45, 0.3), false,
+		Vector3.ZERO, 0.7)
+	for px_roda_sk: float in [-0.28, 0.28]:
+		for pz_roda_sk: float in [-0.09, 0.09]:
+			C.cilindro(skate, "RodaSkate",
+				Vector3(px_roda_sk, 0.04, pz_roda_sk),
+				0.035, 0.035, 0.03, Color(0.9, 0.88, 0.84), false,
+				Vector3(90, 0, 0), 10, 0.6)
+	C.capsula(skate, "PernaSkate1", Vector3(-0.12, 0.48, 0),
+		0.07, 0.72, Color(0.3, 0.34, 0.48), Vector3(0, 0, 8))
+	C.capsula(skate, "PernaSkate2", Vector3(0.22, 0.42, 0.1),
+		0.07, 0.66, Color(0.3, 0.34, 0.48), Vector3(18, 0, -24))
+	C.capsula(skate, "TroncoSkate", Vector3(0.02, 1.12, 0),
+		0.16, 0.62, Color(0.85, 0.6, 0.3), Vector3(0, 0, -6))
+	C.esfera(skate, "CabecaSkate", Vector3(0.08, 1.62, 0), 0.13,
+		Color(0.62, 0.45, 0.34), Vector3.ONE, false, 0.8)
+	C.cilindro(skate, "BoneSkate", Vector3(0.08, 1.72, 0),
+		0.135, 0.14, 0.07, Color(0.3, 0.42, 0.68), false,
+		Vector3.ZERO, 14, 0.9)
+	_anim500["skate"] = skate
+	_marcar_isento(skate)
+	# ---------- 413) Entregador de bicicleta com caixa térmica ----
+	var entrega := _no500("EntregaBike500", Vector3(16.0, 0.02, 3.1))
+	entrega.set_meta("item_500", 413)
+	entrega.add_to_group("casa_500")
+	var malha_entrega := C.Malha.new()
+	for rx_ent: float in [-0.55, 0.55]:
+		malha_entrega.cilindro(Vector3(rx_ent, 0.34, 0),
+			0.34, 0.34, 0.035, Color(0.1, 0.1, 0.11), 20, eixo_z)
+		for i_raio_ent: int in 6:
+			var ang_raio: float = TAU * float(i_raio_ent) / 6.0
+			malha_entrega.viga(Vector3(rx_ent, 0.34, 0),
+				Vector3(rx_ent + cos(ang_raio) * 0.32,
+					0.34 + sin(ang_raio) * 0.32, 0),
+				0.006, metal, 4)
+	malha_entrega.viga(Vector3(-0.55, 0.34, 0), Vector3(-0.05, 0.72, 0),
+		0.022, Color(0.72, 0.3, 0.25), 6)
+	malha_entrega.viga(Vector3(-0.05, 0.72, 0), Vector3(0.42, 0.78, 0),
+		0.022, Color(0.72, 0.3, 0.25), 6)
+	malha_entrega.viga(Vector3(0.42, 0.78, 0), Vector3(0.55, 0.34, 0),
+		0.02, Color(0.72, 0.3, 0.25), 6)
+	malha_entrega.caixa(Vector3(-0.62, 0.78, 0),
+		Vector3(0.46, 0.46, 0.46), Color(0.85, 0.42, 0.25))
+	malha_entrega.caixa(Vector3(-0.62, 0.78, 0.24),
+		Vector3(0.4, 0.4, 0.02), Color(0.92, 0.9, 0.86))
+	malha_entrega.caixa(Vector3(-0.05, 1.12, 0),
+		Vector3(0.34, 0.58, 0.3), Color(0.85, 0.42, 0.25),
+		Basis(Vector3.BACK, -0.3))
+	malha_entrega.esfera(Vector3(0.14, 1.52, 0), 0.14,
+		Color(0.58, 0.42, 0.32), Vector3.ONE, 12, 9)
+	malha_entrega.cilindro(Vector3(0.14, 1.62, 0), 0.145, 0.15, 0.08,
+		Color(0.85, 0.42, 0.25), 14)
+	var entrega_mi: MeshInstance3D = malha_entrega.fechar(
+		"BikeEntrega", C.material_vertice("metal_pintado", 0.55), false)
+	entrega_mi.visibility_range_end = 62.0
+	entrega.add_child(entrega_mi)
+	_anim500["entrega"] = entrega
+	_marcar_isento(entrega)
+	# ---------- 414) Ônibus noturno com janelas acesas -------------
+	var onibus := _no500("OnibusRua500", Vector3(-34.0, 0.02, 7.6))
+	onibus.rotation_degrees = Vector3(0, 180, 0)
+	onibus.set_meta("item_500", 414)
+	onibus.add_to_group("casa_500")
+	var malha_onibus := C.Malha.new()
+	malha_onibus.caixa_chanfrada(Vector3(0, 1.55, 0),
+		Vector3(10.5, 2.5, 2.5), Color(0.82, 0.8, 0.74), 0.16)
+	malha_onibus.caixa(Vector3(0, 0.95, 1.26), Vector3(10.3, 0.55, 0.04),
+		Color(0.3, 0.5, 0.68))
+	for i_janela_on: int in 8:
+		malha_onibus.caixa(Vector3(-4.2 + float(i_janela_on) * 1.15,
+			2.05, 1.27), Vector3(0.92, 0.78, 0.03),
+			Color(1.0, 0.86, 0.6))
+		if i_janela_on % 2 == 0:
+			malha_onibus.esfera(Vector3(-4.2 + float(i_janela_on) * 1.15,
+				1.95, 1.29), 0.13, Color(0.3, 0.28, 0.3),
+				Vector3(1, 1.25, 0.3), 10, 8)
+	for rx_onibus: float in [-3.6, 3.6]:
+		for rz_onibus: float in [-1.15, 1.15]:
+			malha_onibus.cilindro(Vector3(rx_onibus, 0.48, rz_onibus),
+				0.48, 0.48, 0.3, Color(0.08, 0.08, 0.09), 18, eixo_z)
+	malha_onibus.caixa(Vector3(5.28, 1.0, -0.75),
+		Vector3(0.06, 0.28, 0.5), Color(1.0, 0.94, 0.78))
+	malha_onibus.caixa(Vector3(5.28, 1.0, 0.75),
+		Vector3(0.06, 0.28, 0.5), Color(1.0, 0.94, 0.78))
+	malha_onibus.caixa(Vector3(-5.28, 1.15, 0),
+		Vector3(0.06, 0.3, 1.7), Color(0.85, 0.25, 0.2))
+	var onibus_mi: MeshInstance3D = malha_onibus.fechar(
+		"CorpoOnibus", C.material_vertice("metal_pintado", 0.45), false)
+	onibus_mi.visibility_range_end = 95.0
+	onibus.add_child(onibus_mi)
+	_anim500["onibus"] = onibus
+	_marcar_isento(onibus)
+	# ---------- 415) Janela da vizinha com TV azul tremulando -----
+	var mat_tv_vizinha := StandardMaterial3D.new()
+	mat_tv_vizinha.albedo_color = Color(0.55, 0.7, 1.0)
+	mat_tv_vizinha.emission_enabled = true
+	mat_tv_vizinha.emission = Color(0.5, 0.68, 1.0)
+	mat_tv_vizinha.emission_energy_multiplier = 1.1
+	_anim500["tv_vizinha_mat"] = mat_tv_vizinha
+	var janela_tv := _no500("JanelaTVVizinha500",
+		Vector3(8.8, 1.82, -6.74))
+	C.caixa(janela_tv, "VidroTVVizinha", Vector3.ZERO,
+		Vector3(1.02, 1.02, 0.04), Color(0.55, 0.7, 1.0), false)
+	(janela_tv.get_child(0).get_child(0) as MeshInstance3D) \
+		.material_override = mat_tv_vizinha
+	_marcar_isento(janela_tv)
+	# ---------- 416) Halo do poste, poça com reflexo e mariposas -
+	s.cilindro(Vector3(6.2, 0.055, 1.35), 0.85, 0.95, 0.018,
+		Color(0.32, 0.42, 0.55), 20)
+	s.quad_gradiente(Vector3(5.75, 0.07, 1.05), Vector3(6.65, 0.07, 1.05),
+		Vector3(6.65, 0.07, 1.7), Vector3(5.75, 0.07, 1.7),
+		Color(0.95, 0.82, 0.55), Color(0.95, 0.82, 0.55),
+		Color(0.35, 0.45, 0.6), Color(0.35, 0.45, 0.6))
+	var mariposas: GPUParticles3D = _particulas_esfera(self,
+		"MariposasPoste500", Vector3(6.2, 4.55, 1.9), 14, 2.6, 30.0,
+		Color(0.92, 0.88, 0.75, 0.75), 0.018, 6,
+		Vector3(0.25, 0.1, 0.2), 55.0, 0.12, 0.3,
+		Vector3(0, -0.02, 0), 0.8, 1.4)
+	_antes(mariposas)
+	mariposas.emitting = false
+	# ---------- 417) Luz vermelha do topo do farol piscando -------
+	var mat_topo_farol := StandardMaterial3D.new()
+	mat_topo_farol.albedo_color = Color(0.95, 0.25, 0.2)
+	mat_topo_farol.emission_enabled = true
+	mat_topo_farol.emission = Color(0.95, 0.22, 0.18)
+	mat_topo_farol.emission_energy_multiplier = 2.0
+	_anim500["topo_farol_mat"] = mat_topo_farol
+	var topo_farol := _no500("LuzTopoFarol500",
+		Vector3(63, 31.6, 33))
+	C.esfera(topo_farol, "BulboTopoFarol", Vector3.ZERO, 0.34,
+		Color(0.95, 0.25, 0.2), Vector3.ONE, false, 0.4)
+	(topo_farol.get_child(0).get_child(0) as MeshInstance3D) \
+		.material_override = mat_topo_farol
+	_marcar_isento(topo_farol)
+	# ---------- 418) Lua crescente e faixa de estrelas ------------
+	var malha_ceu := C.Malha.new()
+	malha_ceu.esfera(Vector3(-38, 34, 52), 1.65,
+		Color(0.94, 0.95, 0.9), Vector3(1, 1, 0.18), 20, 14)
+	malha_ceu.esfera(Vector3(-37.35, 34.35, 52.12), 1.42,
+		Color(0.07, 0.1, 0.2), Vector3(1, 1, 0.18), 20, 14)
+	var rng_ceu := RandomNumberGenerator.new()
+	rng_ceu.seed = 500425
+	for i_estrela500: int in 130:
+		var ex500: float = rng_ceu.randf_range(-70.0, 85.0)
+		var ey500: float = rng_ceu.randf_range(24.0, 52.0)
+		var ez500: float = rng_ceu.randf_range(38.0, 75.0)
+		var brilho500: float = rng_ceu.randf_range(0.55, 1.0)
+		malha_ceu.caixa(Vector3(ex500, ey500, ez500),
+			Vector3.ONE * rng_ceu.randf_range(0.07, 0.16),
+			Color(brilho500, brilho500, brilho500 * 1.05))
+	for i_via: int in 46:
+		var tt_via: float = float(i_via) / 45.0
+		malha_ceu.esfera(Vector3(lerpf(-55.0, 70.0, tt_via),
+			30.0 + 13.0 * tt_via + rng_ceu.randf_range(-1.6, 1.6),
+			58.0 + rng_ceu.randf_range(-3.0, 3.0)),
+			rng_ceu.randf_range(0.35, 0.8),
+			Color(0.62, 0.7, 0.88), Vector3(1.6, 0.55, 0.2), 8, 6)
+	var raiz_ceu := _no500("CeuNoite500", Vector3.ZERO)
+	var ceu_mi: MeshInstance3D = malha_ceu.fechar("LuaEstrelas500",
+		C.material(Color.WHITE, 1.0, 0.0, 0.85), false)
+	# material() com emissão usa a cor do material, não do vértice:
+	# troca por vértice emissivo simples via material_vertice.
+	ceu_mi.material_override = C.material_vertice("generico", 1.0)
+	ceu_mi.visibility_range_end = 220.0
+	raiz_ceu.add_child(ceu_mi)
+	_marcar_isento(raiz_ceu)
+	# ---------- 419) Pipa presa no fio do poste -------------------
+	var pipa := _no500("PipaFio500", Vector3(11.8, 5.6, 1.9))
+	pipa.set_meta("item_500", 419)
+	pipa.add_to_group("casa_500")
+	var malha_pipa := C.Malha.new()
+	malha_pipa.tri(Vector3(0, 0.42, 0), Vector3(-0.3, 0, 0),
+		Vector3(0.3, 0, 0), Color(0.85, 0.4, 0.32))
+	malha_pipa.tri(Vector3(-0.3, 0, 0), Vector3(0, -0.5, 0),
+		Vector3(0.3, 0, 0), Color(0.95, 0.82, 0.4))
+	malha_pipa.tubo_curvo([Vector3(0, -0.5, 0), Vector3(0.16, -0.85, 0.05),
+		Vector3(-0.1, -1.2, 0), Vector3(0.12, -1.55, -0.04)],
+		0.008, Color(0.9, 0.88, 0.84), 4, 12)
+	for i_laco: int in 4:
+		malha_pipa.caixa(Vector3(0.05 - 0.06 * float(i_laco % 2),
+			-0.72 - 0.26 * float(i_laco), 0),
+			Vector3(0.14, 0.05, 0.015),
+			[Color(0.45, 0.7, 0.85), Color(0.9, 0.55, 0.6)][i_laco % 2],
+			Basis(Vector3.BACK, 0.5))
+	var pipa_mi: MeshInstance3D = malha_pipa.fechar("PipaMalha",
+		TecidoCasa.material_casa({"vento": 0.9, "topo_y": 6.1,
+			"base_y": 5.0, "escala": 50.0, "semente": 4.4}), false)
+	pipa_mi.visibility_range_end = 55.0
+	pipa.add_child(pipa_mi)
+	a.tubo_curvo([Vector3(11.8, 6.05, 1.9), Vector3(10.6, 5.7, 1.9),
+		Vector3(9.4, 5.95, 1.9)], 0.006, Color(0.85, 0.84, 0.8), 4, 10)
+	_anim500["pipa"] = pipa
+	_marcar_isento(pipa)
+	# ---------- 420) Cachorro farejando a calçada -----------------
+	var cao_rua := _no500("CachorroRua500", Vector3(-13.5, 0.12, 0.75))
+	cao_rua.set_meta("item_500", 420)
+	cao_rua.add_to_group("casa_500")
+	C.esfera(cao_rua, "CorpoCaoRua", Vector3(0, 0.36, 0), 0.21,
+		Color(0.55, 0.42, 0.3), Vector3(1.45, 0.82, 0.78), false, 0.95)
+	var cabeca_cao_rua := Node3D.new()
+	cabeca_cao_rua.name = "CabecaCaoRua500"
+	cabeca_cao_rua.position = Vector3(0.34, 0.42, 0)
+	cao_rua.add_child(cabeca_cao_rua)
+	C.esfera(cabeca_cao_rua, "CabecaCaoRua", Vector3.ZERO, 0.13,
+		Color(0.58, 0.45, 0.32), Vector3.ONE, false, 0.95)
+	C.caixa(cabeca_cao_rua, "FocinhoCaoRua", Vector3(0.15, -0.05, 0),
+		Vector3(0.17, 0.1, 0.12), Color(0.5, 0.38, 0.27), false)
+	for lado_orelha_cr: float in [-1.0, 1.0]:
+		C.caixa(cabeca_cao_rua, "OrelhaCaoRua",
+			Vector3(-0.03, 0.1, lado_orelha_cr * 0.1),
+			Vector3(0.06, 0.15, 0.05), Color(0.42, 0.32, 0.23),
+			false, Vector3(lado_orelha_cr * 16, 0, 0))
+	for px_cao_r: float in [-0.2, 0.2]:
+		for pz_cao_r: float in [-0.11, 0.11]:
+			C.cilindro(cao_rua, "PernaCaoRua",
+				Vector3(px_cao_r, 0.15, pz_cao_r), 0.033, 0.028, 0.3,
+				Color(0.52, 0.4, 0.29), false, Vector3.ZERO, 8, 0.95)
+	var cauda_cao_rua := Node3D.new()
+	cauda_cao_rua.name = "CaudaCaoRua500"
+	cauda_cao_rua.position = Vector3(-0.32, 0.44, 0)
+	cao_rua.add_child(cauda_cao_rua)
+	C.cilindro(cauda_cao_rua, "CaudaCaoRua", Vector3(-0.13, 0.07, 0),
+		0.02, 0.03, 0.3, Color(0.5, 0.38, 0.27), false,
+		Vector3(0, 0, 62), 8, 0.95)
+	_anim500["cao_rua"] = cao_rua
+	_anim500["cao_rua_cabeca"] = cabeca_cao_rua
+	_anim500["cao_rua_cauda"] = cauda_cao_rua
+	_marcar_isento(cao_rua)
+
+
+## Animação da onda 500 (só era antes): pêndulo, disco, rede,
+## móbile, ventilador, sino, gato, cachorros, skate, entrega,
+## ônibus, pipa e emissões que respiram. Barato: senos e wraps.
+func _atualizar_casa_500(delta: float) -> void:
+	if _anim500.is_empty() or not era_antes:
+		return
+	var t: float = _tempo
+	var pendulo := _anim500.get("pendulo") as Node3D
+	if pendulo != null:
+		pendulo.rotation.z = 0.32 * sin(t * 3.4)
+	var disco := _anim500.get("disco") as Node3D
+	if disco != null:
+		disco.rotation.y += delta * 3.6
+	var rede := _anim500.get("rede") as Node3D
+	if rede != null:
+		rede.rotation.x = 0.045 * sin(t * 0.9)
+		rede.position.y = 1.05 + 0.015 * sin(t * 1.8)
+	var mobile := _anim500.get("mobile") as Node3D
+	if mobile != null:
+		mobile.rotation.y += delta * 0.45
+	var vent := _anim500.get("ventilador_pe") as Node3D
+	if vent != null:
+		vent.rotation.y = 0.65 * sin(t * 0.7)
+	var sino := _anim500.get("sino") as Node3D
+	if sino != null:
+		sino.rotation.z = 0.09 * sin(t * 1.6)
+		sino.rotation.x = 0.06 * sin(t * 2.1 + 1.0)
+	var gato_cabeca := _anim500.get("gato_cabeca") as Node3D
+	if gato_cabeca != null:
+		gato_cabeca.rotation.y = 0.55 * sin(t * 0.42)
+	var gato_cauda := _anim500.get("gato_cauda") as Node3D
+	if gato_cauda != null:
+		gato_cauda.rotation.x = 0.35 * sin(t * 1.9)
+	var cao_dorme := _anim500.get("cao_dorme") as Node3D
+	if cao_dorme != null:
+		cao_dorme.scale.y = 1.0 + 0.045 * sin(t * 1.7)
+	var cauda_cao := _anim500.get("cauda_cao") as Node3D
+	if cauda_cao != null:
+		cauda_cao.rotation.y = 0.3 * maxf(0.0, sin(t * 0.8)) \
+			* sin(t * 7.0)
+	var skate := _anim500.get("skate") as Node3D
+	if skate != null:
+		skate.position.x = -4.0 + 7.5 * sin(t * 0.32)
+		skate.rotation.y = 0.0 if cos(t * 0.32) >= 0.0 else PI
+		skate.position.y = 0.12 + 0.02 * absf(sin(t * 3.2))
+	var entrega := _anim500.get("entrega") as Node3D
+	if entrega != null:
+		entrega.position.x -= delta * 4.6
+		if entrega.position.x < -42.0:
+			entrega.position.x = 42.0
+	var onibus := _anim500.get("onibus") as Node3D
+	if onibus != null:
+		onibus.position.x += delta * 6.8
+		if onibus.position.x > 58.0:
+			onibus.position.x = -58.0
+	var pipa := _anim500.get("pipa") as Node3D
+	if pipa != null:
+		pipa.rotation.z = 0.16 * sin(t * 1.25)
+		pipa.rotation.x = 0.1 * sin(t * 1.7 + 0.6)
+	var cao_rua := _anim500.get("cao_rua") as Node3D
+	if cao_rua != null:
+		cao_rua.position.x = -13.5 + 3.2 * sin(t * 0.21)
+		cao_rua.rotation.y = 0.0 if cos(t * 0.21) >= 0.0 else PI
+	var cao_cabeca := _anim500.get("cao_rua_cabeca") as Node3D
+	if cao_cabeca != null:
+		cao_cabeca.rotation.z = -0.38 + 0.16 * sin(t * 2.6)
+	var cao_cauda := _anim500.get("cao_rua_cauda") as Node3D
+	if cao_cauda != null:
+		cao_cauda.rotation.y = 0.5 * sin(t * 6.5)
+	var mat_luzinhas := _anim500.get("luzinhas_mat") \
+		as StandardMaterial3D
+	if mat_luzinhas != null:
+		mat_luzinhas.emission_energy_multiplier = 1.45 \
+			+ 0.35 * sin(t * 2.3)
+	var mat_tv := _anim500.get("tv_vizinha_mat") as StandardMaterial3D
+	if mat_tv != null:
+		mat_tv.emission_energy_multiplier = 1.0 \
+			+ 0.28 * sin(t * 9.0) + 0.18 * sin(t * 23.0)
+	var mat_topo := _anim500.get("topo_farol_mat") \
+		as StandardMaterial3D
+	if mat_topo != null:
+		mat_topo.emission_energy_multiplier = 2.2 \
+			if sin(t * 1.9) > 0.55 else 0.12
+
 
 ## ReflectionProbes estaticos (suportados no Mobile, ate 8/malha):
 ## reflexo coerente + ambient local = transicao interno/externo de GI.

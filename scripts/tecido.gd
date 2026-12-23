@@ -564,9 +564,64 @@ void fragment() {
 }
 """
 
+## Tecido da casa (rodada 500): cortina/tapete/manta/toalha em malha
+## fundida com cor de vértice. Trama procedural com fade por fwidth,
+## sheen de fresnel e balanço de cortina preso no topo (uniforms
+## topo_y/base_y em espaço do modelo; vento 0 = tapete parado).
+## Sem textura binária; custo é ALU na área da peça.
+const _SHADER_CASA: String = """
+shader_type spatial;
+render_mode cull_disabled, diffuse_burley, specular_schlick_ggx;
+uniform vec4 cor_tinta : source_color = vec4(1.0);
+uniform float escala_trama_casa = 90.0;
+uniform float rugosidade_casa = 0.92;
+uniform float vento_casa = 0.0;
+uniform float topo_y = 3.0;
+uniform float base_y = 0.0;
+uniform float semente_casa = 0.0;
+uniform float translucidez = 0.0;
+varying vec4 v_cor;
+varying vec3 v_local;
+void vertex() {
+	v_cor = COLOR;
+	v_local = VERTEX;
+	float faixa = max(topo_y - base_y, 0.001);
+	float peso = clamp((topo_y - VERTEX.y) / faixa, 0.0, 1.0);
+	float w = peso * peso * clamp(vento_casa, 0.0, 1.5);
+	if (w > 0.0004) {
+		float fase = semente_casa * 6.2831 + VERTEX.x * 2.1
+			+ VERTEX.z * 1.7;
+		VERTEX.z += sin(TIME * 1.35 + fase - peso * 1.6) * 0.035 * w;
+		VERTEX.x += sin(TIME * 0.9 + fase * 1.3 - peso) * 0.012 * w;
+		VERTEX.y += sin(TIME * 1.8 + fase * 0.7) * 0.006 * w;
+	}
+}
+void fragment() {
+	vec2 uv = v_local.xz + v_local.yy * 0.37;
+	float fade = clamp(1.6 - fwidth(uv.x + uv.y)
+		* escala_trama_casa * 0.22, 0.0, 1.0);
+	float trama = sin(uv.x * escala_trama_casa)
+		* sin(uv.y * escala_trama_casa);
+	float fio = sin((uv.x + uv.y) * escala_trama_casa * 0.5);
+	vec3 base = v_cor.rgb * cor_tinta.rgb;
+	base *= 1.0 + (trama * 0.055 + fio * 0.025) * fade;
+	ALBEDO = base;
+	ALPHA = v_cor.a * cor_tinta.a;
+	ROUGHNESS = clamp(rugosidade_casa - trama * 0.05 * fade,
+		0.35, 1.0);
+	METALLIC = 0.0;
+	SPECULAR = 0.18;
+	float fresnel = pow(1.0 - clamp(abs(dot(NORMAL, VIEW)),
+		0.0, 1.0), 3.0);
+	EMISSION = base * (fresnel * 0.05
+		+ translucidez * 0.10);
+}
+"""
+
 static var _shader_roupa: Shader = null
 static var _shader_cabelo: Shader = null
 static var _shader_pele: Shader = null
+static var _shader_casa: Shader = null
 const PoolCore := preload("res://scripts/core/pool.gd")
 static var _pools_material: Dictionary = {}  # tipo -> core/pool
 ## Uniforms conhecidos por shader + limites de opção: antes eram
@@ -863,3 +918,31 @@ static func impulso(material: ShaderMaterial, empurrao_mundo: Vector3) -> void:
 static func definir_nivel(material: ShaderMaterial, nivel: int) -> void:
 	if material != null and material.shader != null:
 		material.set_shader_parameter("nivel", clampi(nivel, 0, 2))
+
+
+## Material de tecido da casa (cortina voil/blackout, tapete,
+## manta, toalha, rede): cor vem do vértice da malha fundida.
+## Opções: vento (0 parado..1,5), topo_y/base_y (prisão da
+## cortina), escala (trama), rugosidade, semente, translucidez
+## (voil contra a luz azul da janela), cor (tinta multiplicadora).
+static func material_casa(opcoes: Dictionary = {}) -> ShaderMaterial:
+	if _shader_casa == null:
+		_shader_casa = Shader.new()
+		_shader_casa.code = _SHADER_CASA
+	var mat := ShaderMaterial.new()
+	mat.shader = _shader_casa
+	mat.set_shader_parameter("vento_casa",
+		clampf(float(opcoes.get("vento", 0.0)), 0.0, 1.5))
+	mat.set_shader_parameter("topo_y", float(opcoes.get("topo_y", 3.0)))
+	mat.set_shader_parameter("base_y", float(opcoes.get("base_y", 0.0)))
+	mat.set_shader_parameter("escala_trama_casa",
+		clampf(float(opcoes.get("escala", 90.0)), 20.0, 220.0))
+	mat.set_shader_parameter("rugosidade_casa",
+		clampf(float(opcoes.get("rugosidade", 0.92)), 0.35, 1.0))
+	mat.set_shader_parameter("semente_casa",
+		float(opcoes.get("semente", 0.0)))
+	mat.set_shader_parameter("translucidez",
+		clampf(float(opcoes.get("translucidez", 0.0)), 0.0, 1.0))
+	if opcoes.has("cor"):
+		mat.set_shader_parameter("cor_tinta", opcoes["cor"])
+	return mat

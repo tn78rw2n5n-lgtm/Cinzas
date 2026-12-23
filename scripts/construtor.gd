@@ -803,6 +803,177 @@ class Malha:
 				eave[1].lerp(cume_d, t) + sobe, 0.034, cor_f, 5)
 		viga(cume_e, cume_d, 0.13, cor_cumeeira, 7)
 
+	## Caixa com chanfro nas 12 arestas (móvel/almofada/bancada sem
+	## quina viva de bloco): faces recuadas + faixas de chanfro.
+	## `chanfro` em metros, limitado a 40% da menor dimensão.
+	func caixa_chanfrada(centro: Vector3, tamanho: Vector3,
+			cor: Color, chanfro: float = 0.03,
+			base: Basis = Basis.IDENTITY) -> void:
+		var h: Vector3 = tamanho * 0.5
+		var c: float = clampf(chanfro, 0.004,
+			minf(h.x, minf(h.y, h.z)) * 0.8)
+		# Núcleo menor + casca: 6 faces recuadas ligadas por chanfros
+		# aproximados com vigas de seção quadrada nas arestas.
+		caixa(centro, tamanho - Vector3.ONE * c * 1.2, cor, base)
+		var eixos: Array = [Vector3.RIGHT, Vector3.UP, Vector3.BACK]
+		for eixo_i: int in 3:
+			var eixo: Vector3 = eixos[eixo_i]
+			var outros: Array = [0, 1, 2]
+			outros.erase(eixo_i)
+			for s1: float in [-1.0, 1.0]:
+				for s2: float in [-1.0, 1.0]:
+					var desloc := Vector3.ZERO
+					desloc[outros[0]] = s1 * (h[outros[0]] - c * 0.6)
+					desloc[outros[1]] = s2 * (h[outros[1]] - c * 0.6)
+					var meio: Vector3 = centro + base * desloc
+					var dir_eixo: Vector3 = base * eixo
+					viga(meio - dir_eixo * (h[eixo_i] - c * 0.6),
+						meio + dir_eixo * (h[eixo_i] - c * 0.6),
+						c * 0.72, cor, 4)
+		for sx: float in [-1.0, 1.0]:
+			for sy: float in [-1.0, 1.0]:
+				for sz: float in [-1.0, 1.0]:
+					esfera(centro + base * Vector3(
+						sx * (h.x - c * 0.6), sy * (h.y - c * 0.6),
+						sz * (h.z - c * 0.6)), c * 0.72, cor,
+						Vector3.ONE, 6, 4)
+
+	## Tubo curvo por pontos de controle (torneira, cabo, fio,
+	## mangueira, alça): Catmull-Rom amostrado + vigas curtas.
+	func tubo_curvo(pontos: Array, raio: float, cor: Color,
+			lados: int = 7, amostras: int = 14) -> void:
+		if pontos.size() < 2:
+			return
+		var pts: Array = []
+		pts.append(pontos[0])
+		pts.append_array(pontos)
+		pts.append(pontos[pontos.size() - 1])
+		var anterior: Vector3 = pontos[0]
+		for seg: int in pts.size() - 3:
+			var p0: Vector3 = pts[seg]
+			var p1: Vector3 = pts[seg + 1]
+			var p2: Vector3 = pts[seg + 2]
+			var p3: Vector3 = pts[seg + 3]
+			var passos: int = maxi(2, amostras / maxi(1, pontos.size() - 1))
+			for i: int in range(1, passos + 1):
+				var t: float = float(i) / float(passos)
+				var t2: float = t * t
+				var t3: float = t2 * t
+				var p: Vector3 = 0.5 * ((2.0 * p1)
+					+ (-p0 + p2) * t
+					+ (2.0 * p0 - 5.0 * p1 + 4.0 * p2 - p3) * t2
+					+ (-p0 + 3.0 * p1 - 3.0 * p2 + p3) * t3)
+				viga(anterior, p, raio, cor, lados)
+				anterior = p
+
+	## Cortina pregueada de verdade: folha ondulada (seno nas
+	## pregas, amplitude crescendo pra barra) com sombreado por
+	## prega na cor do vértice. Local: largura em X, altura em Y,
+	## ondulação em Z; `base` gira o conjunto. Dupla face pelo
+	## material (tecido.material_casa usa cull_disabled).
+	func cortina(centro: Vector3, largura: float, altura: float,
+			cor: Color, base: Basis = Basis.IDENTITY,
+			pregas: int = 9) -> void:
+		var colunas: int = maxi(12, pregas * 3)
+		var linhas: int = 4
+		for li: int in linhas:
+			var v0: float = float(li) / float(linhas)
+			var v1: float = float(li + 1) / float(linhas)
+			for co: int in colunas:
+				var u0: float = float(co) / float(colunas)
+				var u1: float = float(co + 1) / float(colunas)
+				var quad_pts: Array = []
+				for par: Array in [[u0, v0], [u1, v0], [u1, v1],
+						[u0, v1]]:
+					var u: float = par[0]
+					var v: float = par[1]
+					var onda: float = sin(u * TAU * float(pregas)) \
+						* 0.035 * (0.55 + 0.45 * v)
+					var local := Vector3((u - 0.5) * largura,
+						(0.5 - v) * altura, onda)
+					quad_pts.append(centro + base * local)
+				var luz_prega: float = 0.82 + 0.18 * cos(
+					(u0 + u1) * 0.5 * TAU * float(pregas))
+				quad(quad_pts[0], quad_pts[1], quad_pts[2],
+					quad_pts[3], cor * luz_prega)
+
+	## Folha de planta: tira afunilada que curva pra baixo
+	## (costela-de-adão/horta/trepadeira sem textura alfa).
+	func folha_planta(origem: Vector3, direcao: Vector3,
+			comprimento: float, largura: float, cor: Color,
+			queda: float = 0.35) -> void:
+		var dir: Vector3 = direcao.normalized()
+		var lado: Vector3 = dir.cross(Vector3.UP)
+		if lado.length() < 0.05:
+			lado = Vector3.RIGHT
+		lado = lado.normalized()
+		var passos: int = 5
+		var anterior_e: Vector3 = origem
+		var anterior_d: Vector3 = origem
+		for i: int in range(1, passos + 1):
+			var t: float = float(i) / float(passos)
+			var centro_f: Vector3 = origem + dir * comprimento * t \
+				+ Vector3(0, -queda * comprimento * t * t, 0)
+			var meia: float = largura * 0.5 * sin(PI * clampf(
+				0.12 + t * 0.88, 0.0, 1.0))
+			var pe: Vector3 = centro_f - lado * meia
+			var pd: Vector3 = centro_f + lado * meia
+			quad(anterior_e, anterior_d, pd, pe,
+				cor.darkened(0.12 * t))
+			quad(anterior_d, anterior_e, pe, pd,
+				cor.darkened(0.2 + 0.1 * t))
+			anterior_e = pe
+			anterior_d = pd
+
+	## Livro fechado: capa com lombada e faixas, miolo de páginas
+	## claro recuado. Local: largura X, altura Y, espessura Z.
+	func livro(centro: Vector3, tamanho: Vector3, cor_capa: Color,
+			base: Basis = Basis.IDENTITY) -> void:
+		caixa(centro, tamanho, cor_capa, base)
+		caixa(centro + base * Vector3(tamanho.x * 0.06, 0,
+			tamanho.z * 0.18), Vector3(tamanho.x * 0.88,
+			tamanho.y * 0.94, tamanho.z * 0.72),
+			Color(0.92, 0.89, 0.82), base)
+		for faixa_y: float in [-0.32, 0.32]:
+			caixa(centro + base * Vector3(-tamanho.x * 0.5 - 0.002,
+				tamanho.y * faixa_y, 0),
+				Vector3(0.006, tamanho.y * 0.07, tamanho.z * 0.9),
+				cor_capa.lightened(0.35), base)
+
+	## Garrafa/frasco por revolução (vinho, azeite, shampoo sem
+	## marca): corpo, ombro, gargalo e tampa opcional.
+	func garrafa(centro: Vector3, altura: float, raio: float,
+			cor: Color, cor_tampa: Color = Color(0.25, 0.25, 0.27),
+			lados: int = 14) -> void:
+		var perfil: Array = [
+			Vector2(0.001, 0.0), Vector2(raio * 0.92, 0.0),
+			Vector2(raio, altura * 0.06),
+			Vector2(raio, altura * 0.58),
+			Vector2(raio * 0.82, altura * 0.74),
+			Vector2(raio * 0.36, altura * 0.86),
+			Vector2(raio * 0.34, altura * 0.97),
+			Vector2(raio * 0.4, altura)]
+		lathe(perfil, cor, lados, centro)
+		cilindro(centro + Vector3(0, altura * 1.01, 0),
+			raio * 0.42, raio * 0.42, altura * 0.05, cor_tampa, lados)
+
+	## Grade/gradil: montantes + travessas (sacada, janela, portão
+	## pequeno). Local: largura X, altura Y, plano Z=0.
+	func grade(centro: Vector3, largura: float, altura: float,
+			cor: Color, base: Basis = Basis.IDENTITY,
+			espacamento: float = 0.13) -> void:
+		var n: int = maxi(2, int(largura / espacamento))
+		for i: int in n + 1:
+			var x: float = -largura * 0.5 + largura * float(i) / float(n)
+			viga(centro + base * Vector3(x, -altura * 0.5, 0),
+				centro + base * Vector3(x, altura * 0.5, 0),
+				0.011, cor, 5)
+		for fy: float in [-0.5, 0.0, 0.5]:
+			viga(centro + base * Vector3(-largura * 0.5,
+				altura * fy, 0),
+				centro + base * Vector3(largura * 0.5,
+				altura * fy, 0), 0.014, cor, 5)
+
 	func tris() -> int:
 		return verts.size() / 3
 

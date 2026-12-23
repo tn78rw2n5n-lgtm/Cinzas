@@ -83,3 +83,19 @@ static func quantidade_recurso(base: int, nivel: int) -> int:
 	if base <= 0:
 		return 0
 	return maxi(1, int(round(float(base) * mult("recursos", nivel))))
+
+
+## 500: perfil customizado validado (acessibilidade fina: dano do
+## Facil com recursos do Normal etc.): eixo desconhecido fora,
+## multiplicador limitado 0,3..2,0, base = nivel dado.
+static func perfil_customizado(nivel_base: int,
+		ajustes: Dictionary) -> Dictionary:
+	var p: Dictionary = perfil(nivel_base)
+	for eixo: Variant in ajustes.keys():
+		if typeof(eixo) != TYPE_STRING or not PERFIS.has(String(eixo)):
+			continue
+		var valor: Variant = ajustes[eixo]
+		if typeof(valor) == TYPE_INT or typeof(valor) == TYPE_FLOAT:
+			if is_finite(float(valor)):
+				p[String(eixo)] = clampf(float(valor), 0.3, 2.0)
+	return p

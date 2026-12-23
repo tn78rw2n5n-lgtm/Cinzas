@@ -202,3 +202,41 @@ static func filho(pai: Node, nome: StringName) -> Node:
 ## contamina ao contrário nem trava recarga pra sempre).
 static func delta_seguro(delta: float) -> float:
 	return delta if is_finite(delta) and delta > 0.0 else 0.0
+
+
+## 495: texto com teto de comprimento (objetivo/rotulo de save
+## editado nao estica a HUD), vetor3 de array JSON e dicionario
+## com teto de chaves (flags de save gigante).
+static func texto_limitado(dados: Dictionary, chave: String,
+		padrao: String, maximo: int) -> String:
+	var valor: String = texto(dados, chave, padrao)
+	return valor.substr(0, maxi(maximo, 0)) \
+		if valor.length() > maxi(maximo, 0) else valor
+
+
+static func vetor3_json(dados: Dictionary, chave: String,
+		padrao: Vector3) -> Vector3:
+	var valor: Variant = dados.get(chave, null)
+	if typeof(valor) == TYPE_VECTOR3:
+		var v: Vector3 = valor
+		return v if is_finite(v.x) and is_finite(v.y) \
+			and is_finite(v.z) else padrao
+	if typeof(valor) == TYPE_ARRAY and (valor as Array).size() == 3:
+		var a: Array = valor
+		for item: Variant in a:
+			if (typeof(item) != TYPE_INT and typeof(item) != TYPE_FLOAT) \
+					or not is_finite(float(item)):
+				return padrao
+		return Vector3(float(a[0]), float(a[1]), float(a[2]))
+	return padrao
+
+
+static func dicionario_limitado(dados: Dictionary, chave: String,
+		max_chaves: int) -> Dictionary:
+	var bruto: Dictionary = dicionario(dados, chave)
+	var saida: Dictionary = {}
+	for k: Variant in bruto.keys():
+		if saida.size() >= maxi(max_chaves, 0):
+			break
+		saida[k] = bruto[k]
+	return saida

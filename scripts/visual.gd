@@ -178,6 +178,140 @@ static func luz_destaque(pai: Node, posicao: Vector3,
 	return luz
 
 
+## 474: variacao de grading por comodo sobre casa_noite (cozinha
+## mais viva, quarto mais intimo, garagem fria, quintal azul):
+## multiplicadores, nao perfis soltos que dessincronizam.
+static func perfil_comodo(comodo: String, nivel_q: int) -> Dictionary:
+	var base: Dictionary = perfil_atmosfera("casa_noite", nivel_q)
+	var mult: Array = {
+		"cozinha": [1.04, 1.03, 0.05],
+		"sala": [1.0, 1.0, 0.06],
+		"quarto": [0.94, 0.97, 0.03],
+		"garagem": [0.90, 0.82, 0.0],
+		"quintal": [0.96, 0.90, 0.02],
+	}.get(comodo, [1.0, 1.0, 0.06])
+	base["exposicao"] = float(base["exposicao"]) * float(mult[0])
+	base["saturacao"] = clampf(float(base["saturacao"])
+		* float(mult[1]), 0.0, 1.2)
+	base["rebote_energia"] = float(mult[2])
+	if comodo == "quintal" or comodo == "garagem":
+		base["ambiente_cor"] = Color(0.52, 0.58, 0.70)
+		base["frio_energia"] = 0.14
+	return base
+
+
+## 476: luz azul de janela (spot sem sombra, entra pela janela e
+## desenha o retangulo frio no chao/parede; fora do orcamento de
+## sombras, dentro do de luzes pela prioridade meta).
+static func luz_janela(pai: Node, posicao: Vector3,
+		direcao: Vector3, alcance: float = 7.0) -> SpotLight3D:
+	var luz := SpotLight3D.new()
+	luz.name = "LuzJanelaAzul"
+	luz.light_color = Color(0.45, 0.60, 0.92)
+	luz.light_energy = 0.85
+	luz.spot_range = clampf(alcance, 2.0, 14.0)
+	luz.spot_angle = 38.0
+	luz.spot_attenuation = 1.3
+	luz.shadow_enabled = false
+	luz.position = posicao
+	luz.set_meta("otim_luz_prioridade", 6)
+	if pai != null:
+		pai.add_child(luz)
+	if direcao.length() > 0.01 and luz.is_inside_tree():
+		luz.look_at(posicao + direcao, Vector3.UP)
+	return luz
+
+
+## 477: luz pratica (abajur/plafom) com respiro sutil guardado em
+## meta; atualizar_luzes_praticas aplica sem alocar por frame.
+static func luz_pratica(pai: Node, posicao: Vector3,
+		cor: Color = Color(1.0, 0.80, 0.55),
+		energia: float = 0.9, alcance: float = 5.5) -> OmniLight3D:
+	var luz := OmniLight3D.new()
+	luz.name = "LuzPratica"
+	luz.light_color = cor
+	luz.light_energy = energia
+	luz.omni_range = clampf(alcance, 1.5, 10.0)
+	luz.omni_attenuation = 1.35
+	luz.shadow_enabled = false
+	luz.position = posicao
+	luz.set_meta("energia_base", energia)
+	luz.set_meta("fase_respiro", randf() * TAU)
+	luz.set_meta("otim_luz_prioridade", 7)
+	if pai != null:
+		pai.add_child(luz)
+	return luz
+
+
+static func atualizar_luzes_praticas(luzes: Array, tempo: float,
+		reduzir_tremor: bool = false) -> int:
+	var n: int = 0
+	for item: Variant in luzes:
+		var luz := item as OmniLight3D
+		if luz == null or not is_instance_valid(luz) \
+				or not luz.has_meta("energia_base"):
+			continue
+		var base: float = float(luz.get_meta("energia_base"))
+		var amp: float = 0.008 if reduzir_tremor else 0.03
+		luz.light_energy = base * (1.0 + amp * sin(
+			tempo * 2.1 + float(luz.get_meta("fase_respiro"))))
+		n += 1
+	return n
+
+
+## 478: exposicao alvo por luminancia media da cena (casa escura
+## sobe um fio, rua clara desce; clamp impede lavar/estourar).
+static func exposicao_por_luminancia(base: float,
+		luminancia_media: float) -> float:
+	var ajuste: float = clampf((0.42 - clampf(luminancia_media,
+		0.0, 1.0)) * 0.35, -0.10, 0.14)
+	return clampf(base + ajuste, 0.85, 1.30)
+
+
+## 479: vidro de janela a noite: reflexo azulado, transparencia
+## parcial (ve a rua/farol, le o vidro), sem custo de refracao.
+static func material_vidro_noite() -> StandardMaterial3D:
+	var chave: String = "vidro_noite"
+	if _cache_materiais.has(chave):
+		return _cache_materiais[chave]
+	var m := StandardMaterial3D.new()
+	m.albedo_color = Color(0.35, 0.48, 0.68, 0.28)
+	m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	m.metallic = 0.65
+	m.roughness = 0.12
+	m.emission_enabled = true
+	m.emission = Color(0.10, 0.16, 0.28)
+	m.emission_energy_multiplier = 0.25
+	_cache_materiais[chave] = m
+	_registrar(chave, m, false)
+	return m
+
+
+## 480: teto do cache com despejo dos mais antigos (pressao de
+## memoria gradual, sem limpar tudo e recriar a casa inteira).
+static func limitar_cache(max_texturas: int,
+		max_materiais: int) -> int:
+	var removidos: int = 0
+	while _cache_texturas.size() > maxi(max_texturas, 0):
+		_cache_texturas.erase(_cache_texturas.keys()[0])
+		removidos += 1
+	while _cache_materiais.size() > maxi(max_materiais, 0):
+		_cache_materiais.erase(_cache_materiais.keys()[0])
+		removidos += 1
+	return removidos
+
+
+## 481: paleta de status (normal x daltonismo) numa fonte so.
+static func cores_status(daltonismo: bool) -> Dictionary:
+	if daltonismo:
+		return {"saude": Color(0.20, 0.55, 0.95),
+			"critico": Color(0.95, 0.55, 0.10),
+			"contaminacao": Color(0.85, 0.75, 0.15)}
+	return {"saude": Color(0.8, 0.52, 0.28),
+		"critico": Color(0.85, 0.3, 0.22),
+		"contaminacao": Color(0.62, 0.78, 0.38)}
+
+
 static func perfil_atmosfera(era: String, nivel_q: int) -> Dictionary:
 	var n: int = clampi(nivel_q, 0, 2)
 	var fator_fog: float = [1.12, 1.0, 0.9][n]
@@ -248,6 +382,37 @@ static func perfil_atmosfera(era: String, nivel_q: int) -> Dictionary:
 				"rebote_rot": Vector3(58.0, -24.0, 0.0),
 				"rebote_cor": Color(0.85, 0.62, 0.42), "rebote_energia": 0.06,
 			}
+		"janela_noite":
+			# 473: janela do cafe no 2o andar: azul profundo de
+			# noite tranquila (clima Life is Strange pedido), farol
+			# longe presente, fog leve de distancia, interior quente
+			# so no rebote. Exposicao contida: noite nao vira dia.
+			return {
+				"ceu_topo": Color(0.03, 0.05, 0.11),
+				"ceu_horizonte": Color(0.10, 0.14, 0.24),
+				"ceu_curva": 0.08, "ceu_energia": 0.8,
+				"chao_fundo": Color(0.04, 0.04, 0.05),
+				"chao_horizonte": Color(0.09, 0.09, 0.10),
+				"chao_curva": 0.06, "sol_angulo": 10.0, "sol_curva": 0.05,
+				"ambiente_energia": 0.36, "ambiente_ceu": 0.45,
+				"ambiente_cor": Color(0.50, 0.56, 0.68),
+				"fog": true, "fog_cor": Color(0.30, 0.38, 0.52),
+				"fog_energia": 0.8, "fog_espalha": 0.2,
+				"fog_densidade": 0.0035 * fator_fog, "fog_ceu": 0.5,
+				"fog_altura": 8.0, "fog_altura_densidade": 0.006,
+				"exposicao": 1.05, "branco": 1.22,
+				"glow_intensidade": [0.0, 0.18, 0.22][n],
+				"glow_forca": 0.6, "glow_bloom": [0.0, 0.016, 0.022][n],
+				"brilho": 1.0, "contraste": 1.04, "saturacao": 0.92,
+				"sol_rot": Vector3(-52.0, -25.0, 0.0),
+				"sol_cor": Color(0.55, 0.68, 1.0), "sol_energia": 0.22,
+				"sombra_opacidade": 0.9, "sombra_blur": blur,
+				"frio_rot": Vector3(-42.0, 132.0, 0.0),
+				"frio_cor": Color(0.42, 0.56, 0.88), "frio_energia": 0.16,
+				"rebote_rot": Vector3(58.0, -24.0, 0.0),
+				"rebote_cor": Color(0.85, 0.62, 0.42),
+				"rebote_energia": 0.05,
+			}
 		"menu":
 			return {
 				"ceu_topo": Color(0.13, 0.19, 0.33),
@@ -314,7 +479,28 @@ static func perfil_atmosfera(era: String, nivel_q: int) -> Dictionary:
 static func aplicar_atmosfera(env: Environment, ceu_mat: ProceduralSkyMaterial,
 		era: String, nivel_q: int, sol: DirectionalLight3D = null,
 		frio: DirectionalLight3D = null, rebote: DirectionalLight3D = null) -> void:
-	var p: Dictionary = perfil_atmosfera(era, nivel_q)
+	_aplicar_perfil(env, ceu_mat, perfil_atmosfera(era, nivel_q),
+		nivel_q, sol, frio, rebote)
+
+
+## 475: transicao animada de grading entre eras/comodos: aplica a
+## mistura de dois perfis em t (diretor chama por frame da
+## transicao; fora dela, aplicar_atmosfera direto).
+static func aplicar_transicao_atmosfera(env: Environment,
+		ceu_mat: ProceduralSkyMaterial, era_a: String, era_b: String,
+		t: float, nivel_q: int, sol: DirectionalLight3D = null,
+		frio: DirectionalLight3D = null,
+		rebote: DirectionalLight3D = null) -> void:
+	_aplicar_perfil(env, ceu_mat, misturar_perfis(
+		perfil_atmosfera(era_a, nivel_q),
+		perfil_atmosfera(era_b, nivel_q), t),
+		nivel_q, sol, frio, rebote)
+
+
+static func _aplicar_perfil(env: Environment,
+		ceu_mat: ProceduralSkyMaterial, p: Dictionary, nivel_q: int,
+		sol: DirectionalLight3D, frio: DirectionalLight3D,
+		rebote: DirectionalLight3D) -> void:
 	if ceu_mat != null:
 		ceu_mat.sky_top_color = p["ceu_topo"]
 		ceu_mat.sky_horizon_color = p["ceu_horizonte"]

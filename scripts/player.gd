@@ -195,6 +195,8 @@ var _vel_xz_ant: float = 0.0  # parada brusca encostado = apoia a mão
 var _apoio_cd: float = 0.0
 var _embalo: float = 0.0  # rampa de aceleração (peso na arrancada)
 var _terreno_suave: Vector2 = Vector2.ZERO
+var _cansaco_visual: float = 0.0  # 349: corrida sustentada cansa o corpo
+var _taxa_curva_suave: float = 0.0  # 350: yaw sem tremor p/ animacao
 # Params de query reutilizados: shape/ray query alocava objeto + array
 # de exclusão a cada chamada (várias por frame de física).
 var _params_forma: PhysicsShapeQueryParameters3D
@@ -1532,8 +1534,15 @@ func _atualizar_personagem(velocidade_visual: float, delta: float) -> void:
 		delta * taxa_local)
 	personagem.set("velocidade_local", _vel_local_visual)
 	if delta > 0.0001:
-		personagem.set("taxa_curva",
-			wrapf(rotation.y - _yaw_anterior, -PI, PI) / delta)
+		# 350) Taxa de curva suavizada: a derivada crua do yaw
+		# tremia frame a frame e a inclinacao na curva vibrava;
+		# o passa-baixa mantem a leitura sem o tremor.
+		var taxa_crua: float = clampf(
+			wrapf(rotation.y - _yaw_anterior, -PI, PI) / delta,
+			-7.0, 7.0)
+		_taxa_curva_suave = lerpf(_taxa_curva_suave, taxa_crua,
+			1.0 - exp(-delta * 18.0))
+		personagem.set("taxa_curva", _taxa_curva_suave)
 	_yaw_anterior = rotation.y
 	var terreno_alvo := Vector2.ZERO
 	if is_on_floor():
@@ -1545,6 +1554,17 @@ func _atualizar_personagem(velocidade_visual: float, delta: float) -> void:
 		1.0 - exp(-delta * 8.0))
 	personagem.set("inclinacao_terreno", _terreno_suave)
 	personagem.set("dor", 0.4 if ferido else 0.0)
+	# 349) Cansaco visual (sem folego de gameplay): corrida
+	# sustentada pesa no corpo (postura/passada/respiracao do
+	# personagem), parado recupera. Ferido cansa mais rapido.
+	if _vel_visual > 2.4 and not escalando:
+		_cansaco_visual = minf(_cansaco_visual
+			+ delta * (0.020 if ferido else 0.013), 0.85)
+	elif _vel_visual < 0.25:
+		_cansaco_visual = maxf(_cansaco_visual - delta * 0.030, 0.0)
+	elif _vel_visual < 1.1:
+		_cansaco_visual = maxf(_cansaco_visual - delta * 0.010, 0.0)
+	personagem.set("cansaco", _cansaco_visual)
 	# Frente 200: queda no ar vira pose (pernas buscam o chao,
 	# bracos equilibram); no chao/escalando zera sem salto.
 	var queda_alvo: float = 0.0

@@ -83,6 +83,9 @@ const CHAVES_CONHECIDAS: Array[String] = [
 	"legenda_tamanho", "legenda_fundo", "vibracao", "reduzir_tremor",
 	"inverter_camera_y", "legenda_contraste", "hud_escala", "brilho",
 	"limite_fps",
+	# Onda 500 (451-455): acessibilidade/controle novos.
+	"reduzir_flash", "legenda_direcao_som", "analogico_canhoto",
+	"hud_opacidade", "camera_suavidade",
 ]
 
 ## Alvo da Automática. 60 = suavidade primeiro (a escala cede antes do
@@ -180,6 +183,22 @@ var brilho: float = 1.0:
 var limite_fps: int = 60:
 	set(valor):
 		limite_fps = 30 if valor <= 45 else 60
+## Onda 500: flash da explosao limitado (fotossensibilidade),
+## direcao/sons na legenda (acessibilidade auditiva), analogico
+## canhoto, opacidade da HUD e suavidade do arraste da camera.
+var reduzir_flash: bool = false
+var legenda_direcao_som: bool = false
+var analogico_canhoto: bool = false
+var hud_opacidade: float = 1.0:
+	set(valor):
+		hud_opacidade = 1.0 if is_nan(valor) else clampf(valor, 0.55, 1.0)
+var camera_suavidade: float = 1.0:
+	set(valor):
+		camera_suavidade = 1.0 if is_nan(valor) \
+			else clampf(valor, 0.7, 1.4)
+var _descidas_auto_recentes: Array[float] = []
+var _teto_termico: float = 1.0
+var _tempo_termico: float = 0.0
 
 const NOMES_DIFICULDADE: Array[String] = ["Fácil", "Normal", "Difícil"]
 const NOMES_LEGENDA_TAMANHO: Array[String] = ["Pequena", "Normal", "Grande"]
@@ -297,6 +316,15 @@ func _aplicar_dados(dados: Dictionary) -> void:
 	hud_escala = Validacao.inteiro(dados, "hud_escala", hud_escala, 0, 2)
 	brilho = Validacao.numero(dados, "brilho", brilho, 0.85, 1.15)
 	limite_fps = Validacao.inteiro(dados, "limite_fps", limite_fps, 30, 60)
+	reduzir_flash = Validacao.booleano(dados, "reduzir_flash", reduzir_flash)
+	legenda_direcao_som = Validacao.booleano(dados,
+		"legenda_direcao_som", legenda_direcao_som)
+	analogico_canhoto = Validacao.booleano(dados,
+		"analogico_canhoto", analogico_canhoto)
+	hud_opacidade = Validacao.numero(dados, "hud_opacidade",
+		hud_opacidade, 0.55, 1.0)
+	camera_suavidade = Validacao.numero(dados, "camera_suavidade",
+		camera_suavidade, 0.7, 1.4)
 	_dados_extras = {}
 	for chave: Variant in dados.keys():
 		if typeof(chave) == TYPE_STRING and not CHAVES_CONHECIDAS.has(chave):
@@ -321,6 +349,11 @@ func _dados_para_salvar() -> Dictionary:
 	dados["hud_escala"] = hud_escala
 	dados["brilho"] = brilho
 	dados["limite_fps"] = limite_fps
+	dados["reduzir_flash"] = reduzir_flash
+	dados["legenda_direcao_som"] = legenda_direcao_som
+	dados["analogico_canhoto"] = analogico_canhoto
+	dados["hud_opacidade"] = hud_opacidade
+	dados["camera_suavidade"] = camera_suavidade
 	return dados
 
 
@@ -494,6 +527,11 @@ func restaurar_padroes() -> void:
 	hud_escala = 1
 	brilho = 1.0
 	limite_fps = 60
+	reduzir_flash = false
+	legenda_direcao_som = false
+	analogico_canhoto = false
+	hud_opacidade = 1.0
+	camera_suavidade = 1.0
 	Engine.max_fps = mini(limite_fps, 30) if _economia_tela else limite_fps
 	aplicar_volume()
 	aplicar_qualidade()
@@ -503,6 +541,145 @@ func restaurar_padroes() -> void:
 	vibracao_mudou.emit(vibracao)
 	tremor_mudou.emit(reduzir_tremor)
 	opcoes_extras_mudou.emit()
+
+
+## 451-455: setters persistidos das opcoes novas (repetido=no-op).
+func definir_reduzir_flash(reduzir: bool) -> void:
+	if reduzir == reduzir_flash:
+		return
+	reduzir_flash = reduzir
+	salvar()
+	opcoes_extras_mudou.emit()
+	eventos.emitir(&"opcoes_extras_mudou", [])
+
+
+func definir_legenda_direcao_som(ligado: bool) -> void:
+	if ligado == legenda_direcao_som:
+		return
+	legenda_direcao_som = ligado
+	salvar()
+	opcoes_extras_mudou.emit()
+	eventos.emitir(&"opcoes_extras_mudou", [])
+
+
+func definir_analogico_canhoto(canhoto: bool) -> void:
+	if canhoto == analogico_canhoto:
+		return
+	analogico_canhoto = canhoto
+	salvar()
+	opcoes_extras_mudou.emit()
+	eventos.emitir(&"opcoes_extras_mudou", [])
+
+
+func definir_hud_opacidade(valor: float) -> void:
+	valor = clampf(valor, 0.55, 1.0) if is_finite(valor) else 1.0
+	if is_equal_approx(valor, hud_opacidade):
+		return
+	hud_opacidade = valor
+	salvar_agendado()
+	opcoes_extras_mudou.emit()
+	eventos.emitir(&"opcoes_extras_mudou", [])
+
+
+func definir_camera_suavidade(valor: float) -> void:
+	valor = clampf(valor, 0.7, 1.4) if is_finite(valor) else 1.0
+	if is_equal_approx(valor, camera_suavidade):
+		return
+	camera_suavidade = valor
+	salvar_agendado()
+	opcoes_extras_mudou.emit()
+	eventos.emitir(&"opcoes_extras_mudou", [])
+
+
+## 456: teto termico da Automatica: 3 descidas de escala em 60s =
+## aparelho esquentando; teto cai pra 0,90 por 90s (nao fica
+## subindo/desendo cozinhando o A15) e depois libera sozinho.
+func teto_termico() -> float:
+	return _teto_termico
+
+
+func _registrar_descida_auto() -> void:
+	var agora: float = Time.get_ticks_msec() / 1000.0
+	_descidas_auto_recentes.append(agora)
+	_descidas_auto_recentes = _descidas_auto_recentes.filter(
+		func(t: float) -> bool: return agora - t < 60.0)
+	if _descidas_auto_recentes.size() >= 3:
+		_teto_termico = 0.90
+		_tempo_termico = 90.0
+		_escala_auto = minf(_escala_auto, _teto_termico)
+
+
+## 457: economia por ociosidade: menu/pausa parado ha X s cai pra
+## 30fps; qualquer interacao (definir_ociosidade(0)) restaura.
+## Quem alimenta e o menu (timer dele); aqui so a politica.
+var _ocioso_s: float = 0.0
+func definir_ociosidade(segundos: float) -> bool:
+	_ocioso_s = maxf(segundos, 0.0)
+	var quer: bool = _ocioso_s >= 20.0
+	if quer == _economia_tela:
+		return _economia_tela
+	definir_economia_tela(quer, 30)
+	return _economia_tela
+
+
+## 458: exportar/importar opcoes como texto JSON (backup/troca de
+## aparelho sem nuvem). Importar valida campo a campo como o load.
+func exportar_opcoes() -> String:
+	return JSON.stringify(_dados_para_salvar())
+
+
+func importar_opcoes(texto: String) -> bool:
+	var json := JSON.new()
+	if json.parse(texto) != OK or typeof(json.data) != TYPE_DICTIONARY:
+		return false
+	_aplicar_dados(json.data)
+	Engine.max_fps = mini(limite_fps, 30) if _economia_tela else limite_fps
+	aplicar_volume()
+	aplicar_qualidade()
+	salvar()
+	legenda_mudou.emit(legenda_tamanho, legenda_fundo)
+	opcoes_extras_mudou.emit()
+	return true
+
+
+## 459: perfis de acessibilidade de um toque (nao apaga o resto):
+## leitura = legenda grande+contraste+direcao; movimento = tremor
+## reduzido+flash reduzido+camera suave; padrao = so desfaz os dois.
+func aplicar_perfil_acessibilidade(perfil: String) -> bool:
+	match perfil:
+		"leitura":
+			legenda_tamanho = 2
+			legenda_fundo = true
+			legenda_contraste = true
+			legenda_direcao_som = true
+		"movimento":
+			reduzir_tremor = true
+			reduzir_flash = true
+			camera_suavidade = 1.3
+		"padrao":
+			legenda_tamanho = 1
+			legenda_contraste = false
+			legenda_direcao_som = false
+			reduzir_tremor = false
+			reduzir_flash = false
+			camera_suavidade = 1.0
+		_:
+			return false
+	salvar()
+	legenda_mudou.emit(legenda_tamanho, legenda_fundo)
+	tremor_mudou.emit(reduzir_tremor)
+	opcoes_extras_mudou.emit()
+	return true
+
+
+## 460: estado completo das opcoes p/ QA/suporte (sem efeito).
+func estado_opcoes() -> Dictionary:
+	var d: Dictionary = _dados_para_salvar()
+	d["nivel_efetivo"] = nivel_atual()
+	d["escala_efetiva"] = escala_atual()
+	d["teto_termico"] = _teto_termico
+	d["economia_tela"] = _economia_tela
+	return d
 
 
 ## Salvar coalescido p/ sliders: arrastar sensibilidade/volume/
@@ -809,6 +986,14 @@ func _process(delta: float) -> void:
 			_avaliacoes_com_folga = 0
 	else:
 		_avaliacoes_com_folga = 0
+	if _escala_auto < escala_antes - 0.005:
+		_registrar_descida_auto()
+	if _tempo_termico > 0.0:
+		_tempo_termico -= INTERVALO_AVALIACAO_AUTO
+		if _tempo_termico <= 0.0:
+			_teto_termico = 1.0
+			_descidas_auto_recentes.clear()
+	_escala_auto = minf(_escala_auto, _teto_termico)
 	if absf(_escala_auto - escala_antes) < 0.005:
 		return
 	var nivel_novo: int = _nivel_da_escala(_escala_auto, _nivel_auto)

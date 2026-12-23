@@ -172,6 +172,82 @@ static func ler_info(caminho: String,
 		"metadados": meta.get("metadados", {})}
 
 
+## 489: slots de save (1..3) sobre o mesmo envelope/backup:
+## caminho_slot deriva o arquivo; listar_slots le metadados dos 3.
+static func caminho_slot(base: String, slot: int) -> String:
+	var n: int = clampi(slot, 1, 3)
+	var ext: String = base.get_extension()
+	var sem_ext: String = base.trim_suffix("." + ext) if ext != "" else base
+	return sem_ext + "_slot%d" % n + ("." + ext if ext != "" else "")
+
+
+static func salvar_slot(base: String, slot: int, dados: Dictionary,
+		versao: int = VERSAO_ATUAL,
+		metadados: Dictionary = {}) -> Error:
+	return salvar_com_metadados(caminho_slot(base, slot), dados,
+		versao, metadados)
+
+
+static func listar_slots(base: String,
+		versao_maxima: int = VERSAO_ATUAL) -> Array:
+	var lista: Array = []
+	for slot: int in [1, 2, 3]:
+		var info: Dictionary = ler_info(caminho_slot(base, slot),
+			versao_maxima)
+		info["slot"] = slot
+		lista.append(info)
+	return lista
+
+
+## 490: reparo: principal corrompido + backup bom = backup volta a
+## ser principal (sem esperar a proxima escrita rotacionar).
+static func reparar(caminho: String,
+		versao_maxima: int = VERSAO_ATUAL) -> Dictionary:
+	if bool(_ler_validado(caminho, versao_maxima)["ok"]):
+		return {"ok": true, "origem": "principal", "reparado": false}
+	for sufixo: String in [_SUFIXO_BAK, _SUFIXO_BAK2]:
+		if bool(_ler_validado(caminho + sufixo, versao_maxima)["ok"]):
+			var erro: Error = DirAccess.copy_absolute(
+				ProjectSettings.globalize_path(caminho + sufixo),
+				ProjectSettings.globalize_path(caminho))
+			return {"ok": erro == OK,
+				"origem": "backup" if sufixo == _SUFIXO_BAK else "backup2",
+				"reparado": erro == OK}
+	return {"ok": false, "origem": "", "reparado": false}
+
+
+## 491: exportar/importar save como texto (copiar/colar backup):
+## o envelope inteiro viaja; importar valida checksum/versao
+## antes de tocar o arquivo atual.
+static func exportar_texto(caminho: String) -> String:
+	if not FileAccess.file_exists(caminho):
+		return ""
+	var arq: FileAccess = FileAccess.open(caminho, FileAccess.READ)
+	if arq == null:
+		return ""
+	var texto: String = arq.get_as_text()
+	arq.close()
+	return Marshalls.utf8_to_base64(texto)
+
+
+static func importar_texto(caminho: String, texto_b64: String,
+		versao_maxima: int = VERSAO_ATUAL) -> Error:
+	var texto: String = Marshalls.base64_to_utf8(texto_b64.strip_edges())
+	if texto.is_empty():
+		return ERR_INVALID_DATA
+	var tmp: String = caminho + ".import_tmp"
+	var arq: FileAccess = FileAccess.open(tmp, FileAccess.WRITE)
+	if arq == null:
+		return FileAccess.get_open_error()
+	arq.store_string(texto)
+	arq.close()
+	if not bool(_ler_validado(tmp, versao_maxima)["ok"]):
+		DirAccess.remove_absolute(
+			ProjectSettings.globalize_path(tmp))
+		return ERR_INVALID_DATA
+	return _substituir(tmp, caminho)
+
+
 ## Remove principal, backup e temporário (ex.: "apagar progresso").
 ## Retorna OK mesmo se nada existia.
 static func apagar(caminho: String) -> Error:

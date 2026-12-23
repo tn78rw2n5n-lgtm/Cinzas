@@ -342,3 +342,22 @@ func carregar(d: Dictionary) -> bool:
 	_fome = Validacao.numero(nec, "fome", 100.0, 0.0, 100.0)
 	_sede = Validacao.numero(nec, "sede", 100.0, 0.0, 100.0)
 	return true
+
+
+## 499: resumo unico p/ HUD/pausa/save-debug + preset da casa a
+## noite (necessidades pausadas e saciadas no prologo domestico).
+func resumo_estado() -> Dictionary:
+	return {"hp": saude.hp(), "ferimento": saude.nivel_ferimento(),
+		"contaminacao": radiacao.nivel(),
+		"faixa": radiacao.faixa(), "fome": _fome, "sede": _sede,
+		"peso_kg": inventario.peso_total_kg(),
+		"carga": inventario.carga_fracao(),
+		"arma": inventario.arma_equipada(),
+		"mascara": inventario.mascara_equipada(),
+		"multiplicadores": multiplicadores()}
+
+
+func aplicar_preset_casa_noite() -> void:
+	_necessidades_ativas = false
+	_fome = maxf(_fome, 85.0)
+	_sede = maxf(_sede, 85.0)

@@ -156,6 +156,15 @@ var _slider_brilho: HSlider
 var _valor_brilho: Label
 var _botao_limite_fps: Button
 var _botao_restaurar: Button
+var _botao_flash: Button
+var _botao_direcao_som: Button
+var _botao_canhoto: Button
+var _slider_opacidade: HSlider
+var _valor_opacidade: Label
+var _slider_suavidade: HSlider
+var _valor_suavidade: Label
+var _ocioso_menu_s: float = 0.0
+var _idade_save_s: int = -1
 var _previa_legenda_painel: PanelContainer
 var _previa_legenda_texto: RichTextLabel
 var _estilos_seletor: Dictionary = {}
@@ -2158,6 +2167,13 @@ func _detectar_progresso() -> void:
 		objetivo = objetivo.substr(0, 43) + "…"
 	_resumo_progresso = "Capítulo 1" \
 		+ (" · " + objetivo if objetivo != "" else "")
+	# 483: idade do checkpoint no resumo (continuar sabendo de
+	# quando e), via metadados sem reler payload.
+	var info_save: Dictionary = Salvamento.ler_info(
+		CAMINHO_SAVE, VERSAO_SAVE)
+	_idade_save_s = int(info_save.get("idade_s", -1))
+	if _idade_save_s >= 0:
+		_resumo_progresso += " · " + texto_idade_save(_idade_save_s)
 
 
 func tem_progresso() -> bool:
@@ -2166,6 +2182,17 @@ func tem_progresso() -> bool:
 
 func resumo_progresso() -> String:
 	return _resumo_progresso
+
+
+## 483: idade legivel do save (pura p/ QA).
+static func texto_idade_save(segundos: int) -> String:
+	if segundos < 90:
+		return "salvo agora"
+	if segundos < 3600:
+		return "salvo há %d min" % maxi(segundos / 60, 1)
+	if segundos < 86400:
+		return "salvo há %d h" % maxi(segundos / 3600, 1)
+	return "salvo há %d d" % maxi(segundos / 86400, 1)
 
 
 func _montar_ui() -> void:
@@ -2221,7 +2248,26 @@ func _montar_ui() -> void:
 ## confirmação) sem perder alteração nenhuma — tudo já foi salvo
 ## na troca; fechar só devolve o foco pro botão de origem.
 func _unhandled_input(event: InputEvent) -> void:
-	if _saindo or not event.is_action_pressed("ui_cancel"):
+	_ocioso_menu_s = 0.0
+	if Config.has_method("definir_ociosidade"):
+		Config.definir_ociosidade(0.0)
+	if _saindo:
+		return
+	# 487: atalhos 1/2/3 (teclado/controle sem navegar foco).
+	if event is InputEventKey and (event as InputEventKey).pressed \
+			and not opcoes_abertas():
+		match (event as InputEventKey).keycode:
+			KEY_1:
+				if _tem_progresso:
+					_continuar()
+				return
+			KEY_2:
+				_pedir_novo_jogo()
+				return
+			KEY_3:
+				_abrir_opcoes()
+				return
+	if not event.is_action_pressed("ui_cancel"):
 		return
 	if _painel_opcoes != null and _painel_opcoes.visible:
 		_fechar_opcoes()
@@ -2270,6 +2316,7 @@ func _fechar_opcoes() -> void:
 	# Garantia final: cada troca já persistiu na hora; este salvar
 	# cobre ajuste por teclado/controle sem soltar o slider.
 	Config.salvar()
+	_ocioso_menu_s = 0.0
 	Config.definir_economia_tela(false)
 	_painel_opcoes.visible = false
 	_titulo_menu.visible = true
@@ -2444,6 +2491,31 @@ func _montar_opcoes() -> void:
 	_botao_restaurar.toggle_mode = false
 	_botao_restaurar.pressed.connect(_ao_restaurar_padroes)
 	_lista_opcoes.add_child(_botao_restaurar)
+	# 482: opcoes novas (flash/direcao/canhoto/opacidade/suavidade).
+	_botao_flash = _botao_seletor("", 24)
+	_botao_flash.name = "BotaoReduzirFlash"
+	_botao_flash.pressed.connect(_ao_alternar_flash)
+	_lista_opcoes.add_child(_botao_flash)
+	_botao_direcao_som = _botao_seletor("", 24)
+	_botao_direcao_som.name = "BotaoDirecaoSom"
+	_botao_direcao_som.pressed.connect(_ao_alternar_direcao_som)
+	_lista_opcoes.add_child(_botao_direcao_som)
+	_botao_canhoto = _botao_seletor("", 24)
+	_botao_canhoto.name = "BotaoAnalogicoCanhoto"
+	_botao_canhoto.pressed.connect(_ao_alternar_canhoto)
+	_lista_opcoes.add_child(_botao_canhoto)
+	_valor_opacidade = _linha_rotulo_valor("Opacidade da interface",
+		"ValorOpacidadeHud")
+	_slider_opacidade = _slider_opcoes("SliderOpacidadeHud",
+		0.55, 1.0, 0.05)
+	_slider_opacidade.value_changed.connect(_ao_mudar_opacidade)
+	_lista_opcoes.add_child(_slider_opacidade)
+	_valor_suavidade = _linha_rotulo_valor("Suavidade da câmera",
+		"ValorSuavidadeCamera")
+	_slider_suavidade = _slider_opcoes("SliderSuavidadeCamera",
+		0.7, 1.4, 0.05)
+	_slider_suavidade.value_changed.connect(_ao_mudar_suavidade)
+	_lista_opcoes.add_child(_slider_suavidade)
 	# Respiro no fim: o último texto não encosta na borda da rolagem.
 	var respiro := Control.new()
 	respiro.name = "RespiroFimOpcoes"
@@ -2634,6 +2706,25 @@ func _sincronizar_opcoes() -> void:
 		_valor_brilho.text = "%d%%" % int(round(Config.brilho * 100.0))
 		_botao_limite_fps.set_pressed_no_signal(Config.limite_fps == 30)
 		_botao_limite_fps.text = "Limite de fps: %d" % Config.limite_fps
+	if _botao_flash != null:
+		_botao_flash.set_pressed_no_signal(Config.reduzir_flash)
+		_botao_flash.text = "Reduzir flash: " \
+			+ ("ligado" if Config.reduzir_flash else "desligado")
+		_botao_direcao_som.set_pressed_no_signal(
+			Config.legenda_direcao_som)
+		_botao_direcao_som.text = "Direção e sons na legenda: " \
+			+ ("ligado" if Config.legenda_direcao_som else "desligado")
+		_botao_canhoto.set_pressed_no_signal(
+			Config.analogico_canhoto)
+		_botao_canhoto.text = "Analógico canhoto: " \
+			+ ("ligado" if Config.analogico_canhoto else "desligado")
+		_slider_opacidade.set_value_no_signal(Config.hud_opacidade)
+		_valor_opacidade.text = "%d%%" % int(round(
+			Config.hud_opacidade * 100.0))
+		_slider_suavidade.set_value_no_signal(
+			Config.camera_suavidade)
+		_valor_suavidade.text = "%d%%" % int(round(
+			Config.camera_suavidade * 100.0))
 	_atualizar_previa_legenda()
 
 
@@ -2644,9 +2735,11 @@ func _atualizar_previa_legenda() -> void:
 	_previa_legenda_texto.add_theme_font_size_override(
 		"normal_font_size", FONTES_PREVIA_LEGENDA[tamanho])
 	_previa_legenda_texto.add_theme_constant_override("outline_size",
-		4 if Config.legenda_fundo else 10)
+		8 if Config.legenda_contraste else (4 if Config.legenda_fundo else 10))
+	_previa_legenda_texto.text = "[center]%sMarley · Precisamos chegar ao farol.[/center]" % \
+		("◀ " if Config.legenda_direcao_som else "")
 	var estilo := StyleBoxFlat.new()
-	estilo.bg_color = Color(0, 0, 0, 0.62) if Config.legenda_fundo \
+	estilo.bg_color = Color(0, 0, 0, 0.92 if Config.legenda_contraste else 0.62) if Config.legenda_fundo \
 		else Color(0, 0, 0, 0)
 	if Config.legenda_fundo:
 		estilo.border_color = Color(1, 1, 1, 0.14)
@@ -2757,6 +2850,35 @@ func _ao_restaurar_padroes() -> void:
 	Config.restaurar_padroes()
 	_aplicar_sombra_menu(Config.nivel_atual())
 	_sincronizar_opcoes()
+
+
+func _ao_alternar_flash() -> void:
+	_clique.play()
+	Config.definir_reduzir_flash(not Config.reduzir_flash)
+	_sincronizar_opcoes()
+
+
+func _ao_alternar_direcao_som() -> void:
+	_clique.play()
+	Config.definir_legenda_direcao_som(
+		not Config.legenda_direcao_som)
+	_sincronizar_opcoes()
+
+
+func _ao_alternar_canhoto() -> void:
+	_clique.play()
+	Config.definir_analogico_canhoto(not Config.analogico_canhoto)
+	_sincronizar_opcoes()
+
+
+func _ao_mudar_opacidade(valor: float) -> void:
+	Config.definir_hud_opacidade(valor)
+	_valor_opacidade.text = "%d%%" % int(round(valor * 100.0))
+
+
+func _ao_mudar_suavidade(valor: float) -> void:
+	Config.definir_camera_suavidade(valor)
+	_valor_suavidade.text = "%d%%" % int(round(valor * 100.0))
 
 
 ## Tamanho do painel de opcoes p/ janela dada: 600x660 no padrao,
@@ -2950,8 +3072,21 @@ func _iniciar() -> void:
 
 
 # ============================================================ ANIMAÇÃO
+func _notification(que: int) -> void:
+	# 486: app sem foco nao anima o menu (bateria/calor); volta so.
+	if que == NOTIFICATION_APPLICATION_FOCUS_OUT:
+		set_process(false)
+	elif que == NOTIFICATION_APPLICATION_FOCUS_IN and not _saindo:
+		set_process(true)
+
+
 func _process(delta: float) -> void:
 	_tempo += delta
+	# 485: menu parado 20s cai pra economia (farol continua vivo
+	# a 30fps); qualquer toque/tecla restaura na hora.
+	_ocioso_menu_s += delta
+	if _ocioso_menu_s >= 20.0 and not opcoes_abertas():
+		Config.definir_ociosidade(_ocioso_menu_s)
 	# Rajada de vento: respiração lenta com picos — manda nas folhas,
 	# copas, papéis e no volume do vento (tudo sincronizado).
 	_rajada = clampf(0.52 + 0.3 * sin(_tempo * 0.43) * sin(_tempo * 0.17 + 1.9)
@@ -3067,7 +3202,10 @@ func _process(delta: float) -> void:
 	# depois da animação já atualizada; 1 passo a cada intervalo e
 	# nada depois de concluído ou ao sair (_saindo) — menu assentado
 	# só paga a comparação de dois inteiros/floats, sem alocação.
-	if not _saindo and _aquecer_indice < AQUECER_CC0_CHAVES.size():
+	# 488: aquecimento pausa com opcoes abertas (painel parado nao
+	# disputa frame com parse de modelo) e retoma ao fechar.
+	if not _saindo and not opcoes_abertas() \
+			and _aquecer_indice < AQUECER_CC0_CHAVES.size():
 		_aquecer_espera -= delta
 		if _aquecer_espera <= 0.0:
 			_aquecer_espera = AQUECER_CC0_INTERVALO

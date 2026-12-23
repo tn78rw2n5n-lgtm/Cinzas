@@ -63,6 +63,7 @@ uniform int barba_tipo = 0;  // 0 nada 1 cheia 2 rala 3 faixa 4 fechado
 uniform float rubor = 0.05;
 uniform float idade_pele = 0.3;
 uniform float escala_corpo = 1.0;
+uniform int gola_tipo = 0;  // 346: 0 redonda 1 V 2 quadrada
 // flat nos codigos (interpolar codigo passava pelas zonas do meio
 // e desenhava costura branca/marrom); a MISTURA interpola: vertice
 // de fronteira guarda zona2+mistura (conversor) e a fronteira
@@ -331,6 +332,68 @@ void fragment() {
 			* (1.0 - smoothstep(0.05, 0.09, pos_local.y));
 		cor *= 1.0 - biqueira * 0.10;
 	}
+	// Onda 500 roupa/calcado (345-348).
+	if (zona > 1.5 && zona < 2.5) {
+		// 345) Calca: bolso frontal diagonal, costura lateral,
+		// barra com dobra e vinco (jeans, nao tubo liso).
+		float bolso = exp(-pow((abs(pos_local.x) - 0.115
+			+ (pos_local.y - 0.94) * 0.55) / 0.006, 2.0))
+			* smoothstep(0.86, 0.90, pos_local.y)
+			* (1.0 - smoothstep(0.99, 1.03, pos_local.y))
+			* smoothstep(0.03, 0.07, pos_local.z);
+		cor *= 1.0 - bolso * 0.22;
+		float costura_lat = exp(-pow((abs(pos_local.x) - 0.175) / 0.005, 2.0))
+			* smoothstep(0.16, 0.24, pos_local.y)
+			* (1.0 - smoothstep(0.92, 1.0, pos_local.y))
+			* (1.0 - smoothstep(0.05, 0.10, abs(pos_local.z)));
+		cor *= 1.0 - costura_lat * 0.16;
+		float barra_calca = smoothstep(0.115, 0.135, pos_local.y)
+			* (1.0 - smoothstep(0.155, 0.175, pos_local.y));
+		cor *= 1.0 - barra_calca * 0.14;
+		float vinco = exp(-pow(pos_local.x / 0.006, 2.0))
+			* smoothstep(0.20, 0.35, pos_local.y)
+			* (1.0 - smoothstep(0.80, 0.95, pos_local.y))
+			* smoothstep(0.06, 0.10, pos_local.z);
+		cor *= 1.0 + vinco * 0.05;
+	}
+	if (zona > 0.5 && zona < 1.5) {
+		// 347) Dobra do cotovelo e sombra da axila na camisa.
+		float dobra_cot = exp(-pow((abs(pos_local.x) - 0.335) / 0.030, 2.0))
+			* exp(-pow((pos_local.y - 1.13) / 0.045, 2.0));
+		cor *= 1.0 - dobra_cot * 0.13;
+		float axila = exp(-pow((abs(pos_local.x) - 0.185) / 0.035, 2.0))
+			* exp(-pow((pos_local.y - 1.38) / 0.050, 2.0));
+		cor *= 1.0 - axila * 0.16;
+		// 346) Gola por identidade: V abre triangulo de pele,
+		// quadrada abre retangulo, redonda fica no rib.
+		float frente_g = smoothstep(0.03, 0.07, pos_local.z);
+		if (gola_tipo == 1) {
+			float v_gola = (1.0 - smoothstep(0.0, 0.055,
+				abs(pos_local.x) + (pos_local.y - 1.455) * 0.85))
+				* smoothstep(1.44, 1.47, pos_local.y)
+				* (1.0 - smoothstep(1.52, 1.545, pos_local.y)) * frente_g;
+			cor = mix(cor, cor_pele.rgb, clamp(v_gola, 0.0, 1.0) * 0.92);
+		} else if (gola_tipo == 2) {
+			float q_gola = (1.0 - smoothstep(0.048, 0.058, abs(pos_local.x)))
+				* smoothstep(1.475, 1.495, pos_local.y)
+				* (1.0 - smoothstep(1.525, 1.545, pos_local.y)) * frente_g;
+			cor = mix(cor, cor_pele.rgb, clamp(q_gola, 0.0, 1.0) * 0.92);
+		}
+	}
+	if (zona > 3.5 && zona < 4.5) {
+		// 348) Cadarco (listras atravessadas) e lingueta do tenis.
+		float cadarco = pow(0.5 + 0.5 * sin(pos_local.z * 300.0), 3.0)
+			* (1.0 - smoothstep(0.028, 0.040, abs(pos_local.x)))
+			* smoothstep(0.045, 0.075, pos_local.z)
+			* (1.0 - smoothstep(0.135, 0.160, pos_local.z))
+			* smoothstep(0.025, 0.045, pos_local.y);
+		cor = mix(cor, cor * 0.72 + vec3(0.06), cadarco * 0.55);
+		float lingueta = (1.0 - smoothstep(0.024, 0.034, abs(pos_local.x)))
+			* smoothstep(0.055, 0.075, pos_local.y)
+			* smoothstep(0.01, 0.04, pos_local.z)
+			* (1.0 - smoothstep(0.07, 0.10, pos_local.z));
+		cor *= 1.0 - lingueta * 0.18;
+	}
 	ALBEDO = cor;
 	// Normal map do Mint finalmente ligado (tangentes calculadas na
 	// montagem): nariz/bochecha/labio ganham forma na luz rasante.
@@ -523,6 +586,10 @@ static func _identidade(op: Dictionary) -> Dictionary:
 		"nariz_larg": 1.0, "pescoco": 1.0, "orelha": 1.0, "macas": 0.3,
 		"testa_larg": 1.0, "olho_caido": 0.15, "olho_dist": 1.0,
 		"boca_larg": 1.0,
+		# Onda 500: supercilio, proporcao do labio, largura do
+		# queixo e slope da clavicula por identidade.
+		"supercilio": 0.3, "labio_sup": 0.5, "queixo_larg": 1.0,
+		"clavicula": 0.3,
 		# Assimetria natural (50B): rosto espelhado le boneco. Sinal
 		# e forca por identidade; generico deriva da semente.
 		"assim": (_var01(int(op.get("semente_variedade", 0)) * 7919 + 13, 41)
@@ -536,35 +603,45 @@ static func _identidade(op: Dictionary) -> Dictionary:
 				"labio": 0.9, "queixo": 0.4, "sobrancelha": 1.5,
 				"nariz": 0.3, "nariz_larg": 1.02, "pescoco": 1.03,
 				"orelha": 1.06, "macas": 0.55, "olho_caido": 0.75,
-				"boca_larg": 1.05, "assim": 0.6}, true)
+				"boca_larg": 1.05, "assim": 0.6, "supercilio": 0.85,
+				"labio_sup": 0.62, "queixo_larg": 1.02, "clavicula": 0.55}, true)
 		"amaric":
 			# Forte/robusto, barba cheia com grisalho no queixo.
 			p.merge({"mandibula": 1.12, "bochecha": 1.08, "testa": 0.2,
 				"labio": 0.35, "sobrancelha": 1.3, "peito": 1.10,
 				"ombro_extra": 1.08, "nariz": 0.45, "nariz_larg": 1.14,
 				"pescoco": 1.16, "macas": 0.35, "olho_caido": 0.2,
-				"boca_larg": 1.08, "assim": -0.5}, true)
+				"boca_larg": 1.08, "assim": -0.5, "supercilio": 0.95,
+				"labio_sup": 0.45, "queixo_larg": 1.14, "clavicula": 0.9}, true)
 		"marquise":
 			# Rosto redondo, cabelo castanho ondulado comprido.
 			p.merge({"mandibula": 0.94, "bochecha": 1.16, "labio": 0.6,
 				"sobrancelha": 0.85, "quadril": 1.12, "peito": 1.08,
 				"nariz": 0.1, "nariz_larg": 0.88, "pescoco": 0.92,
 				"orelha": 0.94, "macas": 0.85, "testa_larg": 1.03,
-				"olho_caido": 0.1, "olho_dist": 1.04, "boca_larg": 0.96, "assim": 0.4}, true)
+				"olho_caido": 0.1, "olho_dist": 1.04, "boca_larg": 0.96, "assim": 0.4,
+				"supercilio": 0.25, "labio_sup": 0.58, "queixo_larg": 0.88,
+				"clavicula": 0.35}, true)
 		"josias":
 			# Magro, rosto marcado, grisalho fino.
 			p.merge({"mandibula": 0.92, "bochecha": 0.86, "testa": 0.15,
 				"labio": 0.1, "sobrancelha": 0.95, "peito": 0.92,
 				"nariz": 0.65, "nariz_larg": 0.96, "pescoco": 0.88,
 				"orelha": 1.14, "macas": 0.95, "testa_larg": 0.96,
-				"olho_caido": 0.5, "boca_larg": 0.94, "assim": -0.7}, true)
+				"olho_caido": 0.5, "boca_larg": 0.94, "assim": -0.7,
+				"supercilio": 0.65, "labio_sup": 0.38, "queixo_larg": 0.92,
+				"clavicula": 0.15}, true)
 		"kaick":
 			p.merge({"mandibula": 1.0, "bochecha": 0.98, "labio": 0.45,
 				"sobrancelha": 1.15, "nariz": 0.25, "pescoco": 0.98,
-				"macas": 0.4, "olho_caido": 0.25, "assim": 0.5}, true)
+				"macas": 0.4, "olho_caido": 0.25, "assim": 0.5,
+				"supercilio": 0.55, "labio_sup": 0.52, "queixo_larg": 1.0,
+				"clavicula": 0.45}, true)
 		"vizinha":
 			p.merge({"bochecha": 1.08, "sobrancelha": 0.85, "quadril": 1.08,
-				"pescoco": 0.94, "macas": 0.6, "olho_caido": 0.35, "assim": -0.4}, true)
+				"pescoco": 0.94, "macas": 0.6, "olho_caido": 0.35, "assim": -0.4,
+				"supercilio": 0.3, "labio_sup": 0.5, "queixo_larg": 0.9,
+				"clavicula": 0.3}, true)
 	return p
 
 
@@ -585,6 +662,7 @@ static func _cores(op: Dictionary) -> Dictionary:
 	var cabelo_claro: Color = cabelo.lerp(Color(0.40, 0.29, 0.18), 0.32)
 	var barba_forca: float = 0.75
 	var rubor: float = 0.05
+	var gola_tipo: int = 0
 	match id:
 		"marley":
 			pele = Color(0.57, 0.40, 0.29); cabelo = Color(0.14, 0.10, 0.07)
@@ -601,7 +679,7 @@ static func _cores(op: Dictionary) -> Dictionary:
 			labio_cor = Color(0.48, 0.30, 0.26)
 			sobr_cor = Color(0.14, 0.12, 0.11)
 			cabelo_claro = Color(0.34, 0.30, 0.26)
-			barba_forca = 0.88; rubor = 0.03
+			barba_forca = 0.88; rubor = 0.03; gola_tipo = 1
 		"marquise":
 			pele = Color(0.66, 0.48, 0.37); cabelo = Color(0.26, 0.15, 0.09)
 			camisa = Color(0.22, 0.45, 0.42)  # verde-azulada, nunca cor de pele
@@ -610,7 +688,7 @@ static func _cores(op: Dictionary) -> Dictionary:
 			labio_cor = Color(0.63, 0.36, 0.34)
 			sobr_cor = Color(0.21, 0.13, 0.09)
 			cabelo_claro = Color(0.36, 0.23, 0.14)
-			rubor = 0.13
+			rubor = 0.13; gola_tipo = 2
 		"josias":
 			pele = Color(0.64, 0.48, 0.36); cabelo = Color(0.36, 0.36, 0.35)
 			camisa = Color(0.56, 0.60, 0.66); calca = Color(0.34, 0.32, 0.29)
@@ -618,7 +696,7 @@ static func _cores(op: Dictionary) -> Dictionary:
 			labio_cor = Color(0.53, 0.37, 0.33)
 			sobr_cor = Color(0.42, 0.42, 0.40)
 			cabelo_claro = Color(0.48, 0.48, 0.46)
-			barba_forca = 0.55; rubor = 0.02
+			barba_forca = 0.55; rubor = 0.02; gola_tipo = 1
 		"kaick":
 			pele = Color(0.59, 0.42, 0.32); cabelo = Color(0.12, 0.09, 0.07)
 			calca = Color(0.20, 0.20, 0.24)
@@ -632,7 +710,7 @@ static func _cores(op: Dictionary) -> Dictionary:
 			iris = Color(0.30, 0.22, 0.14)
 			sobr_cor = Color(0.38, 0.34, 0.31)
 			cabelo_claro = Color(0.52, 0.47, 0.42)
-			rubor = 0.08
+			rubor = 0.08; gola_tipo = 2
 	# Opcao "olhos" do gameplay entra como tempero, nao manda sozinha.
 	if op.has("olhos") and op["olhos"] is Color:
 		iris = iris.lerp((op["olhos"] as Color).lightened(0.25), 0.35)
@@ -650,7 +728,7 @@ static func _cores(op: Dictionary) -> Dictionary:
 		"cabelo": cabelo, "calcado": calcado, "barba": barba,
 		"iris": iris, "labio": labio_cor, "sobrancelha_cor": sobr_cor,
 		"cabelo_claro": cabelo_claro, "barba_forca": barba_forca,
-		"rubor": rubor}
+		"rubor": rubor, "gola_tipo": gola_tipo}
 
 
 static func _gauss(x: float, centro: float, largura: float) -> float:
@@ -687,7 +765,10 @@ static func _morph(pos: PackedVector3Array, op: Dictionary,
 		var trap200: float = clampf((float(par["peito"]) - 1.0) * 0.10
 			+ (float(par["pescoco"]) - 1.0) * 0.06, -0.022, 0.022)
 		if y > 1.34 and y < 1.58 and absf(v.x) > 0.05:
-			var y_trap: float = y + trap200 * _gauss(y, 1.47, 0.09) \
+			# 340) Slope da clavicula: ombro sobe (Amaric) ou cai
+			# (Josias) na faixa entre pescoco e ponta do ombro.
+			var clav500: float = (float(par["clavicula"]) - 0.4) * 0.020
+			var y_trap: float = y + (trap200 + clav500) * _gauss(y, 1.47, 0.09) \
 				* clampf((absf(v.x) - 0.05) / 0.14, 0.0, 1.0)
 			v.y = y_trap
 			y = y_trap
@@ -745,6 +826,35 @@ static func _morph(pos: PackedVector3Array, op: Dictionary,
 			# Fenda sutil do queixo em quem tem queixo marcado.
 			z -= float(par["queixo"]) * 0.0020 * _gauss(y, 1.612, 0.020) \
 				* (1.0 - clampf(absf(v.x) / 0.007, 0.0, 1.0)) * frente
+			# 336) Supercilio/testa: arco osseo sobre os olhos
+			# projeta por identidade (Amaric/Marley marcados,
+			# Marquise suave) e a testa recua um tico acima.
+			z += float(par["supercilio"]) * 0.0045 \
+				* _gauss(y, 1.748, 0.020) \
+				* _gauss(absf(v.x), 0.034, 0.026) * frente
+			z -= float(par["supercilio"]) * 0.0020 \
+				* _gauss(y, 1.782, 0.022) * frente \
+				* (1.0 - clampf(absf(v.x) / 0.06, 0.0, 1.0))
+			# 337) Sulco infraorbital: recuo suave sob o olho
+			# entre maca e palpebra (idade/cansaco leem aqui).
+			z -= (0.0020 + 0.0038 * float(par["macas"])) \
+				* _gauss(y, 1.724, 0.012) \
+				* _gauss(absf(v.x), 0.034, 0.018) * frente
+			# 338) Proporcao labio superior x inferior: quem tem
+			# labio_sup alto projeta mais em cima que embaixo.
+			var lab_sup500: float = float(par["labio_sup"])
+			z += (lab_sup500 - 0.5) * 0.006 \
+				* _gauss(y, 1.660, 0.011) * frente \
+				* (1.0 - clampf(absf(v.x) / 0.038, 0.0, 1.0))
+			z -= (lab_sup500 - 0.5) * 0.005 \
+				* _gauss(y, 1.644, 0.011) * frente \
+				* (1.0 - clampf(absf(v.x) / 0.036, 0.0, 1.0))
+			# 339) Largura do queixo/angulo da mandibula: queixo
+			# largo no Amaric, estreito na Marquise (x na faixa
+			# do queixo, sem mexer na bochecha).
+			x *= lerpf(1.0, float(par["queixo_larg"]),
+				_gauss(y, 1.618, 0.030)
+				* clampf(absf(v.x) / 0.045, 0.0, 1.0))
 			# Orelha: afasta/encolhe (Josias maior, Marquise menor).
 			if absf(v.x) > 0.070 and y > 1.63 and y < 1.80 \
 					and v.z > -0.03 and v.z < 0.065:
@@ -941,6 +1051,7 @@ static func _material(modelo: Dictionary, cores: Dictionary,
 	mat.set_shader_parameter("rubor", float(cores.get("rubor", 0.05)))
 	mat.set_shader_parameter("idade_pele", float(cores.get("idade", 0.3)))
 	mat.set_shader_parameter("escala_corpo", escala)
+	mat.set_shader_parameter("gola_tipo", int(cores.get("gola_tipo", 0)))
 	return mat
 
 
@@ -1027,6 +1138,17 @@ static func _cabelo_cap(anexo: Node3D, estilo: String, id: String,
 				+ 0.42 * maxf(-dirz, 0.0)
 			if estilo == "grisalho":
 				alpha_max -= 0.22 * maxf(dirz, 0.0)  # entradas
+			# 341) Repartido assimetrico: a linha frontal sobe de
+			# um lado e o volume cai p/ o outro (cabelo penteado
+			# p/ um lado, nao capacete simetrico).
+			var repart500: float = 0.0
+			match id:
+				"marley": repart500 = -0.55
+				"amaric": repart500 = 0.35
+				"marquise": repart500 = 0.65
+				"kaick": repart500 = -0.30
+				"josias": repart500 = 0.45
+			alpha_max -= repart500 * dirx * maxf(dirz, 0.0) * 0.085
 			# Entradas nas temporas (50B): linha frontal recua nos
 			# cantos em vez de arco perfeito de capacete.
 			if id in ["marley", "amaric", "josias", "kaick"]:
@@ -1053,6 +1175,7 @@ static func _cabelo_cap(anexo: Node3D, estilo: String, id: String,
 			# Borda recolhe p/ a cabeca (fundindo na linha do cabelo
 			# em vez de terminar em degrau serrilhado na nuca/testa).
 			var recolhe: float = smoothstep(0.86, 1.0, t) * 0.010
+			pos.x += repart500 * 0.004 * t * maxf(dirz, 0.0)
 			pos += normal_aprox * ((0.0015 + 0.0045 * volume) * cacho * t
 				* (1.0 - smoothstep(0.78, 1.0, t) * 0.75) - recolhe)
 			verts.append(pos * s - Vector3(0, 1.54 * s, 0.01 * s))
@@ -1067,6 +1190,11 @@ static func _cabelo_cap(anexo: Node3D, estilo: String, id: String,
 				* (1.0 - maxf(dirz, 0.0) * 0.85)
 			if estilo in ["curto", "social", "cacheado", "grisalho"]:
 				cor_v = cor_v.lerp(destaque.lightened(0.25), fade200 * 0.38)
+			# 344) Rarefacao no topo (Josias): o topo clareia p/
+			# o tom da pele/grisalho, laterais mantem o fio.
+			if id == "josias" and t < 0.42:
+				cor_v = cor_v.lerp(destaque.lightened(0.42),
+					(1.0 - t / 0.42) * 0.50)
 			cores.append(cor_v)
 	var idx := PackedInt32Array()
 	for anel: int in aneis:
@@ -1317,6 +1445,17 @@ static func _rosto(anexo: Node3D, modelo: Dictionary, op: Dictionary,
 			Vector3(0, 1.716, 0.082 * wz0) * s
 			- Vector3(0, 1.54 * s, 0.01 * s),
 			Vector3(1.55, 0.30, 0.30))
+		# 330) Asas do nariz moveis (personagem.gd dilata no
+		# medo/esforco); largura segue o nariz da identidade.
+		for lado_a500: int in 2:
+			var sinal_a500: float = -1.0 if lado_a500 == 0 else 1.0
+			_peca(anexo, "AsaNariz" + ("E" if lado_a500 == 0 else "D"),
+				_esfera(0.0085 * s),
+				_mat_cor(pele.darkened(0.10), 0.60),
+				Vector3(sinal_a500 * 0.019 * float(par["nariz_larg"]) * wx0,
+					1.684, 0.078 * wz0) * s
+				- Vector3(0, 1.54 * s, 0.01 * s),
+				Vector3(0.85, 0.62, 0.55))
 		for lado_c200: int in 2:
 			var sinal_c200: float = -1.0 if lado_c200 == 0 else 1.0
 			_peca(boca, "Cupido" + ("E" if lado_c200 == 0 else "D"),
@@ -1371,15 +1510,23 @@ static func _rosto(anexo: Node3D, modelo: Dictionary, op: Dictionary,
 			# ligando cabelo e barba (masculino; Marquise comprido
 			# ja cobre a lateral).
 			if not feminino_r and estilo != "careca":
+				# 342) Comprimento da costeleta por identidade:
+				# Amaric longa ligando na barba, Marley curta.
+				var cost_comp500: float = 1.30
+				match id:
+					"amaric": cost_comp500 = 1.75
+					"marley": cost_comp500 = 1.05
+					"josias": cost_comp500 = 1.35
+					"kaick": cost_comp500 = 1.50
 				var mat_cost: Material = _mat_cor(
 					cores.get("barba", cabelo) if id in ["amaric", "josias"]
 					else cabelo, 0.88)
 				_peca(anexo, "Costeleta" + suf_or, _esfera(0.009 * s),
 					mat_cost,
 					Vector3(sinal_or * 0.076 * float(par["orelha"]) * wx_r,
-						1.722, 0.031 * wz_r) * s
+						1.722 - (cost_comp500 - 1.30) * 0.010, 0.031 * wz_r) * s
 					- Vector3(0, 1.54 * s, 0.01 * s),
-					Vector3(0.18, 1.45, 0.38), Vector3(0.06, 0, 0))
+					Vector3(0.18, cost_comp500, 0.38), Vector3(0.06, 0, 0))
 		# Pomo de adao (50B): relevo na garganta do masculino, por
 		# identidade (Amaric forte, Kaick discreto, feminina nao tem).
 		if not feminino_r:
@@ -1440,13 +1587,15 @@ static func _rosto(anexo: Node3D, modelo: Dictionary, op: Dictionary,
 					var sx: float = -0.100 if lado_c == 0 else 0.100
 					for j: int in 3:
 						var tj: float = float(j) / 2.0
+						# 343) Pontas afinam e ondulam mais embaixo
+						# (mecha viva, nao coluna uniforme).
 						_peca(anexo, "CabeloLado%d_%d" % [lado_c, j],
 							_esfera(0.046 * s),
-							_mat_cor(cabelo.lerp(claro_l, 0.08 + 0.26 * tj), 0.8),
-							Vector3(sx + sin(tj * 5.0 + float(lado_c)) * 0.008,
-								1.66 - tj * 0.30, -0.038 + tj * 0.018) * s
+							_mat_cor(cabelo.lerp(claro_l, 0.08 + 0.30 * tj), 0.8),
+							Vector3(sx + sin(tj * 6.5 + float(lado_c) * 1.7) * (0.006 + 0.010 * tj),
+								1.66 - tj * 0.30, -0.038 + tj * 0.022) * s
 							- Vector3(0, 1.54 * s, 0.01 * s),
-							Vector3(0.42, 1.55, 0.5))
+							Vector3(0.42 - 0.17 * tj, 1.55 - 0.25 * tj, 0.5 - 0.14 * tj))
 			"coque":
 				_peca(anexo, "Coque", _esfera(0.048 * s),
 					_mat_cor(cabelo.lerp(

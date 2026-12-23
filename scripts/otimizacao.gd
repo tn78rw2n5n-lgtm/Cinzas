@@ -227,6 +227,16 @@ var _amostras_frame_ms: Array[float] = []  # anel p/ p95 (debug/QA)
 var _pos_anterior_setor: Vector3 = Vector3.INF
 var _velocidade_alvo: Vector3 = Vector3.ZERO
 var pressoes_memoria: int = 0
+# Onda 500 (461-472)
+var _andares: Array[Dictionary] = []  # {nome,y_min,y_max}
+var _andar_atual: String = ""
+var _portais: Array[Dictionary] = []  # {a,b,pos,aberto}
+var _sol_interior: DirectionalLight3D
+var _sol_sombra_base: bool = true
+var _trocas_setor_tick: int = 0
+var _camera_referencia: Camera3D
+var _ultima_pressao_ms: int = -100000
+const MAX_TROCAS_SETOR_TICK: int = 24
 
 
 # ================================================================ API
@@ -594,6 +604,182 @@ func devolver_poeira_casa(efeito: GPUParticles3D) -> bool:
 	if _pool_poeira_casa == null or efeito == null:
 		return false
 	return _pool_poeira_casa.devolver(efeito)
+
+
+## 461: andares da casa de 2 pisos: decorativo com meta
+## "otim_andar" de andar nao-vizinho desliga (2o andar nao desenha
+## visto do terreo fechado e vice-versa; escada = andares vizinhos
+## por sobreposicao de faixa Y na registrar).
+func registrar_andar(nome: String, y_min: float, y_max: float) -> int:
+	for a: Dictionary in _andares:
+		if String(a["nome"]) == nome:
+			a["y_min"] = minf(y_min, y_max)
+			a["y_max"] = maxf(y_min, y_max)
+			return _andares.size()
+	_andares.append({"nome": nome, "y_min": minf(y_min, y_max),
+		"y_max": maxf(y_min, y_max)})
+	return _andares.size()
+
+
+func registrar_no_andar(nome: String, no: Node3D) -> void:
+	if no != null:
+		no.set_meta("otim_andar", nome)
+		_registrar_setor(no)
+		atualizar_agora()
+
+
+func andar_atual() -> String:
+	return _andar_atual
+
+
+func _andar_de(pos: Vector3) -> String:
+	for a: Dictionary in _andares:
+		if pos.y >= float(a["y_min"]) and pos.y <= float(a["y_max"]):
+			return String(a["nome"])
+	return _andar_atual
+
+
+func _andar_visivel(nome: String) -> bool:
+	if nome == "" or _andar_atual == "" or nome == _andar_atual:
+		return true
+	# Vizinho = faixas Y encostam/sobrepoem (escada/patamar).
+	var atual: Dictionary = {}
+	var outro: Dictionary = {}
+	for a: Dictionary in _andares:
+		if String(a["nome"]) == _andar_atual:
+			atual = a
+		if String(a["nome"]) == nome:
+			outro = a
+	if atual.is_empty() or outro.is_empty():
+		return true
+	return float(outro["y_min"]) <= float(atual["y_max"]) + 0.6 \
+		and float(atual["y_min"]) <= float(outro["y_max"]) + 0.6
+
+
+## 462: portal/porta entre comodos: comodo vizinho so conta como
+## visivel com a porta aberta ou o jogador perto dela (porta
+## fechada da garagem nao mantem a garagem desenhando).
+func registrar_portal(comodo_a: String, comodo_b: String,
+		pos: Vector3, aberto: bool = true) -> int:
+	_portais.append({"a": comodo_a, "b": comodo_b, "pos": pos,
+		"aberto": aberto})
+	return _portais.size()
+
+
+func definir_portal_aberto(comodo_a: String, comodo_b: String,
+		aberto: bool) -> bool:
+	for portal: Dictionary in _portais:
+		if (String(portal["a"]) == comodo_a \
+				and String(portal["b"]) == comodo_b) or \
+				(String(portal["a"]) == comodo_b \
+				and String(portal["b"]) == comodo_a):
+			portal["aberto"] = aberto
+			atualizar_agora()
+			return true
+	return false
+
+
+func _portal_permite(nome: String, pos: Vector3) -> bool:
+	var tem_portal: bool = false
+	for portal: Dictionary in _portais:
+		var liga: bool = (String(portal["a"]) == _comodo_atual \
+			and String(portal["b"]) == nome) or \
+			(String(portal["b"]) == _comodo_atual \
+			and String(portal["a"]) == nome)
+		if not liga:
+			continue
+		tem_portal = true
+		if bool(portal["aberto"]) or pos.distance_to(
+				portal["pos"] as Vector3) < 2.2:
+			return true
+	return not tem_portal
+
+
+## 465: corte de LOD por tamanho angular: objeto de 10cm some a
+## ~4m, movel de 1m fica ate 30m (formula unica p/ casa/rua).
+static func corte_por_tamanho(tamanho_m: float, nivel: int) -> float:
+	var base: float = clampf(maxf(tamanho_m, 0.02) * 34.0, 3.0, 42.0)
+	return base * [0.55, 0.8, 1.0][clampi(nivel, 0, 2)]
+
+
+## 466: orcamento de draw calls por nivel (iPhone 13) + leitura.
+static func orcamento_draw_calls(nivel: int) -> int:
+	return [260, 380, 520][clampi(nivel, 0, 2)]
+
+
+## 467: pressao de memoria sob demanda (sem esperar o iOS):
+## acima do limite, pools encolhem com cooldown de 10s.
+func avaliar_pressao_memoria(limite_mb: float = 420.0) -> bool:
+	var agora: int = Time.get_ticks_msec()
+	if agora - _ultima_pressao_ms < 10000:
+		return false
+	var mb: float = Performance.get_monitor(
+		Performance.MEMORY_STATIC) / 1048576.0
+	if mb < limite_mb:
+		return false
+	_ultima_pressao_ms = agora
+	pressoes_memoria += 1
+	for pool: Variant in _pools.values():
+		if pool.has_method("reduzir_para"):
+			pool.call("reduzir_para", 2)
+		elif pool.has_method("esvaziar_livres"):
+			pool.call("esvaziar_livres")
+	return true
+
+
+## 468: pre-aquecimento com prioridade (casa antes de rua): fila
+## ordenada, dedup por rotulo continua valendo.
+func agendar_preaquecimento_prioritario(tarefa: Callable,
+		rotulo: String, prioridade: int) -> bool:
+	if not agendar_preaquecimento(tarefa, rotulo):
+		return false
+	var item: Dictionary = _fila_preaquecimento.pop_back()
+	item["prioridade"] = prioridade
+	var pos_ins: int = _fila_preaquecimento.size()
+	for i: int in _fila_preaquecimento.size():
+		if prioridade > int(_fila_preaquecimento[i].get(
+				"prioridade", 0)):
+			pos_ins = i
+			break
+	_fila_preaquecimento.insert(pos_ins, item)
+	return true
+
+
+## 470: sol nao projeta sombra dentro da casa a noite (passe
+## inteiro economizado no prologo); fora, restaura a base.
+func registrar_sol_interior(sol: DirectionalLight3D) -> void:
+	_sol_interior = sol
+	if sol != null:
+		_sol_sombra_base = sol.shadow_enabled
+	_aplicar_sol_interior()
+
+
+func _aplicar_sol_interior() -> void:
+	if _sol_interior != null and is_instance_valid(_sol_interior):
+		_sol_interior.shadow_enabled = _sol_sombra_base \
+			and not _dentro_interior
+
+
+## 472: diagnostico de gargalo: uso%% de cada orcamento, ordenado
+## do mais apertado pro folgado (log/QA, sem efeito colateral).
+func diagnostico_gargalo() -> Array:
+	var m: Dictionary = metricas()
+	var itens: Array = [
+		{"recurso": "luzes", "uso_pct": 100.0
+			* float(m["luzes_ativas"]) / maxf(float(m["teto_luzes"]), 1.0)},
+		{"recurso": "particulas", "uso_pct": 100.0
+			* float(m["particulas_emitindo_est"])
+			/ maxf(float(m["teto_particulas"]), 1.0)},
+		{"recurso": "draw_calls", "uso_pct": 100.0
+			* float(m["draw_calls"])
+			/ float(orcamento_draw_calls(_nivel))},
+		{"recurso": "setores", "uso_pct": 100.0
+			* float(m["setores_ativos"])
+			/ maxf(float(m["setores_total"]), 1.0)},
+	]
+	itens.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
+		return float(a["uso_pct"]) > float(b["uso_pct"]))
+	return itens
 
 
 ## O que a auditoria fez (pra log/coordenador conferir).
@@ -1054,7 +1240,13 @@ func metricas() -> Dictionary:
 		"primitivas": int(Performance.get_monitor(
 			Performance.RENDER_TOTAL_PRIMITIVES_IN_FRAME)),
 		"frame_p95_ms": frame_p95_ms(),
-		"comodo_atual": _comodo_atual}
+		"comodo_atual": _comodo_atual,
+		"andar_atual": _andar_atual,
+		"orcamento_draw_calls": orcamento_draw_calls(_nivel),
+		"draw_calls_pct": snappedf(100.0 * float(Performance
+			.get_monitor(
+			Performance.RENDER_TOTAL_DRAW_CALLS_IN_FRAME))
+			/ float(orcamento_draw_calls(_nivel)), 0.1)}
 
 
 ## p95 do tempo de frame (anel de 120 amostras do _process):
@@ -1130,7 +1322,18 @@ func _conectar_config() -> void:
 		cfg.connect("qualidade_mudou", definir_nivel)
 
 
+## 471: referencia de camera p/ setores/luzes/LOD em cutscene e
+## janela do cafe (quem ve e a camera, nao o Marley parado atras):
+## definir com a camera do diretor, limpar com null ao voltar.
+func definir_camera_referencia(camera: Camera3D) -> void:
+	_camera_referencia = camera
+	atualizar_agora()
+
+
 func _posicao_referencia() -> Vector3:
+	if _camera_referencia != null \
+			and is_instance_valid(_camera_referencia):
+		return _camera_referencia.global_position
 	if _alvo != null and is_instance_valid(_alvo):
 		return _alvo.global_position
 	var camera: Camera3D = get_viewport().get_camera_3d()
@@ -1670,6 +1873,12 @@ func _aplicar_particulas() -> void:
 		var p := entrada["no"] as GPUParticles3D
 		if p == null:
 			continue
+		# 464: particula de comodo nao-vizinho nao emite (poeira
+		# do quarto nao custa na cozinha).
+		if p.has_meta("otim_comodo") and not _comodo_visivel(
+				String(p.get_meta("otim_comodo"))):
+			p.emitting = false
+			continue
 		p.amount_ratio = clampf(RATIO_PARTICULAS[_nivel] * fator, 0.02, 1.0)
 		var faixa_base: float = float(entrada["faixa_base"])
 		if faixa_base > 0.0:
@@ -1694,6 +1903,14 @@ func _aplicar_luzes() -> void:
 			# de lugar a cada tick piscando o comodo).
 			if (entrada_luz["no"] as Light3D).visible:
 				d2 *= 0.72
+			# 463: prioridade de luz por comodo/cena (meta
+			# otim_luz_prioridade 0..10): abajur da sala de jantar
+			# ganha do poste do quintal a mesma distancia.
+			var luz_no := entrada_luz["no"] as Light3D
+			if luz_no.has_meta("otim_luz_prioridade"):
+				var prio: float = clampf(float(luz_no.get_meta(
+					"otim_luz_prioridade")), 0.0, 10.0)
+				d2 *= 1.0 - prio * 0.07
 			entrada_luz["dist2"] = d2
 			_luzes_ordenadas.append(entrada_luz)
 	_luzes_ordenadas.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
@@ -1733,6 +1950,7 @@ func _aplicar_luzes() -> void:
 func _avaliar_interior(pos: Vector3) -> void:
 	if _modo_interior_manual >= 0:
 		_dentro_interior = _modo_interior_manual == 1
+		_aplicar_sol_interior()
 		return
 	if _interiores.is_empty():
 		_dentro_interior = false
@@ -1745,10 +1963,13 @@ func _avaliar_interior(pos: Vector3) -> void:
 			dentro = true
 			break
 	_dentro_interior = dentro
+	_aplicar_sol_interior()
 
 
 func _avaliar_setores(pos: Vector3) -> void:
 	_comodo_atual = _comodo_de(pos)
+	_andar_atual = _andar_de(pos)
+	_trocas_setor_tick = 0
 	var pos_pred: Vector3 = pos + (_velocidade_alvo * 0.5).limit_length(6.0)
 	var raio: float = RAIO_SETOR[_nivel]
 	for s: Dictionary in _setores:
@@ -1804,15 +2025,27 @@ func _avaliar_setores(pos: Vector3) -> void:
 		if no.has_meta("otim_comodo") and not _comodo_visivel(
 				String(no.get_meta("otim_comodo"))):
 			deve_ativar = false  # comodo nao-vizinho: atras de parede
+		elif no.has_meta("otim_comodo") and not _portal_permite(
+				String(no.get_meta("otim_comodo")), pos):
+			deve_ativar = false  # 462: porta fechada entre comodos
+		if no.has_meta("otim_andar") and not _andar_visivel(
+				String(no.get_meta("otim_andar"))):
+			deve_ativar = false  # 461: outro andar fechado
 		if _dentro_interior and dist2 > 196.0:
 			# Dentro de casa, decorativo externo longe não desenha
 			# pela parede (o prólogo era o ponto mais caro medido).
 			deve_ativar = false
+		# 469: teto de trocas por tick (teleporte/era nao liga 200
+		# nos num frame); o resto entra no proximo tick de setor.
+		if deve_ativar != bool(s["ativo"]) \
+				and _trocas_setor_tick >= MAX_TROCAS_SETOR_TICK:
+			continue
 		if deve_ativar == bool(s["ativo"]):
 			if not deve_ativar and no.visible:
 				no.visible = false  # Config/era pode ter religado: setor manda
 			continue
 		s["ativo"] = deve_ativar
+		_trocas_setor_tick += 1
 		if deve_ativar:
 			# decor_distante a visibilidade é do nível (Config), não da base.
 			if no.is_in_group("decor_distante"):
@@ -2006,6 +2239,10 @@ func _exit_tree() -> void:
 	_pools.clear()
 	_feixes.clear()
 	_interiores.clear()
+	_andares.clear()
+	_portais.clear()
+	_sol_interior = null
+	_camera_referencia = null
 	_fila_preaquecimento.clear()
 	_rotulos_preaquecimento.clear()
 	_memo_personagem.clear()

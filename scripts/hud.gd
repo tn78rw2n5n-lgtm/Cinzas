@@ -118,6 +118,7 @@ signal tremor_mudou(reduzido: bool)
 signal sobrevivencia_pressionado(id: String)
 ## Micro-cutscene de inspecao: girar/devolver (pular = devolver).
 signal inspecao_girar
+signal inspecao_girar_esquerda
 signal inspecao_devolver
 
 ## Fonte da legenda por tamanho (0 Pequena, 1 Normal, 2 Grande).
@@ -313,6 +314,23 @@ var _estilo_cartao_hover: StyleBoxFlat
 var _estilo_cartao_pressionado: StyleBoxFlat
 var _estilo_cartao_foco: StyleBoxFlat
 var _estilo_cartao_desabilitado: StyleBoxFlat
+# Onda 500 (438-450)
+var _objetivo_pulso: float = 0.0
+var _direcao_rotulo: Label
+var _direcao_fala: float = 0.0
+var _direcao_ligada: bool = false
+var _som_rotulo: Label
+var _som_texto: String = ""
+var _som_restante: float = 0.0
+var _progresso_interagir: ProgressBar
+var _progresso_fracao: float = -1.0
+var _analogico_canhoto: bool = false
+var _hud_opacidade: float = 1.0
+var _whats_digitando: bool = false
+var _whats_digitando_t: float = 0.0
+var _examinar_dist_m: float = -1.0
+var _daltonismo: bool = false
+var _modo_foco: bool = false
 
 
 func _init() -> void:
@@ -555,7 +573,8 @@ func montar() -> void:
 	_insp_rotulo.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	_insp_rotulo.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_insp_painel.add_child(_insp_rotulo)
-	for def: Array in [["Girar", inspecao_girar],
+	for def: Array in [["⟲", inspecao_girar_esquerda],
+			["Girar", inspecao_girar],
 			["Devolver", inspecao_devolver]]:
 		var b := Button.new()
 		b.text = String(def[0])
@@ -570,6 +589,38 @@ func montar() -> void:
 		b.pressed.connect((def[1] as Signal).emit)
 		_insp_painel.add_child(b)
 	add_child(_insp_painel)
+	# 439/440: direcao da fala + som ambiente (acessibilidade
+	# auditiva), discretos, sem fundo chamativo.
+	_direcao_rotulo = Label.new()
+	_direcao_rotulo.name = "DirecaoFala"
+	_direcao_rotulo.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_direcao_rotulo.add_theme_font_size_override("font_size", 22)
+	_direcao_rotulo.add_theme_color_override("font_color",
+		Color(0.95, 0.88, 0.70))
+	_direcao_rotulo.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_direcao_rotulo.visible = false
+	add_child(_direcao_rotulo)
+	_som_rotulo = Label.new()
+	_som_rotulo.name = "SomAmbiente"
+	_som_rotulo.add_theme_font_size_override("font_size", 21)
+	_som_rotulo.add_theme_color_override("font_color",
+		Color(0.85, 0.88, 0.92, 0.92))
+	_som_rotulo.add_theme_color_override("font_shadow_color",
+		Color(0, 0, 0, 0.9))
+	_som_rotulo.add_theme_constant_override("shadow_offset_x", 2)
+	_som_rotulo.add_theme_constant_override("shadow_offset_y", 2)
+	_som_rotulo.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_som_rotulo.visible = false
+	add_child(_som_rotulo)
+	# 441: progresso de segurar (empurrar movel, abrir porta pesada).
+	_progresso_interagir = ProgressBar.new()
+	_progresso_interagir.name = "ProgressoInteragir"
+	_progresso_interagir.min_value = 0.0
+	_progresso_interagir.max_value = 1.0
+	_progresso_interagir.show_percentage = false
+	_progresso_interagir.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_progresso_interagir.visible = false
+	add_child(_progresso_interagir)
 	# Letterbox + fade/flash por cima de tudo (menos nada: são cinema).
 	_barra_cima = ColorRect.new()
 	_barra_cima.color = Color.BLACK
@@ -978,6 +1029,19 @@ func _posicionar() -> void:
 			ex_y = minf(ex_y, legenda_y - 44.0)
 		_examinar.position = Vector2(
 			(tam.x - _examinar.size.x) * 0.5, ex_y)
+	if _direcao_rotulo != null:
+		_direcao_rotulo.size = Vector2(220, 30)
+		_direcao_rotulo.position = Vector2((tam.x - 220.0) * 0.5,
+			legenda_y - 34.0)
+	if _som_rotulo != null:
+		_som_rotulo.position = Vector2(22.0 + mg.x,
+			barra + 16.0 + mg.y + _altura_objetivo + 44.0)
+		_som_rotulo.size = Vector2(minf(460.0, tam.x * 0.4), 30)
+	if _progresso_interagir != null:
+		_progresso_interagir.size = Vector2(btn_tam.x, 10)
+		_progresso_interagir.position = Vector2(
+			_botao_interagir.position.x,
+			_botao_interagir.position.y + btn_tam.y + 6.0)
 	_analogico.queue_redraw()
 
 
@@ -1000,6 +1064,19 @@ func _process(delta: float) -> void:
 		set_process(false)
 		return
 	var sujo: bool = false
+	# 438: pulso discreto do objetivo novo (brilho, nao escala).
+	_objetivo_pulso = maxf(_objetivo_pulso - delta * 1.4, 0.0)
+	# 440: som ambiente expira sozinho.
+	if _som_restante > 0.0:
+		_som_restante -= delta
+		if _som_restante <= 0.0 and _som_rotulo != null:
+			_som_rotulo.visible = false
+			_som_texto = ""
+	# 446: digitando animado (pontos ciclam, sem timer novo).
+	if _whats_digitando and _whats_status != null:
+		_whats_digitando_t += delta
+		var pontos: int = 1 + int(_whats_digitando_t * 2.5) % 3
+		_whats_status.text = "digitando" + ".".repeat(pontos)
 	if not is_equal_approx(_letterbox_t, _letterbox_alvo):
 		_letterbox_t = move_toward(_letterbox_t, _letterbox_alvo, delta * 1.7)
 		sujo = true
@@ -1031,7 +1108,11 @@ func _process(delta: float) -> void:
 		and _letterbox_alvo < 0.5) else 0.0
 	_examinar_alfa = move_toward(_examinar_alfa, ex_alvo, delta * 4.0)
 	if _examinar != null:
-		_examinar.modulate.a = _examinar_alfa
+		# 447: longe = mais discreto (perto le, longe so sugere).
+		var fator_dist: float = 1.0 if _examinar_dist_m < 0.0 else \
+			clampf(1.15 - _examinar_dist_m * 0.16, 0.35, 1.0)
+		_examinar.modulate.a = _examinar_alfa * fator_dist \
+			* _hud_opacidade
 	var insp_alvo: float = 1.0 if _insp_texto != "" else 0.0
 	_insp_alfa = move_toward(_insp_alfa, insp_alvo, delta * 3.5)
 	if _insp_painel != null:
@@ -1058,9 +1139,11 @@ func _process(delta: float) -> void:
 			_aviso_alvo = 0.0
 			_aviso_texto = ""
 	# Objetivo some no letterbox (cutscene) e volta depois, sem perder texto.
-	var objetivo_alvo: float = 1.0 if (_objetivo_texto != "" and _letterbox_alvo < 0.5) else 0.0
+	var objetivo_alvo: float = 1.0 if (_objetivo_texto != "" and _letterbox_alvo < 0.5 and not _modo_foco) else 0.0
 	_objetivo_alfa = move_toward(_objetivo_alfa, objetivo_alvo, delta * 3.0)
-	_objetivo_painel.modulate.a = _objetivo_alfa
+	_objetivo_painel.modulate = Color(1.0 + _objetivo_pulso * 0.35,
+		1.0 + _objetivo_pulso * 0.22, 1.0,
+		_objetivo_alfa * _hud_opacidade)
 	# Entra em ~0,2s, sai em ~0,15s; só esconde de vez no fim do fade.
 	var velocidade_legenda: float = 5.0 if _legenda_alvo > _legenda_alfa else 7.0
 	_legenda_alfa = move_toward(_legenda_alfa, _legenda_alvo, delta * velocidade_legenda)
@@ -1069,10 +1152,14 @@ func _process(delta: float) -> void:
 		_legenda_painel.visible = false
 		_posicionar()
 	_interagir_alfa = move_toward(_interagir_alfa, 1.0 if _botao_interagir.visible else 0.0, delta * 6.0)
-	_botao_interagir.modulate.a = _interagir_alfa
+	_botao_interagir.modulate.a = _interagir_alfa * _hud_opacidade
+	if _pausa != null:
+		_pausa.modulate.a = (0.0 if _modo_foco else 1.0) \
+			* _hud_opacidade
+		_pausa.visible = not _modo_foco
 	# Status dos sistemas: fade pelo estado guardado (sem ler sistema
 	# nenhum aqui) + pulso breve de dano. Some no letterbox.
-	var status_alvo: float = 1.0 if (_letterbox_alvo < 0.5
+	var status_alvo: float = 1.0 if (_letterbox_alvo < 0.5 and not _modo_foco
 		and (_ferimento != "inteiro" or _contam_faixa != "limpo"
 			or _arma != "")) else 0.0
 	_status_pulso = maxf(_status_pulso - delta * 2.2, 0.0)
@@ -1081,7 +1168,7 @@ func _process(delta: float) -> void:
 		_status_painel.visible = _status_alfa > 0.01 or status_alvo > 0.0
 		_status_painel.modulate = Color(1.0 + _status_pulso * 0.4,
 			1.0 + _status_pulso * 0.05, 1.0 - _status_pulso * 0.3,
-			_status_alfa)
+			_status_alfa * _hud_opacidade)
 	if sujo:
 		_posicionar()
 	# Assentou tudo? Dorme até a próxima chamada da API/toque.
@@ -1099,6 +1186,8 @@ func _process(delta: float) -> void:
 			and is_equal_approx(_insp_alfa, insp_alvo) \
 			and is_equal_approx(_saude_exibida, float(_saude_pct)) \
 			and is_equal_approx(_contam_exibida, float(_contam_pct)) \
+			and _objetivo_pulso <= 0.0 and _som_restante <= 0.0 \
+			and not _whats_digitando \
 			and is_equal_approx(_interagir_alfa, 1.0 if _botao_interagir.visible else 0.0):
 		set_process(false)
 
@@ -1115,7 +1204,8 @@ func _desenhar_analogico() -> void:
 		# quando a legenda ocupa o rodapé).
 		if _letterbox_alvo > 0.5 or _legenda_painel.visible:
 			return
-		var centro := Vector2(126.0, tam.y - _altura_letterbox(tam) - 126.0)
+		var centro := Vector2(tam.x - 126.0 if _analogico_canhoto \
+			else 126.0, tam.y - _altura_letterbox(tam) - 126.0)
 		_analogico.draw_circle(centro, 66.0, Color(1, 1, 1, 0.05))
 		_analogico.draw_arc(centro, 66.0, 0.0, TAU, 44, Color(1, 1, 1, 0.20), 2.0)
 		_analogico.draw_circle(centro, 27.0, Color(1, 1, 1, 0.14))
@@ -1130,6 +1220,7 @@ func definir_objetivo(texto: String) -> void:
 	if texto == _objetivo_texto:
 		return
 	_objetivo_texto = texto
+	_objetivo_pulso = 1.0 if texto != "" else 0.0
 	_largura_objetivo = -1.0
 	_largura_objetivo_medida = -1.0
 	if _objetivo != null:
@@ -1170,7 +1261,7 @@ func mostrar_legenda(texto: String) -> void:
 			if nome_w + "|" + msg_w != _ultima_msg_whats:
 				_ultima_msg_whats = nome_w + "|" + msg_w
 				adicionar_mensagem_whatsapp(nome_w, msg_w, nome_w == "MARLEY")
-			_whats_status.text = "digitando…" if cabecalho.contains("digitando") else "online"
+			definir_whats_digitando(cabecalho.contains("digitando"))
 			_whats_fechar_em = 6.0
 			_esconder_legenda()
 			_legenda_texto = texto
@@ -1340,6 +1431,7 @@ func _ligar_config() -> void:
 	if "legenda_contraste" in cfg:
 		aplicar_opcoes_extras(bool(cfg.get("legenda_contraste")),
 			int(cfg.get("hud_escala")))
+		_ao_opcoes_extras_config()
 	if not cfg.is_connected("legenda_mudou", aplicar_opcoes_legenda):
 		cfg.connect("legenda_mudou", aplicar_opcoes_legenda)
 	if not cfg.is_connected("dificuldade_mudou", _ao_dificuldade_config):
@@ -1428,6 +1520,15 @@ func _ao_opcoes_extras_config() -> void:
 	if cfg != null and "legenda_contraste" in cfg:
 		aplicar_opcoes_extras(bool(cfg.get("legenda_contraste")),
 			int(cfg.get("hud_escala")))
+	if cfg != null and "legenda_direcao_som" in cfg:
+		_direcao_ligada = bool(cfg.get("legenda_direcao_som"))
+		_analogico_canhoto = bool(cfg.get("analogico_canhoto"))
+		_hud_opacidade = clampf(float(cfg.get("hud_opacidade")),
+			0.55, 1.0)
+		if _direcao_rotulo != null and not _direcao_ligada:
+			_direcao_rotulo.visible = false
+		_acordar()
+		_posicionar()
 
 
 ## Alfa do fundo da legenda pra contraste garantido: nome em cor
@@ -2095,8 +2196,10 @@ func definir_saude(fracao: float, nivel: String) -> void:
 			"machucado": "Machucado", "grave": "Ferido",
 			"critico": "Ferido grave"}.get(nivel, "Machucado"), pct]
 		_barra_saude.size.x = 172.0 * float(pct) / 100.0
-		_barra_saude.color = Color(0.85, 0.3, 0.22, 0.95) \
-			if nivel == "critico" else Color(0.8, 0.52, 0.28, 0.9)
+		_barra_saude.color = (Color(0.95, 0.55, 0.10, 0.95) \
+			if nivel == "critico" else Color(0.20, 0.55, 0.95, 0.9)) \
+			if _daltonismo else (Color(0.85, 0.3, 0.22, 0.95) \
+			if nivel == "critico" else Color(0.8, 0.52, 0.28, 0.9))
 	_acordar()
 	_posicionar()
 
@@ -2133,9 +2236,12 @@ func _atualizar_linha_contam() -> void:
 			"critico": "Contaminação crítica"}.get(_contam_faixa, "Exposto"),
 			_contam_pct] + (" · máscara" if _mascara else "")
 		_barra_contam.size.x = 172.0 * float(_contam_pct) / 100.0
-		_barra_contam.color = Color(0.85, 0.45, 0.25, 0.95) \
+		_barra_contam.color = (Color(0.95, 0.55, 0.10, 0.95) \
 			if _contam_faixa == "critico" \
-			else Color(0.62, 0.78, 0.38, 0.9)
+			else Color(0.85, 0.75, 0.15, 0.9)) if _daltonismo \
+			else (Color(0.85, 0.45, 0.25, 0.95) \
+			if _contam_faixa == "critico" \
+			else Color(0.62, 0.78, 0.38, 0.9))
 	_acordar()
 	_posicionar()
 
@@ -2460,16 +2566,31 @@ func whatsapp_aberto() -> bool:
 	return _whats_alvo > 0.5
 
 
-func mostrar_notificacao(nome: String, texto: String, duracao: float = 4.0) -> void:
+func mostrar_notificacao(nome: String, texto: String,
+		duracao: float = 4.0, prioridade: int = 0) -> void:
 	if not _montada:
 		return
 	_acordar()
-	# Fila (max 3): segunda notificacao nao apaga a primeira no meio
-	# da leitura; entra quando a atual expira.
-	if _notif_alvo > 0.5 and _notif_texto.text != texto:
+	# 445: dedup (mesmo texto nao entra 2x) + fila por prioridade
+	# (checkpoint/importante fura a fila do trivial, teto 3 fica).
+	if _notif_alvo > 0.5 and _notif_texto.text == texto:
+		return
+	for item_fila: Dictionary in _fila_notif:
+		if String(item_fila["texto"]) == texto:
+			return
+	if _notif_alvo > 0.5:
 		if _fila_notif.size() < 3:
-			_fila_notif.append({"nome": "WhatsApp · " + nome.capitalize(),
-				"texto": texto, "duracao": duracao})
+			var entrada: Dictionary = {
+				"nome": "WhatsApp · " + nome.capitalize(),
+				"texto": texto, "duracao": duracao,
+				"prioridade": prioridade}
+			var pos_ins: int = _fila_notif.size()
+			for i: int in _fila_notif.size():
+				if prioridade > int(_fila_notif[i].get(
+						"prioridade", 0)):
+					pos_ins = i
+					break
+			_fila_notif.insert(pos_ins, entrada)
 		return
 	_notif_nome.text = "WhatsApp · " + nome.capitalize()
 	_notif_texto.text = texto
@@ -2488,7 +2609,9 @@ func _unhandled_input(event: InputEvent) -> void:
 	var metade: float = viewport.get_visible_rect().size.x * 0.5
 	if event is InputEventScreenTouch:
 		var toque := event as InputEventScreenTouch
-		if toque.pressed and toque.position.x < metade and _toque_id == -1:
+		var no_lado_analogico: bool = toque.position.x > metade \
+			if _analogico_canhoto else toque.position.x < metade
+		if toque.pressed and no_lado_analogico and _toque_id == -1:
 			_toque_id = toque.index
 			_origem = toque.position
 			_atual = toque.position
@@ -2581,7 +2704,112 @@ func animar_flash(duracao: float = 0.5) -> void:
 		return
 	if _tween_flash != null and _tween_flash.is_valid():
 		_tween_flash.kill()
-	_flash.color = Color(1.0, 0.98, 0.92, 1.0)
+	# 451: reduzir flash limita o pico (explosao sem estrobo).
+	var cfg_f: Node = _config()
+	var pico: float = 0.35 if cfg_f != null \
+		and "reduzir_flash" in cfg_f \
+		and bool(cfg_f.get("reduzir_flash")) else 1.0
+	_flash.color = Color(1.0, 0.98, 0.92, pico)
 	_flash_alfa = 0.0
 	_tween_flash = create_tween()
-	_tween_flash.tween_property(_flash, "color:a", 0.0, maxf(duracao, 0.01))
+	_tween_flash.tween_property(_flash, "color:a", 0.0,
+		maxf(duracao, 0.01) * (1.6 if pico < 1.0 else 1.0))
+
+
+## 439: direcao de quem fala (-1 esquerda, 0 frente, 1 direita),
+## so aparece com a opcao de acessibilidade ligada (Config).
+func definir_direcao_fala(direcao: float) -> void:
+	_direcao_fala = clampf(direcao, -1.0, 1.0)
+	if _direcao_rotulo == null:
+		return
+	_direcao_rotulo.text = "◀" if _direcao_fala < -0.33 else \
+		("▶" if _direcao_fala > 0.33 else "●")
+	_direcao_rotulo.visible = _direcao_ligada \
+		and _legenda_alvo > 0.5
+	_posicionar()
+
+
+## 440: som ambiente legendado ([porta rangendo a esquerda]) com
+## direcao opcional; expira sozinho, nao rouba a legenda de fala.
+func mostrar_som_ambiente(texto: String, direcao: float = 0.0,
+		duracao: float = 2.8) -> void:
+	if _som_rotulo == null or texto == "":
+		return
+	var seta: String = "◀ " if direcao < -0.33 else \
+		("▶ " if direcao > 0.33 else "")
+	_som_texto = texto
+	_som_rotulo.text = seta + "[" + texto + "]"
+	_som_rotulo.visible = _direcao_ligada
+	_som_restante = maxf(duracao, 0.5)
+	_acordar()
+	_posicionar()
+
+
+## 441: progresso de acao segurada 0..1 (-1 esconde).
+func definir_interacao_progresso(fracao: float) -> void:
+	_progresso_fracao = fracao
+	if _progresso_interagir == null:
+		return
+	_progresso_interagir.visible = fracao >= 0.0 \
+		and _botao_interagir.visible
+	_progresso_interagir.value = clampf(fracao, 0.0, 1.0)
+	_posicionar()
+
+
+## 442: analogico canhoto (lado direito; camera vai pro esquerdo).
+func definir_analogico_canhoto(canhoto: bool) -> void:
+	_analogico_canhoto = canhoto
+	_soltar_analogico()
+	if _analogico != null:
+		_analogico.queue_redraw()
+
+
+## 443: opacidade geral da HUD (objetivo/status/botoes/examinar);
+## legenda nao entra (leitura nao se sacrifica).
+func definir_hud_opacidade(valor: float) -> void:
+	_hud_opacidade = clampf(valor, 0.55, 1.0)
+	_acordar()
+
+
+## 444: tempo minimo de leitura de uma fala (diretor usa p/ nao
+## cortar legenda curta demais; nao muda texto nem intervalo).
+static func tempo_minimo_legenda(texto: String) -> float:
+	var limpo: String = texto.strip_edges()
+	return clampf(0.9 + float(limpo.length()) / 17.0, 1.2, 7.0)
+
+
+## 446: estado digitando do WhatsApp (pontos animados no _process).
+func definir_whats_digitando(digitando: bool) -> void:
+	_whats_digitando = digitando
+	_whats_digitando_t = 0.0
+	if _whats_status != null and not digitando:
+		_whats_status.text = "online"
+	_acordar()
+
+
+## 447: examinar com distancia (formata e esmaece longe).
+func definir_examinar_distancia(texto: String, distancia_m: float) -> void:
+	_examinar_dist_m = distancia_m
+	if texto == "":
+		definir_examinar("")
+		return
+	definir_examinar("%s · %.1fm" % [texto,
+		maxf(distancia_m, 0.0)] if distancia_m >= 0.0 else texto)
+	_acordar()
+
+
+## 449: paleta daltonismo das barras (azul/laranja/amarelo, nao
+## vermelho-verde) reaplicando o estado atual.
+func definir_modo_daltonismo(ligado: bool) -> void:
+	_daltonismo = ligado
+	var pct_s: int = _saude_pct
+	_saude_pct = -1
+	definir_saude(float(maxi(pct_s, 0)) / 100.0, _ferimento)
+	_atualizar_linha_contam()
+
+
+## 450: modo foco (inspecao/janela do cafe): objetivo, status e
+## pausa somem; legenda e interagir ficam.
+func definir_modo_foco(ativo: bool) -> void:
+	_modo_foco = ativo
+	_acordar()

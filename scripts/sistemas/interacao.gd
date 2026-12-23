@@ -31,6 +31,13 @@ func registrar(id: String, pos: Vector3, opcoes: Dictionary = {}) -> void:
 		"dados": Validacao.dicionario(opcoes, "dados"),
 		"habilitado": Validacao.booleano(opcoes, "habilitado", true),
 		"uso_unico": Validacao.booleano(opcoes, "uso_unico", false),
+		# 496: cooldown de reuso + alcance vertical (2 andares:
+		# item do terreo nao e candidato do patamar de cima).
+		"cooldown_s": Validacao.numero(opcoes, "cooldown_s", 0.0,
+			0.0, 3600.0),
+		"altura_max_m": Validacao.numero(opcoes, "altura_max_m",
+			1.6, 0.1, 20.0),
+		"ultimo_uso_ms": -100000000,
 	}
 
 
@@ -97,7 +104,12 @@ func melhor_candidato(pos_jogador: Vector3,
 		var r: Dictionary = _registro[id]
 		if not bool(r["habilitado"]):
 			continue
+		if Time.get_ticks_msec() - int(r.get("ultimo_uso_ms", 0)) \
+				< int(float(r.get("cooldown_s", 0.0)) * 1000.0):
+			continue
 		var delta: Vector3 = (r["pos"] as Vector3) - pos_jogador
+		if absf(delta.y) > float(r.get("altura_max_m", 1.6)):
+			continue
 		delta.y = 0.0
 		var dist: float = delta.length()
 		if dist > float(r["raio_m"]):
@@ -136,6 +148,7 @@ func interagir(id: String) -> Dictionary:
 	if not bool(r["habilitado"]):
 		return {"aceito": false, "motivo": "interagível desabilitado: " + id}
 	var dados: Dictionary = (r["dados"] as Dictionary).duplicate()
+	r["ultimo_uso_ms"] = Time.get_ticks_msec()
 	interagiu.emit(id, dados)
 	if bool(r["uso_unico"]):
 		remover(id)
@@ -144,3 +157,13 @@ func interagir(id: String) -> Dictionary:
 
 func candidato_atual() -> String:
 	return _candidato_atual
+
+
+## 496: cooldown restante de um interagivel (HUD mostra espera).
+func cooldown_restante_s(id: String) -> float:
+	if not _registro.has(id):
+		return 0.0
+	var r: Dictionary = _registro[id]
+	var falta_ms: int = int(float(r.get("cooldown_s", 0.0)) * 1000.0) \
+		- (Time.get_ticks_msec() - int(r.get("ultimo_uso_ms", 0)))
+	return maxf(float(falta_ms) / 1000.0, 0.0)

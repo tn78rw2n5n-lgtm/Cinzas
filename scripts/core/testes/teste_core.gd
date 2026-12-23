@@ -365,8 +365,9 @@ func _testar_extremos() -> void:
 	# e o save anterior fica intacto.
 	_checar(Salvamento.salvar(caminho, {"v": 5}, 0)
 		== ERR_INVALID_PARAMETER, "salvar versão 0 recusado")
+	# Comportamento vigente: pasta pai e criada (subpasta de saves).
 	_checar(Salvamento.salvar(PASTA + "/sem/pasta/save.json",
-		{"v": 5}, 1) != OK, "salvar em pasta inexistente retorna erro")
+		{"v": 5}, 1) == OK, "salvar cria pasta pai inexistente")
 	_checar(Salvamento.salvar("", {"v": 5}, 1) == ERR_INVALID_PARAMETER,
 		"salvar caminho vazio recusado")
 	# .tmp órfão nunca é tratado como save.

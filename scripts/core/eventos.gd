@@ -34,6 +34,8 @@ var _tipos: Dictionary = {}       # StringName -> Array[int]
 var _ouvintes: Dictionary = {}    # StringName -> Array[Callable]
 var _profundidade: int = 0
 var _uma_vez: Dictionary = {}  # Callable -> true
+var _prioridades: Dictionary = {}  # Callable -> int
+var _emissoes: Dictionary = {}  # StringName -> int
 
 
 ## Declara um evento e o esquema dos argumentos ([param tipos] é um
@@ -89,6 +91,23 @@ func assinar_uma_vez(nome: StringName, ouvinte: Callable) -> bool:
 	return true
 
 
+## 493: ouvinte com prioridade (maior roda antes: HUD antes de
+## log, checkpoint antes de som) + contagem de emissoes p/ QA.
+func assinar_prioritario(nome: StringName, ouvinte: Callable,
+		prioridade: int) -> bool:
+	if not assinar(nome, ouvinte):
+		return false
+	_prioridades[ouvinte] = prioridade
+	var lista: Array = _ouvintes[nome]
+	lista.sort_custom(func(a: Callable, b: Callable) -> bool:
+		return int(_prioridades.get(a, 0)) > int(_prioridades.get(b, 0)))
+	return true
+
+
+func emissoes(nome: StringName) -> int:
+	return int(_emissoes.get(nome, 0))
+
+
 func desassinar(nome: StringName, ouvinte: Callable) -> bool:
 	if not _ouvintes.has(nome):
 		return false
@@ -112,6 +131,7 @@ func emitir(nome: StringName, argumentos: Array = []) -> int:
 	if _profundidade >= PROFUNDIDADE_MAX:
 		push_warning("Eventos: emissão reentrante demais em %s" % nome)
 		return -1
+	_emissoes[nome] = int(_emissoes.get(nome, 0)) + 1
 	var foto: Array = (_ouvintes[nome] as Array).duplicate()
 	var chamados: int = 0
 	_profundidade += 1

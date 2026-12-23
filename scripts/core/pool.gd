@@ -36,6 +36,8 @@ var _em_uso: Dictionary = {}   # instance_id -> true
 var _criados: int = 0
 var _reusos: int = 0
 var _descartados: int = 0
+var _pico_em_uso: int = 0
+var _objetos_em_uso: Dictionary = {}  # id -> objeto (devolver_todos)
 
 
 ## [param fabrica]: Callable() -> Variant, cria um objeto novo.
@@ -81,6 +83,8 @@ func pegar() -> Variant:
 			return null
 		_criados += 1
 	_em_uso[_id_de(objeto)] = true
+	_objetos_em_uso[_id_de(objeto)] = objeto
+	_pico_em_uso = maxi(_pico_em_uso, _em_uso.size())
 	if _ao_pegar.is_valid():
 		_ao_pegar.call(objeto)
 	return objeto
@@ -100,6 +104,7 @@ func devolver(objeto: Variant) -> bool:
 	if not _em_uso.has(id):
 		return false
 	_em_uso.erase(id)
+	_objetos_em_uso.erase(id)
 	if _ao_devolver.is_valid():
 		_ao_devolver.call(objeto)
 	if _livres.size() >= _capacidade_max:
@@ -155,6 +160,7 @@ func estatisticas() -> Dictionary:
 		"em_uso": _em_uso.size(),
 		"taxa_reuso": snappedf(float(_reusos)
 			/ maxf(float(pegadas), 1.0), 0.01),
+		"pico_em_uso": _pico_em_uso,
 	}
 
 
@@ -188,3 +194,14 @@ func _id_de(objeto: Variant) -> int:
 	if objeto is Object:
 		return (objeto as Object).get_instance_id()
 	return hash(objeto)
+
+
+## 492: devolve tudo que esta em uso (troca de cena/era sem vazar
+## efeito vivo); retorna quantos voltaram.
+func devolver_todos() -> int:
+	var objetos: Array = _objetos_em_uso.values()
+	var n: int = 0
+	for objeto: Variant in objetos:
+		if devolver(objeto):
+			n += 1
+	return n

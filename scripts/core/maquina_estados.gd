@@ -181,3 +181,39 @@ func _callback_de(mapa: Dictionary, id: int) -> Callable:
 func _chamar(callback: Callable, de: int, para: int, contexto: Dictionary) -> void:
 	if callback.is_valid():
 		callback.call(de, para, contexto)
+
+
+## 494: transicoes disponiveis agora (UI/diretor sem tentar e
+## falhar) + salvar/carregar estado e historico (checkpoint).
+func transicoes_disponiveis(contexto: Dictionary = {}) -> Array[int]:
+	var lista: Array[int] = []
+	if _atual == SEM_ESTADO:
+		return lista
+	for para: Variant in _nomes.keys():
+		if pode_ir(int(para), contexto):
+			lista.append(int(para))
+	return lista
+
+
+func salvar_estado() -> Dictionary:
+	return {"atual": _atual, "historico": Array(_historico)}
+
+
+func carregar_estado(dados: Dictionary) -> bool:
+	var atual_salvo: int = int(dados.get("atual", SEM_ESTADO))
+	if not _nomes.has(atual_salvo):
+		return false
+	_atual = atual_salvo
+	_entrou_em_ms = Time.get_ticks_msec()
+	_historico.clear()
+	var hist: Variant = dados.get("historico", [])
+	if typeof(hist) == TYPE_ARRAY:
+		for item: Variant in (hist as Array):
+			if typeof(item) == TYPE_INT or typeof(item) == TYPE_FLOAT:
+				if _nomes.has(int(item)):
+					_historico.append(int(item))
+	if _historico.is_empty() or _historico[-1] != _atual:
+		_historico.append(_atual)
+	while _historico.size() > _HISTORICO_MAX:
+		_historico.pop_front()
+	return true

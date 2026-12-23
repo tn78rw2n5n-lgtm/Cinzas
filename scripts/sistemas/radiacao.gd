@@ -236,3 +236,17 @@ func carregar(d: Dictionary) -> void:
 	_limpeza_restante = 0.0
 	_limpeza_taxa = 0.0
 	_definir_nivel(Validacao.numero(d, "nivel", 0.0, MINIMO, MAXIMO))
+
+
+## 498: previsao de tempo ate a proxima faixa/critico na taxa
+## atual (HUD/diretor avisam antes, nao depois). -1 = nunca.
+func tempo_ate_faixa(taxa_por_s: float) -> Dictionary:
+	if not is_finite(taxa_por_s) or taxa_por_s <= 0.0:
+		return {"proxima_s": -1.0, "critico_s": -1.0}
+	var proxima: float = -1.0
+	for f: Dictionary in FAIXAS:
+		if _nivel <= float(f["ate"]) and float(f["ate"]) < MAXIMO:
+			proxima = (float(f["ate"]) - _nivel) / taxa_por_s
+			break
+	return {"proxima_s": proxima,
+		"critico_s": maxf(74.0 - _nivel, 0.0) / taxa_por_s}
