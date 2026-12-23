@@ -688,3 +688,13 @@ Marquise chama, Marley levanta do sofá e o jogador explora a
 casa; pós-janta livre até o café na janela do 2º andar.
 Micro-cutscene de inspeção pulável. Listas numeradas em
 docs/atualizacoes-200-*.md. Roteiro intacto.
+
+## Onda 2 das 500: mais 300 melhorias (2026-12-23)
+
+Itens 201-500: voz/fonética/prosódia/trilha noite-café/rua viva
+(201-275), animação/rostos (276-350), casa/cenário/luz azul de
+janela (351-425), sistemas/câmera/HUD/performance (426-500).
+Listas em docs/atualizacoes-500-*.md, QAs qa_500_* verdes,
+playthrough 60/60. Roteiro intacto. Limite honesto: voz é
+síntese com identidade/emoção, não dublagem humana; FPS/visual
+final só o iPhone 13 confirma.

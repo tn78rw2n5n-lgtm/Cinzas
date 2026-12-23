@@ -1,0 +1,6 @@
+[gd_scene load_steps=2 format=3 uid="uid://cinzas_qa_500_sistemas"]
+
+[ext_resource type="Script" path="res://docs/ferramentas/qa_500_sistemas.gd" id="1"]
+
+[node name="Qa500Sistemas" type="Node3D"]
+script = ExtResource("1")
