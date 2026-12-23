@@ -1,10 +1,20 @@
-# Personagens — identidades, LOD e limites (Frente E, Operação Marley)
+# Personagens — identidades, LOD e limites
 
-Corpo MakeHuman/MPFB2 CC0 embutido (`assets/corpo_humano.json`), montado
-por `scripts/corpo_humano.gd` (fábrica estática) com materiais de
-`scripts/tecido.gd` (roupa/cabelo/pele em shader, movimento de tecido
-no vertex shader). Referências fotográficas do usuário entram como
-**forma e cor** — nunca foto como textura, sem boné, sem logo.
+**Corpo atual (2026-12-22, pedido do usuário): Mint CC0.**
+`assets/corpo_mint_m.json` (A-Pose Male Character, 19.554 tris) e
+`assets/corpo_mint_f.json` (Realistic Female Character, 19.404 tris),
+biblioteca Mint (mint.gg), **CC0 1.0 Universal** verificado na página
+de cada modelo. GLB estático sem rig: esqueleto de 35 ossos, pesos,
+zonas de cor e LOD longe gerados por
+`docs/ferramentas/mint_converter.py`; montagem/identidades em
+`scripts/corpo_mint.gd` (mesma API do corpo anterior, animações de
+`personagem.gd` intactas). Texturas PBR embutidas com padding do
+atlas dilatado (difusa 2048). LOD perto/médio/distante ~19,5k tris,
+longe ~4,2–4,6k + proxy de sombra. Referências fotográficas do
+usuário entram como **forma e cor** — nunca foto como textura, sem
+boné, sem logo. O corpo MakeHuman anterior (`corpo_humano.gd/json`)
+fica no repo sem uso (snapshot não apaga arquivo); o histórico abaixo
+é dele.
 
 ## Identidade: opção explícita ou inferência
 

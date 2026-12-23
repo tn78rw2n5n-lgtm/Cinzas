@@ -926,7 +926,7 @@ func _eh_personagem(no: Node) -> bool:
 		var script: Script = atual.get_script() as Script
 		if script != null:
 			var caminho: String = script.resource_path
-			if caminho.ends_with("personagem.gd") or caminho.ends_with("corpo_humano.gd"):
+			if caminho.ends_with("personagem.gd") or caminho.ends_with("corpo_humano.gd") or caminho.ends_with("corpo_mint.gd") or script.resource_path.ends_with("corpo_mint.gd"):
 				resultado = true
 				break
 		for entrada: Dictionary in _personagens:

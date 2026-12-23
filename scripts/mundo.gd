@@ -5068,7 +5068,7 @@ func _fundir_geometria() -> void:
 			var script: Script = ancestral.get_script() as Script
 			if script != null and (script.resource_path.ends_with(
 					"personagem.gd") or script.resource_path.ends_with(
-					"corpo_humano.gd")):
+					"corpo_humano.gd") or script.resource_path.ends_with("corpo_mint.gd")):
 				return {}
 			if casas_era_set.has(ancestral):
 				pai_fusao = ancestral
@@ -5574,7 +5574,7 @@ func _fundir_interior_bw() -> void:
 			var script: Script = ancestral.get_script() as Script
 			if script != null and (script.resource_path.ends_with(
 					"personagem.gd") or script.resource_path.ends_with(
-					"corpo_humano.gd")):
+					"corpo_humano.gd") or script.resource_path.ends_with("corpo_mint.gd")):
 				fora = true
 				break
 			if ancestral.is_in_group("era_antes"):

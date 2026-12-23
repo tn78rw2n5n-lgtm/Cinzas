@@ -25,7 +25,7 @@ const Audio := preload("res://scripts/audio_sintetico.gd")
 const Prologo := preload("res://scripts/prologo.gd")
 const C := preload("res://scripts/construtor.gd")
 const Otimizacao := preload("res://scripts/otimizacao.gd")
-const CorpoHumano := preload("res://scripts/corpo_humano.gd")
+const CorpoHumano := preload("res://scripts/corpo_mint.gd")
 const Capitulo1 := preload("res://scripts/capitulo1.gd")
 # Integração (Frente H): IA/sistemas/core ligados de verdade no loop.
 const ContaminadoNo := preload("res://scripts/ia/contaminado_no.gd")

@@ -33,8 +33,9 @@ Farolândia.
 > com backup em `user://progresso.json` (retoma sem replay do
 > prólogo). Pickups no mundo: máscara, pistola (balcão do Mercado
 > Ultra), kit médico e loot de sobrevivência (pano/álcool/kit
-> incompleto), persistidos no checkpoint. Personagens são o
-> **modelo humano real MakeHuman CC0** embutido como texto; cenário
+> incompleto), persistidos no checkpoint. Personagens são os
+> **modelos Mint CC0** (mint.gg) embutidos como texto, com rig
+> próprio de 35 ossos (ver `docs/personagens.md`); cenário
 > mistura procedural PBR com **modelos Poly Haven CC0** embutidos
 > como texto (`assets/cenario_cc0.json`); áudio e voz seguem
 > sintetizados em código (voz provisória, não é dublagem).
@@ -108,16 +109,14 @@ Farolândia.
 - **Desempenho**: LOD por distância de desenho, MultiMesh pra vegetação e
   janelas dos blocos, qualidade Baixa/Média/Alta/Automática reduzindo
   partículas, vegetação densa e decorativo distante sem crashar.
-- **Personagens reais** (MakeHuman/MPFB2 CC0, malha única com
-  skinning, dedos unidos à mão, morphs de identidade): Marley 1,90m
-  olhos verdes/cavanhaque/cabelo social, Amaric negro alto acima do
-  peso sem chapéu, Marquise loira baixinha olhos verdes, Josias idoso
-  magro, Kaick 1,75m cacheado/óculos/cavanhaque (pronto, entra no
-  encontro), Dona Marta e contaminado com variação. **Polígonos
-  medidos por personagem**: perto (subdivisão) **149–151 mil tris**,
-  médio (malha completa) **~40 mil**, longe **~4,4 mil**. 100k em
-  todo mundo ao mesmo tempo mataria o iPhone 13 (a sombra dobra o
-  custo): perto é pra quem está perto da câmera, com orçamento por
+- **Personagens reais** (Mint CC0, malha única com skinning e
+  texturas PBR, rig próprio, morphs de identidade pelas fotos):
+  Marley 1,90m cavanhaque/cabelo social, Amaric forte barba grisalha
+  sem chapéu, Marquise baixinha cabelo castanho ondulado, Josias
+  idoso magro, Kaick 1,75m cacheado/óculos/cavanhaque, Dona Marta e
+  contaminado com variação. **Polígonos por personagem**: perto/
+  médio/distante **~19,5 mil tris**, longe **~4,2–4,6 mil** + proxy
+  de sombra. Qualidade percebida acima de contagem, com orçamento por
   qualidade (Baixa 0, Média 1, Alta 2) — o Marley é sempre o primeiro.
 - **Detalhe onde o olho vai** (passada final de polimento, a pedido do
   autor: usar bem os ~146 mil polígonos pra parecer gente de verdade,

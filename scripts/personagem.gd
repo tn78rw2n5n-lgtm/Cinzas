@@ -97,7 +97,7 @@ extends Node3D
 ## carregando/morto também soltam. Sem IK: poses FK calibradas pro
 ## prop do gameplay preso em pulso_d (cano/lâmina em +Z do osso).
 
-const CorpoHumano := preload("res://scripts/corpo_humano.gd")
+const CorpoHumano := preload("res://scripts/corpo_mint.gd")
 const Tecido := preload("res://scripts/tecido.gd")
 const C := preload("res://scripts/construtor.gd")
 
