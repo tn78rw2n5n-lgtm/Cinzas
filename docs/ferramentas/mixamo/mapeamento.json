@@ -1,0 +1,192 @@
+{
+ "descricao": "Mapa Mixamo -> Mint (35 ossos). Fonte = osso Mixamo cujo delta mundial vira o osso Mint; ossos Mixamo sem correspondente Mint sao colapsados no delta do filho (ver docs/mixamo.md).",
+ "convencoes": {
+  "mint": "frente +Z, esquerdo -X, cima +Y; euler YXZ rad; pose zero = bracos ao lado do corpo",
+  "mixamo": "T-pose de repouso; frente detectada pelo dedo do pe; esquerda +X no FBX tipico"
+ },
+ "mapa": {
+  "bacia": {
+   "mixamo": "Hips",
+   "filho_repouso": "Spine",
+   "pai_mint": null
+  },
+  "tronco": {
+   "mixamo": "Spine2",
+   "filho_repouso": "Neck",
+   "pai_mint": "bacia"
+  },
+  "cabeca": {
+   "mixamo": "Head",
+   "filho_repouso": "HeadTop_End",
+   "pai_mint": "tronco"
+  },
+  "ombro_e": {
+   "mixamo": "LeftArm",
+   "filho_repouso": "LeftForeArm",
+   "pai_mint": "tronco"
+  },
+  "cotovelo_e": {
+   "mixamo": "LeftForeArm",
+   "filho_repouso": "LeftHand",
+   "pai_mint": "ombro_e"
+  },
+  "pulso_e": {
+   "mixamo": "LeftHand",
+   "filho_repouso": "LeftHandMiddle1",
+   "pai_mint": "cotovelo_e"
+  },
+  "ombro_d": {
+   "mixamo": "RightArm",
+   "filho_repouso": "RightForeArm",
+   "pai_mint": "tronco"
+  },
+  "cotovelo_d": {
+   "mixamo": "RightForeArm",
+   "filho_repouso": "RightHand",
+   "pai_mint": "ombro_d"
+  },
+  "pulso_d": {
+   "mixamo": "RightHand",
+   "filho_repouso": "RightHandMiddle1",
+   "pai_mint": "cotovelo_d"
+  },
+  "quadril_e": {
+   "mixamo": "LeftUpLeg",
+   "filho_repouso": "LeftLeg",
+   "pai_mint": "bacia"
+  },
+  "joelho_e": {
+   "mixamo": "LeftLeg",
+   "filho_repouso": "LeftFoot",
+   "pai_mint": "quadril_e"
+  },
+  "tornozelo_e": {
+   "mixamo": "LeftFoot",
+   "filho_repouso": "LeftToeBase",
+   "pai_mint": "joelho_e"
+  },
+  "quadril_d": {
+   "mixamo": "RightUpLeg",
+   "filho_repouso": "RightLeg",
+   "pai_mint": "bacia"
+  },
+  "joelho_d": {
+   "mixamo": "RightLeg",
+   "filho_repouso": "RightFoot",
+   "pai_mint": "quadril_d"
+  },
+  "tornozelo_d": {
+   "mixamo": "RightFoot",
+   "filho_repouso": "RightToeBase",
+   "pai_mint": "joelho_d"
+  },
+  "polegar_e": {
+   "mixamo": "LeftHandThumb1",
+   "filho_repouso": "LeftHandThumb2",
+   "pai_mint": "pulso_e"
+  },
+  "polegar_e_meio": {
+   "mixamo": "LeftHandThumb2",
+   "filho_repouso": "LeftHandThumb3",
+   "pai_mint": "polegar_e"
+  },
+  "indicador_e": {
+   "mixamo": "LeftHandIndex1",
+   "filho_repouso": "LeftHandIndex2",
+   "pai_mint": "pulso_e"
+  },
+  "indicador_e_meio": {
+   "mixamo": "LeftHandIndex2",
+   "filho_repouso": "LeftHandIndex3",
+   "pai_mint": "indicador_e"
+  },
+  "medio_e": {
+   "mixamo": "LeftHandMiddle1",
+   "filho_repouso": "LeftHandMiddle2",
+   "pai_mint": "pulso_e"
+  },
+  "medio_e_meio": {
+   "mixamo": "LeftHandMiddle2",
+   "filho_repouso": "LeftHandMiddle3",
+   "pai_mint": "medio_e"
+  },
+  "anelar_e": {
+   "mixamo": "LeftHandRing1",
+   "filho_repouso": "LeftHandRing2",
+   "pai_mint": "pulso_e"
+  },
+  "anelar_e_meio": {
+   "mixamo": "LeftHandRing2",
+   "filho_repouso": "LeftHandRing3",
+   "pai_mint": "anelar_e"
+  },
+  "mindinho_e": {
+   "mixamo": "LeftHandPinky1",
+   "filho_repouso": "LeftHandPinky2",
+   "pai_mint": "pulso_e"
+  },
+  "mindinho_e_meio": {
+   "mixamo": "LeftHandPinky2",
+   "filho_repouso": "LeftHandPinky3",
+   "pai_mint": "mindinho_e"
+  },
+  "polegar_d": {
+   "mixamo": "RightHandThumb1",
+   "filho_repouso": "RightHandThumb2",
+   "pai_mint": "pulso_d"
+  },
+  "polegar_d_meio": {
+   "mixamo": "RightHandThumb2",
+   "filho_repouso": "RightHandThumb3",
+   "pai_mint": "polegar_d"
+  },
+  "indicador_d": {
+   "mixamo": "RightHandIndex1",
+   "filho_repouso": "RightHandIndex2",
+   "pai_mint": "pulso_d"
+  },
+  "indicador_d_meio": {
+   "mixamo": "RightHandIndex2",
+   "filho_repouso": "RightHandIndex3",
+   "pai_mint": "indicador_d"
+  },
+  "medio_d": {
+   "mixamo": "RightHandMiddle1",
+   "filho_repouso": "RightHandMiddle2",
+   "pai_mint": "pulso_d"
+  },
+  "medio_d_meio": {
+   "mixamo": "RightHandMiddle2",
+   "filho_repouso": "RightHandMiddle3",
+   "pai_mint": "medio_d"
+  },
+  "anelar_d": {
+   "mixamo": "RightHandRing1",
+   "filho_repouso": "RightHandRing2",
+   "pai_mint": "pulso_d"
+  },
+  "anelar_d_meio": {
+   "mixamo": "RightHandRing2",
+   "filho_repouso": "RightHandRing3",
+   "pai_mint": "anelar_d"
+  },
+  "mindinho_d": {
+   "mixamo": "RightHandPinky1",
+   "filho_repouso": "RightHandPinky2",
+   "pai_mint": "pulso_d"
+  },
+  "mindinho_d_meio": {
+   "mixamo": "RightHandPinky2",
+   "filho_repouso": "RightHandPinky3",
+   "pai_mint": "mindinho_d"
+  }
+ },
+ "colapsados": {
+  "Spine+Spine1+Spine2": "tronco (delta mundial de Spine2)",
+  "Neck+Head": "cabeca (delta mundial de Head)",
+  "LeftShoulder/RightShoulder (clavicula)": "ombro_e/ombro_d (delta mundial de LeftArm/RightArm)",
+  "LeftToeBase/RightToeBase": "tornozelo_e/tornozelo_d (delta mundial de LeftFoot/RightFoot; flexao do dedo do pe se perde)",
+  "segmento 3 dos dedos (ponta)": "descartado; Mint tem 2 segmentos por dedo",
+  "HeadTop_End": "so referencia de direcao de repouso da cabeca"
+ }
+}
