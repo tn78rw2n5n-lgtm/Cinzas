@@ -652,7 +652,7 @@ class Pool:
 ## poeira 48 / fumaca 40 / fogo 64 / folhas 36 / cinzas 40. Somando
 ## um de cada: 228 na Alta, ~160 na Média, ~80 na Baixa — dentro dos
 ## tetos 800/450/220 com folga pra poeira de passo/impacto em pool.
-const EFEITO_AMOUNT: Dictionary = {"poeira": 48, "fumaca": 40,
+const EFEITO_AMOUNT: Dictionary = {"poeira": 26, "fumaca": 40,
 	"fogo": 64, "folhas": 36, "cinzas": 40}
 const EFEITO_FAIXA: Dictionary = {"poeira": 55.0, "fumaca": 70.0,
 	"fogo": 60.0, "folhas": 48.0, "cinzas": 42.0}
@@ -776,9 +776,10 @@ func criar_efeito(tipo: String, pai: Node3D = null,
 			processo.initial_velocity_min = 0.18
 			processo.initial_velocity_max = 0.5
 			processo.gravity = Vector3(0.04, -0.03, 0)
-			processo.scale_min = 0.55
-			processo.scale_max = 1.15
-			rampa.set_color(0, Color(0.72, 0.64, 0.52, 0.20))
+			# Print 00:53: quad de 1m virava bolha branca na sala.
+			processo.scale_min = 0.10
+			processo.scale_max = 0.26
+			rampa.set_color(0, Color(0.72, 0.64, 0.52, 0.10))
 			rampa.set_color(1, Color(0.72, 0.64, 0.52, 0.0))
 	var rampa_tex := GradientTexture1D.new()
 	rampa_tex.gradient = rampa

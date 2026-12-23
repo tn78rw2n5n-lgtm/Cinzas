@@ -665,3 +665,15 @@ teto baixo, reduzir tremor, vibração por evento, economia de
 tela na pausa, legenda adaptativa, metadados de checkpoint,
 LOD da casa, pool de poeira). QAs novos `qa_50b_*` verdes;
 FPS/calor/visual final só o iPhone 13 confirma.
+
+## Correção dos prints 00:53 (2026-12-23)
+
+Peças de rosto recuadas e acompanhando o morph de largura/volume
+(não flutuam mais no perfil), pivô do olho aprofundado (sacada
+legível), cabelo escuro com mechas sutis (fim da franja loira em
+bloco e da faixa branca do Josias), poeira da sala fina e quase
+invisível (caixa do bairro + rajada da casa), anéis pretos dos
+pulsos removidos, mão feminina menor, mecha lateral da Marquise
+atrás do ombro (sem pingente marrom solto), barba sem mancha na
+bochecha, gola mais larga/baixa. QA: qa_sofa capturas +
+qa_50b_rostos 19/19. Roteiro intacto.

@@ -2900,13 +2900,15 @@ func _poeira() -> void:
 	# Frente V (fogo/fumaça do mercado + cinzas) sem o fator global
 	# da otimizacao diluir todo mundo na Baixa/Média — medido em
 	# docs/audio.md.
+	# Print 00:53: bolhas brancas enormes dentro da casa — a caixa
+	# do bairro atravessa a sala. Grao fino, quase invisivel.
 	var poeira: GPUParticles3D = _particulas_esfera(self, "Poeira",
-		Vector3(14, 2.2, 2), 170, 6.0, 65.0, Color(0.85, 0.76, 0.62, 0.28),
-		0.035, 5, Vector3(1, -0.08, 0.2), 24.0, 0.25, 0.7, Vector3.ZERO,
-		0.35, 0.9)
+		Vector3(14, 2.2, 2), 70, 6.0, 28.0, Color(0.85, 0.76, 0.62, 0.09),
+		0.011, 5, Vector3(1, -0.08, 0.2), 24.0, 0.25, 0.7, Vector3.ZERO,
+		0.4, 0.8)
 	var mat := poeira.process_material as ParticleProcessMaterial
 	mat.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_BOX
-	mat.emission_box_extents = Vector3(34, 2.4, 16)
+	mat.emission_box_extents = Vector3(34, 1.6, 16)
 
 
 ## Lajes acústicas finas (Frente V): onde o visual já diz a superfície
@@ -5129,14 +5131,14 @@ func _feixes_e_poeira() -> void:
 	Visual.feixe(raiz, Vector3(39.0, 3.1, -5.8), dir_sol, 6.5, 3.6, 0.85)
 	Visual.feixe(raiz, Vector3(35.6, 2.4, -5.8), dir_sol, 5.0, 2.0, 0.6)
 	Visual.feixe(raiz, Vector3(14.0, 5.5, 2.0), dir_sol, 8.0, 3.2, 0.4)
-	_poeira_feixe(raiz, Vector3(-1.2, 1.5, -8.6), Vector3(2.6, 1.3, 1.8), 130)
-	_poeira_feixe(raiz, Vector3(39.5, 1.8, -8.2), Vector3(2.4, 1.6, 2.2), 150)
+	_poeira_feixe(raiz, Vector3(-1.2, 1.5, -8.6), Vector3(2.6, 1.3, 1.8), 55)
+	_poeira_feixe(raiz, Vector3(39.5, 1.8, -8.2), Vector3(2.4, 1.6, 2.2), 65)
 
 
 func _poeira_feixe(pai: Node, pos: Vector3, extents: Vector3, quantidade: int) -> GPUParticles3D:
 	var poeira: GPUParticles3D = _particulas_esfera(pai, "PoeiraFeixe", pos,
-		quantidade, 7.0, 40.0, Color(1.0, 0.88, 0.68, 0.5), 0.02, 5,
-		Vector3(0.4, -0.12, 0.3), 30.0, 0.05, 0.22, Vector3.ZERO, 0.5, 1.3, 0.7)
+		quantidade, 7.0, 40.0, Color(1.0, 0.88, 0.68, 0.16), 0.008, 5,
+		Vector3(0.4, -0.12, 0.3), 30.0, 0.05, 0.22, Vector3.ZERO, 0.5, 1.0, 0.22)
 	poeira.add_to_group("visual_feixe")
 	(((poeira.draw_pass_1 as SphereMesh).material) as StandardMaterial3D).emission = Color(1.0, 0.82, 0.58)
 	var mat := poeira.process_material as ParticleProcessMaterial
