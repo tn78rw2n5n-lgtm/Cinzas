@@ -1,0 +1,6 @@
+[gd_scene load_steps=2 format=3 uid="uid://cinzas_qa_24h_animacao29"]
+
+[ext_resource type="Script" path="res://docs/ferramentas/qa_24h_animacao29.gd" id="1"]
+
+[node name="Qa24hAnimacao27" type="Node3D"]
+script = ExtResource("1")

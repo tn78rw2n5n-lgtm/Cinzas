@@ -1,0 +1,378 @@
+extends Node3D
+## QA onda 22 de animacao (operacao 24h): pecas do rosto
+## enterradas no masculino e flutuando no feminino (landmark
+## z copiado entre assets: superficie do olho M z=0,104 e
+## F z=0,089; sobrancelha M 0,109-0,118 e F 0,070-0,086;
+## boca M 0,116 e F 0,095), oculos do Kaick enterrados
+## (aro z=0,104 contra testa/bochecha 0,107-0,111), barba
+## pintando a garganta nos tipos 2/3/4, costeleta e cabelo
+## longo/lateral dentro da cabeca, borda da calota recolhida
+## expondo a fronteira de zona e gola/bainha serrilhadas.
+## Capturas: xvfb-run godot --rendering-driver opengl3 \
+##   --path . res://docs/ferramentas/qa_24h_animacao22.tscn \
+##   -- --captura
+const Personagem := preload("res://scripts/personagem.gd")
+
+var _pass: int = 0
+var _fail: int = 0
+var _captura: bool = false
+var _cam: Camera3D
+var _p: Node3D
+
+
+func _ok(cond: bool, nome: String, detalhe: String = "") -> void:
+	if cond:
+		_pass += 1
+		print("PASS ", nome, " ", detalhe)
+	else:
+		_fail += 1
+		print("FAIL ", nome, " ", detalhe)
+
+
+func _frames(n: int) -> void:
+	for i: int in n:
+		await get_tree().process_frame
+
+
+func _montar_cena() -> void:
+	_cam = Camera3D.new()
+	_cam.fov = 42.0
+	add_child(_cam)
+	var sol := DirectionalLight3D.new()
+	sol.rotation_degrees = Vector3(-32, -28, 0)
+	sol.light_energy = 1.1
+	sol.shadow_enabled = true
+	add_child(sol)
+	var amb := WorldEnvironment.new()
+	var env := Environment.new()
+	env.background_mode = Environment.BG_COLOR
+	env.background_color = Color(0.82, 0.78, 0.71)
+	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
+	env.ambient_light_color = Color(0.86, 0.81, 0.74)
+	env.ambient_light_energy = 0.9
+	env.tonemap_mode = Environment.TONE_MAPPER_ACES
+	amb.environment = env
+	add_child(amb)
+	var chao := MeshInstance3D.new()
+	var plano := PlaneMesh.new()
+	plano.size = Vector2(30, 30)
+	chao.mesh = plano
+	var mat_chao := StandardMaterial3D.new()
+	mat_chao.albedo_color = Color(0.62, 0.55, 0.47)
+	chao.material_override = mat_chao
+	add_child(chao)
+	_p = Personagem.new()
+	add_child(_p)
+	_p.call("montar", {"identidade": "marley", "altura": 1.9,
+		"cavanhaque": true, "idade": 0.12, "lod": "perto"})
+	_p.set("gestos_idle", false)
+
+
+func _ready() -> void:
+	_captura = "--captura" in OS.get_cmdline_user_args() \
+		or "--so-captura" in OS.get_cmdline_user_args()
+	_montar_cena()
+	await _frames(5)
+	if "--so-captura" not in OS.get_cmdline_user_args():
+		await _testar_pecas()
+	if _captura:
+		await _capturas()
+	print("QA_24H_ANIMACAO22 pass=%d fail=%d" % [_pass, _fail])
+	get_tree().quit(0 if _fail == 0 else 1)
+
+
+
+func _peca(quem: Node3D, nome: String) -> MeshInstance3D:
+	return quem.find_child(nome, true, false) as MeshInstance3D
+
+
+# Frente (z max) da peca no espaco do corpo, somando os pais
+# ate a raiz do personagem e normalizando pela escala
+# (altura/1,9): comparavel com a superficie medida no asset.
+func _frente(quem: Node3D, nome: String, escala: float) -> float:
+	var peca: MeshInstance3D = _peca(quem, nome)
+	var z: float = (peca.mesh as SphereMesh).radius * peca.scale.z \
+		+ 0.01 * escala
+	var no: Node = peca
+	while no != null and no.name != "AnexoCabeca":
+		if no is Node3D:
+			z += (no as Node3D).position.z
+		no = no.get_parent()
+	return z / escala
+
+
+func _centro_z(quem: Node3D, nome: String, escala: float) -> float:
+	var peca: MeshInstance3D = _peca(quem, nome)
+	var z: float = 0.01 * escala
+	var no: Node = peca
+	while no != null and no.name != "AnexoCabeca":
+		if no is Node3D:
+			z += (no as Node3D).position.z
+		no = no.get_parent()
+	return z / escala
+
+
+func _montar_extra(id: String, altura: float) -> Node3D:
+	var pp: Node3D = Personagem.new()
+	add_child(pp)
+	pp.call("montar", {"identidade": id, "altura": altura,
+		"feminino": id == "marquise", "idade": 0.3, "lod": "perto"})
+	pp.set("gestos_idle", false)
+	return pp
+
+
+# Superficies medidas no asset (projecao dos triangulos):
+# olho M 0,104 / F 0,089; palpebra (y+9mm) M ~0,106 / F ~0,089;
+# sobrancelha M 0,109-0,118 / F 0,070-0,086; boca M 0,116 /
+# F 0,095. Antes: iris M 0,1034 enterrada, F 0,0984 flutuando
+# 9mm; fio M 0,107 enterrado, F 0,101 flutuando 15-31mm;
+# labio M 0,109 enterrado 7mm, F 0,102 flutuando.
+func _testar_rosto(quem: Node3D, rotulo: String, escala: float,
+		surf_olho: float, surf_sob: float, surf_boca: float) -> void:
+	var iris: float = _frente(quem, "Iris", escala)
+	print(rotulo, " iris_frente=%.4f surf=%.3f" % [iris, surf_olho])
+	_ok(iris > surf_olho + 0.001 and iris < surf_olho + 0.006,
+		rotulo + " iris na superficie (nem enterrada nem flutuando)",
+		"frente=%.4f surf=%.3f" % [iris, surf_olho])
+	var palpebra: float = _frente(quem, "Palpebra", escala)
+	_ok(palpebra > surf_olho + 0.001
+			and palpebra < surf_olho + 0.009,
+		rotulo + " palpebra a frente do globo, colada",
+		"frente=%.4f" % palpebra)
+	var cilios: float = _frente(quem, "Cilios", escala)
+	_ok(cilios > surf_olho + 0.001 and cilios < surf_olho + 0.010,
+		rotulo + " cilios na borda, colados",
+		"frente=%.4f" % cilios)
+	var fio: float = _frente(quem, "Fio1", escala)
+	print(rotulo, " fio_frente=%.4f surf_sob=%.3f" % [fio, surf_sob])
+	_ok(fio > surf_sob - 0.002 and fio < surf_sob + 0.005,
+		rotulo + " sobrancelha sobre a testa (nao risquinho nem flutuante)",
+		"frente=%.4f surf=%.3f" % [fio, surf_sob])
+	var labio: float = _frente(quem, "LabioSuperior", escala)
+	# Retomada: fio com volume (fino lia pontinhos na testa) e
+	# labio com altura de peca, nao lamina.
+	var fio_no: MeshInstance3D = _peca(quem, "Fio1")
+	_ok(fio_no.scale.z >= 0.28 and fio_no.scale.y >= 0.25,
+		rotulo + " sobrancelha com volume",
+		"escala=%s" % str(fio_no.scale))
+	var labio_no: MeshInstance3D = _peca(quem, "LabioSuperior")
+	_ok(labio_no.scale.y >= 0.20,
+		rotulo + " labio superior com volume",
+		"escala_y=%.3f" % labio_no.scale.y)
+	var linha: float = _frente(quem, "LinhaBoca", escala)
+	print(rotulo, " labio_frente=%.4f linha=%.4f surf=%.3f"
+		% [labio, linha, surf_boca])
+	_ok(labio > surf_boca - 0.004 and labio < surf_boca + 0.004,
+		rotulo + " labio superior na superficie",
+		"frente=%.4f surf=%.3f" % [labio, surf_boca])
+	_ok(linha > surf_boca - 0.004 and linha < surf_boca + 0.004,
+		rotulo + " linha da boca na superficie",
+		"frente=%.4f" % linha)
+
+
+func _testar_pecas() -> void:
+	# Marley ja montado em _montar_cena (altura 1,9, escala 1).
+	_testar_rosto(_p, "marley(M)", 1.0, 0.104, 0.114, 0.116)
+	var mq: Node3D = _montar_extra("marquise", 1.9)
+	await _frames(3)
+	_testar_rosto(mq, "marquise(F)", 1.0, 0.089, 0.070, 0.095)
+	# Cabelo lateral/longo fora da cabeca: lado x max da cabeca
+	# F e 0,105-0,115; antes a mecha morava em x=0,0735 (dentro)
+	# e a de tras em z=-0,080 (nuca z=-0,125).
+	var lado: MeshInstance3D = _peca(mq, "CabeloLado1_0")
+	_ok(lado != null and lado.position.x > 0.085,
+		"marquise mecha lateral fora da bochecha",
+		"x=%.4f" % (lado.position.x if lado != null else 0.0))
+	var longo: MeshInstance3D = _peca(mq, "CabeloLongo0")
+	_ok(longo != null and longo.position.z < -0.095,
+		"marquise cabelo longo atras da nuca, nao dentro",
+		"z=%.4f" % (longo.position.z if longo != null else 0.0))
+	var fio_mq: MeshInstance3D = _peca(mq, "Fio1")
+	_ok(fio_mq.scale.y >= 0.32,
+		"marquise sobrancelha com altura real (onda22)",
+		"escala_y=%.3f" % fio_mq.scale.y)
+	var cor_fio: Color = (fio_mq.material_override as StandardMaterial3D).albedo_color
+	_ok(cor_fio.get_luminance() < 0.12,
+		"marquise sobrancelha escura o bastante (onda22)",
+		"lum=%.3f" % cor_fio.get_luminance())
+	_ok(lado.scale.x >= 0.55 and lado.position.x > 0.095,
+		"marquise mecha lateral larga e fora (onda22)",
+		"x=%.4f escala_x=%.2f" % [lado.position.x, lado.scale.x])
+	var iris_mq: MeshInstance3D = _peca(mq, "Iris")
+	_ok((iris_mq.mesh as SphereMesh).radius >= 0.0062,
+		"iris com diametro legivel (onda22)",
+		"r=%.4f" % (iris_mq.mesh as SphereMesh).radius)
+	mq.queue_free()
+	await _frames(2)
+	# Kaick: aro do oculos a frente da testa/bochecha
+	# (superficie 0,107-0,111 no topo/base do aro) e aro
+	# menor que o rosto (antes raio 24,5mm, topo enterrado).
+	var kk: Node3D = _montar_extra("kaick", 1.75)
+	await _frames(3)
+	var esc_k: float = 1.75 / 1.9
+	var aro: MeshInstance3D = _peca(kk, "OculosAro1")
+	var aro_z: float = _centro_z(kk, "OculosAro1", esc_k)
+	print("kaick aro_z=%.4f raio=%.4f"
+		% [aro_z, (aro.mesh as TorusMesh).outer_radius / esc_k])
+	_ok(aro_z > 0.108 and aro_z < 0.122,
+		"kaick aro do oculos a frente do rosto",
+		"z=%.4f" % aro_z)
+	_ok((aro.mesh as TorusMesh).outer_radius / esc_k < 0.0225,
+		"kaick aro proporcional ao rosto",
+		"raio=%.4f" % ((aro.mesh as TorusMesh).outer_radius / esc_k))
+	# Costeleta na superficie lateral (x max da cabeca M
+	# 0,092-0,103 na faixa; antes x=0,0545, dentro da cabeca).
+	var cost: MeshInstance3D = _peca(kk, "CosteletaD")
+	_ok(cost != null and cost.position.x / esc_k > 0.080,
+		"costeleta na lateral da cabeca, nao enterrada",
+		"x=%.4f" % (cost.position.x / esc_k if cost != null else 0.0))
+	_ok(cost != null and cost.scale.x >= 0.15 and cost.scale.z >= 0.30,
+		"costeleta e faixa, nao risco vertical",
+		"escala=%s" % (str(cost.scale) if cost != null else "null"))
+	_ok(cost.position.z / esc_k < 0.002,
+		"costeleta recuada p/ frente da orelha (onda22)",
+		"z=%.4f" % (cost.position.z / esc_k))
+	_ok(cost.scale.z >= 0.40,
+		"costeleta faixa larga frente-tras (onda22)",
+		"escala=%s" % str(cost.scale))
+	kk.queue_free()
+	await _frames(2)
+	# Shader: garganta nos tipos 2/3/4, gola estendida e
+	# bainha limpa da camisa.
+	var corpo: MeshInstance3D = _peca(_p, "Corpo")
+	var codigo: String = (corpo.material_override as ShaderMaterial).shader.code
+	_ok("garganta21" in codigo,
+		"barba tipos 2/3/4 nao pinta a garganta")
+	_ok("gola21" in codigo,
+		"gola fecha a estrela de pele no peito/ombro")
+	_ok("bainha21" in codigo,
+		"bainha da camisa sem dente de serra de zona")
+	# Onda 22: forma da barba (bigode taper/cavanhaque elipse),
+	# gola do ombro e bainha que nao le cinto.
+	_ok("barba22" in codigo, "barba com forma taper/elipse (onda22)")
+	_ok("gola22" in codigo, "gola fecha topo do ombro (onda22)")
+	_ok("bainha22" in codigo, "bainha estreita, nao cinto (onda22)")
+	# Calota: borda nao recolhe 15mm p/ dentro da cabeca
+	# (expoe a fronteira de zona cabelo/pele em zigzag).
+	var cap: MeshInstance3D = _peca(_p, "CabeloCap")
+	var arr: Array = (cap.mesh as ArrayMesh).surface_get_arrays(0)
+	var verts: PackedVector3Array = arr[Mesh.ARRAY_VERTEX]
+	var max_x: float = 0.0
+	var min_y_lado: float = 9.0
+	for v: Vector3 in verts:
+		max_x = maxf(max_x, absf(v.x))
+		if absf(v.x) > 0.085:
+			min_y_lado = minf(min_y_lado, v.y + 1.54)
+	print("cap max_x=%.4f min_y_lado=%.4f verts=%d"
+		% [max_x, min_y_lado, verts.size()])
+	_ok(max_x > 0.100,
+		"calota cobre a lateral da cabeca (sem recolher)",
+		"max_x=%.4f" % max_x)
+	_ok(min_y_lado < 1.80,
+		"calota desce cobrindo a fronteira de zona na lateral",
+		"min_y=%.4f" % min_y_lado)
+
+
+func _capturas() -> void:
+	var dir: String = OS.get_environment("HOME") \
+		+ "/workspace/cinzas-capturas-24h-animacao22"
+	DirAccess.make_dir_recursive_absolute(dir)
+	_p.call("definir_movimento", Vector2.ZERO)
+	_p.position = Vector3.ZERO
+	await _frames(40)
+	var elenco: Array = [["marley", -1.8], ["amaric", -0.9],
+		["marquise", 0.0], ["josias", 0.9], ["kaick", 1.8]]
+	var extras: Array = []
+	for item: Array in elenco:
+		var pp: Node3D = Personagem.new()
+		pp.position = Vector3(float(item[1]), 0, 0)
+		add_child(pp)
+		pp.call("montar", {"identidade": str(item[0]),
+			"altura": 1.68 if str(item[0]) == "marquise" else 1.82,
+			"feminino": str(item[0]) == "marquise",
+			"idade": 0.55 if str(item[0]) == "josias" else 0.3,
+			"lod": "perto"})
+		pp.set("gestos_idle", false)
+		extras.append(pp)
+	_p.visible = false
+	await _frames(25)
+	for pp_f: Node3D in extras:
+		pp_f.set("_gesto", 0)
+		pp_f.set("_proximo_gesto", 99.0)
+		pp_f.set("_piscar_t", 99.0)
+	await _frames(10)
+	_cam.position = Vector3(0, 1.45, 4.4)
+	_cam.look_at(Vector3(0, 1.05, 0))
+	await _frames(4)
+	_salvar(dir + "/elenco22.png")
+	for k: int in elenco.size():
+		var pp2: Node3D = extras[k]
+		var x: float = float(elenco[k][1])
+		_cam.position = Vector3(x, 1.66, 0.72)
+		_cam.look_at(Vector3(x, 1.60, 0))
+		await _frames(4)
+		_salvar(dir + "/rosto_" + str(elenco[k][0]) + ".png")
+		pp2.rotation.y = -PI * 0.5
+		await _frames(4)
+		_salvar(dir + "/perfil_" + str(elenco[k][0]) + ".png")
+		pp2.rotation.y = PI * 0.3
+		await _frames(4)
+		_salvar(dir + "/tresquartos_" + str(elenco[k][0]) + ".png")
+		pp2.rotation.y = 0.0
+	for pp3: Node3D in extras:
+		pp3.visible = false
+	_p.visible = true
+	_p.set("_piscar_t", 99.0)
+	# Aceno (braco levantado + dedo): a folha da coxa aparecia
+	# aqui; corpo inteiro p/ ver calca e mao no mesmo quadro.
+	var dur_a: float = float((_p.call("info_animacao",
+		"acenar_cumprimento") as Dictionary).get("dur", 1.0))
+	_p.call("tocar_animacao", "acenar_cumprimento", -1.0, 0.55)
+	for k2: int in 16:
+		_p.set("_anim_t", dur_a * 0.55)
+		_p.set("_anim_peso", 1.0)
+		_p.set("_cross_t", 1.0)
+		await get_tree().process_frame
+	_cam.position = Vector3(0.3, 1.25, 3.2)
+	_cam.look_at(Vector3(0, 0.95, 0))
+	await _frames(3)
+	_salvar(dir + "/aceno_corpo_inteiro.png")
+	_p.call("parar_animacao")
+	await _frames(35)
+	_cam.position = Vector3(0.35, 1.02, 1.35)
+	_cam.look_at(Vector3(0, 0.90, 0))
+	await _frames(4)
+	_salvar(dir + "/maos_idle.png")
+	for nome_a: String in ["mexer_celular", "olhar_fotografia",
+			"segurar_xicara_janela", "bater_palmas"]:
+		var dur: float = float((_p.call("info_animacao", nome_a)
+			as Dictionary).get("dur", 1.0))
+		_p.call("tocar_animacao", nome_a, -1.0, 0.55)
+		for k3: int in 16:
+			_p.set("_anim_t", dur * 0.55)
+			_p.set("_anim_peso", 1.0)
+			_p.set("_cross_t", 1.0)
+			await get_tree().process_frame
+		_cam.position = Vector3(0, 1.42, 1.25)
+		_cam.look_at(Vector3(0, 1.18, 0))
+		await _frames(3)
+		_salvar(dir + "/maos_" + nome_a + ".png")
+	_p.call("parar_animacao")
+	await _frames(35)
+	_p.set("_gesto", 1)
+	_p.set("_gesto_t", 1.1)
+	_p.set("_gesto_dur", 2.6)
+	_p.set("_gesto_saindo", false)
+	await _frames(20)
+	_cam.position = Vector3(0, 1.35, 3.1)
+	_cam.look_at(Vector3(0, 1.05, 0))
+	await _frames(3)
+	_salvar(dir + "/gesto_coceira.png")
+	_p.set("_gesto", 0)
+	await _frames(30)
+	print("capturas em ", dir)
+
+
+func _salvar(caminho: String) -> void:
+	var img: Image = get_viewport().get_texture().get_image()
+	img.save_png(caminho)

@@ -1,0 +1,6 @@
+[gd_scene load_steps=2 format=3 uid="uid://cinzas_qa_24h_sistemas18"]
+
+[ext_resource type="Script" path="res://docs/ferramentas/qa_24h_sistemas18.gd" id="1"]
+
+[node name="Qa24hSistemas18" type="Node"]
+script = ExtResource("1")

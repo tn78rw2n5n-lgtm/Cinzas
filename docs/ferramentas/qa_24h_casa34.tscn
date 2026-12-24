@@ -1,0 +1,6 @@
+[gd_scene load_steps=2 format=3 uid="uid://qa34casa0001"]
+
+[ext_resource type="Script" path="res://docs/ferramentas/qa_24h_casa34.gd" id="1"]
+
+[node name="QA34" type="Node3D"]
+script = ExtResource("1")
