@@ -1,0 +1,28 @@
+{
+  "triangulos": 6484,
+  "altura_m": 1.9,
+  "ossos": 17,
+  "vertices": 3685,
+  "mapas": {
+    "Marley": [
+      256,
+      256
+    ],
+    "Bracos": [
+      128,
+      128
+    ],
+    "Ondas": [
+      256,
+      256
+    ],
+    "Tecido.png": [
+      512,
+      512
+    ]
+  },
+  "triangulos_glb": 6484,
+  "reabertura_blender": "4.5.7 LTS",
+  "triangulos_reimportados": 6484,
+  "texturas_reimportadas": 4
+}

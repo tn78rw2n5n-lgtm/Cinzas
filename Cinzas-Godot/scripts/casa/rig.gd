@@ -1,0 +1,94 @@
+## Espaço anatômico do ator em metros com a frente em -Z e o chão em Y=0.
+extends RefCounted
+var actor: Node3D
+var sk: Skeleton3D
+var head: MeshInstance3D
+var suffix: String
+var original = {}
+var eyes = -1
+var mouth = -1
+var joy = -1
+
+func _init(who):
+    actor = load("res://assets/casa/"+who+".scn").instantiate()
+    sk = actor.get_node("Skeleton3D")
+    suffix = sk.get_bone_name(0).trim_prefix("Root")
+    sk.reset_bone_poses()
+    var up = (bind("Hips").origin-bind("Root").origin).normalized()
+    var right = (bind("RightArm").origin-bind("LeftArm").origin).normalized()
+    actor.basis = Basis(right,up,right.cross(up)).orthonormalized().inverse()*actor.basis
+    actor.position -= bind("Root").origin
+    for i in sk.get_bone_count():
+        original[sk.get_bone_name(i).trim_suffix(suffix)] = actor.transform * sk.transform * sk.get_bone_global_rest(i)
+    for node in actor.find_children("*","MeshInstance3D",true,false):
+        if node.name.begins_with("Celular"): node.hide()
+        if node.skin!=null:
+            node.custom_aabb = AABB(Vector3(-155.,-142.,-250.),Vector3(310.,284.,325.))
+        if node.get_blend_shape_count()>0:
+            for k in node.get_blend_shape_count(): node.set_blend_shape_value(k,0.)
+            if node.find_blend_shape_by_name("Pálpebras")>=0:
+                head = node
+                eyes = node.find_blend_shape_by_name("Pálpebras")
+                mouth = node.find_blend_shape_by_name("Conversa")
+                joy = node.find_blend_shape_by_name("Sorriso")
+
+func bone(key):
+    return sk.find_bone(key+suffix)
+func bind(key):
+    return actor.transform * sk.transform * sk.get_bone_global_rest(bone(key))
+func point(key):
+    return original[key].origin
+func world(key):
+    return actor.transform * sk.transform * sk.get_bone_global_pose(bone(key))
+func at(key):
+    return world(key).origin
+func parent(key):
+    return actor.transform * sk.transform * sk.get_bone_global_pose(sk.get_bone_parent(bone(key)))
+func turn(key, orientation):
+    var local = parent(key).basis.orthonormalized().inverse()*orientation
+    sk.set_bone_pose_rotation(bone(key),local.orthonormalized().get_rotation_quaternion())
+func offset(key, angles):
+    turn(key,Basis.from_euler(angles)*original[key].basis.orthonormalized())
+func hips(target):
+    sk.set_bone_pose_position(bone("Hips"),parent("Hips").affine_inverse()*target)
+func aim(key, child, direction):
+    var base = world(key).basis.orthonormalized()
+    var change = Quaternion((at(child)-at(key)).normalized(),direction.normalized())
+    turn(key,Basis(change)*base)
+func solve(first, mid, tip, goal, pole):
+    # Triângulo de comprimentos fixos. O polo mantém o joelho ou cotovelo
+    # no mesmo plano de flexão, inclusive junto ao limite de extensão.
+    var a = point(mid).distance_to(point(first))
+    var b = point(tip).distance_to(point(mid))
+    var ray = goal-at(first)
+    var dist = clampf(ray.length(),absf(a-b)+.01,a+b-.0015)
+    var axis = ray.normalized()
+    var along = (a*a-b*b+dist*dist)/(2.*dist)
+    var bend = sqrt(maxf(0.,a*a-along*along))
+    var next = axis*along + pole.slide(axis).normalized()*bend
+    aim(first,mid,next)
+    aim(mid,tip,axis*dist-next)
+func palm(side, line, thumb, curl):
+    var key = side+"Hand"
+    var dir = line.normalized()
+    aim(key,key+"Middle1",dir)
+    var span = (at(key+"Index1")-at(key+"Pinky1")).slide(dir).normalized()
+    var angle = span.signed_angle_to(thumb.slide(dir).normalized(),dir)
+    turn(key,Basis(dir,angle)*world(key).basis.orthonormalized())
+    var local_axis = (point(key+"Index1")-point(key+"Pinky1")).normalized()
+    var sign_side = -1. if side=="Left" else 1.
+    for f in ["Index","Middle","Ring","Pinky"]:
+        for j in [1,2,3]:
+            var id = key+f+str(j)
+            var k = bone(id)
+            if k<0: continue
+            var axis = (original[id].basis.inverse()*local_axis).normalized()
+            var angle_digit = [.0,.66,.95,.56][j]*sign_side*curl
+            var initial = sk.get_bone_rest(k).basis.get_rotation_quaternion()
+            sk.set_bone_pose_rotation(k,(initial*Quaternion(axis,angle_digit)).normalized())
+func face(blink, talk, smile=0.):
+    if head:
+        head.set_blend_shape_value(eyes,clampf(blink,0.,1.))
+        if mouth>=0: head.set_blend_shape_value(mouth,clampf(talk,0.,1.))
+        if joy>=0: head.set_blend_shape_value(joy,clampf(smile,0.,1.))
+

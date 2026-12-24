@@ -1,0 +1,4 @@
+[gd_scene load_steps=2 format=3 uid="uid://cinzas_qa_anim_real"]
+[ext_resource type="Script" path="res://docs/ferramentas/qa_animacao_real.gd" id="1"]
+[node name="QaAnimacaoReal" type="Node3D"]
+script = ExtResource("1")

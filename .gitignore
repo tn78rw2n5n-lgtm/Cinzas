@@ -1,0 +1,31 @@
+# Instalações, perfis e saves locais
+/.tools/
+/.godot-local/
+/.agents/
+/.aws/
+/.codex/
+.env
+.env.*
+!.env.example
+
+# Godot
+.godot/
+.mono/
+export_credentials.cfg
+
+# Unity, incluindo os protótipos arquivados
+**/UnityPrototype/Library/
+**/UnityPrototype/Temp/
+**/UnityPrototype/Obj/
+**/UnityPrototype/Logs/
+**/UnityPrototype/UserSettings/
+**/UnityPrototype/Builds/
+
+# Backups automáticos, caches e registros de execução
+*.blend[0-9]*
+*.blend@
+__pycache__/
+*.py[cod]
+*.log
+.DS_Store
+Thumbs.db

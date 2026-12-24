@@ -1,0 +1,4 @@
+[gd_scene load_steps=2 format=3 uid="uid://cinzas_qa_24h_rostos"]
+[ext_resource type="Script" path="res://docs/ferramentas/qa_24h_rostos.gd" id="1"]
+[node name="Qa24hRostos" type="Node3D"]
+script = ExtResource("1")

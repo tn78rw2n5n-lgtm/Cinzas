@@ -1,0 +1,79 @@
+[gd_scene load_steps=8 format=3]
+
+[sub_resource type="StandardMaterial3D" id="MaterialCorpo"]
+albedo_color = Color(0.72, 0.66, 0.56, 1)
+roughness = 0.82
+
+[sub_resource type="StandardMaterial3D" id="MaterialPortas"]
+albedo_color = Color(0.72, 0.65, 0.54, 1)
+roughness = 0.76
+
+[sub_resource type="StandardMaterial3D" id="MaterialMetal"]
+albedo_color = Color(0.6, 0.58, 0.5, 1)
+metallic = 0.42
+roughness = 0.38
+
+[sub_resource type="BoxMesh" id="CorpoMesh"]
+size = Vector3(0.55, 0.95, 1.84)
+
+[sub_resource type="BoxMesh" id="PortaMesh"]
+size = Vector3(0.025, 0.85, 0.54)
+
+[sub_resource type="CylinderMesh" id="PuxadorMesh"]
+top_radius = 0.012
+bottom_radius = 0.012
+height = 0.14
+radial_segments = 8
+
+[sub_resource type="BoxShape3D" id="CorpoCollision"]
+size = Vector3(0.55, 0.95, 1.84)
+
+[node name="ArmarioCozinha" type="Node3D"]
+
+[node name="ColisaoArmario" type="StaticBody3D" parent="."]
+position = Vector3(4.05, 2.05, -13.78)
+
+[node name="Forma" type="CollisionShape3D" parent="ColisaoArmario"]
+shape = SubResource("CorpoCollision")
+
+[node name="Corpo" type="MeshInstance3D" parent="."]
+position = Vector3(4.05, 2.05, -13.78)
+mesh = SubResource("CorpoMesh")
+surface_material_override/0 = SubResource("MaterialCorpo")
+
+[node name="Portas" type="Node3D" parent="."]
+
+[node name="PortaEsquerda" type="MeshInstance3D" parent="Portas"]
+position = Vector3(3.765, 2.05, -14.38)
+mesh = SubResource("PortaMesh")
+surface_material_override/0 = SubResource("MaterialPortas")
+
+[node name="PortaCentral" type="MeshInstance3D" parent="Portas"]
+position = Vector3(3.765, 2.05, -13.78)
+mesh = SubResource("PortaMesh")
+surface_material_override/0 = SubResource("MaterialPortas")
+
+[node name="PortaDireita" type="MeshInstance3D" parent="Portas"]
+position = Vector3(3.765, 2.05, -13.18)
+mesh = SubResource("PortaMesh")
+surface_material_override/0 = SubResource("MaterialPortas")
+
+[node name="Puxadores" type="Node3D" parent="."]
+
+[node name="PuxadorEsquerdo" type="MeshInstance3D" parent="Puxadores"]
+position = Vector3(3.74, 1.72, -14.38)
+rotation_degrees = Vector3(90, 0, 0)
+mesh = SubResource("PuxadorMesh")
+surface_material_override/0 = SubResource("MaterialMetal")
+
+[node name="PuxadorCentral" type="MeshInstance3D" parent="Puxadores"]
+position = Vector3(3.74, 1.72, -13.78)
+rotation_degrees = Vector3(90, 0, 0)
+mesh = SubResource("PuxadorMesh")
+surface_material_override/0 = SubResource("MaterialMetal")
+
+[node name="PuxadorDireito" type="MeshInstance3D" parent="Puxadores"]
+position = Vector3(3.74, 1.72, -13.18)
+rotation_degrees = Vector3(90, 0, 0)
+mesh = SubResource("PuxadorMesh")
+surface_material_override/0 = SubResource("MaterialMetal")

@@ -1,0 +1,83 @@
+[gd_scene load_steps=7 format=3]
+
+[sub_resource type="StandardMaterial3D" id="TecidoVinho"]
+albedo_color = Color(0.4, 0.24, 0.22, 1)
+roughness = 0.98
+
+[sub_resource type="StandardMaterial3D" id="BordaTerracota"]
+albedo_color = Color(0.55, 0.38, 0.29, 1)
+roughness = 0.99
+
+[sub_resource type="StandardMaterial3D" id="FioClaro"]
+albedo_color = Color(0.76, 0.64, 0.52, 1)
+roughness = 1.0
+
+[sub_resource type="BoxMesh" id="TapeteMesh"]
+size = Vector3(2.6, 0.03, 1.8)
+
+[sub_resource type="BoxMesh" id="FaixaLongaMesh"]
+size = Vector3(2.34, 0.008, 0.055)
+
+[sub_resource type="BoxMesh" id="FaixaCurtaMesh"]
+size = Vector3(0.055, 0.008, 1.43)
+
+[node name="TapeteSala" type="Node3D"]
+
+[node name="Base" type="MeshInstance3D" parent="."]
+position = Vector3(0, 0.09, 0)
+mesh = SubResource("TapeteMesh")
+surface_material_override/0 = SubResource("TecidoVinho")
+
+[node name="BordaSuperior" type="MeshInstance3D" parent="."]
+position = Vector3(0, 0.108, -0.7425)
+mesh = SubResource("FaixaLongaMesh")
+surface_material_override/0 = SubResource("BordaTerracota")
+
+[node name="BordaInferior" type="MeshInstance3D" parent="."]
+position = Vector3(0, 0.108, 0.7425)
+mesh = SubResource("FaixaLongaMesh")
+surface_material_override/0 = SubResource("BordaTerracota")
+
+[node name="BordaEsquerda" type="MeshInstance3D" parent="."]
+position = Vector3(-1.1425, 0.108, 0)
+mesh = SubResource("FaixaCurtaMesh")
+surface_material_override/0 = SubResource("BordaTerracota")
+
+[node name="BordaDireita" type="MeshInstance3D" parent="."]
+position = Vector3(1.1425, 0.108, 0)
+mesh = SubResource("FaixaCurtaMesh")
+surface_material_override/0 = SubResource("BordaTerracota")
+
+[node name="TramaCentral" type="Node3D" parent="."]
+
+[node name="FioCentral1" type="MeshInstance3D" parent="TramaCentral"]
+position = Vector3(0, 0.109, 0)
+mesh = SubResource("FaixaLongaMesh")
+scale = Vector3(0.72, 0.45, 0.12)
+surface_material_override/0 = SubResource("FioClaro")
+
+[node name="FioCentral2" type="MeshInstance3D" parent="TramaCentral"]
+position = Vector3(0, 0.109, 0.16)
+mesh = SubResource("FaixaLongaMesh")
+scale = Vector3(0.72, 0.45, 0.12)
+surface_material_override/0 = SubResource("FioClaro")
+
+[node name="FioCentral3" type="MeshInstance3D" parent="TramaCentral"]
+position = Vector3(0, 0.109, -0.16)
+mesh = SubResource("FaixaLongaMesh")
+scale = Vector3(0.72, 0.45, 0.12)
+surface_material_override/0 = SubResource("FioClaro")
+
+[node name="Franja" type="Node3D" parent="."]
+
+[node name="FioPontaEsquerda" type="MeshInstance3D" parent="Franja"]
+position = Vector3(-1.32, 0.09, 0)
+mesh = SubResource("FaixaCurtaMesh")
+scale = Vector3(0.08, 0.35, 0.9)
+surface_material_override/0 = SubResource("FioClaro")
+
+[node name="FioPontaDireita" type="MeshInstance3D" parent="Franja"]
+position = Vector3(1.32, 0.09, 0)
+mesh = SubResource("FaixaCurtaMesh")
+scale = Vector3(0.08, 0.35, 0.9)
+surface_material_override/0 = SubResource("FioClaro")

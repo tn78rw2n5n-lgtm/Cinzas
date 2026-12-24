@@ -1,0 +1,109 @@
+{
+  "blend": {
+    "altura_m": 1.9,
+    "triangulos": 3947,
+    "ossos": 54,
+    "mapas_incorporados": 19,
+    "deslocamento_mao_m_teste": 0.1914,
+    "amostras_rosto": 107,
+    "erro_simetria_max_mm": 0.000152,
+    "malhas": {
+      "npc_csl_pants_00m_lod0": {
+        "triangulos": 724,
+        "vertices": 1790,
+        "ilhas_uv": 6,
+        "controles": 7
+      },
+      "npc_csl_shoe_01_lod0": {
+        "triangulos": 256,
+        "vertices": 532,
+        "ilhas_uv": 1,
+        "controles": 3
+      },
+      "npc_csl_tshirt_00m_lod0": {
+        "triangulos": 600,
+        "vertices": 1562,
+        "ilhas_uv": 8,
+        "controles": 7
+      },
+      "npc_haircut_a_01_lod1": {
+        "triangulos": 377,
+        "vertices": 402,
+        "ilhas_uv": 12,
+        "controles": 3
+      },
+      "npc_hairfacial_b_01_lod2": {
+        "triangulos": 56,
+        "vertices": 85,
+        "ilhas_uv": 6,
+        "controles": 2
+      },
+      "npc_hmn_01m_arms2_lod0": {
+        "triangulos": 1124,
+        "vertices": 566,
+        "ilhas_uv": 2,
+        "controles": 5
+      },
+      "npc_hmn_01m_head2_lod0": {
+        "triangulos": 810,
+        "vertices": 2186,
+        "ilhas_uv": 3,
+        "controles": 38
+      }
+    }
+  },
+  "glb": {
+    "altura_m": 1.900001,
+    "triangulos": 3947,
+    "ossos": 54,
+    "mapas_incorporados": 19,
+    "deslocamento_mao_m_teste": 0.1914,
+    "amostras_rosto": 107,
+    "erro_simetria_max_mm": 0.000304,
+    "malhas": {
+      "npc_csl_pants_00m_lod0": {
+        "triangulos": 724,
+        "vertices": 1790,
+        "ilhas_uv": 6,
+        "controles": 7
+      },
+      "npc_csl_shoe_01_lod0": {
+        "triangulos": 256,
+        "vertices": 532,
+        "ilhas_uv": 1,
+        "controles": 3
+      },
+      "npc_csl_tshirt_00m_lod0": {
+        "triangulos": 600,
+        "vertices": 1562,
+        "ilhas_uv": 8,
+        "controles": 7
+      },
+      "npc_haircut_a_01_lod1": {
+        "triangulos": 377,
+        "vertices": 500,
+        "ilhas_uv": 12,
+        "controles": 3
+      },
+      "npc_hairfacial_b_01_lod2": {
+        "triangulos": 56,
+        "vertices": 95,
+        "ilhas_uv": 6,
+        "controles": 2
+      },
+      "npc_hmn_01m_arms2_lod0": {
+        "triangulos": 1124,
+        "vertices": 736,
+        "ilhas_uv": 2,
+        "controles": 5
+      },
+      "npc_hmn_01m_head2_lod0": {
+        "triangulos": 810,
+        "vertices": 2186,
+        "ilhas_uv": 3,
+        "controles": 38
+      }
+    }
+  },
+  "controles_preservados": 65
+}

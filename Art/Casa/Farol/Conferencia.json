@@ -1,0 +1,15 @@
+{
+  "blend": {
+    "malhas": 8,
+    "triangulos": 3842,
+    "altura_cm": 35.5,
+    "largura_cm": 15.44
+  },
+  "glb": {
+    "malhas": 8,
+    "triangulos": 3842,
+    "altura_cm": 35.5,
+    "largura_cm": 15.44
+  },
+  "texturas_embutidas": 6
+}

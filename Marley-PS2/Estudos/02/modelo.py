@@ -1,0 +1,298 @@
+"""Marley PS2. Original low-poly construction for Blender 4.5.
+Coordinates throughout the pattern are lateral, anterior, up, in millimetres.
+"""
+from pathlib import Path
+import bpy,sys,math,random,json
+from math import sin,cos,pi,exp,sqrt,atan2
+from mathutils import Vector as V,Quaternion
+base=Path(__file__).resolve().parents[1];sys.path.insert(0,str(base/'Fonte'))
+import pintura
+bpy.ops.wm.read_factory_settings(use_empty=True)
+sc=bpy.context.scene
+def xyz(p):return V((p[0],-p[1],p[2]))*.001
+def sat(t):return max(0,min(1,t))
+def bell(x,w):return exp(-(x/w)**2)
+def mix(a,b,t):return a+(b-a)*t
+def lerp(keys,z):
+    if z<=keys[0][0]:return keys[0][1:]
+    for a,b in zip(keys,keys[1:]):
+        if z<=b[0]:return [mix(v,w,(z-a[0])/(b[0]-a[0])) for v,w in zip(a[1:],b[1:])]
+    return keys[-1][1:]
+def mat(name,col):
+    m=bpy.data.materials.new(name);m.use_nodes=True
+    bs=m.node_tree.nodes['Principled BSDF'];bs.inputs['Roughness'].default_value=.91
+    bs.inputs['Specular IOR Level'].default_value=.11
+    if isinstance(col,bpy.types.Image):
+        tex=m.node_tree.nodes.new('ShaderNodeTexImage');tex.image=col;tex.location=(-360,230)
+        m.node_tree.links.new(tex.outputs[0],bs.inputs[0])
+    else:
+        bs.inputs[0].default_value=(*col,1);m.diffuse_color=(*col,1)
+    return m
+folder=base/'Texturas'
+fabric=bpy.data.images.load(str(base/'Fonte/Tecido.png'))
+fabric.scale(512,512);fabric.filepath_raw=str(folder/'Roupa.png');fabric.file_format='PNG';fabric.save();fabric.pack()
+cloth=mat('Algodão e sarja • 512',fabric);skin=mat('Pele • 128',pintura.limb(base))
+portrait=mat('Rosto • 256',pintura.face(base));hair=mat('Ondas • 256',pintura.aux(base))
+ink=mat('Preto',(.012,.010,.013));rib=mat('Malha escura',(.009,.037,.035))
+cream=mat('Marfim',(.56,.41,.21));suede=mat('Camurça',(.087,.054,.035));rubber=mat('Borracha',(.024,.021,.021));sole=mat('Entressola',(.32,.26,.18));metal=mat('Aço',(.20,.18,.146))
+gold=mat('Latão',(.35,.18,.055));nails=mat('Unhas',(.51,.248,.145));skinshadow=mat('Cartilagem',(.23,.082,.038))
+P=[];W=[];F=[];materials=[];M=[];UV=[]
+def vert(q,b):
+    P.append(xyz(q));W.append({b:1} if isinstance(b,str) else b);return len(P)-1
+def poly(ids,m,uv=None,flip=False):
+    if m not in materials:materials.append(m)
+    F.append(tuple(ids[::-1] if flip else ids));M.append(materials.index(m))
+    uv=uv or [(.5,.5)]*len(ids);UV.append(uv[::-1] if flip else uv)
+def surface(grid,ma,uv=lambda u,v:(u,v),flip=False,wrap=True,cap=False):
+    n=len(grid[0]);cols=n if wrap else n-1
+    for j in range(len(grid)-1):
+        for i in range(cols):
+            idx=[(i,j),(i+1,j),(i+1,j+1),(i,j+1)]
+            uv1=uv(i,j,idx) if getattr(uv,'perface',False) else [uv(k/cols,l/(len(grid)-1)) for k,l in idx]
+            poly([grid[l][k%n] for k,l in idx],ma,uv1,flip)
+    if cap:
+        poly(grid[0],ma,flip=not flip);poly(grid[-1],ma,flip=flip)
+def two(a,b,t):
+    t=sat(t)
+    return {a:1-t,b:t} if 0<t<1 else (a if t==0 else b)
+def ring(rows,n,ma,weight,f=None,uv=None,cap=True):
+    grid=[]
+    for j,(z,cx,cy,w,d) in enumerate(rows):
+        row=[]
+        for i in range(n):
+            a=2*pi*i/n;x=cx+w*sin(a);y=cy+d*cos(a);h=z
+            if f:x,y,h=f(a,x,y,h,j)
+            row.append(vert((x,y,h),weight(x,y,h) if callable(weight) else weight))
+        grid.append(row)
+    surface(grid,ma,uv or (lambda u,v:(u,v)),cap=cap);return grid
+def tube(points,r,material,w,n=6):
+    points=list(map(V,points));ref=V((0,1,0));grid=[]
+    for j,point in enumerate(points):
+        tangent=(points[min(j+1,len(points)-1)]-points[max(j-1,0)]).normalized()
+        if abs(ref.dot(tangent))>.96:ref=V((1,0,0))
+        side=tangent.cross(ref).normalized();ref=side.cross(tangent).normalized()
+        a=r if isinstance(r,(float,int)) else r[j]
+        grid.append([vert(point+a*(ref*cos(k*2*pi/n)+side*sin(k*2*pi/n)),w) for k in range(n)])
+    surface(grid,material,flip=True,cap=True)
+bones=[('Quadril',(0,0,970),(0,1,1110),None),('Coluna',(0,1,1110),(0,0,1320),'Quadril'),('Peito',(0,0,1320),(0,0,1540),'Coluna'),('Pescoço',(0,0,1540),(0,25,1688),'Peito'),('Cabeça',(0,25,1688),(0,23,1870),'Pescoço')]
+# The 26 rings of the face change cross-section at each feature, including both lips.
+angles=[0,.125,.25,.37,.49,.63,.82,1.05,1.34,1.63,1.98,2.36,2.74,pi]
+theta=[-v for v in angles[:0:-1]]+angles
+rows=[(-150,90,82,-90),(-102,63,69,-69),(-66,52,66,-58),(-30,53,69,-52),(-12,53,76,-50),(-4,48,103,-51),
+      (2,39,117,-53),(12,51,120,-58),(24,60,116,-63),(32,61,118,-66),(38,62,122,-67),
+      (42,64,119,-69),(47,65,121,-71),(56,66,115,-73),(64,68,114,-76),(71,70,114,-78),
+      (83,72,111,-81),(96,74,110,-83),(106,75,110,-85),(116,75,112,-86),(125,76,116,-86),
+      (144,77,112,-85),(168,75,104,-81),(190,66,88,-70),(209,48,63,-49),(222,26,37,-21),(226,6,13,2)]
+def skull(t,h):
+    r,f,b=lerp(rows,h);l=abs(t);u=l*71
+    c=cos(t);front=sat(c*3)
+    x=r*sin(t);y=(f+b)*.5+(f-b)*.5*(c**(.67 if h>0 else .90) if c>0 else c)
+    if h>=0:
+        y+=front*(9*bell(u-47,21)*bell(h-87,22)-7*bell(u-31,18)*bell(h-109,9)+
+           4*bell(u-32,14)*bell(h-106,6)+3.7*bell(u-35,23)*bell(h-124,9)+
+           12*bell(u,10)*bell(h-89,28)+13*bell(u,12)*bell(h-72,10)+7*bell(u-11,7)*bell(h-68,7)+
+           3*bell(u,16)*bell(h-44,7)-3*bell(u-26,7)*bell(h-44,14))
+    if h<0:y+=4*bell(l-.76,.19)*bell(h+40,35)
+    h+=max(0,1-c)*18*bell(h-15,42)
+    return V((x,y+6*sat((h+92)/80),1649+h))
+g=[]
+for h,*_ in rows:
+    g.append([vert(skull(t,h),two('Pescoço','Cabeça',(h+40)/56)) for t in theta[:-1]])
+def faceuv(i,j,indices):return [(.5+theta[k]/(2*pi),max(.015,(rows[l][0]+92)/332)) for k,l in indices]
+faceuv.perface=True
+surface(g,portrait,faceuv,cap=True)
+# Compact planes around the pinna, eyes and small tuft under the lip.
+for sign in (-1,1):
+    g=[]
+    for rad,depth in [(.12,73),(.48,79),(.74,76),(.9,84),(1,77)]:
+        g.append([vert((sign*(depth-4*cos(t)+4*sin(t)),13+rad*15*cos(t)-5*sin(t),1745+rad*29*sin(t)),'Cabeça') for t in [2*pi*i/10 for i in range(10)]])
+    surface(g,skin,lambda u,v:(.5+v*.42,.28+u*.4),flip=sign<0)
+    poly(g[0],skinshadow);tube([(sign*80,22,1739),(sign*82,20,1752),(sign*81,15,1759)],[1,3,1],skinshadow,'Cabeça',4)
+# Layered short waves. Each lock uses three edge loops and a ridgeline.
+rng=random.Random(25)
+def lock(path,widths,vary=.1):
+    grid=[];u0=rng.uniform(.02,.61);span=rng.uniform(.16,.33)
+    path=list(map(V,path))
+    for j,p in enumerate(path):
+        t=(path[min(j+1,len(path)-1)]-path[max(0,j-1)]).normalized()
+        n=(p-V((0,9,1780))).normalized()
+        right=t.cross(n).normalized()
+        grid.append([vert(p+right*k*widths[j]+n*(1-k*k)*widths[j]*.34,'Cabeça') for k in [-1,0,1]])
+    surface(grid,hair,lambda u,v:(u0+span*u,.06+v*.91),wrap=False)
+def crown(a,t,extra):
+    y=cos(a)
+    end=1.67-.44*max(0,y)+.52*max(0,-y)
+    b=t*end
+    return V(((82+extra)*sin(b)*sin(a)-7*cos(b),(108+extra)*sin(b)*cos(a)+8,1777+(110+extra)*cos(b)))
+grid=[[vert(crown(i*pi/9,1-j/6,0),'Cabeça') for i in range(18)] for j in range(7)]
+surface(grid,hair,cap=False)
+for i in range(26):
+    a=i*2.39996
+    t0=rng.uniform(-.1,.31);t1=rng.uniform(.95,1.085)
+    path=[crown(a+.39*cos(t*pi)+.14*sin(6.5*t+i),mix(t0,t1,t),[0,5,8,6,1][j]) for j,t in enumerate((0,.27,.51,.79,1))]
+    lock(path,[8,17,19,13,.6])
+for x,h,dx in [(-69,117,-5),(-56,144,-6),(-36,130,-9),(-23,149,2),(-4,142,-9),(8,126,-14),(24,143,-4),(38,154,-4),(55,137,6),(67,126,7)]:
+    p=[]
+    for t in (0,.3,.62,.84,1):
+        xx=mix(x+14,x+dx,t)+6*sin(6.5*t)
+        height=mix(216,h,t)
+        depth=12+sqrt(max(.035,1-(xx/88)**2-((height-133)/110)**2))*115
+        p.append((xx,depth+4*sin(pi*t),1649+height))
+    lock(p,[4,14,14,8,.5])
+# Ribcage, shoulder slope and folded shirt hem.
+def torso(x,y,z):
+    return two('Quadril','Coluna',(z-978)/205) if z<1183 else two('Coluna','Peito',(z-1183)/216)
+def unwrap(n,rows,side,front,back):
+    def project(i,j,idx):
+        forward=cos(2*pi*(i+.5)/n)>0
+        x0,y0,w,h=front if forward else back
+        return [(x0+w*(.50+.487*sin(2*pi*k/n)*side),y0+h*sat((rows[l][0]-rows[0][0])/(rows[-1][0]-rows[0][0]))) for k,l in idx]
+    project.perface=True;return project
+r=[(938,0,2,184,137),(952,0,0,188,140),(990,0,6,176,128),(1022,0,7,180,129),
+   (1070,0,8,161,110),(1145,0,10,163,110),(1236,0,9,183,125),(1335,0,4,208,135),
+   (1402,0,2,216,130),(1475,0,-3,207,107),(1523,0,-5,177,91),(1567,0,-6,96,79),(1576,0,-5,69,66)]
+def drape(t,x,y,z,i):
+    fold=(4*sin(5*t+i*2)+3*sin(10*t+i*.5))*bell(z-1029,100)
+    y+=cos(t)*fold+max(0,cos(t))*(8*bell(z-1360,75)*bell(abs(x)-88,53)-6*bell(x,16)*bell(z-1370,87))
+    z+=6*sin(3*t+.6*i)*bell(z-990,70)-29*max(0,cos(t))**2*sat((z-1505)/66)
+    return x+sin(t)*fold,y,z
+ring(r,16,cloth,torso,drape,unwrap(16,r,1,(.003,.509,.494,.428),(.503,.509,.494,.478)))
+def collar(t,x,y,z,i):return x,y,z-29*max(0,cos(t))**2
+ring([(1564,0,-5,101,81),(1579,0,-5,72,70)],16,rib,'Peito',collar,cap=False)
+ring([(1569,0,-5,96,80),(1574,0,-5,85,77)],16,cream,'Peito',collar,cap=False)
+center={}
+for s,side in [(-1,'D'),(1,'E')]:
+    up,lo,palm,thigh,shin,foot=[a+'.'+side for a in ('Braço','Antebraço','Mão','Coxa','Canela','Pé')]
+    shoulder=(s*201,-2,1512);elbow=(s*260,-16,1170);wrist=(s*288,41,905)
+    hip=(s*97,0,967);knee=(s*119,27,534);ankle=(s*132,-1,87)
+    bones.extend([(up,shoulder,elbow,'Peito'),(lo,elbow,wrist,up),(palm,wrist,(s*286,47,797),lo),
+        (thigh,hip,knee,'Quadril'),(shin,knee,ankle,thigh),(foot,ankle,(s*148,167,50),shin)])
+    def arm_w(x,y,h):
+        if h>1380:return two(up,'Peito',sat((h-1390)/126)*sat((230-abs(x))/101))
+        if h<956:return two(palm,lo,(h-886)/67)
+        return two(lo,up,(h-1110)/126)
+    def mirror(rows):return [(z,x*s,y,w,d)for z,x,y,w,d in rows]
+    sleeve=mirror([(1295,243,1,62,72),(1306,243,1,61,72),(1360,238,3,63,78),(1430,222,-2,66,80),
+                   (1482,204,-6,60,75),(1507,188,-6,40,53),(1514,164,-6,18,33)])
+    def tilt(a,x,y,z,j):return (x,y,z-s*sin(a)*(10+6*bell(z-1490,70))-14*bell(z-1513,21))
+    ring(sleeve,12,cloth,arm_w,tilt,lambda u,v:(.61+u*.255,.602+.22*v))
+    for z,c,h in [(1294,rib,15),(1300,cream,4)]:
+        ring(mirror([(z,243,1,63,73),(z+h,243,1,62,74)]),12,c,arm_w,tilt,cap=False)
+    fore=mirror([(808,286,45,17,44),(845,288,45,20,43),(877,288,44,18,34),(906,288,41,19,30),
+        (926,286,39,22,33),(993,278,18,29,37),(1081,269,-3,43,48),(1132,264,-12,43,44),
+        (1169,261,-15,37,41),(1194,259,-9,40,45),(1252,252,2,47,56),(1313,243,0,46,55),(1352,240,1,42,51)])
+    def sinew(t,x,y,z,j):
+        k=bell(z-1098,50)*3*cos(2*t+.3)+3*bell(z-1174,25)*max(0,-cos(t))
+        return (x+sin(t)*k,y+cos(t)*k+3*bell(z-859,53)*cos(t),z)
+    ring(fore,10,skin,arm_w,sinew,lambda u,v:(u,.05+.95*v))
+    # Curved individual fingers, thumb in opposition and knuckle ridges.
+    for i,(l,cy,rad,curl) in enumerate([(85,32,10.2,17),(91,11,10.3,23),(83,-10,9.7,27),(66,-30,8.7,30)]):
+        path=[]
+        for t in [0,.3,.56,.79,1]:
+            path.append((s*(286+4*sin(pi*t)-curl*t*t),45+cy*(1+.13*t),823-l*t+curl*.22*t*t))
+        tube(path,[rad*1.15,rad,rad*.89,rad*.80,rad*.49],skin,palm,6)
+    tube([(s*279,60,884),(s*271,75,857),(s*260,91,839),(s*254,100,817),(s*254,103,800)],[14,16,13,11,8],skin,palm,7)
+    if s<0:
+        ring(mirror([(932,285,37,27,38),(957,282,30,29,40)]),10,rubber,lo)
+        tube([(-306,35,945),(-313,35,945)],[20,20],metal,lo,10)
+        tube([(-313,35,945),(-315,35,945)],[16,16],ink,lo,10)
+        tube([(-316,45,949),(-316,35,945),(-316,31,938)],1.25,cream,lo,4)
+    # Continuous trouser rise, each half sewn along centre line.
+    legrows=[(92,131,2,64,74),(110,131,6,64,78),(139,132,10,58,66),(164,132,12,62,73),
+       (222,131,-2,53,62),(347,129,-15,67,78),(429,125,1,62,68),(489,120,15,66,70),
+       (518,119,24,63,74),(546,118,25,66,77),(603,117,17,74,86),(702,112,6,83,100),
+       (797,99,2,92,111),(840,95,1,95,112),(899,94,-4,94,117),(945,88,-3,88,114),(991,82,0,82,109)]
+    def legw(z):
+        if z>796:return two(thigh,'Quadril',(z-815)/171)
+        if z<190:return two(foot,shin,(z-75)/75)
+        return two(shin,thigh,(z-461)/148)
+    grid=[]
+    for j,(z,c,d,w,radius) in enumerate(legrows):
+        q=[]
+        for i in range(13):
+            a=i*pi/6-pi/2
+            t=sat((z-840)/60);xx=mix(c+w*sin(a),2*w*sin(i*pi/12),t)
+            f=mix(cos(a),cos(i*pi/12),t)
+            ripple=sin(5*a+j*1.8+s)*sat((800-z)/100)*(3+3*bell(z-145,50))
+            y=d+f*(radius+ripple)-7*t*max(0,-f)
+            h=z+sin(2*a+j*.84+s)*sat((795-z)/146)*7
+            if i==12 and t==0:q.append(q[0]);continue
+            if i in [0,12] and z>=840 and s<0:
+                center[(j,i)]=vert((0,y,h),'Quadril');q.append(center[(j,i)]);continue
+            if i in [0,12] and z>=840 and s>0:q.append(center[(j,i)]);continue
+            q.append(vert((s*xx,y,h),legw(z)))
+        if z==840 and s<0:center[(j,12)]=q[0]
+        grid.append(q)
+    def jeans(i,j,indices):
+        return [((.503 if i>=6 else .004)+.49*(abs(k-6)/6),
+                .007+.485*(legrows[l][0]-92)/899) for k,l in indices]
+    jeans.perface=True
+    surface(grid,cloth,jeans,flip=s<0,wrap=False)
+    poly(grid[0][:-1],rubber,flip=s>0)
+    # Worn sneakers, raised side stripe, toe bumper and flat cotton laces.
+    def sneaker(t,x,y,z,j):
+        return x+s*y*.116,y,z+8*sat((y-124)/75)**2
+    for material,shape in [(rubber,[(0,132,54,56,137),(7,132,54,59,139)]),
+        (sole,[(7,132,54,59,139),(25,132,54,58,138)]),
+        (suede,[(25,132,54,57,137),(47,132,54,55,134),(62,132,46,53,128),
+              (76,132,15,51,93),(108,132,3,46,65),(126,132,0,43,55)])]:
+        ring(mirror(shape),12,material,foot,sneaker)
+    for i in range(4):
+        y=121-13*i;z=72+4*i
+        tube([(s*(132+q*23+y*.116),y+q*4,z-q*q*4) for q in (-1,0,1)],2.2,sole,foot,4)
+    tube([(s*186, -15,53),(s*193,48,37),(s*193,94,50)],[3,4,2],cream,foot,4)
+scale=1.90/max(v.z for v in P)
+P=[v*scale for v in P]
+mesh=bpy.data.meshes.new('Marley • malha original');mesh.from_pydata(P,[],F);mesh.update()
+body=bpy.data.objects.new('Marley',mesh);sc.collection.objects.link(body)
+for m in materials:mesh.materials.append(m)
+layer=mesh.uv_layers.new(name='Cor')
+for f in mesh.polygons:
+    f.use_smooth=len(f.vertices)<=4;f.material_index=M[f.index]
+    for j,idx in enumerate(f.loop_indices):layer.data[idx].uv=UV[f.index][j]
+arm=bpy.data.armatures.new('Marley');rig=bpy.data.objects.new('Esqueleto',arm);sc.collection.objects.link(rig)
+bpy.context.view_layer.objects.active=rig;rig.select_set(True)
+bpy.ops.object.mode_set(mode='EDIT')
+for name,pt,end,parent in bones:
+    bone=arm.edit_bones.new(name);bone.head=xyz(pt)*scale;bone.tail=xyz(end)*scale
+    if parent:bone.parent=arm.edit_bones[parent]
+bpy.ops.object.mode_set(mode='OBJECT')
+for name,*_ in bones:body.vertex_groups.new(name=name)
+for i,weights in enumerate(W):
+    assert abs(sum(weights.values())-1)<1e-5
+    for name,w in weights.items():body.vertex_groups[name].add([i],w,'REPLACE')
+body.parent=rig;body.modifiers.new('Pose','ARMATURE').object=rig
+mesh.calc_loop_triangles()
+print('MODELO',len(P),len(mesh.loop_triangles),body.dimensions[:],flush=True)
+bpy.ops.object.select_all(action='DESELECT')
+rig.hide_set(True);bpy.context.view_layer.objects.active=body
+sc.render.engine='CYCLES';sc.cycles.samples=3;sc.cycles.use_denoising=True
+world=bpy.data.worlds.new('Ardósia');world.use_nodes=True;sc.world=world
+world.node_tree.nodes['Background'].inputs[0].default_value=(.04,.052,.058,1)
+sc.view_settings.view_transform='Standard'
+for xyz0,power,size,c in [((-2,-3,3.7),220,2.4,(1,.91,.8)),((2,-2,2.4),105,2.5,(.66,.8,1)),((1.5,1,3),180,1.5,(1,.92,.81))]:
+    bpy.ops.object.light_add(type='AREA',location=xyz0);l=bpy.context.object
+    l.data.energy=power;l.data.color=c;l.data.shape='DISK';l.data.size=size
+    l.rotation_euler=(V((0,0,1.15))-l.location).to_track_quat('-Z','Y').to_euler()
+bpy.ops.object.camera_add(location=(0,-5,1.2));cam=bpy.context.object;sc.camera=cam
+cam.data.type='ORTHO'
+def view(x,z,width,w,h,angle=0):
+    cam.location=(x+5*sin(angle),-5*cos(angle),z+.04)
+    cam.rotation_euler=(V((x,0,z))-cam.location).to_track_quat('-Z','Y').to_euler()
+    cam.data.ortho_scale=width;sc.render.resolution_x=w;sc.render.resolution_y=h
+def shot(label):
+    sc.render.filepath=str(base/'Previa'/(label+'.png'));bpy.ops.render.render(write_still=True)
+view(0,1.645,.765,640,480,.32)
+bpy.ops.object.select_all(action='DESELECT')
+for area in bpy.context.screen.areas:
+    if area.type=='VIEW_3D':
+        sp=area.spaces.active;sp.overlay.show_overlays=False;sp.shading.type='MATERIAL'
+        sp.region_3d.view_perspective='CAMERA';sp.region_3d.view_camera_zoom=4
+bpy.ops.wm.save_as_mainfile(filepath=str(base/'Marley.blend'),compress=True)
+shot('Rosto')
+rig.location.x=-.72
+for i,degrees in enumerate([79,182]):
+    clone=body.copy();clone.parent=None;clone.modifiers.clear();sc.collection.objects.link(clone)
+    clone.rotation_euler.z=math.radians(degrees);clone.location.x=.72*i
+view(0,.95,2.22,900,830)
+shot('Corpo')
