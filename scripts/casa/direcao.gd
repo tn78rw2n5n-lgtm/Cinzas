@@ -1,0 +1,259 @@
+extends Node3D
+
+enum { NOTICIAS, SOFA, EXPLORAR, JANTAR, VOLTAR, CELULAR, LIVRE }
+const INICIO = 16.
+const MESA = 334./12.
+const FIM = 1187./12.
+const CLIP = "Uma noite qualquer"
+@onready var film = $Elenco/AnimationPlayer
+@onready var player = $Marley
+@onready var cam = $Diretor
+@onready var audio = $Trilha
+@onready var takes = $Elenco.get_meta("cameras")
+@onready var lines = $Elenco.get_meta("falas")
+var sala = preload("res://scripts/casa/sala.gd").new()
+var phase = NOTICIAS
+var clock = 0.
+var loop = 0.
+var video: VideoStreamPlayer
+var ui
+var paused = false
+var dragging = -1
+var pad = -1
+var origin = Vector2.ZERO
+var lens = MeshInstance3D.new()
+
+func _ready():
+    add_child(preload("res://scripts/casa/almofada.gd").new())
+    add_child(sala)
+    sala.hide()
+    film.callback_mode_process = AnimationMixer.ANIMATION_CALLBACK_MODE_PROCESS_MANUAL
+    film.play(CLIP)
+    film.seek(0.,true)
+    player.stop()
+    lens.mesh = QuadMesh.new()
+    lens.mesh.size = Vector2(2.,2.)
+    lens.position.z = -1.
+    lens.material_override = ShaderMaterial.new()
+    lens.material_override.shader = preload("res://scripts/casa/foco.gdshader")
+    lens.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+    cam.add_child(lens)
+    lens.hide()
+    var grade = ColorRect.new()
+    grade.material = ShaderMaterial.new()
+    grade.material.shader = preload("res://scripts/casa/acabamento.gdshader")
+    grade.mouse_filter = Control.MOUSE_FILTER_IGNORE
+    $Interface.add_child(grade)
+    grade.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+    ui = preload("res://scripts/casa/interface.gd").new()
+    $Interface.add_child(ui)
+    ui.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+    video = VideoStreamPlayer.new()
+    video.expand = true
+    video.stream = preload("res://assets/casa/plantao.ogv")
+    video.mouse_filter = Control.MOUSE_FILTER_IGNORE
+    $Interface.add_child(video)
+    $Interface.move_child(video,0)
+    video.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+    video.finished.connect(func():
+        if phase == NOTICIAS: cinema(SOFA))
+    var args = OS.get_cmdline_user_args()
+    if "--casa" in args: explore(false)
+    elif "--sofa" in args: leave()
+    elif "--jantar" in args: cinema(JANTAR)
+    else: opening()
+
+func opening():
+    lens.hide()
+    sala.hide()
+    phase = NOTICIAS
+    player.stop()
+    cam.make_current()
+    audio.stop()
+    ui.clear()
+    clock = 0.
+    video.show()
+    video.play()
+    Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+
+func cinema(which):
+    phase = which
+    $Elenco.show()
+    video.stop()
+    video.hide()
+    player.stop()
+    cam.make_current()
+    ui.clear()
+    Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+    clock = INICIO if which == SOFA else MESA
+    marley_at_table(which==JANTAR)
+    sala.visible = which==SOFA
+    direct(clock)
+    audio.stream = preload("res://assets/casa/casa.ogg")
+    audio.volume_db = 0.
+    if DisplayServer.get_name()!="headless": audio.play(clock-INICIO)
+    ui.fade(.31)
+
+func marley_at_table(value):
+    for obj in $Elenco.get_children():
+        if obj is Node3D and "Marley" in str(obj.name): obj.visible = value
+
+func pose(t):
+    film.seek(clampf(t-INICIO,0.,FIM-INICIO),true)
+
+func direct(t):
+    # O corte de câmera e a troca entre as poses são no mesmo fotograma.
+    var i = clampi(floori((t-INICIO)*12.+.0001),0,takes.size()-1)
+    var shot = takes[i]
+    pose(INICIO+i/12.)
+    cam.position = Vector3(shot[0],shot[1],shot[2])
+    cam.look_at(cam.position+Vector3(shot[3],shot[4],shot[5]))
+    lens.visible = not OS.has_feature("mobile")
+    lens.material_override.set_shader_parameter("foco",shot[7])
+    cam.fov = rad_to_deg(2.*atan(10.125/shot[6]))
+    if phase==SOFA:
+        sala.intro(t,cam)
+        if t>=20.2: lens.material_override.set_shader_parameter("foco",2.)
+    ui.who = ""
+    ui.caption = ""
+    for row in lines:
+        if row[0] <= t and t<row[1]:
+            ui.who = row[2].to_upper()
+            ui.caption = row[3]
+            break
+
+func explore(after):
+    lens.hide()
+    video.stop()
+    video.hide()
+    phase = VOLTAR if after else EXPLORAR
+    sala.hide()
+    $Elenco.show()
+    marley_at_table(false)
+    clock = 0.
+    loop = 57. if after else 13.
+    pose(loop+INICIO)
+    audio.stream = preload("res://assets/casa/noite.ogg")
+    audio.stream.loop = true
+    audio.volume_db = -17.
+    if DisplayServer.get_name()!="headless": audio.play(8.)
+    ui.clear()
+    ui.goal = "Volte ao sofá" if after else "Junte-se à família na copa"
+    if after: player.start(Vector3(-1.53,.01,1.21),-2.03)
+    else: player.start(Vector3(.04,.01,5.93),-.38)
+    Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+    ui.fade(.44)
+
+func nearby():
+    var p = player.position
+    if phase in [EXPLORAR,LIVRE] and p.z<1.75 and p.z> -1.53 and p.x<.36:
+        return "Sentar para jantar"
+    if phase in [VOLTAR,LIVRE] and p.z>5.03 and abs(p.x)<1.66:
+        return "Pegar o celular no sofá"
+    if p.z>3.82 and p.z<5.07 and abs(p.x+.73)<.83:
+        return "Examinar o farol"
+    return ""
+
+func act():
+    if paused: return
+    if phase in [NOTICIAS,SOFA]: explore(false)
+    elif phase==JANTAR: explore(true)
+    elif phase==CELULAR: free_play()
+    elif nearby()=="Sentar para jantar": cinema(JANTAR)
+    elif nearby()=="Pegar o celular no sofá": leave()
+    elif nearby()=="Examinar o farol":
+        ui.detail = 4.
+
+func leave():
+    phase = CELULAR
+    video.hide()
+    video.stop()
+    cam.make_current()
+    player.stop()
+    $Elenco.hide()
+    sala.show()
+    ui.clear()
+    ui.fade(.38)
+    clock = 0.
+    if (not audio.playing or audio.stream != preload("res://assets/casa/noite.ogg")) and DisplayServer.get_name()!="headless":
+        audio.stream = preload("res://assets/casa/noite.ogg")
+        audio.stream.loop = true
+        audio.volume_db = -17.
+        audio.play()
+    Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+    sala.scene(0.,cam,ui)
+
+func free_play():
+    explore(false)
+    phase = LIVRE
+    ui.goal = "Explore a casa"
+
+func _process(dt):
+    if paused: return
+    clock += dt
+    ui.tick(dt)
+    if phase in [SOFA,JANTAR]:
+        if phase==SOFA and clock>=MESA-.08: explore(false)
+        elif phase==JANTAR and clock>=FIM: explore(true)
+        else: direct(clock)
+    elif phase==CELULAR:
+        if clock>=sala.duration: free_play()
+        else: sala.scene(clock,cam,ui)
+    elif phase in [EXPLORAR,VOLTAR,LIVRE]:
+        loop += dt
+        if loop > 82.7: loop = 13.
+        pose(INICIO+loop)
+        ui.action = nearby()
+
+func pause_game():
+    paused = not paused
+    ui.paused = paused
+    video.paused = paused
+    audio.stream_paused = paused
+    var walking = phase in [EXPLORAR,VOLTAR,LIVRE]
+    player.set_physics_process(walking and not paused)
+    Input.mouse_mode = Input.MOUSE_MODE_CAPTURED if walking and not paused else Input.MOUSE_MODE_VISIBLE
+    ui.queue_redraw()
+
+func _unhandled_input(e):
+    if (e is InputEventKey or e is InputEventJoypadButton) and e.is_pressed() and not e.is_echo():
+        var key = e.keycode if e is InputEventKey else KEY_NONE
+        var button = e.button_index if e is InputEventJoypadButton else -1
+        if key==KEY_ESCAPE or button==JOY_BUTTON_START: pause_game()
+        elif paused and key==KEY_M:
+            pause_game()
+            opening()
+        elif not paused:
+            if key==KEY_F6: leave()
+            elif key==KEY_F7: cinema(JANTAR)
+            elif key==KEY_F8: opening()
+            elif key==KEY_TAB or button==JOY_BUTTON_A or (key in [KEY_E,KEY_ENTER] and player.enabled): act()
+    if e is InputEventMouseMotion and player.enabled and not paused:
+        player.look_by(e.relative*.0026)
+    if e is InputEventMouseButton and e.pressed and player.enabled:
+        if e.button_index==MOUSE_BUTTON_WHEEL_UP: player.distance=max(1.07,player.distance-.21)
+        if e.button_index==MOUSE_BUTTON_WHEEL_DOWN: player.distance=min(3.15,player.distance+.21)
+        player.view()
+    if e is InputEventScreenTouch and e.device!=-1:
+        if e.pressed:
+            var area = e.position/ui.size
+            if area.y<.14 and area.x>.86 or paused: pause_game()
+            elif area.x>.76 and area.y>.72: act()
+            elif area.x<.45:
+                pad = e.index
+                origin = e.position
+            else: dragging = e.index
+        else:
+            if pad==e.index:
+                pad = -1
+                player.stick = Vector2.ZERO
+            if dragging==e.index: dragging = -1
+    elif e is InputEventScreenDrag and player.enabled and not paused:
+        if e.index==pad: player.stick = ((e.position-origin)/83.).limit_length(1.15)
+        if e.index==dragging: player.look_by(e.relative*.005)
+
+func _exit_tree():
+    audio.stop()
+    video.stop()
+    Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+

@@ -1,0 +1,108 @@
+extends SceneTree
+var c
+var visual = DisplayServer.get_name()!="headless"
+var p
+var path = ProjectSettings.globalize_path("res://../Prologo/Previa/Godot").simplify_path()+"/"
+var errors = 0
+
+func _initialize():
+    call_deferred("run")
+
+func check(ok,label):
+    if not ok:
+        printerr("FALHA ",label)
+        errors += 1
+    else: print("OK ",label)
+
+func walk(x,z,running=false):
+    var highest = 0.
+    var target = Vector3(x,0,z)
+    for k in 260:
+        var offset = target-p.position
+        offset.y = 0.
+        if offset.length()<.114: break
+        var v = offset.rotated(Vector3.UP,-p.yaw).normalized()
+        p.stick = Vector2(v.x,v.z)*(1.15 if running and offset.length()>.69 else 1.)
+        highest = maxf(highest,p.speed)
+        if visual and running and k==32: await snap("correndo")
+        await physics_frame
+    if running: check(highest>3.,"corrida pelo vão da copa")
+    p.stick = Vector2.ZERO
+    for k in 9: await physics_frame
+    check(p.position.distance_to(target)<.2, "alvo "+str(target)+" posição "+str(p.position))
+
+func snap(label):
+    if not visual: return
+    await RenderingServer.frame_post_draw
+    root.get_texture().get_image().save_jpg(path+"g-"+label+".jpg",.95)
+
+func run():
+    if visual: DirAccess.make_dir_recursive_absolute(path)
+    c = load("res://scenes/casa.tscn").instantiate()
+    root.add_child(c)
+    current_scene = c
+    p = c.player
+    await process_frame
+    check(c.phase==c.NOTICIAS and c.video.is_playing(),"plantão")
+    if visual:
+        await create_timer(2.).timeout
+        await snap("plantao")
+    c.cinema(c.SOFA)
+    check(c.phase==c.SOFA and c.cam.current,"sofá")
+    c.clock = 21.2
+    await create_timer(.55).timeout
+    await snap("sentado")
+    c.clock = 27.73
+    for k in 12: await physics_frame
+    check(c.phase==c.EXPLORAR and p.camera.current,"entrada no controle")
+    check(not c.get_node("Elenco/Marley").visible,"apenas um Marley")
+    c.pause_game()
+    check(not p.is_physics_processing(),"pausa")
+    c.pause_game()
+    await create_timer(.66).timeout
+    await snap("casa")
+    await walk(1.81,5.35)
+    await walk(1.82,1.62,true)
+    await walk(-1.45,1.58)
+    await walk(-1.5,.88)
+    check(c.nearby()=="Sentar para jantar","ação na mesa")
+    if errors: quit(2);return
+    c.act()
+    await process_frame
+    check(c.phase==c.JANTAR and not p.visible,"jantar")
+    c.clock = 33.8
+    await process_frame
+    await process_frame
+    check(c.ui.who=="JOSIAS","sincronismo")
+    await create_timer(.52).timeout
+    await snap("jantar")
+    c.clock = 98.91
+    for k in 8: await physics_frame
+    check(c.phase==c.VOLTAR,"saída do jantar")
+    await walk(-1.45,1.64)
+    await walk(1.74,1.65)
+    await walk(1.84,4.44)
+    await walk(.26,5.62)
+    check(c.nearby()=="Pegar o celular no sofá","ação no sofá")
+    if errors: quit(3);return
+    c.act()
+    await process_frame
+    check(c.phase==c.CELULAR and c.sala.visible and not p.visible,"retorno ao sofá")
+    c.clock = 6.78
+    await create_timer(.65).timeout
+    await snap("celular")
+    check(c.ui.messages.size()>0,"mensagens do roteiro")
+    c.clock = c.sala.calls-.1
+    await create_timer(3.34).timeout
+    check(c.sala.mother.visible,"chegada da Marquise")
+    await snap("mae")
+    c.clock = c.sala.duration-.025
+    for k in 10: await process_frame
+    check(c.phase==c.LIVRE and p.camera.current and p.enabled,"controle após conversa")
+    c.audio.stop()
+    c.video.stop()
+    await create_timer(.28).timeout
+    c.free()
+    await create_timer(.3).timeout
+    print("Fim do percurso. Falhas ",errors)
+    quit(errors)
