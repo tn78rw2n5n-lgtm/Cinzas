@@ -1,0 +1,212 @@
+[
+  {
+    "name": "Sofa",
+    "vertices": 960,
+    "triangles": 1880,
+    "editable": "Sofa.blend",
+    "exchange": "Sofa.fbx"
+  },
+  {
+    "name": "Poltrona",
+    "vertices": 768,
+    "triangles": 1504,
+    "editable": "Poltrona.blend",
+    "exchange": "Poltrona.fbx"
+  },
+  {
+    "name": "MesaCentro",
+    "vertices": 576,
+    "triangles": 1128,
+    "editable": "MesaCentro.blend",
+    "exchange": "MesaCentro.fbx"
+  },
+  {
+    "name": "Estante",
+    "vertices": 3264,
+    "triangles": 6392,
+    "editable": "Estante.blend",
+    "exchange": "Estante.fbx"
+  },
+  {
+    "name": "RackTV",
+    "vertices": 576,
+    "triangles": 1128,
+    "editable": "RackTV.blend",
+    "exchange": "RackTV.fbx"
+  },
+  {
+    "name": "Abajur",
+    "vertices": 120,
+    "triangles": 228,
+    "editable": "Abajur.blend",
+    "exchange": "Abajur.fbx"
+  },
+  {
+    "name": "VasoPlanta",
+    "vertices": 1394,
+    "triangles": 2744,
+    "editable": "VasoPlanta.blend",
+    "exchange": "VasoPlanta.fbx"
+  },
+  {
+    "name": "ArmarioBaixo",
+    "vertices": 576,
+    "triangles": 1128,
+    "editable": "ArmarioBaixo.blend",
+    "exchange": "ArmarioBaixo.fbx"
+  },
+  {
+    "name": "ArmarioAlto",
+    "vertices": 480,
+    "triangles": 940,
+    "editable": "ArmarioAlto.blend",
+    "exchange": "ArmarioAlto.fbx"
+  },
+  {
+    "name": "Fogao",
+    "vertices": 608,
+    "triangles": 1172,
+    "editable": "Fogao.blend",
+    "exchange": "Fogao.fbx"
+  },
+  {
+    "name": "Geladeira",
+    "vertices": 480,
+    "triangles": 940,
+    "editable": "Geladeira.blend",
+    "exchange": "Geladeira.fbx"
+  },
+  {
+    "name": "Pia",
+    "vertices": 520,
+    "triangles": 1016,
+    "editable": "Pia.blend",
+    "exchange": "Pia.fbx"
+  },
+  {
+    "name": "Janela",
+    "vertices": 672,
+    "triangles": 1316,
+    "editable": "Janela.blend",
+    "exchange": "Janela.fbx"
+  },
+  {
+    "name": "Cortina",
+    "vertices": 280,
+    "triangles": 532,
+    "editable": "Cortina.blend",
+    "exchange": "Cortina.fbx"
+  },
+  {
+    "name": "VentiladorTeto",
+    "vertices": 368,
+    "triangles": 716,
+    "editable": "VentiladorTeto.blend",
+    "exchange": "VentiladorTeto.fbx"
+  },
+  {
+    "name": "Relogio",
+    "vertices": 272,
+    "triangles": 528,
+    "editable": "Relogio.blend",
+    "exchange": "Relogio.fbx"
+  },
+  {
+    "name": "Sapateira",
+    "vertices": 1160,
+    "triangles": 2280,
+    "editable": "Sapateira.blend",
+    "exchange": "Sapateira.fbx"
+  },
+  {
+    "name": "Bule",
+    "vertices": 322,
+    "triangles": 628,
+    "editable": "Bule.blend",
+    "exchange": "Bule.fbx"
+  },
+  {
+    "name": "Caneca",
+    "vertices": 176,
+    "triangles": 340,
+    "editable": "Caneca.blend",
+    "exchange": "Caneca.fbx"
+  },
+  {
+    "name": "Panela",
+    "vertices": 312,
+    "triangles": 604,
+    "editable": "Panela.blend",
+    "exchange": "Panela.fbx"
+  },
+  {
+    "name": "Fruteira",
+    "vertices": 730,
+    "triangles": 1440,
+    "editable": "Fruteira.blend",
+    "exchange": "Fruteira.fbx"
+  },
+  {
+    "name": "LivrosMesa",
+    "vertices": 288,
+    "triangles": 564,
+    "editable": "LivrosMesa.blend",
+    "exchange": "LivrosMesa.fbx"
+  },
+  {
+    "name": "Almofada",
+    "vertices": 146,
+    "triangles": 288,
+    "editable": "Almofada.blend",
+    "exchange": "Almofada.fbx"
+  },
+  {
+    "name": "QuadroFamilia",
+    "vertices": 192,
+    "triangles": 376,
+    "editable": "QuadroFamilia.blend",
+    "exchange": "QuadroFamilia.fbx"
+  },
+  {
+    "name": "Lixeira",
+    "vertices": 80,
+    "triangles": 152,
+    "editable": "Lixeira.blend",
+    "exchange": "Lixeira.fbx"
+  },
+  {
+    "name": "MesaLateral",
+    "vertices": 480,
+    "triangles": 940,
+    "editable": "MesaLateral.blend",
+    "exchange": "MesaLateral.fbx"
+  },
+  {
+    "name": "PrateleiraTemperos",
+    "vertices": 256,
+    "triangles": 492,
+    "editable": "PrateleiraTemperos.blend",
+    "exchange": "PrateleiraTemperos.fbx"
+  },
+  {
+    "name": "MesaJantar",
+    "vertices": 480,
+    "triangles": 940,
+    "editable": "MesaJantar.blend",
+    "exchange": "MesaJantar.fbx"
+  },
+  {
+    "name": "CadeiraJantar",
+    "vertices": 576,
+    "triangles": 1128,
+    "editable": "CadeiraJantar.blend",
+    "exchange": "CadeiraJantar.fbx"
+  },
+  {
+    "name": "MesaPosta",
+    "vertices": 1434,
+    "triangles": 2800,
+    "editable": "MesaPosta.blend",
+    "exchange": "MesaPosta.fbx"
+  }
+]

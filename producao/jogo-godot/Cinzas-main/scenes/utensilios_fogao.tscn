@@ -1,0 +1,103 @@
+[gd_scene load_steps=11 format=3]
+
+[sub_resource type="StandardMaterial3D" id="AcoEscovado"]
+albedo_color = Color(0.62, 0.64, 0.66, 1)
+metallic = 0.72
+roughness = 0.31
+
+[sub_resource type="StandardMaterial3D" id="AcoTampa"]
+albedo_color = Color(0.7, 0.72, 0.74, 1)
+metallic = 0.68
+roughness = 0.27
+
+[sub_resource type="StandardMaterial3D" id="Baquelite"]
+albedo_color = Color(0.14, 0.14, 0.15, 1)
+roughness = 0.52
+
+[sub_resource type="CylinderMesh" id="PanelaMesh"]
+top_radius = 0.14
+bottom_radius = 0.125
+height = 0.15
+radial_segments = 24
+
+[sub_resource type="CylinderMesh" id="TampaMesh"]
+top_radius = 0.145
+bottom_radius = 0.145
+height = 0.03
+radial_segments = 24
+
+[sub_resource type="SphereMesh" id="BotaoMesh"]
+radius = 0.028
+height = 0.056
+radial_segments = 12
+rings = 8
+
+[sub_resource type="CylinderMesh" id="AlcaMesh"]
+top_radius = 0.014
+bottom_radius = 0.014
+height = 0.09
+radial_segments = 10
+
+[sub_resource type="CylinderMesh" id="ChaleiraMesh"]
+top_radius = 0.085
+bottom_radius = 0.105
+height = 0.16
+radial_segments = 20
+
+[sub_resource type="TorusMesh" id="AlcaChaleiraMesh"]
+inner_radius = 0.065
+outer_radius = 0.085
+rings = 10
+ring_segments = 16
+
+[sub_resource type="CylinderMesh" id="BicoChaleiraMesh"]
+top_radius = 0.025
+bottom_radius = 0.045
+height = 0.16
+radial_segments = 12
+
+[node name="UtensiliosFogao" type="Node3D"]
+
+[node name="Panela" type="MeshInstance3D" parent="."]
+position = Vector3(3.82, 0.96, -12.05)
+mesh = SubResource("PanelaMesh")
+surface_material_override/0 = SubResource("AcoEscovado")
+
+[node name="TampaPanela" type="MeshInstance3D" parent="."]
+position = Vector3(3.82, 1.045, -12.05)
+mesh = SubResource("TampaMesh")
+surface_material_override/0 = SubResource("AcoTampa")
+
+[node name="BotaoTampaPanela" type="MeshInstance3D" parent="."]
+position = Vector3(3.82, 1.08, -12.05)
+mesh = SubResource("BotaoMesh")
+surface_material_override/0 = SubResource("Baquelite")
+
+[node name="AlcaPanelaEsquerda" type="MeshInstance3D" parent="."]
+position = Vector3(3.66, 0.99, -12.05)
+rotation_degrees = Vector3(0, 0, 90)
+mesh = SubResource("AlcaMesh")
+surface_material_override/0 = SubResource("Baquelite")
+
+[node name="AlcaPanelaDireita" type="MeshInstance3D" parent="."]
+position = Vector3(3.98, 0.99, -12.05)
+rotation_degrees = Vector3(0, 0, 90)
+mesh = SubResource("AlcaMesh")
+surface_material_override/0 = SubResource("Baquelite")
+
+[node name="Chaleira" type="MeshInstance3D" parent="."]
+position = Vector3(4.12, 0.96, -11.72)
+mesh = SubResource("ChaleiraMesh")
+surface_material_override/0 = SubResource("AcoEscovado")
+
+[node name="BicoChaleira" type="MeshInstance3D" parent="."]
+position = Vector3(4.12, 1.015, -11.59)
+rotation_degrees = Vector3(0, 0, -48)
+mesh = SubResource("BicoChaleiraMesh")
+surface_material_override/0 = SubResource("AcoEscovado")
+
+[node name="AlcaChaleira" type="MeshInstance3D" parent="."]
+position = Vector3(4.12, 1.065, -11.72)
+rotation_degrees = Vector3(90, 0, 0)
+mesh = SubResource("AlcaChaleiraMesh")
+surface_material_override/0 = SubResource("Baquelite")

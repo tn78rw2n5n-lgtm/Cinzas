@@ -1,0 +1,75 @@
+[gd_scene load_steps=9 format=3]
+
+[sub_resource type="StandardMaterial3D" id="MatTerracota"]
+albedo_color = Color(0.68, 0.39, 0.23, 1)
+roughness = 0.98
+
+[sub_resource type="StandardMaterial3D" id="MatVerde"]
+albedo_color = Color(0.27, 0.39, 0.31, 1)
+roughness = 0.98
+
+[sub_resource type="StandardMaterial3D" id="MatManta"]
+albedo_color = Color(0.4, 0.26, 0.19, 1)
+roughness = 0.99
+
+[sub_resource type="SphereMesh" id="AlmofadaMesh"]
+radius = 0.24
+height = 0.48
+radial_segments = 16
+rings = 10
+
+[sub_resource type="BoxMesh" id="MantaDobraMesh"]
+size = Vector3(0.3, 0.04, 0.7)
+material = SubResource("MatManta")
+
+[sub_resource type="BoxMesh" id="MantaCaidaMesh"]
+size = Vector3(0.03, 0.34, 0.62)
+material = SubResource("MatManta")
+
+[sub_resource type="StandardMaterial3D" id="MatCostura"]
+albedo_color = Color(0.82, 0.72, 0.59, 1)
+roughness = 1.0
+
+[sub_resource type="BoxMesh" id="CosturaMesh"]
+size = Vector3(0.34, 0.006, 0.012)
+material = SubResource("MatCostura")
+
+[node name="AcessoriosSofaAntes" type="Node3D"]
+
+[node name="AlmofadaTerracota" type="MeshInstance3D" parent="."]
+position = Vector3(-0.95, 0.56, -0.27)
+rotation_degrees = Vector3(-12, -7, -4)
+scale = Vector3(0.82, 0.82, 0.38)
+mesh = SubResource("AlmofadaMesh")
+surface_material_override/0 = SubResource("MatTerracota")
+
+[node name="AlmofadaVerde" type="MeshInstance3D" parent="."]
+position = Vector3(0.95, 0.56, -0.27)
+rotation_degrees = Vector3(-12, 7, 4)
+scale = Vector3(0.82, 0.82, 0.38)
+mesh = SubResource("AlmofadaMesh")
+surface_material_override/0 = SubResource("MatVerde")
+
+[node name="MantaSobreBraco" type="MeshInstance3D" parent="."]
+position = Vector3(0.98, 0.72, 0)
+rotation_degrees = Vector3(0, 4, 0)
+mesh = SubResource("MantaDobraMesh")
+
+[node name="MantaCaida" type="MeshInstance3D" parent="."]
+position = Vector3(1.14, 0.54, 0)
+rotation_degrees = Vector3(0, 4, -3)
+mesh = SubResource("MantaCaidaMesh")
+
+[node name="CosturaAlmofadaTerracota" type="MeshInstance3D" parent="."]
+position = Vector3(-0.95, 0.65, -0.27)
+rotation_degrees = Vector3(-12, -7, -4)
+mesh = SubResource("CosturaMesh")
+
+[node name="CosturaAlmofadaVerde" type="MeshInstance3D" parent="."]
+position = Vector3(0.95, 0.65, -0.27)
+rotation_degrees = Vector3(-12, 7, 4)
+mesh = SubResource("CosturaMesh")
+
+[node name="BainhaManta" type="MeshInstance3D" parent="."]
+position = Vector3(0.98, 0.743, 0.31)
+mesh = SubResource("CosturaMesh")

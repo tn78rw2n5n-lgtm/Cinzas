@@ -1,5 +1,9 @@
 # Cinzas de Aracaju — Godot/Xogot
 
+> **[Nova produção de Cinzas](producao/README.md)** · [Prólogo no Godot](producao/Cinzas-Godot/README.md) · [Cena no Blender](producao/Prologo/Uma-noite-qualquer.blend) · [Prévia dos movimentos](producao/Prologo/Previa/Godot/Marley-movimento.mp4)
+>
+> Para jogar a nova versão, abra `producao/Cinzas-Godot/project.godot`. O projeto da raiz continua sendo a campanha descrita abaixo.
+
 Jogo 3D de sobrevivência/drama em terceira pessoa, ambientado em Aracaju
 destruída. Protagonista: **Marley** (18 anos, 1,90m, olhos verdes,
 cavanhaque, cabelo ondulado médio no corte social). Capítulo 1, "O

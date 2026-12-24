@@ -1,0 +1,78 @@
+[gd_scene load_steps=9 format=3]
+
+[sub_resource type="StandardMaterial3D" id="Walnut"]
+albedo_color = Color(0.31, 0.205, 0.13, 1)
+roughness = 0.82
+
+[sub_resource type="StandardMaterial3D" id="Trim"]
+albedo_color = Color(0.42, 0.29, 0.19, 1)
+roughness = 0.76
+
+[sub_resource type="StandardMaterial3D" id="Brass"]
+albedo_color = Color(0.63, 0.55, 0.39, 1)
+metallic = 0.72
+roughness = 0.3
+
+[sub_resource type="BoxMesh" id="Carcass"]
+size = Vector3(0.68, 2.02, 1.6)
+material = SubResource("Walnut")
+
+[sub_resource type="BoxMesh" id="Cornice"]
+size = Vector3(0.76, 0.085, 1.7)
+material = SubResource("Trim")
+
+[sub_resource type="BoxMesh" id="Door"]
+size = Vector3(0.035, 1.91, 0.755)
+material = SubResource("Walnut")
+
+[sub_resource type="BoxMesh" id="Inlay"]
+size = Vector3(0.012, 1.28, 0.57)
+material = SubResource("Trim")
+
+[sub_resource type="CylinderMesh" id="Handle"]
+top_radius = 0.012
+bottom_radius = 0.012
+height = 0.18
+radial_segments = 10
+material = SubResource("Brass")
+
+[node name="GuardaRoupaAntes" type="Node3D"]
+
+[node name="Estrutura" type="MeshInstance3D" parent="."]
+position = Vector3(0, 1.05, 0)
+mesh = SubResource("Carcass")
+
+[node name="Cornija" type="MeshInstance3D" parent="."]
+position = Vector3(0, 2.13, 0)
+mesh = SubResource("Cornice")
+
+[node name="Rodape" type="MeshInstance3D" parent="."]
+position = Vector3(0, 0.075, 0)
+mesh = SubResource("Cornice")
+scale = Vector3(0.92, 0.75, 0.94)
+
+[node name="PortaEsquerda" type="MeshInstance3D" parent="."]
+position = Vector3(0.355, 1.05, -0.4)
+mesh = SubResource("Door")
+
+[node name="PortaDireita" type="MeshInstance3D" parent="."]
+position = Vector3(0.355, 1.05, 0.4)
+mesh = SubResource("Door")
+
+[node name="MolduraEsquerda" type="MeshInstance3D" parent="."]
+position = Vector3(0.378, 1.05, -0.4)
+mesh = SubResource("Inlay")
+
+[node name="MolduraDireita" type="MeshInstance3D" parent="."]
+position = Vector3(0.378, 1.05, 0.4)
+mesh = SubResource("Inlay")
+
+[node name="PuxadorEsquerdo" type="MeshInstance3D" parent="."]
+position = Vector3(0.405, 1.05, -0.08)
+rotation = Vector3(0, 0, 1.5708)
+mesh = SubResource("Handle")
+
+[node name="PuxadorDireito" type="MeshInstance3D" parent="."]
+position = Vector3(0.405, 1.05, 0.08)
+rotation = Vector3(0, 0, 1.5708)
+mesh = SubResource("Handle")

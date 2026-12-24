@@ -1,0 +1,23 @@
+; Cinzas / projeto 3D independente.
+config_version=5
+
+[application]
+config/name="Cinzas • Uma noite qualquer"
+run/main_scene="res://scenes/casa.tscn"
+config/features=PackedStringArray("4.3", "Mobile")
+
+[display]
+window/size/viewport_width=1280
+window/size/viewport_height=720
+window/stretch/mode="canvas_items"
+window/stretch/aspect="expand"
+window/handheld/orientation="landscape"
+
+[rendering]
+renderer/rendering_method="mobile"
+renderer/rendering_method.mobile="mobile"
+anti_aliasing/quality/msaa_3d=1
+lights_and_shadows/positional_shadow/atlas_size=2048
+lights_and_shadows/positional_shadow/atlas_size.mobile=1024
+environment/defaults/default_clear_color=Color(0.019,0.025,0.031,1)
+

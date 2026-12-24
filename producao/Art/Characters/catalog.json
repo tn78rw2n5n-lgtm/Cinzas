@@ -1,0 +1,46 @@
+[
+  {
+    "name": "Marley",
+    "height": 1.9000000000000001,
+    "vertices": 53193,
+    "triangles": 95414,
+    "bones": 35,
+    "source": "Cinzas / procedural v4",
+    "editable": "Art/Characters/Marley.blend",
+    "exchange": "Art/Characters/Marley.fbx",
+    "runtime": "Assets/Resources/Characters/Marley.json"
+  },
+  {
+    "name": "Amaric",
+    "height": 1.8800000000000001,
+    "vertices": 48979,
+    "triangles": 90086,
+    "bones": 35,
+    "source": "Cinzas / procedural v4",
+    "editable": "Art/Characters/Amaric.blend",
+    "exchange": "Art/Characters/Amaric.fbx",
+    "runtime": "Assets/Resources/Characters/Amaric.json"
+  },
+  {
+    "name": "Marquise",
+    "height": 1.58,
+    "vertices": 55313,
+    "triangles": 98138,
+    "bones": 35,
+    "source": "Cinzas / procedural v4",
+    "editable": "Art/Characters/Marquise.blend",
+    "exchange": "Art/Characters/Marquise.fbx",
+    "runtime": "Assets/Resources/Characters/Marquise.json"
+  },
+  {
+    "name": "Josias",
+    "height": 1.7,
+    "vertices": 43651,
+    "triangles": 83662,
+    "bones": 35,
+    "source": "Cinzas / procedural v4",
+    "editable": "Art/Characters/Josias.blend",
+    "exchange": "Art/Characters/Josias.fbx",
+    "runtime": "Assets/Resources/Characters/Josias.json"
+  }
+]

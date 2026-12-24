@@ -1,0 +1,6 @@
+[gd_scene load_steps=2 format=3 uid="uid://cinzas_qa_500_voz"]
+
+[ext_resource type="Script" path="res://docs/ferramentas/qa_500_voz.gd" id="1"]
+
+[node name="Qa500Voz" type="Node3D"]
+script = ExtResource("1")
