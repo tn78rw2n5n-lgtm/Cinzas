@@ -443,6 +443,7 @@ var _fechar_porte_e: float = 0.0  # dedos da esquerda (espingarda)
 ## distância média que dessincronizava do pé visível.
 var fase_marcha: float = 0.0
 var _marcha_k: float = 0.0  # envelope da passada (arranca/assenta)
+var _v_fase_suave: float = 0.0  # onda 19: v da passada sem salto
 var _p_vel: Dictionary = {}  # velocidade das molas de peso (_peso)
 var _gesto_ultimo: int = 0
 var _gesto_espelho: bool = false
@@ -2300,7 +2301,12 @@ func _animar(delta_bruto: float) -> void:
 		_acel_local = _acel_local.lerp(acel_inst, 1.0 - exp(-delta * 9.0))
 	_curva_suave = lerpf(_curva_suave, taxa_curva, 1.0 - exp(-delta * 7.0))
 	var vel_alvo: float = local_alvo.length()
-	_vel_suave = lerpf(_vel_suave, vel_alvo, 1.0 - exp(-delta * 8.0))
+	# Onda 19: velocidade visual sobe/desce sem chicote
+	# (taxa 8 fazia movimento/corrida saltarem e o ombro
+	# batia no limitador de 13 rad/s na arrancada/parada
+	# de corrida, QA19).
+	_vel_suave = lerpf(_vel_suave, vel_alvo, 1.0 - exp(-delta
+		* (5.0 if vel_alvo > _vel_suave else 3.5)))
 	var v: float = _vel_suave
 	# Razões de direção: frente(+1)/trás(-1), lateral(+1 direita).
 	var dir_frente: float = clampf(_vel_local.y / maxf(v, 0.05), -1.0, 1.0) \
@@ -2321,17 +2327,37 @@ func _animar(delta_bruto: float) -> void:
 	# v_fase mistura alvo/suave p/ a fase não atrasar na arrancada.
 	# v_fase adianta a fase na arrancada, mas NUNCA cai de soco na
 	# parada (vel_alvo zera num frame e a amplitude saltava junto).
-	var v_fase: float = v + 0.5 * maxf(vel_alvo - v, 0.0)
+	# Onda 19: v_fase com estado proprio. A formula antiga
+	# saltava num frame na arrancada (vel_alvo 0->3,6 punha
+	# v_fase=1,8 instantaneo): passada/amplitude pulavam e a
+	# junta batia no limitador (0,24 rad/frame medido no
+	# QA19). Sobe rapido o bastante p/ a fase nao atrasar,
+	# desce mais devagar p/ o passo em andamento terminar.
+	var v_fase_alvo: float = v + 0.5 * maxf(vel_alvo - v, 0.0)
+	_v_fase_suave = lerpf(_v_fase_suave, v_fase_alvo,
+		1.0 - exp(-delta * (4.5 if v_fase_alvo > _v_fase_suave
+			else 3.0)))
+	var v_fase: float = _v_fase_suave
 	var passada: float = clampf(0.38 + 0.22 * v_fase, 0.38, 1.12) \
 		* (1.0 - 0.18 * absf(dir_lateral)) \
 		* (1.0 - 0.12 * clampf(-dir_frente, 0.0, 1.0)) \
 		* (1.0 - 0.10 * _p_cansaco) \
 		* clampf(v_fase / 0.55, 0.0, 1.0)
 	passada = maxf(passada, 0.12)
+	# Onda 19: amplitude do quadril pela fracao de apoio. O
+	# pe plantado percorre, em relacao a raiz, v x tempo de
+	# apoio = passada x (0,61/0,50) andando — a formula antiga
+	# (passada/2) dava amplitude 22% curta e o pe era
+	# arrastado p/ frente no apoio (deslize z +0,82 m/s no
+	# QA19). Correndo o apoio encurta (~35% do ciclo) e o
+	# fator cai junto.
+	var fator_apoio19: float = 0.54 - 0.16 * corrida * (1.0 - 0.7 * corrida)
 	var amp_quad_x: float = asin(clampf(
-		passada * dir_frente / (2.0 * _l_perna), -0.82, 0.82))
+		passada * fator_apoio19 * dir_frente / _l_perna,
+		-0.82, 0.82))
 	var amp_quad_z: float = asin(clampf(
-		passada * dir_lateral / (2.0 * _l_perna), -0.82, 0.82))
+		passada * fator_apoio19 * dir_lateral / _l_perna,
+		-0.82, 0.82))
 	# Envelope da marcha: a passada CRESCE na arrancada (primeiro
 	# passo curto) e, ao parar, o passo em andamento TERMINA e os
 	# pés assentam — antes a amplitude colapsava com a velocidade e
@@ -2517,9 +2543,14 @@ func _animar(delta_bruto: float) -> void:
 		# apoio médio e dobra forte no pré-balanço/balanço inicial,
 		# estendendo de novo pra preparar o próximo contato. O
 		# cosseno antigo dobrava no contato e esticava na ponta.
+		# Onda 19: joelho de balanco por velocidade — andando
+		# a 1,4 m/s o pulso cheio (0,85) levantava o tornozelo
+		# a 0,37 m (passo de desfile, QA19); correndo o
+		# calcanhar sobe de verdade. Carga 0,30->0,23: a perna
+		# de apoio encurtava e o pe flutuava 2-4 cm do chao.
 		var jx: float = 0.045 + 0.06 * corrida + movimento * (
-			0.30 * _pulso_fase(phi, 1.77, 0.42)
-			+ (0.85 + 0.65 * corrida)
+			0.23 * _pulso_fase(phi, 1.77, 0.42)
+			+ (0.60 + 0.55 * corrida)
 				* _pulso_fase(phi, 5.61, 0.62))
 		if i == 1:
 			jx *= 1.0 - 0.45 * _p_mancando
@@ -2552,6 +2583,12 @@ func _animar(delta_bruto: float) -> void:
 		var qz: float = lado * 0.02 + _onda_apoio(phi) * amp_quad_z \
 			+ dir_lateral * 0.04 * movimento \
 			+ idle_k * lado * (1.0 - carga) * 0.035
+		# Onda 19: pe plantado nao desliza de lado com a bacia.
+		# Roll (-balanco*0,05) + sway da raiz (-balanco*0,026)
+		# arrastavam o tornozelo de apoio ~7 cm p/ lado a cada
+		# passo; a perna de apoio compensa em qz/yaw, a de
+		# balanco acompanha a bacia (natural).
+		qz -= balanco * 0.095 * apoio_k * movimento
 		# Terreno/escada: pé acompanha a inclinação, joelho absorve.
 		tx += inclinacao_terreno.x * movimento * 0.8
 		jx += maxf(inclinacao_terreno.x, 0.0) * 0.55 * movimento
@@ -2578,7 +2615,9 @@ func _animar(delta_bruto: float) -> void:
 					tx += 0.58 * deg_k * deg_norm
 			else:
 				jx += 0.26 * deg_k * deg_norm  # apoio absorve
-		quad[i] = Vector3(qx, lado * 0.03 + dir_lateral * 0.10 * ritmo
+		quad[i] = Vector3(qx, lado * 0.03 \
+			- balanco * 0.07 * apoio_k * movimento \
+			+ dir_lateral * 0.10 * ritmo
 			+ idle_k * lado * (1.0 - carga) * 0.10
 			+ dir_pivo * 0.30 * _pivo_peso
 				* (0.5 + 0.5 * cos(_pivo_fase + PI * float(i))), qz)
@@ -2666,10 +2705,17 @@ func _animar(delta_bruto: float) -> void:
 	# Bob com peso: sobe no apoio médio, cai no duplo apoio e
 	# absorve um mergulho extra logo após cada contato (carga).
 	# Excursão ~3,5cm andando, ~9cm correndo (fase aérea inclusa).
+	# Onda 19: a bacia assenta na marcha (joelho de carga
+	# encurta a perna de apoio): sem o afundamento o
+	# tornozelo nunca descia abaixo de 0,11-0,13 m e o pe
+	# flutuava/deslizava sobre o chao em toda velocidade
+	# (QA19: min_y 0,114 andando, 0,130 correndo; repouso
+	# do tornozelo e 0,09).
 	var bob: float = env_marcha * ((0.5 * cos(2.0 * _fase))
 		* (0.034 * movimento + 0.055 * corrida)
 		- 0.016 * movimento * (_pulso_fase(_fase, 1.72, 0.35)
-			+ _pulso_fase(_fase, 4.86, 0.35))) \
+			+ _pulso_fase(_fase, 4.86, 0.35))
+		- (0.016 * movimento + 0.018 * corrida)) \
 		+ _p_mancando * maxf(0.0, balanco) * 0.025 * movimento \
 		+ _pivo_peso * 0.014 * absf(sin(_pivo_fase)) \
 		- deg_k * deg_norm * (0.020 if _degrau_alt > 0.0 else 0.036)
@@ -3241,7 +3287,7 @@ func _animar(delta_bruto: float) -> void:
 	var balanco_braco: float = _onda_apoio(_fase - 0.32)
 	# Balanço do braço acompanha a passada casada (não um número
 	# solto): andar ~0,27 rad, correr ~0,45, cansado encolhe.
-	var amp_braco: float = clampf(absf(amp_quad_x) * 0.62, 0.0, 0.5) \
+	var amp_braco: float = clampf(absf(amp_quad_x) * 0.52, 0.0, 0.44) \
 		* (1.0 - 0.35 * _p_cansaco) * _ind_gesto_amp
 	var cot_base: float = -0.18 * (1.0 - movimento) \
 		- (0.32 + 0.55 * corrida) * movimento
@@ -5397,6 +5443,46 @@ func _animar(delta_bruto: float) -> void:
 	# Onda 17: vida sobre as animacoes curtas novas + piscar
 	# no contato (ver _camada_24h17).
 	raiz_pos = _camada_24h17(delta, pose, raiz_pos, respirar)
+	# Onda 34: idle sem pose em A (ver _camada_24h34).
+	raiz_pos = _camada_24h34(delta, pose, raiz_pos, idle_k,
+		movimento)
+	# Onda 35: cabeca erguida e pulso semipronado no idle.
+	raiz_pos = _camada_24h35(delta, pose, raiz_pos, idle_k,
+		movimento)
+	# Onda 19: teto do balanco lateral da marcha. Cada camada
+	# (500/24h2..17) somava seu sway/roll/yaw de bacia e o
+	# tornozelo varria 19 cm p/ lado andando (QA19: contato
+	# deslizando |x| 0,67 m/s no apoio, marcha bebada). O
+	# corpo de verdade desloca a bacia ~4-5 cm p/ lado; o
+	# teto suave preserva a vida das camadas sem somar tudo.
+	# Animacao do diretor (danca etc.) fica fora.
+	if movimento > 0.25 and _anim_peso < 0.5 \
+			and _p_sentado < 0.5 and not escalando:
+		var teto_sway19: float = 0.038
+		raiz_pos.x = teto_sway19 * tanh(raiz_pos.x / teto_sway19)
+		if pose.has("bacia"):
+			var bac19: Vector3 = pose["bacia"] as Vector3
+			bac19.y = 0.085 * tanh(bac19.y / 0.085)
+			bac19.z = 0.065 * tanh(bac19.z / 0.065)
+			pose["bacia"] = bac19
+		for nome_q19: String in ["quadril_e", "quadril_d"]:
+			if pose.has(nome_q19):
+				var q19: Vector3 = pose[nome_q19] as Vector3
+				q19.z = 0.20 * tanh(q19.z / 0.20)
+				pose[nome_q19] = q19
+	# Onda 19: torcao do cotovelo tem teto anatomico. Os
+	# gestos idle (cocar/nuca) pediam cotovelo z 1,28-1,50
+	# (pronacao mora no antebraco/pulso, nao no cotovelo) e
+	# a pele do antebraco virava lamina na captura; o
+	# catalogo de animacoes quase nunca passa de 0,85.
+	# Clipe Mixamo fora (dedos/pose proprios).
+	if not _anim_dedos and not _anim_slerp:
+		for nome_c19: String in ["cotovelo_e", "cotovelo_d"]:
+			if pose.has(nome_c19):
+				var c19: Vector3 = pose[nome_c19] as Vector3
+				c19.x = maxf(c19.x, -2.50)
+				c19.z = 0.90 * tanh(c19.z / 0.90)
+				pose[nome_c19] = c19
 	# Transicao sem salto: nenhuma junta gira mais que ~16 rad/s
 	# nem a raiz anda mais que ~2,4 m/s entre frames, venha o
 	# salto de troca de animacao, gesto interrompido ou LOD.
@@ -5465,7 +5551,9 @@ func _animar(delta_bruto: float) -> void:
 			Vector3(esc_x, 1.0, esc_z))
 	# Dedos: relaxados em cascata (ver _fechar_dedos), fecham
 	# carregando/escalando/celular; cansado abre mais a mão.
-	var fechar: float = 0.085 + 0.04 * sin(_tempo * 0.9 + _fase_ind) \
+	# Onda 35 (mao35): curvatura relaxada de verdade no idle
+	# (0,085 lia mao espalmada de boneco no close, onda 34).
+	var fechar: float = 0.155 + 0.03 * sin(_tempo * 0.9 + _fase_ind) \
 		- 0.03 * _p_cansaco
 	var fechar_e: float = fechar
 	var fechar_d: float = fechar
@@ -14637,8 +14725,108 @@ func _definir_anims() -> Dictionary:
 	_anims_24h13(d, pe, sent_mesa, z)
 	_anims_24h14(d, pe, sent_mesa, z)
 	_anims_24h17(d, pe, sent_mesa, z)
+	_corrigir_ombro_z_18(d)
 	_fundir_mixamo(d)
 	return d
+
+
+## Onda 18: ombro Z das animacoes antigas de duas maos.
+## Convencao antiga (ombro Z p/ fora + cotovelo Y p/ dentro)
+## deixava as maos a 0,62-1,08 m uma da outra segurando o
+## mesmo objeto (auditoria das 635 procedurais: mexer_celular
+## 0,76, olhar_fotografia 0,76, digitar 0,88, bater_palmas
+## nunca abaixo de 0,75 — palma batendo no ar). A onda 17
+## provou nas acoes novas que ombro Z p/ DENTRO junta as maos
+## no peito (0,25 m); aqui a correcao vale p/ o catalogo
+## antigo inteiro, so no quadro em que a anatomia pede:
+## dois bracos a frente, dois cotovelos dobrados e
+## antebracos angulados p/ dentro (trabalho de duas maos).
+## Locomoção, sentado, braco ao lado do corpo, uma mao so e
+## mocap Mixamo nao sao tocados. Largura intencional
+## (jornal aberto, lencol, caixa grande, abraco, violao,
+## vassoura) fica fora por nome. A magnitude nova comprime
+## a variacao autoral (quadro de contato das palmas tinha
+## Z menor que o de abertura e continua tendo).
+func _corrigir_ombro_z_18(d: Dictionary) -> void:
+	var largas18: Array[String] = ["jornal", "lencol",
+		"cobertor", "abracar", "espreguicar",
+		"carregar_caixa", "carregar_cesto", "carregar_sacola",
+		"carregar_cadeira", "carregar_regador", "dobrar_camisa",
+		"dobrar_toalha", "dobrar_pijama", "segurar_corrimao",
+		"violao", "vassoura", "rodo",
+		# Apoio p/ sentar/levantar (maos na cadeira/coxa),
+		# danca a dois, roupa/cortina/quadro/mapa abertos,
+		# cadeira/escada/rede seguradas pelas laterais:
+		# largura e a leitura da acao, nao defeito.
+		"sentar_", "levantar_", "danca", "dancar",
+		"sacudir_roupa", "sacudir_travesseiro",
+		"pendurar_camisa", "pendurar_roupa", "recolher_roupa",
+		"cortina", "pendurar_quadro", "ajustar_quadro",
+		"pendurar_mapa", "arrastar_mesa", "puxar_cadeira",
+		"balancar_cadeira", "pegar_escada", "mangueira",
+		"rede_varanda", "balancar_rede",
+		"esfregar_rosto_cansaco", "empurrar",
+		# Onda 17 ja autoral com maos se tocando (esfregar/
+		# secar/cadarco/camiseta): transformar afastava.
+		"lavar_maos_pia", "secar_maos_toalha",
+		"amarrar_cadarco", "ajustar_camiseta",
+		"esfregar_bracos_frio",
+		"apoiar_parede", "encostar_parede"]
+	for nome18: String in d.keys():
+		var larga18: bool = false
+		for trecho18: String in largas18:
+			if trecho18 in nome18:
+				larga18 = true
+				break
+		if larga18:
+			continue
+		var def18: Dictionary = d[nome18] as Dictionary
+		if not def18.has("quadros"):
+			continue
+		for quadro18: Array in def18["quadros"] as Array:
+			if quadro18.size() < 2 \
+					or not (quadro18[1] is Dictionary):
+				continue
+			var pose18: Dictionary = quadro18[1] as Dictionary
+			if not (pose18.has("ombro_e")
+					and pose18.has("ombro_d")
+					and pose18.has("cotovelo_e")
+					and pose18.has("cotovelo_d")):
+				continue
+			var oe18: Vector3 = pose18["ombro_e"] as Vector3
+			var od18: Vector3 = pose18["ombro_d"] as Vector3
+			var ce18: Vector3 = pose18["cotovelo_e"] as Vector3
+			var cd18: Vector3 = pose18["cotovelo_d"] as Vector3
+			# Ombro x < -0,36 protege a pose sentada a mesa
+			# (maos apartadas na mesa, ombro -0,32/-0,30).
+			# Sem exigir sinal do Z: a familia ja corrigida
+			# (celular_duas_maos, acoes da onda 17) tambem
+			# apontava os dedos p/ fora — o que junta e
+			# orienta e o conjunto ombro Z pequeno p/
+			# dentro + cotovelo Y forte, nao um eixo so.
+			if oe18.x >= -0.36 or od18.x >= -0.36 \
+					or ce18.x >= -0.40 or cd18.x >= -0.40 \
+					or ce18.y <= 0.10 or cd18.y >= -0.10:
+				continue
+			# Duplica: quadro pode referenciar a pose base
+			# compartilhada (pe/sent_mesa) — mutar vazaria.
+			var nova18: Dictionary = pose18.duplicate()
+			nova18["ombro_e"] = Vector3(oe18.x, oe18.y,
+				clampf(0.20 * absf(oe18.z) + 0.02, 0.05, 0.16))
+			nova18["ombro_d"] = Vector3(od18.x, od18.y,
+				-clampf(0.20 * absf(od18.z) + 0.02, 0.05, 0.16))
+			# Cotovelo Y acompanha: sem girar o antebraco
+			# p/ dentro, os pulsos juntam mas os dedos
+			# continuam apontando p/ fora como nadadeira
+			# (captura do close; celular_duas_maos, com
+			# cotovelo Y 0,78 autoral, ja apontava p/ cima).
+			nova18["cotovelo_e"] = Vector3(ce18.x,
+				clampf(absf(ce18.y) * 1.5 + 0.20, 0.45, 0.85),
+				ce18.z)
+			nova18["cotovelo_d"] = Vector3(cd18.x,
+				-clampf(absf(cd18.y) * 1.5 + 0.20, 0.45, 0.85),
+				cd18.z)
+			quadro18[1] = nova18
 
 
 ## Clipes Mixamo convertidos (assets/animacoes_mixamo.json, gerado
@@ -25180,3 +25368,73 @@ func _dedos_24h17(_delta: float) -> void:
 					* Quaternion.from_euler(Vector3(0, 0,
 						sinal17 * forca17
 						* cascata17[fi17] * 0.7 * pw17)))
+
+
+## Camada onda 34: idle vivo sem pose em A. Nas capturas da
+## onda 33 o elenco parado lia boneco: bracos abertos na
+## geometria de repouso, cotovelo travado e simetria perfeita.
+## No idle de verdade (sem andar, sem animacao do diretor,
+## sem gesto, em pe) o braco recolhe ~2,6 graus p/ junto do
+## corpo, o cotovelo dobra um tico a mais de um lado que do
+## outro (assimetria por individuo), o pulso solta e o peso
+## transfere devagar. Amplitude pequena: nao briga com gesto,
+## conversa nem marcha (gate fecha fora do idle).
+func _camada_24h34(_delta: float, pose: Dictionary,
+		raiz_pos: Vector3, idle_k: float,
+		movimento: float) -> Vector3:
+	if idle_k < 0.55 or movimento > 0.08 or _anim_peso > 0.05 \
+			or _p_sentado > 0.5 or _caido > 0.5 or _gesto != 0 \
+			or _arma_porte != "":
+		return raiz_pos
+	var k34: float = smoothstep(0.55, 0.95, idle_k)
+	var assim34: float = 0.5 + 0.5 * sin(_fase_ind * 1.31)
+	# Braco recolhe p/ junto do corpo (z fecha nos dois lados),
+	# um lado um tico mais que o outro.
+	_somar_pose(pose, "ombro_e",
+		Vector3(0, 0, 0.045 + 0.014 * assim34) * k34)
+	_somar_pose(pose, "ombro_d",
+		Vector3(0, 0, -(0.045 + 0.014 * (1.0 - assim34))) * k34)
+	# Cotovelo vivo: dobra assimetrica lenta, sem travar reto.
+	_somar_pose(pose, "cotovelo_e", Vector3(
+		-(0.055 + 0.030 * assim34)
+		- 0.018 * sin(_tempo * 0.47 + _fase_ind), 0, 0) * k34)
+	_somar_pose(pose, "cotovelo_d", Vector3(
+		-(0.055 + 0.030 * (1.0 - assim34))
+		- 0.018 * sin(_tempo * 0.47 + _fase_ind + 2.6), 0, 0) * k34)
+	# Pulso solta no fim da cadeia (mao nao e pa soldada).
+	_somar_pose(pose, "pulso_e", Vector3(
+		0.05 + 0.02 * sin(_tempo * 0.83 + _fase_ind), 0,
+		0.03) * k34)
+	_somar_pose(pose, "pulso_d", Vector3(
+		0.05 + 0.02 * sin(_tempo * 0.83 + _fase_ind + 1.9), 0,
+		-0.03) * k34)
+	# Peso transfere devagar e a cabeca acompanha um fio.
+	raiz_pos.x += 0.006 * sin(_tempo * 0.23 + _fase_ind) * k34
+	_somar_pose(pose, "cabeca", Vector3(0,
+		0.020 * sin(_tempo * 0.31 + _fase_ind * 1.7),
+		0.010 * sin(_tempo * 0.23 + _fase_ind)) * k34)
+	return raiz_pos
+
+## Onda 35 (idle35/mao35): limites da 34 — cabeca baixa no
+## idle (pitch medio 0,062 no QA, olhar p/ o chao nas
+## capturas) e mao espalmada na horizontal. Parado em pe,
+## sem animacao/gesto/arma: cabeca ergue um fio, pulso
+## semiprona (palma p/ a coxa, nao p/ baixo) e flexiona
+## leve no fim da cadeia. Dedos curvados moram no fechar
+## base (mao35). Nao mexe em marcha/sentado/animacao.
+func _camada_24h35(_delta: float, pose: Dictionary,
+		raiz_pos: Vector3, idle_k: float,
+		movimento: float) -> Vector3:
+	if idle_k < 0.55 or movimento > 0.08 or _anim_peso > 0.05 \
+			or _p_sentado > 0.5 or _caido > 0.5 or _gesto != 0 \
+			or _arma_porte != "":
+		return raiz_pos
+	var k35: float = smoothstep(0.55, 0.95, idle_k)
+	_somar_pose(pose, "cabeca", Vector3(-0.085, 0, 0) * k35)
+	# Palma p/ a coxa: gira o braco no eixo longo (ombro y),
+	# nao o pulso (pulso y virava garra de lado na sonda).
+	_somar_pose(pose, "ombro_e", Vector3(0, -0.30, 0.025) * k35)
+	_somar_pose(pose, "ombro_d", Vector3(0, 0.30, -0.025) * k35)
+	_somar_pose(pose, "pulso_e", Vector3(0.04, 0, -0.09) * k35)
+	_somar_pose(pose, "pulso_d", Vector3(0.04, 0, 0.09) * k35)
+	return raiz_pos

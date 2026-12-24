@@ -262,6 +262,147 @@ var _virar180_giro: Array = []  # ator -> s restantes p/ parar_animacao()
 # da Marquise na exploracao; Kaick juntando/parando/virando.
 var _assento_contexto: Dictionary = {}
 var _celular_ambiente_t: float = 18.0
+# Onda 19: móbile de conchas da varanda leste (casa 18)
+# tilinta no vento quando o Marley está perto, na
+# exploração — som com lugar, sem loop grudado.
+var _conchas_t: float = 6.0
+var _conchas_ouvidas19: int = 0
+# Onda 20: relogio de pendulo da sala e porta-chaves do
+# hall (casa 19) soam perto, na exploracao.
+var _pendulo_t: float = 3.0
+var _pendulo_ouvidos20: int = 0
+var _chaves_t: float = 9.0
+var _chaves_ouvidas20: int = 0
+# Onda 21: toca-discos/vinis da sala e catavento da
+# sacada (casa 20) soam perto, na exploracao.
+var _vinil_t: float = 7.0
+var _vinil_ouvidos21: int = 0
+var _catavento_t: float = 5.0
+var _catavento_ouvidos21: int = 0
+# Onda 22: bandeirinhas da sacada e torneira da mangueira
+# da garagem (casa 21) soam perto, na exploracao.
+var _bandeirinhas_t: float = 4.0
+var _bandeirinhas_ouvidas22: int = 0
+var _torneira_t: float = 8.0
+var _torneira_ouvida22: int = 0
+# Onda 23: samambaia da varanda e caixa de correio do
+# quintal (casa 22) soam perto, na exploracao.
+var _samambaia_t: float = 6.0
+var _samambaia_ouvida23: int = 0
+var _correio_t: float = 10.0
+var _correio_ouvido23: int = 0
+# Onda 24: pendulo da parede sul da sala e chaveiro do
+# hall de entrada (casa 23) soam perto, na exploracao.
+var _pendulo_sul_t: float = 5.0
+var _pendulo_sul_ouvido24: int = 0
+var _chaveiro_t: float = 11.0
+var _chaveiro_ouvido24: int = 0
+# Onda 25: mobile de conchas da sala e panelas suspensas
+# da cozinha (casa 24) soam perto, na exploracao.
+var _mobile_sala_t: float = 6.0
+var _mobile_sala_ouvido25: int = 0
+var _panelas_t: float = 9.0
+var _panelas_ouvidas25: int = 0
+# Onda 26: xicaras penduradas da cozinha, catavento
+# central da sacada, planta pendente do quarto superior
+# e latas da prateleira da garagem (casa 25) soam perto.
+var _xicaras_pend_t: float = 7.0
+var _xicaras_pend_ouvidas26: int = 0
+var _catavento_central_t: float = 5.0
+var _catavento_central_ouvido26: int = 0
+var _planta_pendente_t: float = 9.0
+var _planta_pendente_ouvida26: int = 0
+var _latas_garagem_t: float = 13.0
+var _latas_garagem_ouvidas26: int = 0
+# Onda 27: sino de vento da sacada, pendente da mesinha
+# da sala, ferramentas do muro do quintal e frascos da
+# prateleira de toalhas do banheiro (casa 26) soam perto.
+var _sino_vento_t: float = 6.0
+var _sino_vento_ouvido27: int = 0
+var _pendente_sala_t: float = 11.0
+var _pendente_sala_ouvido27: int = 0
+var _ferramentas_muro_t: float = 14.0
+var _ferramentas_muro_ouvidas27: int = 0
+var _frascos_toalha_t: float = 9.0
+var _frascos_toalha_ouvidos27: int = 0
+# Onda 28: comedouro de passaros e casinha do cachorro
+# do quintal/varanda, nicho de vela do corredor e mobile
+# de origami do quarto 3 (casa 27) soam perto.
+var _comedouro_t: float = 8.0
+var _comedouro_ouvido28: int = 0
+var _casinha_cachorro_t: float = 12.0
+var _casinha_cachorro_ouvida28: int = 0
+var _nicho_vela_t: float = 10.0
+var _nicho_vela_ouvido28: int = 0
+var _mobile_origami_t: float = 7.0
+var _mobile_origami_ouvido28: int = 0
+# Onda 29: piscina inflavel do quintal leste, aquario
+# da cozinha, globo do estar superior e porta-chaves do
+# hall (casa 28) soam perto, na exploracao.
+var _piscina_t: float = 9.0
+var _piscina_ouvida29: int = 0
+var _aquario_t: float = 8.0
+var _aquario_ouvido29: int = 0
+var _globo_t: float = 13.0
+var _globo_ouvido29: int = 0
+var _porta_chaves_t: float = 15.0
+var _porta_chaves_ouvido29: int = 0
+# Onda 30: telescopio da sacada, telefone fixo da
+# cozinha, cesta de basquete do quintal e patins do
+# hall (casa 29) soam perto, na exploracao.
+var _telescopio_t: float = 11.0
+var _telescopio_ouvido30: int = 0
+var _telefone_fixo_t: float = 17.0
+var _telefone_fixo_ouvido30: int = 0
+var _cesta_basquete_t: float = 13.0
+var _cesta_basquete_ouvida30: int = 0
+var _patins_t: float = 15.0
+var _patins_ouvidos30: int = 0
+# Onda 31: pipa do quintal leste, pebolim do estar
+# superior, prancha do quarto do Marley e compressor
+# da garagem (casa 30) soam perto, na exploracao.
+var _pipa_t: float = 12.0
+var _pipa_ouvida31: int = 0
+var _pebolim_t: float = 16.0
+var _pebolim_ouvido31: int = 0
+var _prancha_t: float = 19.0
+var _prancha_ouvida31: int = 0
+var _compressor_t: float = 21.0
+var _compressor_ouvido31: int = 0
+# Onda 32: rede da sacada oeste, caixa de som do estar
+# superior e guarda-chuvas do hall (casa 31) soam perto,
+# na exploracao.
+var _rede_sacada_t: float = 14.0
+var _rede_sacada_ouvida32: int = 0
+var _caixa_som_t: float = 18.0
+var _caixa_som_ouvida32: int = 0
+var _guarda_chuvas_t: float = 16.0
+var _guarda_chuvas_ouvidos32: int = 0
+# Onda 33: mobile de avioezinhos do quarto do Marley,
+# bicicleta pendurada da garagem e planta pendente da
+# sacada (casa 32) soam perto, na exploracao.
+var _mobile_avioes_t: float = 15.0
+var _mobile_avioes_ouvido33: int = 0
+var _bicicleta_garagem_t: float = 20.0
+var _bicicleta_garagem_ouvida33: int = 0
+var _planta_sacada_t: float = 13.0
+var _planta_sacada_ouvida33: int = 0
+# Onda 34: cadeira de balanco da sacada e varal de
+# fotos do quarto do Marley (casa 33) soam perto, na
+# exploracao. Alvo/cesta/camera/mala/liquidificador
+# parados nao soam sozinhos; entram pelos gestos.
+var _balanco_sacada_t: float = 11.0
+var _balanco_sacada_ouvido34: int = 0
+var _varal_fotos_t: float = 14.0
+var _varal_fotos_ouvido34: int = 0
+# Onda 35: ventilador de pe do estar superior e
+# cafeteira da cozinha (casa 34) soam perto, na
+# exploracao. Correio/prateleira/aspirador/pintura
+# parados nao soam sozinhos; entram pelos gestos.
+var _ventilador_pe_t: float = 9.0
+var _ventilador_pe_ouvido35: int = 0
+var _cafeteira_t: float = 12.0
+var _cafeteira_ouvida35: int = 0
 var _kaick_modo_anterior: String = ""
 var _kaick_vel_anterior: float = 0.0
 var _kaick_juntar_cd: float = 0.0
@@ -2366,7 +2507,7 @@ func _montar_familia() -> void:
 		"camisa": Color(0.24, 0.46, 0.43), "calca": Color(0.4, 0.36, 0.44), "estampa": true,
 		"cabelo": Color(0.76, 0.60, 0.33), "olhos": Color(0.14, 0.36, 0.18), "idade": 0.5, "etnia_afr": 0.15,
 	})
-	var josias: Node3D = _ator("Josias", Vector3(2.35, SENTADO_Y, -14.25), 0.72, {
+	var josias: Node3D = _ator("Josias", Vector3(2.35, SENTADO_Y, -14.01), 0.72, {  # onda35: cadeira sul encostada 0,24 m
 		"identidade": "josias",
 		"altura": 1.7, "pele": Color(0.5, 0.34, 0.24), "largura": 0.82,
 		"barba": true, "volume": 0.84, "estilo_cabelo": "grisalho", "postura": 0.55, "botoes": true,
@@ -3124,6 +3265,480 @@ func _animacao(nome: String, anim: String) -> void:
 					_som_no_contato(nome, anim,
 						Audio.inspecao_som("pegar", "vidro",
 							randi() % 3), pos_som, -18.0)
+				# Onda 19: animação antiga não tem contato
+				# nos metadados — a fase vem dos quadros
+				# (palmas fecham em 0,36/0,74; a mão chega
+				# na chave em 0,28), som só no encontro.
+				"bater_palmas":
+					_som_no_contato(nome, anim,
+						Audio.palma_som(randi() % 3),
+						pos_som, -14.0, 0.36)
+					_som_no_contato(nome, anim,
+						Audio.palma_som(randi() % 3),
+						pos_som, -15.0, 0.74)
+				"pegar_chave":
+					_som_no_contato(nome, anim,
+						Audio.inspecao_som("pegar", "metal",
+							randi() % 3), pos_som, -17.0, 0.28)
+				# Onda 20: chave na fechadura (porta-chaves
+				# do hall, casa 19), clique do abajur
+				# (luminaria do estar superior) e papel do
+				# livro (pilha do estar) no contato.
+				"destrancar_porta", "trancar_porta":
+					_som_no_contato(nome, anim,
+						Audio.inspecao_som("girar", "metal",
+							randi() % 3), pos_som, -16.0, 0.45)
+				"acender_abajur", "apagar_abajur":
+					_som_no_contato(nome, anim,
+						Audio.lanterna_clique(), pos_som,
+						-17.0, 0.40)
+				"pegar_livro", "empilhar_livros_mesa":
+					_som_no_contato(nome, anim,
+						Audio.inspecao_som("pegar", "papel",
+							randi() % 3), pos_som, -18.0, 0.35)
+				# Onda 21: quadro do farol encosta na parede
+				# (casa 20), colher na panela da cozinha,
+				# toalha no toalheiro e vassoura no chao da
+				# garagem soam no contato, nao no disparo.
+				"pendurar_quadro":
+					_som_no_contato(nome, anim,
+						Audio.inspecao_som("devolver", "quadro",
+							randi() % 3), pos_som, -17.0, 0.45)
+				"mexer_panela":
+					_som_no_contato(nome, anim,
+						Audio.inspecao_som("girar", "metal",
+							randi() % 3), pos_som, -18.0, 0.35)
+				"pendurar_toalha_banheiro":
+					_som_no_contato(nome, anim,
+						Audio.inspecao_som("devolver", "tecido",
+							randi() % 3), pos_som, -19.0, 0.45)
+				"varrer_garagem_vassoura":
+					_som_no_contato(nome, anim,
+						Audio.inspecao_som("girar", "tecido",
+							randi() % 3), pos_som, -19.0, 0.35)
+				# Onda 22: mangueira no suporte da garagem
+				# (casa 21), copo no armario das canecas,
+				# antena da TV da sala do aparador e camisa
+				# no varal da sacada das bandeirinhas soam
+				# no contato, nao no disparo.
+				"guardar_mangueira_suporte":
+					_som_no_contato(nome, anim,
+						Audio.inspecao_som("devolver", "tecido",
+							randi() % 3), pos_som, -19.0, 0.45)
+				"guardar_copo_armario":
+					_som_no_contato(nome, anim,
+						Audio.inspecao_som("devolver",
+							"ceramica", randi() % 3),
+							pos_som, -17.0, 0.40)
+				"ajustar_antena_tv":
+					_som_no_contato(nome, anim,
+						Audio.inspecao_som("girar", "metal",
+							randi() % 3), pos_som, -18.0, 0.35)
+				"pendurar_camisa_varal":
+					_som_no_contato(nome, anim,
+						Audio.inspecao_som("devolver", "tecido",
+							randi() % 3), pos_som, -19.0, 0.45)
+				# Onda 23: cesto de revistas pousa no estar
+				# superior (casa 22), post-it sai da cortica
+				# do escritorio, saco de lixo fecha no portao
+				# da caixa de correio e regador enche pra
+				# samambaia — som no contato, nao no disparo.
+				"pousar_cesto_roupa":
+					_som_no_contato(nome, anim,
+						Audio.inspecao_som("devolver", "tecido",
+							randi() % 3), pos_som, -19.0, 0.45)
+				"tirar_postit_parede_estudo":
+					_som_no_contato(nome, anim,
+						Audio.inspecao_som("pegar", "papel",
+							randi() % 3), pos_som, -18.0, 0.35)
+				"amarrar_saco_lixo_calcada":
+					_som_no_contato(nome, anim,
+						Audio.inspecao_som("girar", "tecido",
+							randi() % 3), pos_som, -19.0, 0.40)
+				"carregar_regador_varanda":
+					_som_no_contato(nome, anim,
+						Audio.inspecao_som("pegar", "metal",
+							randi() % 3), pos_som, -18.0, 0.35)
+				# Onda 24: banco da varanda leste recebe o
+				# peso (casa 23), leite volta pra geladeira
+				# junto aos temperos, pneu da bicicleta do
+				# hall enche e gaveta do criado-mudo fecha
+				# no quarto dos pais — contato, nao disparo.
+				"sentar_banco_quintal":
+					_som_no_contato(nome, anim,
+						Audio.inspecao_som("devolver",
+							"madeira", randi() % 3),
+							pos_som, -19.0, 0.45)
+				"por_leite_geladeira":
+					_som_no_contato(nome, anim,
+						Audio.inspecao_som("devolver",
+							"vidro", randi() % 3),
+							pos_som, -18.0, 0.40)
+				"encher_pneu_bicicleta":
+					_som_no_contato(nome, anim,
+						Audio.inspecao_som("girar", "metal",
+							randi() % 3), pos_som, -18.0, 0.35)
+				"fechar_gaveta_criado_mudo":
+					_som_no_contato(nome, anim,
+						Audio.inspecao_som("devolver",
+							"madeira", randi() % 3),
+							pos_som, -18.0, 0.40)
+				# Onda 25: cadeira da cozinha sob as panelas
+				# suspensas (casa 24) recebe o peso, guarda-
+				# chuva do guarda-chuveiro do hall abre, horta
+				# da jardinagem da varanda rega e chave de
+				# ignicao gira no carro do painel de ferramentas.
+				"sentar_cadeira_cozinha":
+					_som_no_contato(nome, anim,
+						Audio.inspecao_som("devolver",
+							"madeira", randi() % 3),
+						pos_som, -19.0, 0.45)
+				"abrir_guarda_chuva":
+					_som_no_contato(nome, anim,
+						Audio.inspecao_som("girar",
+							"tecido", randi() % 3),
+						pos_som, -19.0, 0.40)
+				"regar_horta":
+					_som_no_contato(nome, anim,
+						Audio.inspecao_som("girar",
+							"tecido", randi() % 3),
+						pos_som, -19.0, 0.35)
+				"girar_chave_ignicao":
+					_som_no_contato(nome, anim,
+						Audio.inspecao_som("girar",
+							"metal", randi() % 3),
+						pos_som, -18.0, 0.35)
+				# Onda 26: mapa emoldurado da sala (casa
+				# 25) encosta/aponta/rota no papel e na
+				# moldura, xicara sai/volta do trilho das
+				# penduradas, escova e pente no armario
+				# de espelho do banheiro — contato, nao
+				# disparo.
+				"pendurar_mapa_parede_estudo":
+					_som_no_contato(nome, anim,
+						Audio.inspecao_som("devolver",
+							"quadro", randi() % 3),
+						pos_som, -17.0, 0.45)
+				"apontar_mapa_parede_estudo", \
+						"seguir_rota_mapa_estudo":
+					_som_no_contato(nome, anim,
+						Audio.inspecao_som("girar",
+							"papel", randi() % 3),
+						pos_som, -19.0, 0.35)
+				"pegar_foto_moldura":
+					_som_no_contato(nome, anim,
+						Audio.inspecao_som("pegar",
+							"quadro", randi() % 3),
+						pos_som, -18.0, 0.35)
+				"pegar_xicara_armario", \
+						"guardar_xicara_armario":
+					_som_no_contato(nome, anim,
+						Audio.inspecao_som("girar",
+							"ceramica", randi() % 3),
+						pos_som, -17.0, 0.40)
+				"escovar_dentes":
+					_som_no_contato(nome, anim,
+						Audio.inspecao_som("girar",
+							"plastico", randi() % 3),
+						pos_som, -19.0, 0.35)
+				"pentear_cabelo_espelho":
+					_som_no_contato(nome, anim,
+						Audio.inspecao_som("girar",
+							"tecido", randi() % 3),
+						pos_som, -20.0, 0.35)
+				# Onda 27: lampada do pendente da sala
+				# (casa 26) rosqueia, livro volta pra
+				# prateleira do quarto 2, toalha da
+				# prateleira do banheiro seca a mao,
+				# manta do cesto do estar superior dobra,
+				# mangueira do muro do quintal enrola e
+				# pa do muro junta o po — contato.
+				"trocar_lampada":
+					_som_no_contato(nome, anim,
+						Audio.inspecao_som("girar", "vidro",
+							randi() % 3), pos_som, -18.0, 0.40)
+				"guardar_livro_estante":
+					_som_no_contato(nome, anim,
+						Audio.inspecao_som("devolver",
+							"papel", randi() % 3),
+						pos_som, -18.0, 0.45)
+				"secar_maos_toalha":
+					_som_no_contato(nome, anim,
+						Audio.inspecao_som("girar", "tecido",
+							randi() % 3), pos_som, -20.0, 0.35)
+				"dobrar_cobertor", "enrolar_mangueira":
+					_som_no_contato(nome, anim,
+						Audio.inspecao_som("girar", "tecido",
+							randi() % 3), pos_som, -19.0, 0.40)
+				"juntar_po_pa_lixo":
+					_som_no_contato(nome, anim,
+						Audio.inspecao_som("pegar", "metal",
+							randi() % 3), pos_som, -18.0, 0.35)
+				# Onda 28: vidro do quadro de formatura
+				# limpa, foto do nicho do corredor olha,
+				# agua do comedouro borrifa, cachorro da
+				# casinha acaricia, chapeu pendura no
+				# cabideiro da varanda, planta da
+				# prateleira do estar rega e papel do
+				# origami dobra (casa 27) — contato.
+				"limpar_janela":
+					_som_no_contato(nome, anim,
+						Audio.inspecao_som("girar", "vidro",
+							randi() % 3), pos_som, -20.0, 0.40)
+				"olhar_fotografia":
+					_som_no_contato(nome, anim,
+						Audio.inspecao_som("pegar", "papel",
+							randi() % 3), pos_som, -20.0, 0.35)
+				"borrifar_agua_planta":
+					_som_no_contato(nome, anim,
+						Audio.inspecao_som("girar", "plastico",
+							randi() % 3), pos_som, -19.0, 0.35)
+				"acariciar_cachorro":
+					_som_no_contato(nome, anim,
+						Audio.inspecao_som("girar", "tecido",
+							randi() % 3), pos_som, -20.0, 0.40)
+				"pendurar_casaco_cabide":
+					_som_no_contato(nome, anim,
+						Audio.inspecao_som("devolver", "tecido",
+							randi() % 3), pos_som, -19.0, 0.45)
+				"regar_planta":
+					_som_no_contato(nome, anim,
+						Audio.inspecao_som("girar", "ceramica",
+							randi() % 3), pos_som, -19.0, 0.40)
+				"dobrar_carta_bolso":
+					_som_no_contato(nome, anim,
+						Audio.inspecao_som("girar", "papel",
+							randi() % 3), pos_som, -20.0, 0.40)
+				# Onda 29: globo do estar gira, teclado do
+				# quarto superior tecla, mangueira enche a
+				# piscina do quintal, racao cai no aquario
+				# da cozinha, linha da vara amarra na
+				# garagem, chave pendura no hall e tecido
+				# costura no quarto dos pais (casa 28).
+				"girar_antena_radio":
+					_som_no_contato(nome, anim,
+						Audio.inspecao_som("girar", "plastico",
+							randi() % 3), pos_som, -20.0, 0.40)
+				"digitar_notebook_mesa":
+					_som_no_contato(nome, anim,
+						Audio.inspecao_som("girar", "plastico",
+							randi() % 3), pos_som, -20.0, 0.35)
+				"regar_planta_mangueira":
+					_som_no_contato(nome, anim,
+						Audio.inspecao_som("girar", "plastico",
+							randi() % 3), pos_som, -19.0, 0.40)
+				"alimentar_papagaio":
+					_som_no_contato(nome, anim,
+						Audio.inspecao_som("pegar", "papel",
+							randi() % 3), pos_som, -20.0, 0.35)
+				"amarrar_sacola":
+					_som_no_contato(nome, anim,
+						Audio.inspecao_som("girar", "tecido",
+							randi() % 3), pos_som, -20.0, 0.40)
+				"pendurar_chave":
+					_som_no_contato(nome, anim,
+						Audio.inspecao_som("devolver", "metal",
+							randi() % 3), pos_som, -19.0, 0.45)
+				"costurar":
+					_som_no_contato(nome, anim,
+						Audio.inspecao_som("girar", "tecido",
+							randi() % 3), pos_som, -20.0, 0.40)
+				# Onda 30: telescopio da sacada olha o ceu,
+				# baquetas tamborilam na bateria do quarto,
+				# monofone do telefone fixo atende na
+				# cozinha, mira aponta pra cesta do
+				# quintal, maquina de escrever anota no
+				# estar superior, peca do xadrez aponta e
+				# cadarco do patins amarra no hall (casa 29).
+				"olhar_ceu_noite":
+					_som_no_contato(nome, anim,
+						Audio.inspecao_som("girar", "metal",
+							randi() % 3), pos_som, -20.0, 0.40)
+				"tamborilar_mesa":
+					_som_no_contato(nome, anim,
+						Audio.inspecao_som("girar", "madeira",
+							randi() % 3), pos_som, -19.0, 0.35)
+				"atender_celular":
+					_som_no_contato(nome, anim,
+						Audio.inspecao_som("pegar", "plastico",
+							randi() % 3), pos_som, -20.0, 0.40)
+				"apontar_longe":
+					_som_no_contato(nome, anim,
+						Audio.inspecao_som("girar", "plastico",
+							randi() % 3), pos_som, -20.0, 0.45)
+				"anotar_caderno_estudo":
+					_som_no_contato(nome, anim,
+						Audio.inspecao_som("girar", "metal",
+							randi() % 3), pos_som, -20.0, 0.35)
+				"apontar_lapis_caderno":
+					_som_no_contato(nome, anim,
+						Audio.inspecao_som("girar", "madeira",
+							randi() % 3), pos_som, -20.0, 0.40)
+				"amarrar_cadarco":
+					_som_no_contato(nome, anim,
+						Audio.inspecao_som("girar", "tecido",
+							randi() % 3), pos_som, -20.0, 0.45)
+				# Onda 31: pipa apontada no ceu do quintal,
+				# varao do pebolim gira no estar superior,
+				# prancha encostada apoia no quarto, pincel
+				# escreve na tela do cavalete, cesta de
+				# feira carrega pela alca, cesto de roupa
+				# sai do banheiro e mangueira do compressor
+				# lava na garagem (casa 30).
+				"apontar_estrela_ceu":
+					_som_no_contato(nome, anim,
+						Audio.inspecao_som("girar", "papel",
+							randi() % 3), pos_som, -20.0, 0.45)
+				"girar_roda_bicicleta":
+					_som_no_contato(nome, anim,
+						Audio.inspecao_som("girar", "metal",
+							randi() % 3), pos_som, -19.0, 0.35)
+				"apoiar_parede_descanso":
+					_som_no_contato(nome, anim,
+						Audio.inspecao_som("girar", "madeira",
+							randi() % 3), pos_som, -20.0, 0.40)
+				"escrever_caderno":
+					_som_no_contato(nome, anim,
+						Audio.inspecao_som("girar", "papel",
+							randi() % 3), pos_som, -20.0, 0.35)
+				"carregar_sacola_mercado":
+					_som_no_contato(nome, anim,
+						Audio.inspecao_som("pegar", "tecido",
+							randi() % 3), pos_som, -20.0, 0.40)
+				"carregar_cesto_roupa":
+					_som_no_contato(nome, anim,
+						Audio.inspecao_som("pegar", "tecido",
+							randi() % 3), pos_som, -20.0, 0.45)
+				"lavar_calcada_mangueira":
+					_som_no_contato(nome, anim,
+						Audio.inspecao_som("girar", "plastico",
+							randi() % 3), pos_som, -19.0, 0.40)
+				# Onda 32: rede da sacada balanca com o pe,
+				# violino sai do estojo do quarto, tempero
+				# prova na prateleira da cozinha, chave de
+				# fenda procura na caixa da garagem, pescoco
+				# alonga no tapete de ioga e caixa de som
+				# sintoniza no estar superior (casa 31).
+				# Pendurar no suporte do hall ja tinha som.
+				"balancar_rede_varanda_pe":
+					_som_no_contato(nome, anim,
+						Audio.inspecao_som("girar", "tecido",
+							randi() % 3), pos_som, -20.0, 0.45)
+				"tirar_violao_suporte":
+					_som_no_contato(nome, anim,
+						Audio.inspecao_som("pegar", "madeira",
+							randi() % 3), pos_som, -20.0, 0.40)
+				"provar_tempero":
+					_som_no_contato(nome, anim,
+						Audio.inspecao_som("pegar", "vidro",
+							randi() % 3), pos_som, -20.0, 0.40)
+				"procurar_chave_fenda_caixa":
+					_som_no_contato(nome, anim,
+						Audio.inspecao_som("girar", "metal",
+							randi() % 3), pos_som, -19.0, 0.35)
+				"alongar_pescoco_mao":
+					_som_no_contato(nome, anim,
+						Audio.inspecao_som("girar", "tecido",
+							randi() % 3), pos_som, -21.0, 0.45)
+				"sintonizar_radio":
+					_som_no_contato(nome, anim,
+						Audio.inspecao_som("girar", "plastico",
+							randi() % 3), pos_som, -20.0, 0.35)
+				# Onda 33: recados leem no quadro da
+				# cozinha, revista folheia no revisteiro da
+				# sala, bicicleta empurra na garagem,
+				# corrimao segura o equilibrio do skate no
+				# hall, prateleira de trofeus limpa no
+				# quarto superior e vaso da sacada rega
+				# (casa 32). Apontar os avioezinhos ja
+				# tinha som de contato.
+				"examinar_quadro":
+					_som_no_contato(nome, anim,
+						Audio.inspecao_som("girar", "papel",
+							randi() % 3), pos_som, -20.0, 0.40)
+				"folhear_livro":
+					_som_no_contato(nome, anim,
+						Audio.inspecao_som("girar", "papel",
+							randi() % 3), pos_som, -20.0, 0.35)
+				"empurrar_bicicleta":
+					_som_no_contato(nome, anim,
+						Audio.inspecao_som("girar", "metal",
+							randi() % 3), pos_som, -19.0, 0.40)
+				"segurar_corrimao":
+					_som_no_contato(nome, anim,
+						Audio.inspecao_som("pegar", "madeira",
+							randi() % 3), pos_som, -20.0, 0.40)
+				"limpar_mesa":
+					_som_no_contato(nome, anim,
+						Audio.inspecao_som("girar", "tecido",
+							randi() % 3), pos_som, -20.0, 0.40)
+				"regar_vaso_varanda":
+					_som_no_contato(nome, anim,
+						Audio.inspecao_som("girar", "plastico",
+							randi() % 3), pos_som, -20.0, 0.40)
+				# Onda 34: cadeira de balanco range na
+				# sacada, dardo mira no alvo da garagem,
+				# cesta de piquenique carrega no quintal,
+				# foto prende no varal do quarto, camera/
+				# binoculo examina na estante, suco do
+				# liquidificador abre na cozinha e mala
+				# fecha sobre o guarda-roupa (casa 33).
+				"balancar_cadeira_varanda":
+					_som_no_contato(nome, anim,
+						Audio.inspecao_som("girar", "madeira",
+							randi() % 3), pos_som, -20.0, 0.45)
+				"mirar_arma":
+					_som_no_contato(nome, anim,
+						Audio.inspecao_som("girar", "plastico",
+							randi() % 3), pos_som, -21.0, 0.40)
+				"carregar_balde":
+					_som_no_contato(nome, anim,
+						Audio.inspecao_som("pegar", "tecido",
+							randi() % 3), pos_som, -20.0, 0.40)
+				"prender_prendedor_varal":
+					_som_no_contato(nome, anim,
+						Audio.inspecao_som("pegar", "papel",
+							randi() % 3), pos_som, -21.0, 0.40)
+				"examinar_objeto":
+					_som_no_contato(nome, anim,
+						Audio.inspecao_som("girar", "plastico",
+							randi() % 3), pos_som, -21.0, 0.40)
+				"abrir_garrafa_suco":
+					_som_no_contato(nome, anim,
+						Audio.inspecao_som("girar", "vidro",
+							randi() % 3), pos_som, -20.0, 0.40)
+				"fechar_mala":
+					_som_no_contato(nome, anim,
+						Audio.inspecao_som("pegar", "tecido",
+							randi() % 3), pos_som, -20.0, 0.45)
+				# Onda 35: ventilador de pe ajusta no
+				# estar superior, correio sai da caixa
+				# da calcada, cafe passa na cafeteira/
+				# bule da cozinha, caixa sai da
+				# prateleira alta da garagem e pano
+				# passa no chao do quarto 3, junto do
+				# aspirador (casa 34). Olhar o ceu da
+				# pintura ja tinha som de contato.
+				"ajustar_ventilador_mesa":
+					_som_no_contato(nome, anim,
+						Audio.inspecao_som("girar", "plastico",
+							randi() % 3), pos_som, -20.0, 0.40)
+				"pegar_correio_caixa":
+					_som_no_contato(nome, anim,
+						Audio.inspecao_som("pegar", "papel",
+							randi() % 3), pos_som, -21.0, 0.40)
+				"passar_cafe":
+					_som_no_contato(nome, anim,
+						Audio.inspecao_som("girar", "metal",
+							randi() % 3), pos_som, -20.0, 0.40)
+				"pegar_caixa_papelao":
+					_som_no_contato(nome, anim,
+						Audio.inspecao_som("pegar", "papel",
+							randi() % 3), pos_som, -20.0, 0.45)
+				"passar_pano_chao":
+					_som_no_contato(nome, anim,
+						Audio.inspecao_som("girar", "tecido",
+							randi() % 3), pos_som, -21.0, 0.45)
 			return
 	var gesto: String = String(ANIM_FALLBACK.get(anim, ""))
 	if gesto != "":
@@ -3135,10 +3750,14 @@ func _animacao(nome: String, anim: String) -> void:
 ## se outra animacao tomou o corpo antes do contato, o som
 ## nao toca — nunca clique de interruptor com a mao longe.
 func _som_no_contato(nome: String, anim: String,
-		stream: AudioStream, pos: Vector3, vol: float) -> void:
+		stream: AudioStream, pos: Vector3, vol: float,
+		fase_quadro: float = -1.0) -> void:
 	var info: Dictionary = _info_anim_cache.get(anim, {})
 	var contato: Dictionary = info.get("contato", {})
-	var fase: float = float(contato.get("fase", -1.0))
+	# Onda 19: fase_quadro cobre animação antiga sem
+	# contato nos metadados (fase lida dos quadros).
+	var fase: float = fase_quadro if fase_quadro >= 0.0 \
+		else float(contato.get("fase", -1.0))
 	var dur: float = float(info.get("dur", 0.0))
 	if fase < 0.0 or dur <= 0.0:
 		_som_espacial(stream, pos, vol)
@@ -3257,7 +3876,7 @@ func _iniciar_prologo() -> void:
 	# família à mesa, Marquise servindo em pé a oeste, celular na mão.
 	(_atores["amaric"] as Node3D).position = Vector3(3.32, SENTADO_Y, -12.52)
 	(_atores["amaric"] as Node3D).rotation = Vector3(0, -2.9, 0)
-	(_atores["josias"] as Node3D).position = Vector3(2.35, SENTADO_Y, -14.25)
+	(_atores["josias"] as Node3D).position = Vector3(2.35, SENTADO_Y, -14.01)  # onda35: cadeira sul encostada 0,24 m
 	(_atores["josias"] as Node3D).rotation = Vector3(0, 0.72, 0)
 	(_atores["marquise"] as Node3D).position = Vector3(1.82, 0, -12.85)
 	(_atores["marquise"] as Node3D).rotation = Vector3(0, 1.98, 0)
@@ -3496,7 +4115,12 @@ func _atualizar_falante(legenda: String, acao: String = "",
 						# os ombros ("nao sei") e ajeita a
 						# camiseta ouvindo (corpo da onda 17).
 						"encolher_ombros",
-						"ajustar_camiseta"]
+						"ajustar_camiseta",
+						# Onda 19: coça a cabeça pensando e
+						# alonga o pescoço com a mão ouvindo
+						# (animações antigas sem chamador).
+						"cocar_cabeca",
+						"alongar_pescoco_mao"]
 					if nome == "josias":
 						# Josias limpa/coloca os oculos ouvindo
 						# a conversa da mesa (onda 5); onda 8:
@@ -3526,7 +4150,13 @@ func _atualizar_falante(legenda: String, acao: String = "",
 							# estudo e anota no caderno
 							# ouvindo (segura/loop onda 14).
 							"ler_livro_estudo_mesa",
-							"anotar_caderno_estudo"]
+							"anotar_caderno_estudo",
+							# Onda 19: Josias ajeita os óculos,
+							# coça a cabeça e lê o livro sentado
+						# (loop antigo; duas mãos a 0,31 m
+						# depois da correção da onda 18).
+						"ajeitar_oculos", "cocar_cabeca",
+						"ler_livro"]
 					_animacao(nome, String(mesa[
 						abs(hash(nome + texto)) % mesa.size()]))
 		# Marquise em pe ouvindo prende/solta o cabelo entre
@@ -3685,7 +4315,11 @@ func _atualizar_falante(legenda: String, acao: String = "",
 						# Onda 18: encolher/ajustar de ouvinte cede
 						# pra conversa Mixamo quando ele fala.
 						"encolher_ombros",
-						"ajustar_camiseta"]:
+						"ajustar_camiseta",
+						# Onda 19: idem coçar/alongar/ajeitar
+						# óculos/ler livro de ouvinte.
+						"cocar_cabeca", "alongar_pescoco_mao",
+						"ajeitar_oculos", "ler_livro"]:
 				var contexto_assento: String = \
 					_contexto_assento(nome)
 				if contexto_assento == "mesa":
@@ -4556,6 +5190,509 @@ func _ponto_cafe() -> Vector3:
 func _processar_exploracao(delta: float) -> void:
 	# Gestos de raiz: _process aplica (sem dobrar aqui).
 	_inspecao_scan_t = maxf(0.0, _inspecao_scan_t - delta)
+	# Onda 19: conchas do móbile (varanda leste, casa 18)
+	# só perto e de vez em quando; longe, silêncio.
+	_conchas_t -= delta
+	if _conchas_t <= 0.0:
+		_conchas_t = randf_range(13.0, 21.0)
+		var pos_mobile := Vector3(3.55, 2.62, -6.55)
+		if _marley.global_position.distance_to(pos_mobile) < 3.6:
+			_som_espacial(Audio.conchas_mobile(randi() % 3),
+				pos_mobile, -19.0)
+			_conchas_ouvidas19 += 1
+	# Onda 20: pendulo da sala (casa 19) tic-taca perto;
+	# porta-chaves do hall tilinta raramente. Distancia
+	# ao quadrado, sem sqrt por frame.
+	_pendulo_t -= delta
+	if _pendulo_t <= 0.0:
+		_pendulo_t = randf_range(4.0, 7.0)
+		var pos_pendulo := Vector3(-4.9, 1.95, -7.19)
+		if _marley.global_position.distance_squared_to(
+				pos_pendulo) < 17.64:
+			_som_espacial(Audio.pendulo_relogio(randi() % 3),
+				pos_pendulo, -20.0)
+			_pendulo_ouvidos20 += 1
+	_chaves_t -= delta
+	if _chaves_t <= 0.0:
+		_chaves_t = randf_range(17.0, 29.0)
+		var pos_chaves := Vector3(4.68, 1.5, -8.15)
+		if _marley.global_position.distance_squared_to(
+				pos_chaves) < 4.84:
+			_som_espacial(Audio.chaves_porta(randi() % 3),
+				pos_chaves, -19.0)
+			_chaves_ouvidas20 += 1
+	# Onda 21: estalido do vinil na prateleira da sala
+	# (casa 20) perto; catavento da grade da sacada gira
+	# no vento quando o Marley esta nela. Distancia ao
+	# quadrado, sem sqrt por frame.
+	_vinil_t -= delta
+	if _vinil_t <= 0.0:
+		_vinil_t = randf_range(9.0, 16.0)
+		var pos_vinil := Vector3(-4.5, 1.52, -11.28)
+		if _marley.global_position.distance_squared_to(
+				pos_vinil) < 10.24:
+			_som_espacial(Audio.vinil_estalido(randi() % 3),
+				pos_vinil, -21.0)
+			_vinil_ouvidos21 += 1
+	_catavento_t -= delta
+	if _catavento_t <= 0.0:
+		_catavento_t = randf_range(6.0, 11.0)
+		var pos_catavento := Vector3(2.02, 4.48, -6.08)
+		if _marley.global_position.distance_squared_to(
+				pos_catavento) < 7.29:
+			_som_espacial(Audio.catavento_giro(randi() % 3),
+				pos_catavento, -20.0)
+			_catavento_ouvidos21 += 1
+	# Onda 22: bandeirinhas da grade da sacada (casa 21)
+	# tremulam no vento perto; a torneira sob a mangueira
+	# enrolada da garagem pinga de vez em quando. Distancia
+	# ao quadrado, sem sqrt por frame.
+	_bandeirinhas_t -= delta
+	if _bandeirinhas_t <= 0.0:
+		_bandeirinhas_t = randf_range(7.0, 13.0)
+		var pos_band := Vector3(0.0, 4.22, -6.0)
+		if _marley.global_position.distance_squared_to(
+				pos_band) < 7.29:
+			_som_espacial(Audio.bandeirinhas_vento(
+				randi() % 3), pos_band, -20.0)
+			_bandeirinhas_ouvidas22 += 1
+	_torneira_t -= delta
+	if _torneira_t <= 0.0:
+		_torneira_t = randf_range(11.0, 19.0)
+		var pos_torn := Vector3(4.68, 1.1, -16.4)
+		if _marley.global_position.distance_squared_to(
+				pos_torn) < 9.0:
+			_som_espacial(Audio.torneira_pingo(
+				randi() % 3), pos_torn, -19.0)
+			_torneira_ouvida22 += 1
+	# Onda 23: folhas da samambaia suspensa da varanda
+	# (casa 22) rocam no vento perto; a tampa de metal da
+	# caixa de correio do muro do quintal bate de vez em
+	# quando. Distancia ao quadrado, sem sqrt por frame.
+	_samambaia_t -= delta
+	if _samambaia_t <= 0.0:
+		_samambaia_t = randf_range(8.0, 15.0)
+		var pos_sam := Vector3(-4.3, 2.62, -6.25)
+		if _marley.global_position.distance_squared_to(
+				pos_sam) < 7.29:
+			_som_espacial(Audio.samambaia_folhas(
+				randi() % 3), pos_sam, -20.0)
+			_samambaia_ouvida23 += 1
+	_correio_t -= delta
+	if _correio_t <= 0.0:
+		_correio_t = randf_range(13.0, 23.0)
+		var pos_cor := Vector3(-5.9, 1.2, -2.78)
+		if _marley.global_position.distance_squared_to(
+				pos_cor) < 9.0:
+			_som_espacial(Audio.correio_tampa(
+				randi() % 3), pos_cor, -19.0)
+			_correio_ouvido23 += 1
+	# Onda 24: pendulo da parede sul da sala (casa 23,
+	# sobre o aparador) tic-taca perto; as chaves do
+	# chaveiro do hall de entrada tilintam raramente.
+	# Distancia ao quadrado, sem sqrt por frame.
+	_pendulo_sul_t -= delta
+	if _pendulo_sul_t <= 0.0:
+		_pendulo_sul_t = randf_range(4.0, 7.0)
+		var pos_psul := Vector3(2.6, 2.02, -11.16)
+		if _marley.global_position.distance_squared_to(
+				pos_psul) < 12.96:
+			_som_espacial(Audio.pendulo_parede_sul(
+				randi() % 3), pos_psul, -20.0)
+			_pendulo_sul_ouvido24 += 1
+	_chaveiro_t -= delta
+	if _chaveiro_t <= 0.0:
+		_chaveiro_t = randf_range(15.0, 27.0)
+		var pos_chav := Vector3(3.98, 1.64, -7.2)
+		if _marley.global_position.distance_squared_to(
+				pos_chav) < 4.84:
+			_som_espacial(Audio.chaveiro_hall(
+				randi() % 3), pos_chav, -19.0)
+			_chaveiro_ouvido24 += 1
+	# Onda 25: conchas do mobile da janela norte da sala
+	# (casa 24) rocam na brisa perto; as panelas suspensas
+	# sobre a mesa da cozinha tilintam raramente.
+	# Distancia ao quadrado, sem sqrt por frame.
+	_mobile_sala_t -= delta
+	if _mobile_sala_t <= 0.0:
+		_mobile_sala_t = randf_range(8.0, 15.0)
+		var pos_mob := Vector3(-4.9, 2.62, -7.5)
+		if _marley.global_position.distance_squared_to(
+				pos_mob) < 10.24:
+			_som_espacial(Audio.mobile_conchas_sala(
+				randi() % 3), pos_mob, -20.0)
+			_mobile_sala_ouvido25 += 1
+	_panelas_t -= delta
+	if _panelas_t <= 0.0:
+		_panelas_t = randf_range(14.0, 25.0)
+		var pos_pan := Vector3(3.1, 2.52, -13.4)
+		if _marley.global_position.distance_squared_to(
+				pos_pan) < 9.0:
+			_som_espacial(Audio.panelas_suspensas(
+				randi() % 3), pos_pan, -20.0)
+			_panelas_ouvidas25 += 1
+	# Onda 26: casa 25 soa perto — xicaras penduradas
+	# tilintam no trilho da cozinha, catavento central
+	# da sacada gira na brisa, planta pendente do quarto
+	# superior roca e latas da prateleira alta da garagem
+	# tilintam raro. Intervalos longos e raio curto pra
+	# nao empilhar com os ambientes das ondas 19-25.
+	# Distancia ao quadrado, sem sqrt por frame.
+	_xicaras_pend_t -= delta
+	if _xicaras_pend_t <= 0.0:
+		_xicaras_pend_t = randf_range(16.0, 28.0)
+		var pos_xic := Vector3(2.32, 2.22, -14.88)
+		if _marley.global_position.distance_squared_to(
+				pos_xic) < 7.29:
+			_som_espacial(Audio.xicaras_penduradas(
+				randi() % 3), pos_xic, -20.0)
+			_xicaras_pend_ouvidas26 += 1
+	_catavento_central_t -= delta
+	if _catavento_central_t <= 0.0:
+		_catavento_central_t = randf_range(9.0, 16.0)
+		var pos_catc := Vector3(-1.6, 4.42, -6.14)
+		if _marley.global_position.distance_squared_to(
+				pos_catc) < 7.29:
+			_som_espacial(Audio.catavento_central(
+				randi() % 3), pos_catc, -20.0)
+			_catavento_central_ouvido26 += 1
+	_planta_pendente_t -= delta
+	if _planta_pendente_t <= 0.0:
+		_planta_pendente_t = randf_range(12.0, 21.0)
+		var pos_pla := Vector3(-3.4, 4.62, -14.7)
+		if _marley.global_position.distance_squared_to(
+				pos_pla) < 6.25:
+			_som_espacial(Audio.planta_pendente(
+				randi() % 3), pos_pla, -20.0)
+			_planta_pendente_ouvida26 += 1
+	_latas_garagem_t -= delta
+	if _latas_garagem_t <= 0.0:
+		_latas_garagem_t = randf_range(20.0, 34.0)
+		var pos_lat := Vector3(6.38, 2.12, -15.7)
+		if _marley.global_position.distance_squared_to(
+				pos_lat) < 7.29:
+			_som_espacial(Audio.latas_prateleira_garagem(
+				randi() % 3), pos_lat, -20.0)
+			_latas_garagem_ouvidas26 += 1
+	# Onda 27: casa 26 soa perto — sino de vento da
+	# grade leste da sacada tilinta na brisa, pendente
+	# sobre a mesinha da sala zumbe/balanca leve, pa e
+	# enxada do muro do quintal tilintam raro e frascos
+	# da prateleira de toalhas do banheiro tilintam.
+	# Intervalos longos/raio curto, distancia ao quadrado.
+	_sino_vento_t -= delta
+	if _sino_vento_t <= 0.0:
+		_sino_vento_t = randf_range(10.0, 18.0)
+		var pos_sino := Vector3(1.95, 4.5, -6.15)
+		if _marley.global_position.distance_squared_to(
+				pos_sino) < 7.29:
+			_som_espacial(Audio.sino_vento_sacada(
+				randi() % 3), pos_sino, -19.0)
+			_sino_vento_ouvido27 += 1
+	_pendente_sala_t -= delta
+	if _pendente_sala_t <= 0.0:
+		_pendente_sala_t = randf_range(18.0, 30.0)
+		var pos_pend := Vector3(0.9, 2.42, -8.5)
+		if _marley.global_position.distance_squared_to(
+				pos_pend) < 6.25:
+			_som_espacial(Audio.pendente_mesinha_sala(
+				randi() % 3), pos_pend, -21.0)
+			_pendente_sala_ouvido27 += 1
+	_ferramentas_muro_t -= delta
+	if _ferramentas_muro_t <= 0.0:
+		_ferramentas_muro_t = randf_range(20.0, 34.0)
+		var pos_ferr := Vector3(-5.62, 1.12, -3.55)
+		if _marley.global_position.distance_squared_to(
+				pos_ferr) < 7.29:
+			_som_espacial(Audio.ferramentas_muro_quintal(
+				randi() % 3), pos_ferr, -20.0)
+			_ferramentas_muro_ouvidas27 += 1
+	_frascos_toalha_t -= delta
+	if _frascos_toalha_t <= 0.0:
+		_frascos_toalha_t = randf_range(16.0, 28.0)
+		var pos_fras := Vector3(0.68, 1.95, -17.45)
+		if _marley.global_position.distance_squared_to(
+				pos_fras) < 6.25:
+			_som_espacial(Audio.frascos_prateleira_toalha(
+				randi() % 3), pos_fras, -20.0)
+			_frascos_toalha_ouvidos27 += 1
+	# Onda 28: casa 27 soa perto — passarinhos bicam a
+	# bandeja do comedouro do quintal, a tigela da casinha
+	# do cachorro tilinta na varanda, a chama do nicho do
+	# corredor crepita e o mobile de origami farfalha no
+	# quarto 3. Intervalos longos/raio curto, dist. ao quad.
+	_comedouro_t -= delta
+	if _comedouro_t <= 0.0:
+		_comedouro_t = randf_range(12.0, 22.0)
+		var pos_com := Vector3(-3.9, 1.9, -4.15)
+		if _marley.global_position.distance_squared_to(
+				pos_com) < 7.29:
+			_som_espacial(Audio.comedouro_passaros(
+				randi() % 3), pos_com, -20.0)
+			_comedouro_ouvido28 += 1
+	_casinha_cachorro_t -= delta
+	if _casinha_cachorro_t <= 0.0:
+		_casinha_cachorro_t = randf_range(18.0, 32.0)
+		var pos_cas := Vector3(-2.6, 0.42, -6.2)
+		if _marley.global_position.distance_squared_to(
+				pos_cas) < 6.25:
+			_som_espacial(Audio.casinha_cachorro_varanda(
+				randi() % 3), pos_cas, -21.0)
+			_casinha_cachorro_ouvida28 += 1
+	_nicho_vela_t -= delta
+	if _nicho_vela_t <= 0.0:
+		_nicho_vela_t = randf_range(14.0, 26.0)
+		var pos_nic := Vector3(-1.02, 2.2, -12.6)
+		if _marley.global_position.distance_squared_to(
+				pos_nic) < 4.84:
+			_som_espacial(Audio.nicho_vela_corredor(
+				randi() % 3), pos_nic, -22.0)
+			_nicho_vela_ouvido28 += 1
+	_mobile_origami_t -= delta
+	if _mobile_origami_t <= 0.0:
+		_mobile_origami_t = randf_range(11.0, 20.0)
+		var pos_ori := Vector3(1.4, 2.66, -16.2)
+		if _marley.global_position.distance_squared_to(
+				pos_ori) < 6.25:
+			_som_espacial(Audio.mobile_origami_quarto(
+				randi() % 3), pos_ori, -21.0)
+			_mobile_origami_ouvido28 += 1
+	# Onda 29: casa 28 soa perto — agua da piscina
+	# inflavel balanca no quintal leste, filtro do
+	# aquario borbulha na cozinha, globo gira no eixo
+	# no estar superior e chaves tilintam no hall.
+	# Intervalos longos/raio curto, dist. ao quadrado.
+	_piscina_t -= delta
+	if _piscina_t <= 0.0:
+		_piscina_t = randf_range(14.0, 24.0)
+		var pos_pis := Vector3(5.02, 0.37, -5.65)
+		if _marley.global_position.distance_squared_to(
+				pos_pis) < 7.29:
+			_som_espacial(Audio.piscina_inflavel_quintal(
+				randi() % 3), pos_pis, -21.0)
+			_piscina_ouvida29 += 1
+	_aquario_t -= delta
+	if _aquario_t <= 0.0:
+		_aquario_t = randf_range(11.0, 19.0)
+		var pos_aqu := Vector3(3.3, 2.06, -14.76)
+		if _marley.global_position.distance_squared_to(
+				pos_aqu) < 6.25:
+			_som_espacial(Audio.aquario_cozinha(
+				randi() % 3), pos_aqu, -21.0)
+			_aquario_ouvido29 += 1
+	_globo_t -= delta
+	if _globo_t <= 0.0:
+		_globo_t = randf_range(16.0, 28.0)
+		var pos_glo := Vector3(3.3, 4.55, -7.32)
+		if _marley.global_position.distance_squared_to(
+				pos_glo) < 6.25:
+			_som_espacial(Audio.globo_estar_superior(
+				randi() % 3), pos_glo, -22.0)
+			_globo_ouvido29 += 1
+	_porta_chaves_t -= delta
+	if _porta_chaves_t <= 0.0:
+		_porta_chaves_t = randf_range(18.0, 30.0)
+		var pos_pch := Vector3(4.34, 1.84, -9.85)
+		if _marley.global_position.distance_squared_to(
+				pos_pch) < 6.25:
+			_som_espacial(Audio.porta_chaves_hall(
+				randi() % 3), pos_pch, -21.0)
+			_porta_chaves_ouvido29 += 1
+	# Onda 30: casa 29 soa perto — telescopio varre o
+	# ceu na sacada, telefone fixo toca curto na
+	# cozinha, rede da cesta balanca no quintal e
+	# rodas dos patins giram no hall. Intervalos
+	# longos/raio curto, dist. ao quadrado.
+	_telescopio_t -= delta
+	if _telescopio_t <= 0.0:
+		_telescopio_t = randf_range(16.0, 28.0)
+		var pos_tel := Vector3(1.82, 4.12, -6.42)
+		if _marley.global_position.distance_squared_to(
+				pos_tel) < 6.25:
+			_som_espacial(Audio.telescopio_sacada(
+				randi() % 3), pos_tel, -22.0)
+			_telescopio_ouvido30 += 1
+	_telefone_fixo_t -= delta
+	if _telefone_fixo_t <= 0.0:
+		_telefone_fixo_t = randf_range(24.0, 40.0)
+		var pos_tfx := Vector3(2.35, 1.62, -14.82)
+		if _marley.global_position.distance_squared_to(
+				pos_tfx) < 6.25:
+			_som_espacial(Audio.telefone_fixo_cozinha(
+				randi() % 3), pos_tfx, -21.0)
+			_telefone_fixo_ouvido30 += 1
+	_cesta_basquete_t -= delta
+	if _cesta_basquete_t <= 0.0:
+		_cesta_basquete_t = randf_range(15.0, 26.0)
+		var pos_ces := Vector3(2.55, 2.72, -6.84)
+		if _marley.global_position.distance_squared_to(
+				pos_ces) < 7.29:
+			_som_espacial(Audio.cesta_basquete_quintal(
+				randi() % 3), pos_ces, -21.0)
+			_cesta_basquete_ouvida30 += 1
+	_patins_t -= delta
+	if _patins_t <= 0.0:
+		_patins_t = randf_range(18.0, 30.0)
+		var pos_pat := Vector3(6.28, 0.16, -7.9)
+		if _marley.global_position.distance_squared_to(
+				pos_pat) < 6.25:
+			_som_espacial(Audio.patins_hall(
+				randi() % 3), pos_pat, -21.0)
+			_patins_ouvidos30 += 1
+	# Onda 31: casa 30 soa perto — rabiola da pipa
+	# farfalha sobre o quintal leste (ponto no fio/
+	# carretel, nao no losango alto), bola do pebolim
+	# rola curta no estar superior, prancha range
+	# encostada na parede do quarto e compressor da
+	# garagem liga curto e raro. Intervalos longos/
+	# raio curto, distancia ao quadrado.
+	_pipa_t -= delta
+	if _pipa_t <= 0.0:
+		_pipa_t = randf_range(13.0, 23.0)
+		var pos_pip := Vector3(3.6, 1.6, -4.35)
+		if _marley.global_position.distance_squared_to(
+				pos_pip) < 7.29:
+			_som_espacial(Audio.pipa_quintal(
+				randi() % 3), pos_pip, -21.0)
+			_pipa_ouvida31 += 1
+	_pebolim_t -= delta
+	if _pebolim_t <= 0.0:
+		_pebolim_t = randf_range(17.0, 29.0)
+		var pos_peb := Vector3(2.45, 3.78, -11.85)
+		if _marley.global_position.distance_squared_to(
+				pos_peb) < 6.25:
+			_som_espacial(Audio.pebolim_estar_superior(
+				randi() % 3), pos_peb, -21.0)
+			_pebolim_ouvido31 += 1
+	_prancha_t -= delta
+	if _prancha_t <= 0.0:
+		_prancha_t = randf_range(19.0, 32.0)
+		var pos_pra := Vector3(-0.74, 1.08, -10.72)
+		if _marley.global_position.distance_squared_to(
+				pos_pra) < 6.25:
+			_som_espacial(Audio.prancha_surf_quarto(
+				randi() % 3), pos_pra, -22.0)
+			_prancha_ouvida31 += 1
+	_compressor_t -= delta
+	if _compressor_t <= 0.0:
+		_compressor_t = randf_range(26.0, 42.0)
+		var pos_com31 := Vector3(4.92, 0.36, -15.35)
+		if _marley.global_position.distance_squared_to(
+				pos_com31) < 6.25:
+			_som_espacial(Audio.compressor_garagem(
+				randi() % 3), pos_com31, -20.0)
+			_compressor_ouvido31 += 1
+	# Onda 32: casa 31 soa perto — corda da rede da
+	# sacada oeste range no balanco, caixa de som do
+	# estar superior chia curto em standby e gota cai
+	# dos guarda-chuvas no suporte do hall. Intervalos
+	# longos/raio curto, distancia ao quadrado.
+	_rede_sacada_t -= delta
+	if _rede_sacada_t <= 0.0:
+		_rede_sacada_t = randf_range(15.0, 26.0)
+		var pos_red32 := Vector3(-3.15, 4.12, -7.12)
+		if _marley.global_position.distance_squared_to(
+				pos_red32) < 6.25:
+			_som_espacial(Audio.rede_sacada(
+				randi() % 3), pos_red32, -21.0)
+			_rede_sacada_ouvida32 += 1
+	_caixa_som_t -= delta
+	if _caixa_som_t <= 0.0:
+		_caixa_som_t = randf_range(21.0, 35.0)
+		var pos_cxs32 := Vector3(4.28, 3.42, -7.3)
+		if _marley.global_position.distance_squared_to(
+				pos_cxs32) < 6.25:
+			_som_espacial(Audio.caixa_som_estar_superior(
+				randi() % 3), pos_cxs32, -22.0)
+			_caixa_som_ouvida32 += 1
+	_guarda_chuvas_t -= delta
+	if _guarda_chuvas_t <= 0.0:
+		_guarda_chuvas_t = randf_range(17.0, 29.0)
+		var pos_gch32 := Vector3(6.28, 0.28, -7.25)
+		if _marley.global_position.distance_squared_to(
+				pos_gch32) < 6.25:
+			_som_espacial(Audio.guarda_chuvas_hall(
+				randi() % 3), pos_gch32, -21.0)
+			_guarda_chuvas_ouvidos32 += 1
+	# Onda 33: casa 32 soa perto — mobile de
+	# avioezinhos gira e tilinta leve no quarto do
+	# Marley, corrente/aro da bicicleta pendurada
+	# tilinta raro na garagem e folhas da planta
+	# pendente mexem no vento da sacada. Intervalos
+	# longos/raio curto, distancia ao quadrado.
+	_mobile_avioes_t -= delta
+	if _mobile_avioes_t <= 0.0:
+		_mobile_avioes_t = randf_range(16.0, 27.0)
+		var pos_mob33 := Vector3(-3.3, 2.32, -12.9)
+		if _marley.global_position.distance_squared_to(
+				pos_mob33) < 6.25:
+			_som_espacial(Audio.mobile_avioes_quarto(
+				randi() % 3), pos_mob33, -22.0)
+			_mobile_avioes_ouvido33 += 1
+	_bicicleta_garagem_t -= delta
+	if _bicicleta_garagem_t <= 0.0:
+		_bicicleta_garagem_t = randf_range(23.0, 38.0)
+		var pos_bic33 := Vector3(6.3, 1.05, -14.9)
+		if _marley.global_position.distance_squared_to(
+				pos_bic33) < 6.25:
+			_som_espacial(Audio.bicicleta_garagem(
+				randi() % 3), pos_bic33, -21.0)
+			_bicicleta_garagem_ouvida33 += 1
+	_planta_sacada_t -= delta
+	if _planta_sacada_t <= 0.0:
+		_planta_sacada_t = randf_range(14.0, 24.0)
+		var pos_pla33 := Vector3(-1.4, 4.32, -6.18)
+		if _marley.global_position.distance_squared_to(
+				pos_pla33) < 6.25:
+			_som_espacial(Audio.planta_pendente_sacada(
+				randi() % 3), pos_pla33, -21.0)
+			_planta_sacada_ouvida33 += 1
+	# Onda 34: casa 33 soa perto — cadeira de balanco
+	# range devagar no centro-leste da sacada (ela ja
+	# balanca no mundo) e as fotos do varal do quarto
+	# do Marley mexem no vento. Intervalos longos/raio
+	# curto, distancia ao quadrado.
+	_balanco_sacada_t -= delta
+	if _balanco_sacada_t <= 0.0:
+		_balanco_sacada_t = randf_range(13.0, 22.0)
+		var pos_bal34 := Vector3(0.75, 3.7, -6.75)
+		if _marley.global_position.distance_squared_to(
+				pos_bal34) < 6.25:
+			_som_espacial(Audio.balanco_sacada(
+				randi() % 3), pos_bal34, -21.0)
+			_balanco_sacada_ouvido34 += 1
+	_varal_fotos_t -= delta
+	if _varal_fotos_t <= 0.0:
+		_varal_fotos_t = randf_range(15.0, 26.0)
+		var pos_var34 := Vector3(-1.9, 2.06, -11.5)
+		if _marley.global_position.distance_squared_to(
+				pos_var34) < 6.25:
+			_som_espacial(Audio.varal_fotos_quarto(
+				randi() % 3), pos_var34, -22.0)
+			_varal_fotos_ouvido34 += 1
+	# Onda 35: casa 34 soa perto — ventilador de pe
+	# zumbe e oscila no trecho oeste do estar
+	# superior (ele ja gira no mundo) e a cafeteira
+	# borbulha baixo na mesa da cozinha. Intervalos
+	# longos/raio curto, distancia ao quadrado.
+	_ventilador_pe_t -= delta
+	if _ventilador_pe_t <= 0.0:
+		_ventilador_pe_t = randf_range(10.0, 17.0)
+		var pos_ven35 := Vector3(-4.55, 4.2, -10.55)
+		if _marley.global_position.distance_squared_to(
+				pos_ven35) < 6.25:
+			_som_espacial(Audio.ventilador_pe_estar(
+				randi() % 3), pos_ven35, -21.0)
+			_ventilador_pe_ouvido35 += 1
+	_cafeteira_t -= delta
+	if _cafeteira_t <= 0.0:
+		_cafeteira_t = randf_range(14.0, 24.0)
+		var pos_caf35 := Vector3(2.34, 1.05, -13.78)
+		if _marley.global_position.distance_squared_to(
+				pos_caf35) < 6.25:
+			_som_espacial(Audio.cafeteira_cozinha(
+				randi() % 3), pos_caf35, -22.0)
+			_cafeteira_ouvida35 += 1
 	# Onda 16: vida ambiente pre-janta — Marquise em pe na
 	# cozinha falando no celular (clipe Mixamo) enquanto o
 	# Marley explora longe; perto dele ela nao rouba a cena,
@@ -4770,6 +5907,27 @@ func _processar_exploracao(delta: float) -> void:
 						and String(_corpo_marley.get(
 							"animacao_atual")) in ["amarrar_cadarco", ""]:
 					_animacao("marley", "ajustar_camiseta"))
+			# Parado tempo demais (onda 19): coça a cabeça
+			# e alonga o pescoço — idle vivo pedido desde
+			# o desenho dos personagens, mesmo guarda.
+			_rota_agendar(31.4, func() -> void:
+				if _explorando_casa and _cafe_fase == "" \
+						and _inspecao_fase == "" \
+						and _andar_casa != 1 \
+						and _marley.velocity.length() < 0.1 \
+						and _corpo_marley != null \
+						and String(_corpo_marley.get(
+							"animacao_atual")) in ["ajustar_camiseta", ""]:
+					_animacao("marley", "cocar_cabeca"))
+			_rota_agendar(34.2, func() -> void:
+				if _explorando_casa and _cafe_fase == "" \
+						and _inspecao_fase == "" \
+						and _andar_casa != 1 \
+						and _marley.velocity.length() < 0.1 \
+						and _corpo_marley != null \
+						and String(_corpo_marley.get(
+							"animacao_atual")) in ["cocar_cabeca", ""]:
+					_animacao("marley", "alongar_pescoco_mao"))
 	elif vel_xz.length() >= 0.35:
 		_exploracao_parado_t = 0.0
 		_exploracao_descanso_feito = false
@@ -5659,7 +6817,49 @@ func _girar_inspecao(sentido: float) -> void:
 				# Arruma a cadeira da varanda (onda 13).
 				"arrumar_cadeira_varanda",
 				# Poe o fone pra ouvir (onda 14).
-				"por_fone_ouvido_estudo"]
+				"por_fone_ouvido_estudo",
+				# Onda 20: toca o violao de verdade
+				# (orfao do catalogo).
+				"tocar_violao",
+				# Onda 21: senta/levanta pra ouvir o vinil
+				# da prateleira da sala (casa 20).
+				"sentar_banco", "levantar_banco",
+				# Onda 22: sala do aparador (casa 21) —
+				# poltrona, antena da TV e almofada no chao.
+				"sentar_poltrona", "levantar_poltrona",
+				"ajustar_antena_tv", "pegar_almofada_chao",
+				# Onda 23: cesto de revistas do estar
+				# superior (casa 22) — cesto pega/pousa e
+				# banqueta senta/levanta pra folhear.
+				"pegar_cesto_roupa", "pousar_cesto_roupa",
+				"sentar_banqueta", "levantar_banqueta",
+				# Onda 24: banco com almofadas da varanda
+				# leste (casa 23) senta/levanta e a parede
+				# sul do pendulo apoia/solta as costas.
+				"sentar_banco_quintal",
+				"levantar_banco_quintal",
+				"encostar_parede", "sair_parede",
+				# Onda 25: mobile de conchas na janela norte
+				# da sala (casa 24) — tranca da janela abre,
+				# luz do quintal apaga e pernas/manga soltam.
+				"abrir_tranca_janela", "apagar_luz_quintal",
+				"descruzar_pernas", "desenrolar_manga",
+				# Onda 28: prateleira de plantas do
+				# estar superior (casa 27) — planta rega.
+				"regar_planta",
+				# Onda 29: teclado musical do quarto
+				# superior (casa 28) — dedos nas teclas.
+				"digitar_notebook_mesa",
+				# Onda 30: bateria do quarto do Marley
+				# (casa 29) — baquetas tamborilam.
+				"tamborilar_mesa",
+				# Onda 31: pebolim do estar superior
+				# (casa 30) — varao gira na mao.
+				"girar_roda_bicicleta",
+				# Onda 32: estojo de violino do quarto do
+				# Marley (casa 31) — instrumento sai do
+				# suporte/estojo na mao.
+				"tirar_violao_suporte"]
 			_animacao("marley", String(ciclo_violao[
 				(_inspecao_giros - 1) % ciclo_violao.size()]))
 		"xicara":
@@ -5685,7 +6885,49 @@ func _girar_inspecao(sentido: float) -> void:
 				# torneira (onda 17).
 				"pousar_xicara_mesa",
 				"servir_cafe_garrafa",
-				"encher_copo_torneira"]
+				"encher_copo_torneira",
+				# Onda 20: serve o cafe e enche o copo.
+				"servir_cafe", "encher_copo",
+				# Onda 22: canecas penduradas da cozinha
+				# (casa 21) — copo no armario, jarra na
+				# mesa e forno abre/fecha.
+				"guardar_copo_armario", "por_jarra_mesa",
+				"abrir_forno", "fechar_forno",
+				# Onda 23: cozinha do jantar — alho amassa,
+				# bolo parte na mao, assadeira entra no
+				# forno e leite sai da geladeira.
+				"amassar_alho", "partir_bolo_mao",
+				"por_assadeira_forno",
+				"tirar_leite_geladeira",
+				# Onda 24: prateleira de temperos da
+				# divisoria sul da cozinha (casa 23) —
+				# leite volta, garrafa bebe, lata come e
+				# cadeira da mesa puxa.
+				"por_leite_geladeira", "beber_garrafa",
+				"comer_lata", "puxar_cadeira_mesa",
+				# Onda 25: panelas suspensas sobre a mesa da
+				# cozinha (casa 24) — cadeira senta/levanta/
+				# empurra e sacola do mercado pousa.
+				"sentar_cadeira_cozinha", "levantar_cadeira_cozinha",
+				"empurrar_cadeira_mesa", "pousar_sacola_mercado",
+				# Onda 29: aquario da cozinha (casa 28)
+				# — racao pros peixinhos na prateleira.
+				"alimentar_papagaio",
+				# Onda 30: telefone fixo da cozinha
+				# (casa 29) — monofone no ouvido.
+				"atender_celular",
+				# Onda 31: cesta de feira da cozinha
+				# (casa 30) — carrega pela alca.
+				"carregar_sacola_mercado",
+				# Onda 32: prateleira de temperos da
+				# cozinha (casa 31) — prova o tempero.
+				"provar_tempero",
+				# Onda 34: liquidificador na mesa da
+				# cozinha (casa 33) — suco abre.
+				"abrir_garrafa_suco",
+				# Onda 35: cafeteira e bule na mesa da
+				# cozinha (casa 34) — cafe passa.
+				"passar_cafe"]
 			_animacao("marley", String(ciclo_xicara[
 				(_inspecao_giros - 1) % ciclo_xicara.size()]))
 		"janela":
@@ -5713,7 +6955,60 @@ func _girar_inspecao(sentido: float) -> void:
 				# Onda 18: apaga a luz no interruptor e
 				# encolhe os ombros pra noite (onda 17).
 				"apagar_luz_interruptor",
-				"encolher_ombros"]
+				"encolher_ombros",
+				# Onda 20: luminaria e planta do estar
+				# superior (casa 19).
+				"acender_abajur", "apagar_abajur",
+				"regar_planta", "podar_planta",
+				# Onda 21: catavento na grade da sacada
+				# (casa 20) — acena/chama quem passa na rua.
+				"acenar_vizinho_rua", "acenar_rua",
+				"chamar_vizinho_portao",
+				# Onda 22: bandeirinhas na grade da sacada
+				# (casa 21) — varal da sacada prende,
+				# recolhe e sacode a roupa no vento.
+				"pendurar_camisa_varal",
+				"recolher_camisa_varal",
+				"sacudir_roupa_varal",
+				"pendurar_toalha_varal",
+				# Onda 23: varanda da samambaia suspensa
+				# (casa 22) — luz acende/apaga e a rede
+				# balanca/deita no vento da noite.
+				"acender_luz_varanda",
+				"apagar_luz_varanda", "balancar_rede",
+				"deitar_rede",
+				# Onda 24: varanda leste do banco com
+				# almofadas (casa 23) — rede pendura/
+				# desamarra e ventilador de teto liga/
+				# desliga na noite.
+				"pendurar_rede_varanda",
+				"desamarrar_rede_varanda",
+				"ligar_ventilador_teto",
+				"desligar_ventilador_teto",
+				# Onda 25: cantinho de jardinagem da varanda
+				# (casa 24) — torneira do jardim abre/fecha,
+				# regador enche e horta rega.
+				"abrir_torneira_jardim_frente", "fechar_torneira_jardim_frente",
+				"encher_regador_torneira_frente", "regar_horta",
+				# Onda 28: cabideiro de chapeus da
+				# varanda leste (casa 27) — chapeu pendura.
+				"pendurar_casaco_cabide",
+				# Onda 30: telescopio da sacada
+				# (casa 29) — olho no ceu da noite.
+				"olhar_ceu_noite",
+				# Onda 32: rede de descanso da sacada oeste
+				# (casa 31) — balanca com o pe.
+				"balancar_rede_varanda_pe",
+				# Onda 33: planta pendente na grade da
+				# sacada (casa 32) — vaso rega na mao.
+				"regar_vaso_varanda",
+				# Onda 34: cadeira de balanco no
+				# centro-leste da sacada (casa 33).
+				"balancar_cadeira_varanda",
+				# Onda 35: ventilador de pe no trecho
+				# oeste do estar superior (casa 34) —
+				# cabeca ajusta na oscilacao.
+				"ajustar_ventilador_mesa"]
 			_animacao("marley", String(ciclo_janela[
 				(_inspecao_giros - 1) % ciclo_janela.size()]))
 		"caderno", "desenho":
@@ -5737,7 +7032,57 @@ func _girar_inspecao(sentido: float) -> void:
 				"abrir_envelope_varanda",
 				# Pagina vira e borracha apaga (onda 14).
 				"virar_pagina_caderno_estudo",
-				"apagar_borracha_caderno"]
+				"apagar_borracha_caderno",
+				# Onda 19: examina a peça com as duas
+				# mãos (0,33 m na onda 18; prateleira
+				# do quarto da casa 18 ao fundo).
+				"examinar_objeto",
+				# Onda 20: livros do estar superior e da
+				# prateleira do quarto (casas 18-19).
+				"pegar_livro", "abrir_livro_estudo_mesa",
+				"marcar_pagina_livro_estudo",
+				"fechar_livro_estudo_mesa",
+				"empilhar_livros_mesa",
+				# Onda 22: prateleira de trofeus do quarto
+				# (casa 21), estudo ao fundo — caderno abre,
+				# sublinha, aponta o lapis e guarda no estojo.
+				"abrir_caderno_estudo",
+				"sublinhar_caderno_estudo",
+				"apontar_lapis_caderno",
+				"guardar_lapis_estojo",
+				# Onda 23: prateleira de miniaturas do
+				# quarto 3 (casa 22), estudo ao fundo —
+				# caneta sai do estojo e caderno entra/sai
+				# da mochila com ziper fechado.
+				"pegar_caneta_estojo",
+				"guardar_caderno_mochila_estudo",
+				"tirar_caderno_mochila_estudo",
+				"fechar_ziper_mochila_estudo",
+				# Onda 24: canto do skate/bola/tenis do
+				# quarto 3 (casa 23), estudo ao fundo —
+				# gaveta abre/fecha e mochila pousa no
+				# chao e sai do cabide.
+				"abrir_gaveta", "fechar_gaveta",
+				"colocar_mochila_chao",
+				"tirar_mochila_cabide_quarto",
+				# Onda 25: varal de fotos do quarto superior
+				# (casa 24), estudo ao fundo — rota no mapa,
+				# escada sobe pesado/desce de lado e degrau.
+				"seguir_rota_mapa_estudo", "subir_escada_pesado",
+				"descer_escada_lado", "levantar_degrau",
+				# Onda 27: prateleira alta do quarto 2
+				# (casa 26) — livro volta pra prateleira.
+				"guardar_livro_estante",
+				# Onda 28: mobile de origami do quarto 3
+				# (casa 27) — papel dobra na mao.
+				"dobrar_carta_bolso",
+				# Onda 33: revisteiro ao lado da estante
+				# da sala (casa 32) — revista folheia.
+				"folhear_livro",
+				# Onda 35: caixa de correio na calcada
+				# em frente ao muro (casa 34) — carta/
+				# jornal sai da caixa.
+				"pegar_correio_caixa"]
 			_animacao("marley", String(ciclo_caderno[
 				(_inspecao_giros - 1) % ciclo_caderno.size()]))
 		"mural":
@@ -5760,7 +7105,43 @@ func _girar_inspecao(sentido: float) -> void:
 				"pendurar_lanterna_varanda",
 				# Post-it cola e mapa aponta (onda 14).
 				"colar_postit_parede_estudo",
-				"apontar_mapa_parede_estudo"]
+				"apontar_mapa_parede_estudo",
+				# Onda 20: geladeira da cozinha (temperos
+				# da casa 19 na parede ao lado).
+				"abrir_geladeira", "fechar_geladeira",
+				# Onda 21: cozinha do papel-toalha (casa
+				# 20) — panela, prova, escorre e fogao.
+				"mexer_panela", "provar_comida",
+				"escorrer_macarrao", "acender_fogao",
+				# Onda 23: quadro de cortica do escritorio
+				# superior (casa 22) — post-it sai da
+				# cortica e o notebook trabalha ao lado.
+				"tirar_postit_parede_estudo",
+				"digitar_notebook_mesa",
+				"clicar_mouse_mesa", "usar_mouse_mesa",
+				# Onda 24: divisoria dos temperos da
+				# cozinha (casa 23) ao fundo — vela
+				# acende/apaga no sopro, porta escuta
+				# e bate.
+				"acender_vela", "apagar_vela_sopro",
+				"escutar_porta", "bater_porta",
+				# Onda 25: cozinha das panelas suspensas
+				# (casa 24) ao fundo — chao esfrega, camisa
+				# borrifa na tabua e maquina de lavar recebe.
+				"esfregar_chao", "borrifar_agua_camisa_tabua",
+				"por_roupa_maquina_lavar", "por_sabao_maquina_lavar",
+				# Onda 28: nicho com vela e foto do
+				# corredor (casa 27) — foto olha de perto.
+				"olhar_fotografia",
+				# Onda 30: maquina de escrever do estar
+				# superior (casa 29) — teclas anotam.
+				"anotar_caderno_estudo",
+				# Onda 32: caixa de som portatil do estar
+				# superior (casa 31) — sintoniza na mao.
+				"sintonizar_radio",
+				# Onda 33: quadro de recados na divisoria
+				# da cozinha (casa 32) — recados leem.
+				"examinar_quadro"]
 			_animacao("marley", String(ciclo_mural[
 				(_inspecao_giros - 1) % ciclo_mural.size()]))
 		"bancada":
@@ -5806,7 +7187,70 @@ func _girar_inspecao(sentido: float) -> void:
 				"usar_calculadora_mesa",
 				# Onda 18: amarra o cadarco na bancada/
 				# sapateira da garagem (onda 17).
-				"amarrar_cadarco"]
+				"amarrar_cadarco",
+				# Onda 19: pega a chave do painel de
+				# ferramentas (casa 18) e limpa a
+				# bancada do pai com o pano.
+				"pegar_chave", "limpar_mesa",
+				# Onda 20: prateleira alta da garagem
+				# (casa 19) pede escada e caixa pousada.
+				"pousar_caixa_ferramentas_bancada",
+				"pegar_escada_garagem",
+				"apoiar_escada_parede",
+				# Onda 21: escada de mao, baldes e vassoura
+				# do fundo da garagem (casa 20).
+				"varrer_garagem_vassoura", "carregar_balde",
+				"despejar_balde", "juntar_po_pa_lixo",
+				"subir_escada", "descer_escada",
+				# Onda 22: mangueira enrolada na parede da
+				# garagem (casa 21) — guarda no suporte,
+				# torneira abre/fecha e o carro ganha pano.
+				"guardar_mangueira_suporte",
+				"abrir_torneira_quintal",
+				"fechar_torneira_quintal",
+				"limpar_parabrisa_carro",
+				"passar_cera_carro_pano",
+				# Onda 23: caixa de correio no muro do
+				# quintal (casa 22) — saco de lixo amarra
+				# e vai pro portao, folhas juntam e o
+				# quintal varre.
+				"amarrar_saco_lixo_calcada",
+				"por_saco_lixo_portao",
+				"juntar_folhas_calcada", "varrer_quintal",
+				# Onda 24: prateleira alta da garagem
+				# (casa 23) — luz acende/apaga e a
+				# bicicleta do hall enche o pneu e
+				# gira a roda.
+				"acender_luz_garagem",
+				"apagar_luz_garagem",
+				"encher_pneu_bicicleta",
+				"girar_roda_bicicleta",
+				# Onda 25: painel de ferramentas da garagem
+				# (casa 24) — espelho/retrovisor ajustam,
+				# volante segura e chave de ignicao gira.
+				"ajustar_espelho_carro", "olhar_retrovisor",
+				"segurar_volante", "girar_chave_ignicao",
+				# Onda 29: varas de pesca da garagem
+				# (casa 28) — linha/isca amarra na mao.
+				"amarrar_sacola",
+				# Onda 31: compressor de ar da garagem
+				# (casa 30) — mangueira na mao.
+				"lavar_calcada_mangueira",
+				# Onda 32: caixa de ferramentas e capacete
+				# da garagem (casa 31) — procura a chave
+				# de fenda na caixa.
+				"procurar_chave_fenda_caixa",
+				# Onda 33: bicicleta pendurada na parede
+				# leste da garagem (casa 32) — sai do
+				# gancho e empurra.
+				"empurrar_bicicleta",
+				# Onda 34: alvo de dardos na parede
+				# norte da garagem (casa 33) — mira.
+				"mirar_arma",
+				# Onda 35: prateleira alta na parede
+				# oeste da garagem (casa 34) — caixa
+				# etiquetada sai da prateleira.
+				"pegar_caixa_papelao"]
 			_animacao("marley", String(ciclo_bancada[
 				(_inspecao_giros - 1) % ciclo_bancada.size()]))
 		"caixinha":
@@ -5837,7 +7281,53 @@ func _girar_inspecao(sentido: float) -> void:
 				# Onda 18: celular sai/volta pro bolso
 				# junto a caixinha (onda 17).
 				"tirar_celular_bolso",
-				"guardar_celular_bolso"]
+				"guardar_celular_bolso",
+				# Onda 19: examina a lembrança com as
+				# duas mãos (0,33 m na onda 18).
+				"examinar_objeto",
+				# Onda 20: tapete/chinelos e cama do
+				# quarto (casa 19).
+				"sacudir_tapete", "ajeitar_travesseiro",
+				"arrumar_cama",
+				# Onda 21: bau de cobertores do quarto dos
+				# pais (casa 20) — cobertor, roupa e lencol.
+				"por_cobertor_cama", "dobrar_roupa",
+				"sacudir_travesseiro_cama", "puxar_lencol",
+				# Onda 22: penteadeira do quarto dos pais
+				# (casa 21) — gola no espelho, pomada,
+				# oculos e gaveta do criado-mudo.
+				"ajeitar_gola_espelho", "aplicar_pomada",
+				"pegar_oculos_criado_mudo",
+				"abrir_gaveta_criado_mudo",
+				# Onda 23: prateleira suspensa do quarto
+				# superior (casa 22) — guarda-roupa
+				# abre/fecha e roupa pendura/recolhe.
+				"abrir_guarda_roupa", "fechar_guarda_roupa",
+				"pendurar_roupa", "recolher_roupa",
+				# Onda 24: cadeira com roupa do quarto
+				# dos pais (casa 23) — gaveta do criado-
+				# mudo fecha e a cama senta/levanta/rola.
+				"fechar_gaveta_criado_mudo",
+				"sentar_cama_beira",
+				"levantar_cama_beira", "rolar_cama",
+				# Onda 25: varal de fotos do quarto superior
+				# (casa 24) ao fundo — cobertor cobre, degrau
+				# senta e escada/garagem descem ao fundo.
+				"cobrir_outro_cobertor", "sentar_degrau",
+				"descer_escada_garagem_apoiado", "despejar_po_lixo_garagem",
+				# Onda 27: cesto de mantas do estar
+				# superior (casa 26) — manta dobra.
+				"dobrar_cobertor",
+				# Onda 29: maquina de costura do quarto
+				# dos pais (casa 28) — tecido costura.
+				"costurar",
+				# Onda 34: mala sobre o guarda-roupa
+				# do quarto superior (casa 33) — fecha.
+				"fechar_mala",
+				# Onda 35: aspirador de po no canto
+				# noroeste do quarto 3 (casa 34) —
+				# chao limpa junto do aspirador.
+				"passar_pano_chao"]
 			_animacao("marley", String(ciclo_caixa[
 				(_inspecao_giros - 1) % ciclo_caixa.size()]))
 		"foto":
@@ -5861,11 +7351,108 @@ func _girar_inspecao(sentido: float) -> void:
 				# cansaco e ajeita a camiseta (onda 17).
 				"segurar_fotografia",
 				"esfregar_rosto_cansaco",
-				"ajustar_camiseta"]
+				"ajustar_camiseta",
+				# Onda 20: pega a foto; frascos do
+				# banheiro (casa 19) no espelho.
+				"pegar_fotografia", "escovar_dentes",
+				"lavar_rosto",
+				# Onda 21: toalheiro do banheiro (casa 20).
+				"pendurar_toalha_banheiro",
+				"secar_rosto_toalha_banheiro",
+				"enxugar_cabelo_toalha", "lavar_maos",
+				# Onda 22: roupao pendurado do banheiro
+				# (casa 21) — chuveiro abre/fecha, cabelo
+				# lava e maos secam.
+				"abrir_chuveiro", "fechar_chuveiro",
+				"lavar_cabelo", "secar_maos",
+				# Onda 23: pia do banheiro do roupao
+				# (casa 21) — torneira abre/fecha, pasta
+				# vai pra escova e barba apara no espelho.
+				"abrir_torneira_pia_banheiro",
+				"fechar_torneira_pia_banheiro",
+				"por_pasta_escova_dentes", "aparar_barba",
+				# Onda 24: espelho do hall de entrada
+				# (casa 23) ao fundo — luz do banheiro
+				# acende/apaga e torneira do tanque
+				# abre/fecha na lavanderia.
+				"acender_luz_banheiro",
+				"apagar_luz_banheiro",
+				"abrir_torneira_tanque",
+				"fechar_torneira_tanque",
+				# Onda 25: prateleira de toalhas do banheiro
+				# (casa 24) — toalha recolhe do varal, roupa
+				# torce no tanque e maquina fecha/esvazia.
+				"recolher_toalha_varal", "torcer_roupa_tanque",
+				"fechar_tampa_maquina_lavar", "tirar_roupa_maquina_lavar",
+				# Onda 27: prateleira de toalhas do
+				# banheiro (casa 26) — mao seca na toalha.
+				"secar_maos_toalha",
+				# Onda 31: prancha de surf do quarto do
+				# Marley (casa 30) — apoia encostada.
+				"apoiar_parede_descanso",
+				# Onda 33: prateleira de trofeus do quarto
+				# superior (casa 32) — prateleira limpa.
+				"limpar_mesa",
+				# Onda 34: varal de fotos na divisoria
+				# sul do quarto do Marley (casa 33).
+				"prender_prendedor_varal"]
 			_animacao("marley", String(ciclo_foto[
 				(_inspecao_giros - 1) % ciclo_foto.size()]))
 		"quadro":
-			_animacao("marley", "ajustar_quadro_parede")
+			# Onda 19: quadro era o único giro de uma
+			# ação só repetida — endireita, olha a foto
+			# (mãos a 0,28 m na onda 18) e examina.
+			var ciclo_quadro: Array = ["ajustar_quadro_parede",
+				"olhar_fotografia", "examinar_objeto",
+				# Onda 21: quadro do farol sobre a
+				# cabeceira (casa 20) examinado e pendurado.
+				"examinar_quadro", "pendurar_quadro",
+				# Onda 26: mapa emoldurado da parede
+				# leste da sala (casa 25) — o ciclo do
+				# quadro era o unico parado desde a onda
+				# 21 (5 gestos contra 28-57 dos outros):
+				# rota segue, pino aponta, mapa pendura,
+				# post-it cola/sai ao lado, costas apoiam
+				# na parede e a moldura sai na mao.
+				"seguir_rota_mapa_estudo",
+				"apontar_mapa_parede_estudo",
+				"pendurar_mapa_parede_estudo",
+				"colar_postit_parede_estudo",
+				"tirar_postit_parede_estudo",
+				"encostar_parede", "sair_parede",
+				"pegar_foto_moldura",
+				# Onda 27: pendente sobre a mesinha da
+				# sala (casa 26) — lampada troca no giro
+				# do quadro (ciclo mais curto, 13).
+				"trocar_lampada",
+				# Onda 28: quadro de formatura da sala
+				# (casa 27) — vidro limpa no giro.
+				"limpar_janela",
+				# Onda 29: globo terrestre do estar
+				# superior (casa 28) — globo gira no eixo.
+				"girar_antena_radio",
+				# Onda 30: xadrez da mesa do quintal
+				# (casa 29) — peca aponta no tabuleiro.
+				"apontar_lapis_caderno",
+				# Onda 31: cavalete de pintura do quarto
+				# superior (casa 30) — pincel na tela.
+				"escrever_caderno",
+				# Onda 32: tapete de ioga do quarto superior
+				# (casa 31) — alonga o pescoco com a mao.
+				"alongar_pescoco_mao",
+				# Onda 33: mobile de avioezinhos sobre a
+				# cabeceira do quarto do Marley (casa 32)
+				# — aponta os avioezinhos girando.
+				"apontar_estrela_ceu",
+				# Onda 34: camera e binoculo no topo
+				# da estante da sala (casa 33).
+				"examinar_objeto",
+				# Onda 35: pintura da Farolandia na
+				# parede leste da sala (casa 34) —
+				# farol, lua e mar da pintura olham.
+				"olhar_ceu_noite"]
+			_animacao("marley", String(ciclo_quadro[
+				(_inspecao_giros - 1) % ciclo_quadro.size()]))
 		"animal":
 			# Fruta e semente pro papagaio (ondas 6-7).
 			var ciclo_papagaio: Array = ["colher_fruta",
@@ -5888,7 +7475,54 @@ func _girar_inspecao(sentido: float) -> void:
 				"ajustar_fone_ouvido_estudo",
 				# Onda 18: acaricia o papagaio e acena de
 				# despedida pra ele (onda 17).
-				"acariciar_papagaio", "acenar_despedida"]
+				"acariciar_papagaio", "acenar_despedida",
+				# Onda 19: chama o papagaio batendo
+				# palma — as mãos se encontram desde
+				# a correção da onda 18 (0,31 m).
+				"bater_palmas",
+				# Onda 20: gato da calcada come e bebe.
+				"alimentar_gato_calcada",
+				"por_agua_gato_tigela",
+				# Onda 23: samambaia suspensa da varanda
+				# (casa 22) — regador carrega, agua do
+				# vaso troca, vaso muda de lugar e folha
+				# caida cata do chao.
+				"carregar_regador_varanda",
+				"trocar_agua_vaso", "trocar_vaso_lugar",
+				"catar_folhas_chao",
+				# Onda 24: quintal da varanda do banco
+				# (casa 23) — racao e agua do cachorro,
+				# milho da galinha e limao colhido do pe.
+				"por_racao_cachorro",
+				"trocar_agua_cachorro",
+				"por_milho_galinha", "colher_limao_pe",
+				# Onda 25: jardinagem da varanda (casa 24) —
+				# galho poda, folhas juntam/despejam no saco
+				# e bicicleta empurra pelo quintal.
+				"podar_galho_arvore", "juntar_folhas",
+				"despejar_folhas_saco", "empurrar_bicicleta",
+				# Onda 27: mangueira e ferramentas no
+				# muro do quintal (casa 26) — mangueira
+				# enrola e pa junta o po.
+				"enrolar_mangueira", "juntar_po_pa_lixo",
+				# Onda 28: comedouro de passaros do
+				# quintal e casinha do cachorro da
+				# varanda (casa 27) — agua borrifa na
+				# bandeja e o cachorro acaricia.
+				"borrifar_agua_planta",
+				"acariciar_cachorro",
+				# Onda 29: piscina inflavel do quintal
+				# leste (casa 28) — mangueira enche.
+				"regar_planta_mangueira",
+				# Onda 30: cesta de basquete do quintal
+				# (casa 29) — mira no aro antes do lance.
+				"apontar_longe",
+				# Onda 31: pipa empinada sobre o quintal
+				# leste (casa 30) — aponta no ceu.
+				"apontar_estrela_ceu",
+				# Onda 34: cesta de piquenique ao lado
+				# da mesa plastica do quintal (casa 33).
+				"carregar_balde"]
 			_animacao("marley", String(ciclo_papagaio[
 				(_inspecao_giros - 1)
 				% ciclo_papagaio.size()]))
@@ -5922,7 +7556,45 @@ func _girar_inspecao(sentido: float) -> void:
 				"espreguicar_cadeira_estudo",
 				# Onda 18: lava as maos na pia da cozinha
 				# e seca na toalha (onda 17).
-				"lavar_maos_pia", "secar_maos_toalha"]
+				"lavar_maos_pia", "secar_maos_toalha",
+				# Onda 20: porta-chaves do hall (casa 19)
+				# destranca/tranca a porta.
+				"destrancar_porta", "trancar_porta",
+				# Onda 23: cabideiro com chapeus do hall
+				# da escada (casa 22) — casaco tira,
+				# mochila veste e luz do corredor
+				# acende/apaga.
+				"tirar_casaco", "vestir_mochila",
+				"acender_luz_corredor",
+				"apagar_luz_corredor",
+				# Onda 24: pendulo da parede sul da sala
+				# e chaveiro do hall (casa 23) — porta
+				# pesada empurra e celular atende/guarda
+				# e sai da tomada.
+				"empurrar_porta_pesada",
+				"atender_celular", "guardar_celular",
+				"tirar_celular_tomada",
+				# Onda 25: guarda-chuveiro do hall de entrada
+				# (casa 24) — guarda-chuva abre/fecha e o
+				# carro da garagem buzina/troca marcha.
+				"abrir_guarda_chuva", "fechar_guarda_chuva",
+				"buzinar_volante_garagem", "trocar_marcha",
+				# Onda 29: porta-chaves do hall (casa 28)
+				# — chave pendura no gancho.
+				"pendurar_chave",
+				# Onda 30: patins do hall (casa 29)
+				# — cadarco amarra antes de sair.
+				"amarrar_cadarco",
+				# Onda 31: cesto de roupa e balanca do
+				# banheiro (casa 30) — cesto sai no braco.
+				"carregar_cesto_roupa",
+				# Onda 32: suporte de guarda-chuvas do hall
+				# (casa 31) — pendura no suporte.
+				"pendurar_casaco_cabide",
+				# Onda 33: skate encostado na parede leste
+				# do hall (casa 32) — corrimao segura o
+				# equilibrio.
+				"segurar_corrimao"]
 			_animacao("marley", String(ciclo_relogio[
 				(_inspecao_giros - 1)
 				% ciclo_relogio.size()]))
@@ -6140,7 +7812,203 @@ func _encerrar_inspecao(forcar: bool = false) -> void:
 				"ajustar_camiseta", "amarrar_cadarco",
 				"servir_cafe_garrafa",
 				"tirar_celular_bolso",
-				"guardar_celular_bolso"]:
+				"guardar_celular_bolso",
+				# Loops/segura da onda 19 nao vazam pra
+				# exploracao ao encerrar a inspecao.
+				"examinar_objeto", "pegar_chave",
+				"limpar_mesa", "bater_palmas",
+				"cocar_cabeca", "alongar_pescoco_mao",
+				# Onda 20: loops/segura novos nao vazam.
+				"tocar_violao", "servir_cafe",
+				"encher_copo", "acender_abajur",
+				"apagar_abajur", "regar_planta",
+				"podar_planta", "pegar_livro",
+				"abrir_livro_estudo_mesa",
+				"marcar_pagina_livro_estudo",
+				"fechar_livro_estudo_mesa",
+				"empilhar_livros_mesa", "abrir_geladeira",
+				"fechar_geladeira",
+				"pousar_caixa_ferramentas_bancada",
+				"pegar_escada_garagem",
+				"apoiar_escada_parede", "sacudir_tapete",
+				"ajeitar_travesseiro", "arrumar_cama",
+				"pegar_fotografia", "escovar_dentes",
+				"lavar_rosto", "alimentar_gato_calcada",
+				"por_agua_gato_tigela",
+				"destrancar_porta", "trancar_porta",
+				# Onda 21: loops/segura novos nao vazam.
+				"sentar_banco", "levantar_banco",
+				"acenar_vizinho_rua", "acenar_rua",
+				"chamar_vizinho_portao", "mexer_panela",
+				"provar_comida", "escorrer_macarrao",
+				"acender_fogao", "varrer_garagem_vassoura",
+				"carregar_balde", "despejar_balde",
+				"juntar_po_pa_lixo", "subir_escada",
+				"descer_escada", "por_cobertor_cama",
+				"dobrar_roupa", "sacudir_travesseiro_cama",
+				"puxar_lencol", "pendurar_toalha_banheiro",
+				"secar_rosto_toalha_banheiro",
+				"enxugar_cabelo_toalha", "lavar_maos",
+				"examinar_quadro", "pendurar_quadro",
+				# Onda 22: loops/segura novos nao vazam.
+				"sentar_poltrona", "levantar_poltrona",
+				"ajustar_antena_tv", "pegar_almofada_chao",
+				"guardar_copo_armario", "por_jarra_mesa",
+				"abrir_forno", "fechar_forno",
+				"pendurar_camisa_varal",
+				"recolher_camisa_varal",
+				"sacudir_roupa_varal",
+				"pendurar_toalha_varal",
+				"abrir_caderno_estudo",
+				"sublinhar_caderno_estudo",
+				"apontar_lapis_caderno",
+				"guardar_lapis_estojo",
+				"guardar_mangueira_suporte",
+				"abrir_torneira_quintal",
+				"fechar_torneira_quintal",
+				"limpar_parabrisa_carro",
+				"passar_cera_carro_pano",
+				"ajeitar_gola_espelho", "aplicar_pomada",
+				"pegar_oculos_criado_mudo",
+				"abrir_gaveta_criado_mudo",
+				"abrir_chuveiro", "fechar_chuveiro",
+				"lavar_cabelo", "secar_maos",
+				# Onda 23: loops/segura novos nao vazam.
+				"pegar_cesto_roupa", "pousar_cesto_roupa",
+				"sentar_banqueta", "levantar_banqueta",
+				"amassar_alho", "partir_bolo_mao",
+				"por_assadeira_forno",
+				"tirar_leite_geladeira",
+				"acender_luz_varanda",
+				"apagar_luz_varanda", "balancar_rede",
+				"deitar_rede", "pegar_caneta_estojo",
+				"guardar_caderno_mochila_estudo",
+				"tirar_caderno_mochila_estudo",
+				"fechar_ziper_mochila_estudo",
+				"tirar_postit_parede_estudo",
+				"digitar_notebook_mesa",
+				"clicar_mouse_mesa", "usar_mouse_mesa",
+				"amarrar_saco_lixo_calcada",
+				"por_saco_lixo_portao",
+				"juntar_folhas_calcada", "varrer_quintal",
+				"abrir_guarda_roupa", "fechar_guarda_roupa",
+				"pendurar_roupa", "recolher_roupa",
+				"abrir_torneira_pia_banheiro",
+				"fechar_torneira_pia_banheiro",
+				"por_pasta_escova_dentes", "aparar_barba",
+				"carregar_regador_varanda",
+				"trocar_agua_vaso", "trocar_vaso_lugar",
+				"catar_folhas_chao", "tirar_casaco",
+				"vestir_mochila", "acender_luz_corredor",
+				"apagar_luz_corredor",
+				# Onda 24: loops/segura novos nao vazam.
+				"sentar_banco_quintal",
+				"levantar_banco_quintal",
+				"encostar_parede", "sair_parede",
+				"por_leite_geladeira", "beber_garrafa",
+				"comer_lata", "puxar_cadeira_mesa",
+				"pendurar_rede_varanda",
+				"desamarrar_rede_varanda",
+				"ligar_ventilador_teto",
+				"desligar_ventilador_teto",
+				"abrir_gaveta", "fechar_gaveta",
+				"colocar_mochila_chao",
+				"tirar_mochila_cabide_quarto",
+				"acender_vela", "apagar_vela_sopro",
+				"escutar_porta", "bater_porta",
+				"acender_luz_garagem",
+				"apagar_luz_garagem",
+				"encher_pneu_bicicleta",
+				"girar_roda_bicicleta",
+				"fechar_gaveta_criado_mudo",
+				"sentar_cama_beira",
+				"levantar_cama_beira", "rolar_cama",
+				"acender_luz_banheiro",
+				"apagar_luz_banheiro",
+				"abrir_torneira_tanque",
+				"fechar_torneira_tanque",
+				"por_racao_cachorro",
+				"trocar_agua_cachorro",
+				"por_milho_galinha", "colher_limao_pe",
+				"empurrar_porta_pesada",
+				"atender_celular", "guardar_celular",
+				"tirar_celular_tomada",
+				# Onda 25: loops/segura novos nao vazam.
+				"abrir_tranca_janela", "apagar_luz_quintal",
+				"descruzar_pernas", "desenrolar_manga",
+				"sentar_cadeira_cozinha", "levantar_cadeira_cozinha",
+				"empurrar_cadeira_mesa", "pousar_sacola_mercado",
+				"abrir_torneira_jardim_frente", "fechar_torneira_jardim_frente",
+				"encher_regador_torneira_frente", "regar_horta",
+				"seguir_rota_mapa_estudo", "subir_escada_pesado",
+				"descer_escada_lado", "levantar_degrau",
+				"esfregar_chao", "borrifar_agua_camisa_tabua",
+				"por_roupa_maquina_lavar", "por_sabao_maquina_lavar",
+				"ajustar_espelho_carro", "olhar_retrovisor",
+				"segurar_volante", "girar_chave_ignicao",
+				"cobrir_outro_cobertor", "sentar_degrau",
+				"descer_escada_garagem_apoiado", "despejar_po_lixo_garagem",
+				"recolher_toalha_varal", "torcer_roupa_tanque",
+				"fechar_tampa_maquina_lavar", "tirar_roupa_maquina_lavar",
+				"podar_galho_arvore", "juntar_folhas",
+				"despejar_folhas_saco", "empurrar_bicicleta",
+				"abrir_guarda_chuva", "fechar_guarda_chuva",
+				"buzinar_volante_garagem", "trocar_marcha",
+				# Onda 26: gestos do quadro/mapa nao vazam.
+				"apontar_mapa_parede_estudo",
+				"pendurar_mapa_parede_estudo",
+				"colar_postit_parede_estudo",
+				"tirar_postit_parede_estudo",
+				"encostar_parede", "sair_parede",
+				"pegar_foto_moldura",
+				# Onda 27: gestos da casa 26 nao vazam
+				# (dobrar/enrolar sao loop no catalogo).
+				"trocar_lampada", "guardar_livro_estante",
+				"secar_maos_toalha", "dobrar_cobertor",
+				"enrolar_mangueira", "juntar_po_pa_lixo",
+				# Onda 28: gestos da casa 27 nao vazam
+				# (acariciar/regar sao loop no catalogo).
+				"limpar_janela", "olhar_fotografia",
+				"borrifar_agua_planta",
+				"acariciar_cachorro",
+				"pendurar_casaco_cabide", "regar_planta",
+				"dobrar_carta_bolso",
+				# Onda 29: gestos da casa 28 nao vazam
+				# (costurar e loop no catalogo; digitar_notebook/
+				# regar mangueira/alimentar ja estavam).
+				"girar_antena_radio",
+				"amarrar_sacola", "pendurar_chave",
+				"costurar",
+				# Onda 30: gestos da casa 29 nao vazam
+				# (olhar ceu/anotar/amarrar/atender ja
+				# estavam na lista).
+				"tamborilar_mesa", "apontar_longe",
+				"apontar_lapis_caderno",
+				# Onda 31: apontar a pipa no ceu nao vaza
+				# pra exploracao (os outros 6 gestos da
+				# casa 30 ja estavam na lista).
+				"apontar_estrela_ceu",
+				# Onda 32: provar tempero e sintonizar a
+				# caixa de som nao vazam (os outros 5
+				# gestos da casa 31 ja estavam na lista).
+				"provar_tempero", "sintonizar_radio",
+				# Onda 33: folhear a revista e segurar o
+				# corrimao nao vazam (os outros 5 gestos
+				# da casa 32 ja estavam na lista).
+				"folhear_livro", "segurar_corrimao",
+				# Onda 34: gestos da casa 33 nao vazam
+				# (balancar a cadeira, carregar o balde/
+				# cesta e examinar o objeto ja estavam na
+				# lista; prender o prendedor ja vazava do
+				# ciclo da janela).
+				"mirar_arma",
+				"prender_prendedor_varal",
+				"abrir_garrafa_suco", "fechar_mala",
+				# Onda 35: gestos da casa 34 nao vazam
+				# (ajustar o ventilador, passar o pano
+				# e olhar o ceu ja estavam na lista).
+				"pegar_correio_caixa", "passar_cafe",
+				"pegar_caixa_papelao"]:
 			_corpo_marley.parar_animacao()
 			_anim_parar_em.erase("marley")
 	if _explorando_casa and _saida_exploracao_t < 0.0:
@@ -9693,7 +11561,8 @@ func _kaick_passo(dt: float, pos: Vector3) -> void:
 					if acao == "correr_pra_alcancar" else "seguindo"
 				vel_max = _kaick_vel_casada(vel_marley, kp, alvo,
 					acao == "correr_pra_alcancar"
-						or acao == "reposicionar_discreto")
+						or acao == "reposicionar_discreto"
+						or dist_marley > 3.2)
 				olhar = pos
 			elif acao == "explorar_perto":
 				var exp: Dictionary = _kaick_alvo_explorar(pos)
@@ -10030,8 +11899,14 @@ func _kaick_mover(dt: float, pos: Vector3, alvo: Vector3,
 	if vel_max > 0.0 and dist_alvo > parar:
 		var dir_alvo: Vector3 = para_alvo / dist_alvo
 		# Chegada suave: desacelera perto do alvo, sem orbitar.
+		var piso: float = 0.55
+		if _kaick_modo in ["seguindo", "correndo", "despedida"]:
+			var vm: Vector3 = _marley.velocity
+			vm.y = 0.0
+			if vm.length() > 0.25:
+				piso = maxf(piso, minf(vm.length(), vel_max))
 		var velocidade: float = minf(vel_max,
-			maxf(0.55, dist_alvo * 1.5))
+			maxf(piso, dist_alvo * 1.5))
 		var dir: Vector3 = _kaick_dir_desvio(kp, dir_alvo, velocidade)
 		desejada = dir * velocidade
 	if dist_marley < separacao + 0.45 and dist_marley > 0.01:
@@ -10618,6 +12493,6 @@ func _kaick_pos_salva_ou_ao_lado(dados: Dictionary,
 		var candidato := Vector3(float(salva[0]), 0.0, float(salva[2]))
 		var d: float = Vector2(candidato.x - pos.x,
 			candidato.z - pos.z).length()
-		if d >= 1.25 and d <= 6.0 and _kaick_livre(candidato):
+		if d >= 1.25 and d <= 3.6 and _kaick_livre(candidato):
 			return candidato
 	return _kaick_ponto_ao_lado(pos)
