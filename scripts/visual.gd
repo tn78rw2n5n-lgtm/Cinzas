@@ -175,9 +175,35 @@ static func _brilho_config() -> float:
 ## meio, Vector3 interpola. t 0..1.
 static func misturar_perfis(a: Dictionary, b: Dictionary,
 		t: float) -> Dictionary:
+	return misturar_perfis_em({}, a, b, t)
+
+
+## Onda 25: mistura escrevendo num dicionario do
+## chamador — a transicao entre eras roda por frame e
+## alocava um dicionario novo (~35 chaves) a cada um;
+## com o rascunho reutilizado, zero alocacao no miolo.
+## Quem guarda a referencia entre chamadas usa
+## misturar_perfis (copia propria), nao o rascunho.
+static func misturar_perfis_em(saida: Dictionary,
+		a: Dictionary, b: Dictionary, t: float) -> Dictionary:
 	t = clampf(t, 0.0, 1.0)
-	var saida: Dictionary = {}
-	for chave: Variant in a.keys():
+	saida.clear()
+	# Onda 29: t=0 (inicio da transicao) e o perfil a
+	# exato — merge copia sem lerp chave a chave.
+	if t <= 0.0:
+		saida.merge(a)
+		leituras_evitadas29 += 1
+		return saida
+	# Onda 30: t>=1 (fim da transicao) e o perfil b
+	# exato — merge sem lerp, simetrico ao t=0.
+	if t >= 1.0:
+		saida.merge(b)
+		leituras_evitadas30 += 1
+		return saida
+	# Onda 26: iterar o dicionario direto — a.keys()
+	# alocava um Array de ~35 chaves por frame da
+	# transicao, o lixo que o rascunho veio evitar.
+	for chave: Variant in a:
 		var va: Variant = a[chave]
 		var vb: Variant = b.get(chave, va)
 		if va is Color and vb is Color:
@@ -232,13 +258,33 @@ static func limpar_cache() -> int:
 	_materiais_parallax.clear()
 	_cache_perfis.clear()
 	_cache_perfis_leitura.clear()
+	# Onda 26: slots de leitura soltam junto (pressao
+	# de memoria nao segura dicionario pelo atalho).
+	_leitura_eras = ["", ""]
+	_leitura_niveis = [-1, -1]
+	_leitura_perfis = [{}, {}]
 	_cache_perfis_comodo.clear()
+	# Onda 27: slot de comodo solta junto (idem onda 26).
+	_comodo_slot_nome = ""
+	_comodo_slot_nivel = -1
+	_comodo_slot_perfil = {}
+	# Onda 28: slots de atmosfera/luz soltam junto.
+	_atmosfera_slot_era = ""
+	_atmosfera_slot_nivel = -1
+	_atmosfera_slot_perfil = {}
+	_luz_slot_nivel = -1
+	_luz_slot_params = {}
 	# Onda 12: parametros da luz de destaque tambem
 	# soltam sob pressao (recriam sob demanda).
 	_cache_luz_destaque.clear()
 	# Onda 13: cores de status tambem soltam (2
 	# variantes recriam sob demanda).
 	_cache_cores_status.clear()
+	# Onda 29: slot de cores de status solta junto.
+	_cores_slot_daltonismo = -1
+	_cores_slot = {}
+	# Onda 30: slot do vidro da noite solta junto.
+	_vidro_noite_slot = null
 	# Onda 14: copas das arvores tambem soltam sob
 	# pressao (4 variantes recriam sob demanda).
 	_cache_copas.clear()
@@ -260,14 +306,35 @@ static var _cache_luz_destaque: Dictionary = {}
 
 static func parametros_luz_destaque(nivel_q: int) -> Dictionary:
 	var n: int = clampi(nivel_q, 0, 2)
+	if n == _luz_slot_nivel \
+			and not _luz_slot_params.is_empty():
+		leituras_evitadas28 += 1
+		return _luz_slot_params
 	if not _cache_luz_destaque.has(n):
+		# Onda 31: tabelas por match — 3 Arrays alocados
+		# na criacao do cache viram constantes.
+		leituras_evitadas31 += 1
+		var energia31: float = 0.85
+		var alcance31: float = 2.6
+		var atenuacao31: float = 1.2
+		match n:
+			0:
+				energia31 = 0.45
+				alcance31 = 1.5
+				atenuacao31 = 1.8
+			1:
+				energia31 = 0.7
+				alcance31 = 2.2
+				atenuacao31 = 1.4
 		var params: Dictionary = {
-			"energia": [0.45, 0.7, 0.85][n],
-			"alcance": [1.5, 2.2, 2.6][n],
-			"atenuacao": [1.8, 1.4, 1.2][n]}
+			"energia": energia31,
+			"alcance": alcance31,
+			"atenuacao": atenuacao31}
 		params.make_read_only()
 		_cache_luz_destaque[n] = params
-	return _cache_luz_destaque[n]
+	_luz_slot_nivel = n
+	_luz_slot_params = _cache_luz_destaque[n]
+	return _luz_slot_params
 
 
 static func luz_destaque(pai: Node, posicao: Vector3,
@@ -299,18 +366,43 @@ static func luz_destaque(pai: Node, posicao: Vector3,
 # lixo de GC; quem muta recebe copia, quem so le usa
 # a versao somente-leitura sem duplicate.
 static var _cache_perfis_comodo: Dictionary = {}
+# Onda 27: ultimo perfil de comodo (comodo+nivel) em
+# slot — pedido repetido nao monta chave String+hash.
+static var _comodo_slot_nome: String = ""
+static var _comodo_slot_nivel: int = -1
+static var _comodo_slot_perfil: Dictionary = {}
+static var leituras_evitadas27: int = 0
+# Onda 28: slots de atmosfera (era+nivel, referencia ao
+# cache — duplicate mutavel continua) e da luz de
+# destaque (nivel) sem chave String/hash por pedido.
+static var _atmosfera_slot_era: String = ""
+static var _atmosfera_slot_nivel: int = -1
+static var _atmosfera_slot_perfil: Dictionary = {}
+static var _luz_slot_nivel: int = -1
+static var _luz_slot_params: Dictionary = {}
+static var leituras_evitadas28: int = 0
+# Onda 25: rascunho da mistura de perfis da transicao.
+static var _rascunho_mistura: Dictionary = {}
 
 
 static func perfil_comodo_leitura(comodo: String,
 		nivel_q: int) -> Dictionary:
-	var chave_comodo: String = comodo + "|" \
-		+ str(clampi(nivel_q, 0, 2))
+	var n_comodo: int = clampi(nivel_q, 0, 2)
+	if comodo == _comodo_slot_nome \
+			and n_comodo == _comodo_slot_nivel \
+			and not _comodo_slot_perfil.is_empty():
+		leituras_evitadas27 += 1
+		return _comodo_slot_perfil
+	var chave_comodo: String = comodo + "|" + str(n_comodo)
 	if not _cache_perfis_comodo.has(chave_comodo):
 		var perfil_c: Dictionary = _perfil_comodo_impl(
 			comodo, nivel_q)
 		perfil_c.make_read_only()
 		_cache_perfis_comodo[chave_comodo] = perfil_c
-	return _cache_perfis_comodo[chave_comodo]
+	_comodo_slot_nome = comodo
+	_comodo_slot_nivel = n_comodo
+	_comodo_slot_perfil = _cache_perfis_comodo[chave_comodo]
+	return _comodo_slot_perfil
 
 
 static func perfil_comodo(comodo: String, nivel_q: int) -> Dictionary:
@@ -319,17 +411,33 @@ static func perfil_comodo(comodo: String, nivel_q: int) -> Dictionary:
 
 static func _perfil_comodo_impl(comodo: String, nivel_q: int) -> Dictionary:
 	var base: Dictionary = perfil_atmosfera("casa_noite", nivel_q)
-	var mult: Array = {
-		"cozinha": [1.04, 1.03, 0.05],
-		"sala": [1.0, 1.0, 0.06],
-		"quarto": [0.94, 0.97, 0.03],
-		"garagem": [0.90, 0.82, 0.0],
-		"quintal": [0.96, 0.90, 0.02],
-	}.get(comodo, [1.0, 1.0, 0.06])
-	base["exposicao"] = float(base["exposicao"]) * float(mult[0])
+	# Onda 31: multiplicadores por comodo em match — o
+	# literal alocava Dictionary + 6 Arrays por criacao.
+	leituras_evitadas31 += 1
+	var mult_exp: float = 1.0
+	var mult_sat: float = 1.0
+	var rebote31: float = 0.06
+	match comodo:
+		"cozinha":
+			mult_exp = 1.04
+			mult_sat = 1.03
+			rebote31 = 0.05
+		"quarto":
+			mult_exp = 0.94
+			mult_sat = 0.97
+			rebote31 = 0.03
+		"garagem":
+			mult_exp = 0.90
+			mult_sat = 0.82
+			rebote31 = 0.0
+		"quintal":
+			mult_exp = 0.96
+			mult_sat = 0.90
+			rebote31 = 0.02
+	base["exposicao"] = float(base["exposicao"]) * mult_exp
 	base["saturacao"] = clampf(float(base["saturacao"])
-		* float(mult[1]), 0.0, 1.2)
-	base["rebote_energia"] = float(mult[2])
+		* mult_sat, 0.0, 1.2)
+	base["rebote_energia"] = rebote31
 	if comodo == "quintal" or comodo == "garagem":
 		base["ambiente_cor"] = Color(0.52, 0.58, 0.70)
 		base["frio_energia"] = 0.14
@@ -382,15 +490,50 @@ static func luz_pratica(pai: Node, posicao: Vector3,
 static func atualizar_luzes_praticas(luzes: Array, tempo: float,
 		reduzir_tremor: bool = false) -> int:
 	var n: int = 0
+	# Onda 29: amplitude do respiro e da chamada, nao
+	# da luz — ternario 1x fora do loop (era por luz,
+	# toda chamada com a casa acesa).
+	var amp: float = 0.008 if reduzir_tremor else 0.03
+	if luzes.size() > 1:
+		leituras_evitadas29 += luzes.size() - 1
+	# Onda 30: fase base do respiro 1x fora do loop
+	# (era tempo * 2.1 por luz, toda chamada).
+	var fase_base30: float = tempo * 2.1
+	if luzes.size() > 1:
+		leituras_evitadas30 += luzes.size() - 1
 	for item: Variant in luzes:
 		var luz := item as OmniLight3D
 		if luz == null or not is_instance_valid(luz) \
 				or not luz.has_meta("energia_base"):
 			continue
+		# Onda 19: luz apagada/fora da árvore não respira
+		# (era outra, cômodo fechado) e energia assentada
+		# não reescreve; retorno = escritas reais.
+		if not luz.visible or not luz.is_inside_tree():
+			continue
 		var base: float = float(luz.get_meta("energia_base"))
-		var amp: float = 0.008 if reduzir_tremor else 0.03
-		luz.light_energy = base * (1.0 + amp * sin(
-			tempo * 2.1 + float(luz.get_meta("fase_respiro"))))
+		# Onda 20: luz pratica apagada (base 0) nao paga
+		# sin/meta de fase por chamada.
+		if base <= 0.0:
+			continue
+		# Onda 21: respiro abaixo do limiar de escrita
+		# (0,0005) nunca escreve — assenta na base uma
+		# vez e nao paga sin/meta de fase por chamada.
+		if base * amp <= 0.0005:
+			if absf(base - luz.light_energy) > 0.0005:
+				luz.light_energy = base
+				n += 1
+			continue
+		# Onda 22: luz com base mas sem fase (montada fora
+		# de luz_pratica) respira com fase 0 em vez de
+		# erro de get_meta a cada chamada.
+		var fase22: float = float(luz.get_meta(
+			"fase_respiro", 0.0))
+		var energia: float = base * (1.0 + amp * sin(
+			fase_base30 + fase22))
+		if absf(energia - luz.light_energy) <= 0.0005:
+			continue
+		luz.light_energy = energia
 		n += 1
 	return n
 
@@ -406,10 +549,19 @@ static func exposicao_por_luminancia(base: float,
 
 ## 479: vidro de janela a noite: reflexo azulado, transparencia
 ## parcial (ve a rua/farol, le o vidro), sem custo de refracao.
+# Onda 30: slot do vidro da noite — leitura repetida
+# nao paga has + indice (dois hash) no cache.
+static var _vidro_noite_slot: StandardMaterial3D = null
+
+
 static func material_vidro_noite() -> StandardMaterial3D:
+	if _vidro_noite_slot != null:
+		leituras_evitadas30 += 1
+		return _vidro_noite_slot
 	var chave: String = "vidro_noite"
 	if _cache_materiais.has(chave):
-		return _cache_materiais[chave]
+		_vidro_noite_slot = _cache_materiais[chave]
+		return _vidro_noite_slot
 	var m := StandardMaterial3D.new()
 	m.albedo_color = Color(0.35, 0.48, 0.68, 0.28)
 	m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
@@ -419,6 +571,7 @@ static func material_vidro_noite() -> StandardMaterial3D:
 	m.emission = Color(0.10, 0.16, 0.28)
 	m.emission_energy_multiplier = 0.25
 	_cache_materiais[chave] = m
+	_vidro_noite_slot = m
 	_registrar(chave, m, false)
 	return m
 
@@ -448,9 +601,28 @@ static func limitar_cache(max_texturas: int,
 # leitura (2 variantes) — HUD nao aloca dicionario novo
 # a cada leitura de status. Quem le nao muta.
 static var _cache_cores_status: Dictionary = {}
+# Onda 29: ultimo pedido de cores (daltonismo) em slot
+# — leitura repetida nao paga hash do dicionario.
+static var _cores_slot_daltonismo: int = -1
+static var _cores_slot: Dictionary = {}
+static var leituras_evitadas29: int = 0
+static var leituras_evitadas30: int = 0
+static var leituras_evitadas31: int = 0
+static var leituras_evitadas32: int = 0
+static var leituras_evitadas33: int = 0
+static var leituras_evitadas34: int = 0
+static var leituras_evitadas35: int = 0
+# Onda 35: indices do quad partilhados — o literal
+# [0, 1, 2, 0, 2, 3] alocava Array a cada malha
+# gerada (grama/rocha/copa, cache miss).
+const _INDICES_QUAD: Array[int] = [0, 1, 2, 0, 2, 3]
 
 
 static func cores_status(daltonismo: bool) -> Dictionary:
+	if int(daltonismo) == _cores_slot_daltonismo \
+			and not _cores_slot.is_empty():
+		leituras_evitadas29 += 1
+		return _cores_slot
 	if not _cache_cores_status.has(daltonismo):
 		var cores: Dictionary = {
 			"saude": Color(0.20, 0.55, 0.95),
@@ -462,7 +634,9 @@ static func cores_status(daltonismo: bool) -> Dictionary:
 			"contaminacao": Color(0.62, 0.78, 0.38)}
 		cores.make_read_only()
 		_cache_cores_status[daltonismo] = cores
-	return _cache_cores_status[daltonismo]
+	_cores_slot_daltonismo = int(daltonismo)
+	_cores_slot = _cache_cores_status[daltonismo]
+	return _cores_slot
 
 
 static var _cache_perfis: Dictionary = {}
@@ -471,6 +645,15 @@ static var _cache_perfis: Dictionary = {}
 # chaves; perfil_atmosfera segue devolvendo copia
 # mutavel pra quem muta (perfil_comodo).
 static var _cache_perfis_leitura: Dictionary = {}
+# Onda 26: ultimos DOIS perfis de leitura (era+nivel)
+# — a transicao pede era_a e era_b alternados por
+# frame e montava a chave String + hash a cada pedido;
+# um slot so erraria sempre na alternancia.
+static var _leitura_eras: Array[String] = ["", ""]
+static var _leitura_niveis: Array[int] = [-1, -1]
+static var _leitura_perfis: Array[Dictionary] = [{}, {}]
+static var _leitura_slot: int = 0
+static var leituras_evitadas26: int = 0
 
 
 static func perfil_atmosfera(era: String, nivel_q: int) -> Dictionary:
@@ -479,31 +662,78 @@ static func perfil_atmosfera(era: String, nivel_q: int) -> Dictionary:
 	# de ~35 chaves a cada chamada (transicao chama 2x/frame)
 	# era lixo de GC no meio da cutscene. Cache + duplicate:
 	# perfil_comodo muta a copia, o cache fica limpo.
+	if era == _atmosfera_slot_era \
+			and n == _atmosfera_slot_nivel \
+			and not _atmosfera_slot_perfil.is_empty():
+		leituras_evitadas28 += 1
+		return _atmosfera_slot_perfil.duplicate()
 	var chave_perfil: String = era + "|" + str(n)
-	if _cache_perfis.has(chave_perfil):
-		return (_cache_perfis[chave_perfil] as Dictionary).duplicate()
-	var perfil: Dictionary = _perfil_atmosfera_impl(era, n)
-	_cache_perfis[chave_perfil] = perfil
-	return perfil.duplicate()
+	if not _cache_perfis.has(chave_perfil):
+		_cache_perfis[chave_perfil] = \
+			_perfil_atmosfera_impl(era, n)
+	_atmosfera_slot_era = era
+	_atmosfera_slot_nivel = n
+	_atmosfera_slot_perfil = _cache_perfis[chave_perfil]
+	return _atmosfera_slot_perfil.duplicate()
 
 
 ## Perfil de atmosfera somente-leitura (onda 10): mesma
 ## fonte do perfil_atmosfera, sem duplicate por leitura.
 static func perfil_atmosfera_leitura(era: String,
 		nivel_q: int) -> Dictionary:
-	var chave_leitura: String = era + "|" \
-		+ str(clampi(nivel_q, 0, 2))
+	var n_leitura: int = clampi(nivel_q, 0, 2)
+	for slot: int in 2:
+		if era == _leitura_eras[slot] \
+				and n_leitura == _leitura_niveis[slot] \
+				and not _leitura_perfis[slot].is_empty():
+			leituras_evitadas26 += 1
+			return _leitura_perfis[slot]
+	var chave_leitura: String = era + "|" + str(n_leitura)
 	if not _cache_perfis_leitura.has(chave_leitura):
 		var copia: Dictionary = perfil_atmosfera(era, nivel_q)
 		copia.make_read_only()
 		_cache_perfis_leitura[chave_leitura] = copia
-	return _cache_perfis_leitura[chave_leitura]
+	_leitura_slot = (_leitura_slot + 1) % 2
+	_leitura_eras[_leitura_slot] = era
+	_leitura_niveis[_leitura_slot] = n_leitura
+	_leitura_perfis[_leitura_slot] = \
+		_cache_perfis_leitura[chave_leitura]
+	return _leitura_perfis[_leitura_slot]
 
 
 static func _perfil_atmosfera_impl(era: String, nivel_q: int) -> Dictionary:
 	var n: int = clampi(nivel_q, 0, 2)
-	var fator_fog: float = [1.12, 1.0, 0.9][n]
-	var blur: float = [1.0, 1.1, 1.15][n]
+	# Onda 31: fog/blur por match, sem 2 Arrays.
+	leituras_evitadas31 += 1
+	var fator_fog: float = 0.9
+	var blur: float = 1.15
+	match n:
+		0:
+			fator_fog = 1.12
+			blur = 1.0
+		1:
+			fator_fog = 1.0
+			blur = 1.1
+	# Onda 32: glow intensidade/bloom por match — os
+	# 10 Arrays de tabela alocavam na criacao do cache
+	# (valores iguais por era/nivel).
+	leituras_evitadas32 += 1
+	var glow_i: float = 0.0
+	var glow_b: float = 0.0
+	if n > 0:
+		match era:
+			"antes":
+				glow_i = 0.14 if n == 1 else 0.17
+				glow_b = 0.012 if n == 1 else 0.018
+			"casa_noite":
+				glow_i = 0.16 if n == 1 else 0.20
+				glow_b = 0.014 if n == 1 else 0.02
+			"janela_noite":
+				glow_i = 0.18 if n == 1 else 0.22
+				glow_b = 0.016 if n == 1 else 0.022
+			_:
+				glow_i = 0.22 if n == 1 else 0.26
+				glow_b = 0.025 if n == 1 else 0.035
 	match era:
 		"antes":
 			return {
@@ -527,8 +757,8 @@ static func _perfil_atmosfera_impl(era: String, nivel_q: int) -> Dictionary:
 				"fog_densidade": 0.004 * fator_fog, "fog_ceu": 0.42,
 				"fog_altura": 6.5, "fog_altura_densidade": 0.01,
 				"exposicao": 1.08, "branco": 1.22,
-				"glow_intensidade": [0.0, 0.14, 0.17][n],
-				"glow_forca": 0.6, "glow_bloom": [0.0, 0.012, 0.018][n],
+				"glow_intensidade": glow_i,
+				"glow_forca": 0.6, "glow_bloom": glow_b,
 				"brilho": 1.02, "contraste": 1.0, "saturacao": 0.94,
 				"sol_rot": Vector3(-52.0, -25.0, 0.0),
 				"sol_cor": Color(0.65, 0.75, 1.0), "sol_energia": 0.3,
@@ -562,8 +792,8 @@ static func _perfil_atmosfera_impl(era: String, nivel_q: int) -> Dictionary:
 				"fog_densidade": 0.004 * fator_fog, "fog_ceu": 0.42,
 				"fog_altura": 6.5, "fog_altura_densidade": 0.01,
 				"exposicao": 1.08, "branco": 1.22,
-				"glow_intensidade": [0.0, 0.16, 0.20][n],
-				"glow_forca": 0.62, "glow_bloom": [0.0, 0.014, 0.02][n],
+				"glow_intensidade": glow_i,
+				"glow_forca": 0.62, "glow_bloom": glow_b,
 				"brilho": 1.02, "contraste": 1.03, "saturacao": 0.93,
 				"sol_rot": Vector3(-52.0, -25.0, 0.0),
 				"sol_cor": Color(0.65, 0.75, 1.0), "sol_energia": 0.25,
@@ -592,8 +822,8 @@ static func _perfil_atmosfera_impl(era: String, nivel_q: int) -> Dictionary:
 				"fog_densidade": 0.0035 * fator_fog, "fog_ceu": 0.5,
 				"fog_altura": 8.0, "fog_altura_densidade": 0.006,
 				"exposicao": 1.05, "branco": 1.22,
-				"glow_intensidade": [0.0, 0.18, 0.22][n],
-				"glow_forca": 0.6, "glow_bloom": [0.0, 0.016, 0.022][n],
+				"glow_intensidade": glow_i,
+				"glow_forca": 0.6, "glow_bloom": glow_b,
 				"brilho": 1.0, "contraste": 1.04, "saturacao": 0.92,
 				"sol_rot": Vector3(-52.0, -25.0, 0.0),
 				"sol_cor": Color(0.55, 0.68, 1.0), "sol_energia": 0.22,
@@ -619,8 +849,8 @@ static func _perfil_atmosfera_impl(era: String, nivel_q: int) -> Dictionary:
 				"fog_densidade": 0.0082 * fator_fog, "fog_ceu": 0.42,
 				"fog_altura": 5.5, "fog_altura_densidade": 0.011,
 				"exposicao": 1.0, "branco": 1.22,
-				"glow_intensidade": [0.0, 0.22, 0.26][n],
-				"glow_forca": 0.68, "glow_bloom": [0.0, 0.025, 0.035][n],
+				"glow_intensidade": glow_i,
+				"glow_forca": 0.68, "glow_bloom": glow_b,
 				"brilho": 1.0, "contraste": 1.05, "saturacao": 0.93,
 				"sol_rot": Vector3(-17.0, -50.0, 0.0),
 				"sol_cor": Color(1.0, 0.72, 0.5), "sol_energia": 1.12,
@@ -645,8 +875,8 @@ static func _perfil_atmosfera_impl(era: String, nivel_q: int) -> Dictionary:
 				"fog_densidade": 0.0074 * fator_fog, "fog_ceu": 0.42,
 				"fog_altura": 6.5, "fog_altura_densidade": 0.0105,
 				"exposicao": 1.0, "branco": 1.22,
-				"glow_intensidade": [0.0, 0.22, 0.26][n],
-				"glow_forca": 0.68, "glow_bloom": [0.0, 0.025, 0.035][n],
+				"glow_intensidade": glow_i,
+				"glow_forca": 0.68, "glow_bloom": glow_b,
 				"brilho": 1.0, "contraste": 1.05, "saturacao": 0.87,
 				"sol_rot": Vector3(-38.0, -30.0, 0.0),
 				"sol_cor": Color(1.0, 0.83, 0.63), "sol_energia": 1.18,
@@ -670,7 +900,10 @@ static func _perfil_atmosfera_impl(era: String, nivel_q: int) -> Dictionary:
 static func aplicar_atmosfera(env: Environment, ceu_mat: ProceduralSkyMaterial,
 		era: String, nivel_q: int, sol: DirectionalLight3D = null,
 		frio: DirectionalLight3D = null, rebote: DirectionalLight3D = null) -> void:
-	_aplicar_perfil(env, ceu_mat, perfil_atmosfera(era, nivel_q),
+	# Onda 24: perfil somente-leitura (sem duplicate por
+	# chamada; _aplicar_perfil nao muta o dicionario).
+	_aplicar_perfil(env, ceu_mat,
+		perfil_atmosfera_leitura(era, nivel_q),
 		nivel_q, sol, frio, rebote)
 
 
@@ -682,10 +915,28 @@ static func aplicar_transicao_atmosfera(env: Environment,
 		t: float, nivel_q: int, sol: DirectionalLight3D = null,
 		frio: DirectionalLight3D = null,
 		rebote: DirectionalLight3D = null) -> void:
-	_aplicar_perfil(env, ceu_mat, misturar_perfis(
-		perfil_atmosfera(era_a, nivel_q),
-		perfil_atmosfera(era_b, nivel_q), t),
-		nivel_q, sol, frio, rebote)
+	# Onda 23: ponta da transicao (t<=0/t>=1, o repouso
+	# entre eras) aplica o perfil direto, sem alocar o
+	# dicionario misturado por chamada.
+	# Onda 24: perfis somente-leitura nas tres pontas —
+	# misturar_perfis le sem mutar, duplicate era lixo.
+	if t <= 0.0:
+		_aplicar_perfil(env, ceu_mat,
+			perfil_atmosfera_leitura(era_a, nivel_q),
+			nivel_q, sol, frio, rebote)
+	elif t >= 1.0:
+		_aplicar_perfil(env, ceu_mat,
+			perfil_atmosfera_leitura(era_b, nivel_q),
+			nivel_q, sol, frio, rebote)
+	else:
+		# Onda 25: rascunho estatico reutilizado por
+		# frame da transicao (lido na hora pelo
+		# _aplicar_perfil, nunca guardado).
+		_aplicar_perfil(env, ceu_mat, misturar_perfis_em(
+			_rascunho_mistura,
+			perfil_atmosfera_leitura(era_a, nivel_q),
+			perfil_atmosfera_leitura(era_b, nivel_q), t),
+			nivel_q, sol, frio, rebote)
 
 
 static func _aplicar_perfil(env: Environment,
@@ -781,11 +1032,23 @@ static func conjunto(tipo: String) -> Dictionary:
 	# Potencia de dois (128/96) em vez de 160/112: mipmap+repeat em
 	# NPOT custa banda/cache no TBDR do A15 e a textura e ruido com
 	# tiling — 128 vs 160 nao se percebe a 1 repeticao/1,4m. Baixa: 64.
-	var tamanho: int = 128 if tipo in ["asfalto", "reboco", "concreto", "ceramica", "ciclovia", "pedra_portuguesa", "asfalto_remendado", "madeira", "tecido", "tinta", "azulejo", "chita"] else 96
+	# Onda 33: tamanho por match — os 2 Arrays de
+	# membership alocavam a cada chamada, ate no
+	# acerto de cache (valores iguais).
+	leituras_evitadas33 += 1
+	var tamanho: int = 96
+	match tipo:
+		"asfalto", "reboco", "concreto", "ceramica", \
+				"ciclovia", "pedra_portuguesa", \
+				"asfalto_remendado", "madeira", "tecido", \
+				"tinta", "azulejo", "chita":
+			tamanho = 128
 	if nivel() == 0:
 		tamanho = 64
-	elif nivel() >= 2 and tipo in ["madeira", "tecido", "ceramica", "reboco"]:
-		tamanho = 256
+	elif nivel() >= 2:
+		match tipo:
+			"madeira", "tecido", "ceramica", "reboco":
+				tamanho = 256
 	var chave: String = tipo + "|" + str(tamanho)
 	if _cache_texturas.has(chave):
 		return _cache_texturas[chave]
@@ -794,7 +1057,17 @@ static func conjunto(tipo: String) -> Dictionary:
 	var medio: PackedFloat32Array = _campo(tamanho, 0.11, semente + 7)
 	var fino: PackedFloat32Array = _campo(tamanho, 0.42, semente + 13, FastNoiseLite.TYPE_SIMPLEX_SMOOTH, 3)
 	var celula: PackedFloat32Array = PackedFloat32Array()
-	if tipo in ["asfalto", "concreto", "calcada", "pedra", "terra", "folhagem", "madeira", "pedra_portuguesa", "ciclovia", "asfalto_remendado"]:
+	# Onda 34: celula/com_altura por match — os 2 Arrays
+	# de membership alocavam a cada geracao (cache miss).
+	leituras_evitadas34 += 1
+	var tem_celula: bool = false
+	match tipo:
+		"asfalto", "concreto", "calcada", "pedra", \
+				"terra", "folhagem", "madeira", \
+				"pedra_portuguesa", "ciclovia", \
+				"asfalto_remendado":
+			tem_celula = true
+	if tem_celula:
 		celula = _campo(tamanho, 0.16, semente + 29, FastNoiseLite.TYPE_CELLULAR, 1)
 	else:
 		celula.resize(tamanho * tamanho)
@@ -804,7 +1077,12 @@ static func conjunto(tipo: String) -> Dictionary:
 	albedo.resize(tamanho * tamanho * 3)
 	var orm := PackedByteArray()
 	orm.resize(tamanho * tamanho * 3)
-	var com_altura: bool = tipo in ["asfalto", "concreto", "reboco", "ceramica", "pedra", "telha", "pedra_portuguesa", "ciclovia"]
+	var com_altura: bool = false
+	match tipo:
+		"asfalto", "concreto", "reboco", "ceramica", \
+				"pedra", "telha", "pedra_portuguesa", \
+				"ciclovia":
+			com_altura = true
 	var col_aux := PackedFloat32Array()
 	col_aux.resize(tamanho)
 	var row_aux := PackedFloat32Array()
@@ -1728,6 +2006,7 @@ static func malha_grama(largura: float = 0.55, altura: float = 0.42) -> ArrayMes
 	var chave_g: String = "grama|%.3f|%.3f" % [largura, altura]
 	if _cache_malhas.has(chave_g):
 		return _cache_malhas[chave_g] as ArrayMesh
+	leituras_evitadas35 += 1
 	var verts := PackedVector3Array()
 	var normais := PackedVector3Array()
 	var uvs := PackedVector2Array()
@@ -1739,7 +2018,7 @@ static func malha_grama(largura: float = 0.55, altura: float = 0.42) -> ArrayMes
 			[dir + Vector3(0, altura, 0), Vector2(1, 0)],
 			[-dir + Vector3(0, altura, 0), Vector2(0, 0)],
 		]
-		for idx: int in [0, 1, 2, 0, 2, 3]:
+		for idx: int in _INDICES_QUAD:
 			verts.append(cantos[idx][0])
 			normais.append(n)
 			uvs.append(cantos[idx][1])
@@ -1761,6 +2040,7 @@ static func malha_rocha(raio: float = 0.32, semente: int = 4242) -> ArrayMesh:
 	var chave_r: String = "rocha|%.3f|%d" % [raio, semente]
 	if _cache_malhas.has(chave_r):
 		return _cache_malhas[chave_r] as ArrayMesh
+	leituras_evitadas35 += 1
 	var seg: int = 7
 	var aneis: int = 4
 	var rng := RandomNumberGenerator.new()
@@ -1791,13 +2071,13 @@ static func malha_rocha(raio: float = 0.32, semente: int = 4242) -> ArrayMesh:
 				Vector2(float(s + 1) / seg, float(a) / aneis),
 				Vector2(float(s + 1) / seg, float(a + 1) / aneis),
 				Vector2(float(s) / seg, float(a + 1) / aneis)]
-			for idx: int in [0, 1, 2, 0, 2, 3]:
+			for idx: int in _INDICES_QUAD:
 				verts.append(quad[idx])
 			var n1: Vector3 = (quad[1] - quad[0]).cross(quad[2] - quad[0]).normalized()
 			var n2: Vector3 = (quad[2] - quad[0]).cross(quad[3] - quad[0]).normalized()
 			for n: Vector3 in [n1, n1, n1, n2, n2, n2]:
 				normais.append(n)
-			for idx: int in [0, 1, 2, 0, 2, 3]:
+			for idx: int in _INDICES_QUAD:
 				uvs.append(uv_quad[idx])
 	var arr: Array = []
 	arr.resize(Mesh.ARRAY_MAX)
@@ -1822,6 +2102,7 @@ static func malha_copa(variante: int) -> ArrayMesh:
 	var v: int = absi(variante) % 4
 	if _cache_copas.has(v):
 		return _cache_copas[v]
+	leituras_evitadas35 += 1
 	var seg: int = 11
 	var aneis: int = 7
 	var ruido := FastNoiseLite.new()
@@ -1862,7 +2143,7 @@ static func malha_copa(variante: int) -> ArrayMesh:
 				Vector2(float(s3) / seg, float(a) / aneis),
 				Vector2(float(s3) / seg, float(a + 1) / aneis),
 				Vector2(float(s2) / seg, float(a + 1) / aneis)]
-			for idx: int in [0, 1, 2, 0, 2, 3]:
+			for idx: int in _INDICES_QUAD:
 				verts.append(quad[idx])
 				# Normal suave aproximada: radial puxada pro centro.
 				normais.append((quad[idx] as Vector3).normalized())
@@ -1932,7 +2213,14 @@ static func textura_quadro(tipo: String) -> ImageTexture:
 	var chave: String = "quadro|" + tipo
 	if _cache_texturas.has(chave):
 		return _cache_texturas[chave]
-	var retrato: bool = tipo in ["poster", "retrato"]
+	# Onda 35: retrato por match — o Array de
+	# membership alocava a cada textura de quadro
+	# gerada (cache miss).
+	leituras_evitadas35 += 1
+	var retrato: bool = false
+	match tipo:
+		"poster", "retrato":
+			retrato = true
 	var largura: int = 120 if retrato else 160
 	var altura: int = 160 if retrato else 120
 	var dados := PackedByteArray()

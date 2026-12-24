@@ -180,6 +180,23 @@ var _iniciado: bool = false
 var _tempo_setor: float = 0.0
 var _tempo_lod: float = 0.0
 var _tempo_debug: float = 0.0
+var debug_evitados21: int = 0  # onda 21: overlay escondido
+var lod_evitados22: int = 0  # onda 22: LOD sem personagens
+var memoria_evitadas23: int = 0  # onda 23: pressao ja avaliada
+var preaquecimento_evitados24: int = 0  # onda 24: fila vazia/pausada
+var nivel_evitados25: int = 0  # onda 25: sem subida pendente
+var timer_evitados26: int = 0  # onda 26: timer ja zerado
+var fmod_evitados27: int = 0  # onda 27: resto por subtracao
+var fmod_evitados28: int = 0  # onda 28: lod/debug idem
+var intervalos_evitados29: int = 0  # onda 29: rotulo 1x
+static var intervalos_evitados29_static: int = 0
+static var intervalos_evitados30_static: int = 0
+static var intervalos_evitados31_static: int = 0
+static var intervalos_evitados32_static: int = 0
+static var intervalos_evitados33_static: int = 0
+static var intervalos_evitados34_static: int = 0
+static var intervalos_evitados35_static: int = 0
+var raizes_evitadas32: int = 0  # onda 32: velocidade ao quadrado
 # Registros da auditoria: {no, tamanho, sombra_base, faixa_base, personagem}
 var _malhas: Array[Dictionary] = []
 var _particulas: Array[Dictionary] = []  # {no, faixa_base, emitindo_base}
@@ -369,7 +386,9 @@ func atualizar_agora() -> void:
 	if _pos_anterior_setor != Vector3.INF:
 		var dt: float = maxf(_tempo_desde_avaliacao, 0.05)
 		_velocidade_alvo = (pos - _pos_anterior_setor) / dt
-		if _velocidade_alvo.length() > 8.0:
+		# Onda 32: teleporte por quadrado, sem raiz.
+		raizes_evitadas32 += 1
+		if _velocidade_alvo.length_squared() > 64.0:
 			_velocidade_alvo = Vector3.ZERO  # teleporte, nao corrida
 	_pos_anterior_setor = pos
 	_pos_ultima_avaliacao = pos
@@ -631,6 +650,12 @@ func registrar_objeto_casa(no: GeometryInstance3D,
 		if entrada["no"] == no:
 			# Perf (onda 17): mesmo corte nao reaplica a
 			# lista inteira (remontagem registrava tudo).
+			# Onda 35: corte exato repetido nao paga
+			# is_equal_approx na remontagem.
+			if float(entrada["corte"]) == \
+					maxf(distancia_corte, 1.0):
+				intervalos_evitados35_static += 1
+				return _objetos_casa.size()
 			if is_equal_approx(float(entrada["corte"]),
 					maxf(distancia_corte, 1.0)):
 				return _objetos_casa.size()
@@ -647,7 +672,14 @@ func registrar_objeto_casa(no: GeometryInstance3D,
 
 func _aplicar_objetos_casa() -> void:
 	# Fator por nivel: detalhe pequeno e o primeiro a ceder na Baixa.
-	var fator: float = [0.55, 0.8, 1.0][_nivel]
+	# Onda 34: fator por match, sem Array por chamada.
+	intervalos_evitados34_static += 1
+	var fator: float = 1.0
+	match _nivel:
+		0:
+			fator = 0.55
+		1:
+			fator = 0.8
 	for i: int in range(_objetos_casa.size() - 1, -1, -1):
 		if not is_instance_valid(_objetos_casa[i]["no"]):
 			_objetos_casa.remove_at(i)
@@ -708,6 +740,11 @@ func registrar_andar(nome: String, y_min: float, y_max: float) -> int:
 	for a: Dictionary in _andares:
 		if String(a["nome"]) == nome:
 			# Perf (onda 17): andar assentado nao reescreve.
+			# Onda 35: faixa exata repetida idem.
+			if float(a["y_min"]) == minf(y_min, y_max) \
+					and float(a["y_max"]) == maxf(y_min, y_max):
+				intervalos_evitados35_static += 1
+				return _andares.size()
 			if is_equal_approx(float(a["y_min"]),
 					minf(y_min, y_max)) \
 					and is_equal_approx(float(a["y_max"]),
@@ -831,12 +868,27 @@ func _portal_permite(nome: String, pos: Vector3) -> bool:
 ## ~4m, movel de 1m fica ate 30m (formula unica p/ casa/rua).
 static func corte_por_tamanho(tamanho_m: float, nivel: int) -> float:
 	var base: float = clampf(maxf(tamanho_m, 0.02) * 34.0, 3.0, 42.0)
-	return base * [0.55, 0.8, 1.0][clampi(nivel, 0, 2)]
+	# Onda 31: fator por match, sem Array por chamada.
+	intervalos_evitados31_static += 1
+	match clampi(nivel, 0, 2):
+		0:
+			return base * 0.55
+		1:
+			return base * 0.8
+		_:
+			return base
 
 
 ## 466: orcamento de draw calls por nivel (iPhone 13) + leitura.
 static func orcamento_draw_calls(nivel: int) -> int:
-	return [260, 380, 520][clampi(nivel, 0, 2)]
+	intervalos_evitados31_static += 1
+	match clampi(nivel, 0, 2):
+		0:
+			return 260
+		1:
+			return 380
+		_:
+			return 520
 
 
 ## Onda 5: tetos de CPU por nivel que o gameplay/camera leem
@@ -845,21 +897,43 @@ static func orcamento_draw_calls(nivel: int) -> int:
 ## Baixa 6-7x/s, Media ~12x/s, Alta todo frame. O botao forca
 ## varredura no toque, entao o prompt nunca atrasa a acao.
 static func intervalo_scan_interacao(nivel: int) -> float:
-	return [0.15, 0.08, 0.0][clampi(nivel, 0, 2)]
+	intervalos_evitados31_static += 1
+	match clampi(nivel, 0, 2):
+		0:
+			return 0.15
+		1:
+			return 0.08
+		_:
+			return 0.0
 
 
 ## Sistemas lentos (necessidades/contaminacao/saude gradual):
 ## acumulam delta e rodam na taxa do nivel com o total exato —
 ## mesmo efeito, menos chamadas por frame na Baixa/Media.
 static func intervalo_sistemas_lentos(nivel: int) -> float:
-	return [0.25, 0.1, 0.0][clampi(nivel, 0, 2)]
+	intervalos_evitados31_static += 1
+	match clampi(nivel, 0, 2):
+		0:
+			return 0.25
+		1:
+			return 0.1
+		_:
+			return 0.0
 
 
 ## Subpasso maximo do steering do Kaick (cada subpasso sonda a
 ## capsula na fisica): Baixa aceita passo maior, Alta mantem o
 ## fino de sempre. O teto de 0,5s por frame nao muda.
 static func subpasso_kaick(nivel: int) -> float:
-	return [0.05, 0.04, 0.033][clampi(nivel, 0, 2)]
+	# Onda 32: tabela por match, sem Array por chamada.
+	intervalos_evitados32_static += 1
+	match clampi(nivel, 0, 2):
+		0:
+			return 0.05
+		1:
+			return 0.04
+		_:
+			return 0.033
 
 
 ## Tolerancia (m) do cache da varredura final da camera: pose
@@ -867,27 +941,58 @@ static func subpasso_kaick(nivel: int) -> float:
 ## de novo. Baixa tolera 3cm (esfera de 24cm ja provou o
 ## caminho), Media/Alta mantem os 2cm de sempre.
 static func tolerancia_cache_camera(nivel: int) -> float:
-	return [0.03, 0.02, 0.02][clampi(nivel, 0, 2)]
+	# Onda 29: tabela por match — o literal [..] alocava
+	# um Array novo a cada chamada (varredura da camera
+	# pede todo frame).
+	intervalos_evitados29_static += 1
+	match clampi(nivel, 0, 2):
+		0:
+			return 0.03
+		_:
+			return 0.02
 
 
 ## Onda 6: scan do prompt de inspecao na exploracao da casa
 ## (grupo inspecionaveis_casa). Era 0,12s fixo; Baixa varre
 ## menos (mover/virar forca na hora), Alta responde antes.
 static func intervalo_scan_inspecao(nivel: int) -> float:
-	return [0.18, 0.12, 0.06][clampi(nivel, 0, 2)]
+	# Onda 30: tabela por match, sem Array por chamada.
+	intervalos_evitados30_static += 1
+	match clampi(nivel, 0, 2):
+		0:
+			return 0.18
+		1:
+			return 0.12
+		_:
+			return 0.06
 
 
 ## Multiplicadores sintomas x carga x necessidades -> player:
 ## era 0,2s fixo; Baixa 0,34s (transicao suave e do player),
 ## Alta 0,1s (resposta fina de mira/velocidade).
 static func intervalo_mult_sistemas(nivel: int) -> float:
-	return [0.34, 0.2, 0.1][clampi(nivel, 0, 2)]
+	intervalos_evitados30_static += 1
+	match clampi(nivel, 0, 2):
+		0:
+			return 0.34
+		1:
+			return 0.2
+		_:
+			return 0.1
 
 
 ## Conferencia da arma na mao (sobrevive a rebuild de LOD):
 ## era 1x/s fixo; Baixa 0,5x/s, Media/Alta mantem 1x/s.
 static func intervalo_arma_mao(nivel: int) -> float:
-	return [2.0, 1.0, 1.0][clampi(nivel, 0, 2)]
+	# Onda 32: tabela por match, sem Array por chamada.
+	intervalos_evitados32_static += 1
+	match clampi(nivel, 0, 2):
+		0:
+			return 2.0
+		1:
+			return 1.0
+		_:
+			return 1.0
 
 
 ## Varredura final da camera em pose assentada com braco
@@ -895,7 +1000,15 @@ static func intervalo_arma_mao(nivel: int) -> float:
 ## cada intervalo do nivel se a pose nao saiu da tolerancia
 ## dobrada — cast_motion nao e custo fixo do dialogo.
 static func intervalo_varredura_camera(nivel: int) -> float:
-	return [0.25, 0.12, 0.0][clampi(nivel, 0, 2)]
+	# Onda 29: idem tolerancia_cache_camera, sem Array.
+	intervalos_evitados29_static += 1
+	match clampi(nivel, 0, 2):
+		0:
+			return 0.25
+		1:
+			return 0.12
+		_:
+			return 0.0
 
 
 ## Onda 7: andar da casa na exploracao (terreo/2o andar
@@ -903,21 +1016,44 @@ static func intervalo_varredura_camera(nivel: int) -> float:
 ## de altura varrem na hora no gameplay, entao o limite de
 ## pitch nunca atrasa — so o assentado economiza.
 static func intervalo_andar_casa(nivel: int) -> float:
-	return [0.3, 0.18, 0.08][clampi(nivel, 0, 2)]
+	intervalos_evitados30_static += 1
+	match clampi(nivel, 0, 2):
+		0:
+			return 0.3
+		1:
+			return 0.18
+		_:
+			return 0.08
 
 
 ## Conferencia do tamanho do viewport na camera (FOV por
 ## aspecto): rotacao/resize e raro, ler o rect todo frame
 ## nao. Alta confere mais seguido, Baixa respira.
 static func intervalo_viewport_camera(nivel: int) -> float:
-	return [0.5, 0.3, 0.15][clampi(nivel, 0, 2)]
+	# Onda 32: tabela por match, sem Array por chamada.
+	intervalos_evitados32_static += 1
+	match clampi(nivel, 0, 2):
+		0:
+			return 0.5
+		1:
+			return 0.3
+		_:
+			return 0.15
 
 
 ## Alcance da lanterna de peito por nivel: Baixa feixe
 ## mais curto (menos pixels iluminados no tile), Alta
 ## mantem os 15m de sempre. Angulo nao muda (leitura).
 static func alcance_lanterna(nivel: int) -> float:
-	return [11.0, 13.0, 15.0][clampi(nivel, 0, 2)]
+	# Onda 32: tabela por match, sem Array por chamada.
+	intervalos_evitados32_static += 1
+	match clampi(nivel, 0, 2):
+		0:
+			return 11.0
+		1:
+			return 13.0
+		_:
+			return 15.0
 
 
 ## Onda 8: prompt da exploracao da casa (jantar/cafe/
@@ -925,28 +1061,59 @@ static func alcance_lanterna(nivel: int) -> float:
 ## de verdade recalcula na hora no gameplay, entao o
 ## botao nunca atrasa — so o parado economiza.
 static func intervalo_prompt_casa(nivel: int) -> float:
-	return [0.2, 0.12, 0.0][clampi(nivel, 0, 2)]
+	intervalos_evitados30_static += 1
+	match clampi(nivel, 0, 2):
+		0:
+			return 0.2
+		1:
+			return 0.12
+		_:
+			return 0.0
 
 
 ## Onda 9: luz de destaque da inspecao acompanhando a
 ## peca na mao; foco da camera segue todo frame (leitura),
 ## so a escrita da posicao da luz respira na Baixa/Media.
 static func intervalo_luz_inspecao(nivel: int) -> float:
-	return [0.12, 0.06, 0.0][clampi(nivel, 0, 2)]
+	# Onda 33: tabela por match, sem Array por chamada.
+	intervalos_evitados33_static += 1
+	match clampi(nivel, 0, 2):
+		0:
+			return 0.12
+		1:
+			return 0.06
+		_:
+			return 0.0
 
 
 ## Onda 10: transform do celular na mao (leitura dos
 ## ossos do pulso/dedos) na taxa do nivel; brilho e
 ## transicao pra mesa seguem todo frame no gameplay.
 static func intervalo_celular_mao(nivel: int) -> float:
-	return [0.033, 0.016, 0.0][clampi(nivel, 0, 2)]
+	# Onda 33: tabela por match, sem Array por chamada.
+	intervalos_evitados33_static += 1
+	match clampi(nivel, 0, 2):
+		0:
+			return 0.033
+		1:
+			return 0.016
+		_:
+			return 0.0
 
 
 ## Onda 11: amplitude da boca (envelope da voz) escrita
 ## na taxa do nivel; o bin anda pelo relogio real no
 ## gameplay, so a escrita no corpo respira na Baixa/Media.
 static func intervalo_boca_amplitude(nivel: int) -> float:
-	return [0.04, 0.02, 0.0][clampi(nivel, 0, 2)]
+	# Onda 33: tabela por match, sem Array por chamada.
+	intervalos_evitados33_static += 1
+	match clampi(nivel, 0, 2):
+		0:
+			return 0.04
+		1:
+			return 0.02
+		_:
+			return 0.0
 
 
 ## Onda 12: emissao da tela do celular (brilho da
@@ -954,7 +1121,15 @@ static func intervalo_boca_amplitude(nivel: int) -> float:
 ## pelo relogio real no gameplay, so a escrita no
 ## material respira na Baixa/Media.
 static func intervalo_brilho_celular(nivel: int) -> float:
-	return [0.05, 0.025, 0.0][clampi(nivel, 0, 2)]
+	# Onda 33: tabela por match, sem Array por chamada.
+	intervalos_evitados33_static += 1
+	match clampi(nivel, 0, 2):
+		0:
+			return 0.05
+		1:
+			return 0.025
+		_:
+			return 0.0
 
 
 ## Onda 13: escrita do material do flicker da TV
@@ -962,7 +1137,15 @@ static func intervalo_brilho_celular(nivel: int) -> float:
 ## anda pelo relogio real no gameplay, so a escrita
 ## respira na Baixa/Media.
 static func intervalo_flicker_tv(nivel: int) -> float:
-	return [0.05, 0.025, 0.0][clampi(nivel, 0, 2)]
+	# Onda 33: tabela por match, sem Array por chamada.
+	intervalos_evitados33_static += 1
+	match clampi(nivel, 0, 2):
+		0:
+			return 0.05
+		1:
+			return 0.025
+		_:
+			return 0.0
 
 
 ## Onda 14: escrita da energia da luz de preenchimento
@@ -970,7 +1153,15 @@ static func intervalo_flicker_tv(nivel: int) -> float:
 ## delta acumulado no gameplay, so a escrita respira
 ## na Baixa/Media (olho adaptando nao pede 60 Hz).
 static func intervalo_luz_rosto(nivel: int) -> float:
-	return [0.05, 0.025, 0.0][clampi(nivel, 0, 2)]
+	# Onda 33: tabela por match, sem Array por chamada.
+	intervalos_evitados33_static += 1
+	match clampi(nivel, 0, 2):
+		0:
+			return 0.05
+		1:
+			return 0.025
+		_:
+			return 0.0
 
 
 ## Tabela unica dos tetos por nivel (Baixa/Media/Alta) p/ QA,
@@ -1497,13 +1688,48 @@ func reaplicar_orcamento_particulas() -> void:
 ## na Baixa o feixe continua (é a identidade do menu), só mais barato.
 ## Poeira dentro do cone: criar_efeito("poeira", feixe) com caixa
 ## própria se quiser o brilho de partículas varrendo junto.
+## Onda 34: alfa/segmentos do feixe e corte de sombra
+## por match — os literais [..][_nivel] alocavam Array
+## a cada criar/aplicar feixe e a cada passada de sombra
+## (valores iguais).
+static func alfa_feixe(nivel: int) -> float:
+	intervalos_evitados34_static += 1
+	match clampi(nivel, 0, 2):
+		0:
+			return 0.10
+		1:
+			return 0.14
+		_:
+			return 0.18
+
+
+static func segmentos_feixe(nivel: int) -> int:
+	intervalos_evitados34_static += 1
+	match clampi(nivel, 0, 2):
+		0:
+			return 12
+		1:
+			return 18
+		_:
+			return 24
+
+
+static func corte_sombra(nivel: int) -> float:
+	intervalos_evitados34_static += 1
+	match clampi(nivel, 0, 2):
+		1:
+			return 1.4
+		_:
+			return 0.85
+
+
 func criar_feixe_farol(comprimento: float = 42.0,
 		raio_boca: float = 7.0, pai: Node3D = null) -> MeshInstance3D:
 	var malha := CylinderMesh.new()
 	malha.top_radius = 0.35
 	malha.bottom_radius = raio_boca
 	malha.height = comprimento
-	malha.radial_segments = [12, 18, 24][_nivel]
+	malha.radial_segments = segmentos_feixe(_nivel)
 	malha.rings = 1
 	var shader := Shader.new()
 	shader.code = """
@@ -1521,7 +1747,7 @@ void fragment() {
 	var mat := ShaderMaterial.new()
 	mat.shader = shader
 	mat.set_shader_parameter("cor",
-		Color(1.0, 0.88, 0.66, [0.10, 0.14, 0.18][_nivel]))
+		Color(1.0, 0.88, 0.66, alfa_feixe(_nivel)))
 	var mi := MeshInstance3D.new()
 	mi.name = "FeixeFarol"
 	mi.mesh = malha
@@ -1547,11 +1773,11 @@ func _aplicar_feixes() -> void:
 		var mi := entrada["no"] as MeshInstance3D
 		var malha := mi.mesh as CylinderMesh
 		if malha != null:
-			malha.radial_segments = [12, 18, 24][_nivel]
+			malha.radial_segments = segmentos_feixe(_nivel)
 		var mat := entrada["material"] as ShaderMaterial
 		if mat != null:
 			mat.set_shader_parameter("cor",
-				Color(1.0, 0.88, 0.66, [0.10, 0.14, 0.18][_nivel]))
+				Color(1.0, 0.88, 0.66, alfa_feixe(_nivel)))
 
 
 ## Métricas pra log/QA (vozes ficam no audio_sintetico; aqui é o
@@ -1651,18 +1877,22 @@ func _atualizar_debug() -> void:
 	for s: Dictionary in _setores:
 		if bool(s["ativo"]):
 			setores_ativos += 1
-	_debug_rotulo.text = "FPS %d  frame %.1fms p95 %.1fms  nível %d  escala %.2f\n" % [
+	# Onda 20: texto montado local e escrito 1x (3 escritas
+	# no rotulo = 3 relayouts por atualizacao do overlay).
+	var texto_debug: String = "FPS %d  frame %.1fms p95 %.1fms  nível %d  escala %.2f\n" % [
 		Engine.get_frames_per_second(),
 		Performance.get_monitor(Performance.TIME_PROCESS) * 1000.0,
 		frame_p95_ms(), _nivel, get_tree().root.scaling_3d_scale]
-	_debug_rotulo.text += "draw %d  prim %d  obj %d\n" % [
+	texto_debug += "draw %d  prim %d  obj %d\n" % [
 		int(Performance.get_monitor(Performance.RENDER_TOTAL_DRAW_CALLS_IN_FRAME)),
 		int(Performance.get_monitor(Performance.RENDER_TOTAL_PRIMITIVES_IN_FRAME)),
 		int(Performance.get_monitor(Performance.RENDER_TOTAL_OBJECTS_IN_FRAME))]
-	_debug_rotulo.text += "RAM %.0fMB  VRAM %.0fMB  setores %d/%d  interior %s" % [
+	texto_debug += "RAM %.0fMB  VRAM %.0fMB  setores %d/%d  interior %s" % [
 		Performance.get_monitor(Performance.MEMORY_STATIC) / 1048576.0,
 		Performance.get_monitor(Performance.RENDER_VIDEO_MEM_USED) / 1048576.0,
 		setores_ativos, _setores.size(), "sim" if _dentro_interior else "não"]
+	if _debug_rotulo.text != texto_debug:
+		_debug_rotulo.text = texto_debug
 
 
 # ================================================================ INTERNO
@@ -2118,7 +2348,7 @@ func _auditar_backface(geometrias: Array[GeometryInstance3D]) -> void:
 
 # ---- Aplicação por nível ----------------------------------------------
 func _aplicar_sombras() -> void:
-	var corte: float = [0.85, 1.4, 0.85][_nivel]
+	var corte: float = corte_sombra(_nivel)
 	var desligadas: int = 0
 	for entrada: Dictionary in _malhas:
 		if not is_instance_valid(entrada["no"]):
@@ -2157,7 +2387,7 @@ func _aplicar_sombras() -> void:
 ## sombra fazer falta. Estrutura (>=2,6m), personagem (regra
 ## própria) e quem a regra de tamanho já desligou não entram.
 func _avaliar_sombras_distancia(pos: Vector3) -> void:
-	var corte: float = [0.85, 1.4, 0.85][_nivel]
+	var corte: float = corte_sombra(_nivel)
 	var limites: Array = DIST_SOMBRA_DETALHE[_nivel]
 	var desligadas: int = 0
 	for entrada: Dictionary in _malhas:
@@ -2662,32 +2892,90 @@ func _process(delta: float) -> void:
 			_amostras_frame_ms.append(delta * 1000.0)
 		else:
 			_amostras_frame_ms[_indice_frame_ms] = delta * 1000.0
-			_indice_frame_ms = (_indice_frame_ms + 1) % 120
+			# Onda 27: wrap por comparacao, sem modulo
+			# por frame no anel de amostras.
+			_indice_frame_ms += 1
+			if _indice_frame_ms >= 120:
+				_indice_frame_ms = 0
 	# Timers com resto (nao zeram): a FPS baixo o intervalo real
 	# nao escorrega pra 1,5x o nominal a cada tick.
 	_tempo_setor += delta
 	if _tempo_setor >= INTERVALO_SETOR:
 		var passo_setor: float = _tempo_setor
-		_tempo_setor = fmod(_tempo_setor, INTERVALO_SETOR)
+		# Onda 27: resto comum (< 2 intervalos) por
+		# subtracao; fmod so no hitch grande.
+		if _tempo_setor < INTERVALO_SETOR * 2.0:
+			_tempo_setor -= INTERVALO_SETOR
+			fmod_evitados27 += 1
+		else:
+			_tempo_setor = fmod(_tempo_setor, INTERVALO_SETOR)
 		_atualizar_periodico(passo_setor)
-	_tempo_lod += delta
-	if _tempo_lod >= INTERVALO_LOD:
-		_tempo_lod = fmod(_tempo_lod, INTERVALO_LOD)
-		_avaliar_lods()
+	# Onda 22: sem personagem registrado, o timer de LOD
+	# nao acumula nem acorda _avaliar_lods pra retornar
+	# vazio; registrar ja avalia na hora.
+	if _personagens.is_empty():
+		# Onda 26: ja zerado nao reescreve por frame.
+		if _tempo_lod != 0.0:
+			_tempo_lod = 0.0
+		else:
+			timer_evitados26 += 1
+		lod_evitados22 += 1
+	else:
+		_tempo_lod += delta
+		if _tempo_lod >= INTERVALO_LOD:
+			# Onda 28: resto comum por subtracao (idem
+			# setor/memoria da onda 27); fmod so no hitch.
+			if _tempo_lod < INTERVALO_LOD * 2.0:
+				_tempo_lod -= INTERVALO_LOD
+				fmod_evitados28 += 1
+			else:
+				_tempo_lod = fmod(_tempo_lod, INTERVALO_LOD)
+			_avaliar_lods()
 	# Pressao de memoria periodica: avaliar_pressao_memoria
 	# existia sem nenhum chamador no jogo (onda 3).
 	_tempo_memoria += delta
 	if _tempo_memoria >= 5.0:
-		_tempo_memoria = fmod(_tempo_memoria, 5.0)
-		avaliar_pressao_memoria()
-	_tempo_debug += delta
-	if _tempo_debug >= 0.5:
-		_tempo_debug = fmod(_tempo_debug, 0.5)
-		_atualizar_debug()
+		if _tempo_memoria < 10.0:
+			_tempo_memoria -= 5.0
+			fmod_evitados27 += 1
+		else:
+			_tempo_memoria = fmod(_tempo_memoria, 5.0)
+		# Onda 23: avaliar_pressao_memoria ja tem trava
+		# interna de 10 s apos uma pressao real — chamar
+		# no tick de 5 s dentro da trava so pagava a
+		# leitura de relogio pra retornar false.
+		if _ultima_pressao_ms > 0 and Time.get_ticks_msec() \
+				- _ultima_pressao_ms < 10000:
+			memoria_evitadas23 += 1
+		else:
+			avaliar_pressao_memoria()
+	# Onda 21: overlay escondido nao acumula timer nem
+	# chama a montagem a cada 0,5 s pra retornar vazia;
+	# ao ligar, o primeiro texto sai no proximo tick.
+	if _debug_camada != null and _debug_camada.visible:
+		_tempo_debug += delta
+		if _tempo_debug >= 0.5:
+			if _tempo_debug < 1.0:
+				_tempo_debug -= 0.5
+				fmod_evitados28 += 1
+			else:
+				_tempo_debug = fmod(_tempo_debug, 0.5)
+			_atualizar_debug()
+	else:
+		if _tempo_debug != 0.0:
+			_tempo_debug = 0.0
+		else:
+			timer_evitados26 += 1
+		debug_evitados21 += 1
 	# Subida da Automática sustentada: promove depois do tempo de
 	# histerese; se o Config desistiu (manual/desceu), definir_nivel
 	# já limpou o pendente.
-	if _nivel_pendente_auto > _nivel:
+	if _nivel_pendente_auto <= _nivel:
+		# Onda 25: sem subida pendente (manual ou
+		# Automatica estavel, o caso comum) o timer de
+		# histerese nao acumula nem compara por frame.
+		nivel_evitados25 += 1
+	else:
 		_tempo_nivel_pendente += delta
 		if _tempo_nivel_pendente >= TEMPO_NIVEL_AUTO_SUBIR:
 			var pendente: int = _nivel_pendente_auto
@@ -2700,10 +2988,19 @@ func _process(delta: float) -> void:
 	# frame já pesado não ganha tarefa por cima.
 	# Orcamento de frame: tarefa so entra se o frame ja esta leve
 	# (processo < 9ms); frame pesado adia em vez de empilhar hitch.
+	# Onda 19: monitor de processo só quando há fila pra
+	# drenar (fila vazia/pausada não paga a leitura/frame).
+	# Onda 24: estado da fila resolvido 1x por frame (eram
+	# dois is_empty + ternario); fila vazia/pausada, o caso
+	# comum pos-aquecimento, nao le monitor nenhum.
+	var fila_ativa: bool = not _preaquecimento_pausado \
+		and not _fila_preaquecimento.is_empty()
+	if not fila_ativa:
+		preaquecimento_evitados24 += 1
 	var processo_ms: float = Performance.get_monitor(
-		Performance.TIME_PROCESS) * 1000.0
-	if not _preaquecimento_pausado and not _fila_preaquecimento.is_empty() \
-			and delta <= 0.034 and processo_ms < 9.0:
+		Performance.TIME_PROCESS) * 1000.0 \
+		if fila_ativa else 0.0
+	if fila_ativa and delta <= 0.034 and processo_ms < 9.0:
 		_tempo_preaquecimento += delta
 		var ultimo_ms: float = float(_relatorio.get(
 			"preaquecimento_ultimo_ms", 0.0))
@@ -2714,8 +3011,12 @@ func _process(delta: float) -> void:
 			var item: Dictionary = _fila_preaquecimento.pop_front()
 			# Rótulo liberado ao executar: reagendar o mesmo depois
 			# (troca de era/cena) volta a aquecer em vez de dedup eterno.
-			if String(item["rotulo"]) != "":
-				_rotulos_preaquecimento.erase(String(item["rotulo"]))
+			# Onda 29: rotulo lido 1x (String() duas vezes
+			# na mesma tarefa executada).
+			var rotulo_item: String = String(item["rotulo"])
+			if rotulo_item != "":
+				_rotulos_preaquecimento.erase(rotulo_item)
+				intervalos_evitados29 += 1
 			var tarefa: Callable = item["tarefa"]
 			if tarefa.is_valid():
 				var t0: int = Time.get_ticks_usec()

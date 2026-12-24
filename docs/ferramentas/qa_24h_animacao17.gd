@@ -358,7 +358,9 @@ func _testar_maos_rosto() -> void:
 			as ShaderMaterial
 		var codigo: String = mat.shader.code if mat != null \
 			and mat.shader != null else ""
-		_ok("1.634 + 0.34 * axb" in codigo,
+		# Onda 18 refez a mascara (linha alta + fundo na
+		# mandibula); o marcador acompanha a forma vigente.
+		_ok("1.656 + 0.22 * axb" in codigo,
 			"barba borda superior diagonal no shader")
 	_p.call("parar_animacao")
 	await _frames(30)

@@ -243,6 +243,11 @@ func _escrever_alfa(no: CanvasItem, alfa: float) -> void:
 	if absf(alfa - anterior) <= 0.004 \
 			and alfa > 0.001 and alfa < 0.999:
 		return
+	# Onda 32: alfa assentado exato (0/1) nao paga
+	# is_equal_approx a cada escrita.
+	if alfa == anterior:
+		escritas_evitadas32 += 1
+		return
 	if is_equal_approx(alfa, anterior):
 		return
 	_alfa_escrito[id_no] = alfa
@@ -256,6 +261,10 @@ func _escrever_cor(no: CanvasItem, cor: Color) -> void:
 	var id_no: int = no.get_instance_id()
 	var anterior: Color = _cor_escrita.get(id_no,
 		Color(-1, -1, -1, -1))
+	# Onda 32: cor assentada exata idem, sem os 4 absf.
+	if cor == anterior:
+		escritas_evitadas32 += 1
+		return
 	if absf(cor.r - anterior.r) <= 0.004 \
 			and absf(cor.g - anterior.g) <= 0.004 \
 			and absf(cor.b - anterior.b) <= 0.004 \
@@ -428,10 +437,59 @@ static func margens_de_safe_area(safe: Rect2, tam: Vector2,
 		maxf((janela.y - safe.end.y) * ky, 0.0))
 
 
+# Onda 19: safe area só muda com rotação/resize — cache
+# pela chave (viewport + janela); _posicionar durante o
+# letterbox chamava DisplayServer 2x por frame.
+var _margens_cache: Vector4 = Vector4.ZERO
+var _margens_chave: Vector4 = Vector4(-1, -1, -1, -1)
+var margens_evitadas19: int = 0
+# Onda 20: visible=false assentado nao reescreve por frame.
+var escritas_evitadas20: int = 0
+# Onda 21: cor assentada (objetivo/status) nao aloca.
+var escritas_evitadas21: int = 0
+# Onda 22: examinar/legenda/interagir apagados assentados
+# nao consultam o cache de alfa por frame.
+var escritas_evitadas22: int = 0
+var escritas_evitadas23: int = 0
+var escritas_evitadas24: int = 0
+var escritas_evitadas25: int = 0
+var escritas_evitadas26: int = 0
+var escritas_evitadas27: int = 0
+var escritas_evitadas28: int = 0
+var escritas_evitadas29: int = 0
+var escritas_evitadas30: int = 0
+var escritas_evitadas31: int = 0
+var escritas_evitadas32: int = 0
+var escritas_evitadas33: int = 0
+var escritas_evitadas34: int = 0
+var escritas_evitadas35: int = 0
+var _som_direcao_bucket: int = 0
+# Onda 27: largura das barras por valor exibido exato
+# — barra assentada nao paga multiplicacao/divisao e
+# absf por frame com o fundo visivel.
+var _larg_saude_exibida: float = -1.0
+var _larg_saude_cache: float = 0.0
+var _larg_contam_exibida: float = -1.0
+var _larg_contam_cache: float = 0.0
+# Onda 28: largura ja aplicada na barra — assentada nao
+# paga absf(size.x - largura) por frame com fundo visivel.
+var _larg_saude_aplicada: float = -1.0
+var _larg_contam_aplicada: float = -1.0
+
+
 func _margens() -> Vector4:
-	return margens_de_safe_area(Rect2(DisplayServer.get_display_safe_area()),
-		get_viewport().get_visible_rect().size,
-		Vector2(DisplayServer.window_get_size()))
+	var tam_vp: Vector2 = get_viewport().get_visible_rect().size
+	var tam_janela := Vector2(DisplayServer.window_get_size())
+	var chave := Vector4(tam_vp.x, tam_vp.y,
+		tam_janela.x, tam_janela.y)
+	if chave == _margens_chave:
+		margens_evitadas19 += 1
+		return _margens_cache
+	_margens_chave = chave
+	_margens_cache = margens_de_safe_area(
+		Rect2(DisplayServer.get_display_safe_area()),
+		tam_vp, tam_janela)
+	return _margens_cache
 
 
 func _enter_tree() -> void:
@@ -983,7 +1041,12 @@ func _posicionar() -> void:
 	# Altura medida na largura final (cache): sem isto, o mínimo do
 	# Label com autowrap é calculado na largura da maior palavra e o
 	# painel nasce altíssimo até o próximo _posicionar.
-	if not is_equal_approx(largura_obj, _largura_objetivo_medida):
+	# Onda 31: largura exata assentada nao paga approx
+	# a cada _posicionar (resize/fala chamam de novo).
+	if largura_obj == _largura_objetivo_medida:
+		escritas_evitadas31 += 1
+	elif not is_equal_approx(largura_obj,
+			_largura_objetivo_medida):
 		_largura_objetivo_medida = largura_obj
 		_altura_objetivo = _objetivo.get_theme_font("normal_font") \
 			.get_multiline_string_size(_objetivo_texto,
@@ -1115,7 +1178,12 @@ func _process(delta: float) -> void:
 		return
 	var sujo: bool = false
 	# 438: pulso discreto do objetivo novo (brilho, nao escala).
-	_objetivo_pulso = maxf(_objetivo_pulso - delta * 1.4, 0.0)
+	if _objetivo_pulso > 0.0:
+		_objetivo_pulso = maxf(_objetivo_pulso - delta * 1.4, 0.0)
+	else:
+		# Onda 25: pulso do objetivo zerado (repouso, o
+		# caso comum) nao paga maxf por frame.
+		escritas_evitadas25 += 1
 	# 440: som ambiente expira sozinho.
 	if _som_restante > 0.0:
 		_som_restante -= delta
@@ -1131,16 +1199,27 @@ func _process(delta: float) -> void:
 		if pontos != _whats_digitando_pontos:
 			_whats_digitando_pontos = pontos
 			_whats_status.text = "digitando" + ".".repeat(pontos)
-	if not is_equal_approx(_letterbox_t, _letterbox_alvo):
+	# Onda 29: letterbox assentado exato (sem cutscene,
+	# o caso comum) nao paga is_equal_approx por frame.
+	if _letterbox_t == _letterbox_alvo:
+		escritas_evitadas29 += 1
+	elif not is_equal_approx(_letterbox_t, _letterbox_alvo):
 		_letterbox_t = move_toward(_letterbox_t, _letterbox_alvo, delta * 1.7)
 		sujo = true
-	if not is_equal_approx(_whats_t, _whats_alvo):
+	# Onda 29: whats assentado exato idem (sem conversa
+	# aberta nao paga is_equal_approx por frame).
+	if _whats_t == _whats_alvo:
+		escritas_evitadas29 += 1
+	elif not is_equal_approx(_whats_t, _whats_alvo):
 		_whats_t = move_toward(_whats_t, _whats_alvo, delta * 3.2)
 		if _whats_painel.visible != (_whats_t > 0.01):
 			_whats_painel.visible = _whats_t > 0.01
 			escritas_hud += 1
 		sujo = true
-	if not is_equal_approx(_notif_t, _notif_alvo):
+	# Onda 29: notificacao assentada exata idem.
+	if _notif_t == _notif_alvo:
+		escritas_evitadas29 += 1
+	elif not is_equal_approx(_notif_t, _notif_alvo):
 		_notif_t = move_toward(_notif_t, _notif_alvo, delta * 3.6)
 		if _notif_painel.visible != (_notif_t > 0.01):
 			_notif_painel.visible = _notif_t > 0.01
@@ -1164,35 +1243,99 @@ func _process(delta: float) -> void:
 	# Examinar entra/sai suave; some no letterbox (cutscene manda).
 	var ex_alvo: float = 1.0 if (_examinar_texto != ""
 		and _letterbox_alvo < 0.5) else 0.0
-	_examinar_alfa = move_toward(_examinar_alfa, ex_alvo, delta * 4.0)
+	if _examinar_alfa == ex_alvo:
+		# Onda 24: alfa do examinar assentado nao paga
+		# move_toward por frame.
+		escritas_evitadas24 += 1
+	else:
+		_examinar_alfa = move_toward(_examinar_alfa, ex_alvo, delta * 4.0)
 	if _examinar != null:
-		# 447: longe = mais discreto (perto le, longe so sugere).
-		var fator_dist: float = 1.0 if _examinar_dist_m < 0.0 else \
-			clampf(1.15 - _examinar_dist_m * 0.16, 0.35, 1.0)
-		_escrever_alfa(_examinar, _examinar_alfa * fator_dist
-			* _hud_opacidade)
+		if _examinar_alfa <= 0.0 and ex_alvo <= 0.0 \
+				and _examinar.modulate.a <= 0.001:
+			escritas_evitadas22 += 1
+		else:
+			# 447: longe = mais discreto (perto le, longe
+			# so sugere).
+			var fator_dist: float = 1.0 \
+				if _examinar_dist_m < 0.0 else clampf(
+					1.15 - _examinar_dist_m * 0.16, 0.35, 1.0)
+			_escrever_alfa(_examinar, _examinar_alfa
+				* fator_dist * _hud_opacidade)
 	var insp_alvo: float = 1.0 if _insp_texto != "" else 0.0
-	_insp_alfa = move_toward(_insp_alfa, insp_alvo, delta * 3.5)
+	if _insp_alfa == insp_alvo:
+		# Onda 23: alfa da inspecao assentado nao paga
+		# move_toward por frame.
+		escritas_evitadas23 += 1
+	else:
+		_insp_alfa = move_toward(_insp_alfa, insp_alvo,
+			delta * 3.5)
 	if _insp_painel != null:
-		_escrever_alfa(_insp_painel, _insp_alfa)
+		if _insp_alfa <= 0.0 and insp_alvo <= 0.0 \
+				and not _insp_painel.visible:
+			# Onda 23: painel de inspecao apagado e
+			# escondido assentado nao consulta o cache
+			# de alfa por frame.
+			escritas_evitadas23 += 1
+		else:
+			_escrever_alfa(_insp_painel, _insp_alfa)
 		if insp_alvo <= 0.0 and _insp_alfa <= 0.01:
-			_insp_painel.visible = false
+			if _insp_painel.visible:
+				_insp_painel.visible = false
+			else:
+				escritas_evitadas20 += 1
 	# Barras de status deslizam pro valor (dano/cura nao teleporta a
 	# barrinha); numero continua exato e imediato.
-	_saude_exibida = move_toward(_saude_exibida, float(_saude_pct), delta * 55.0)
-	_contam_exibida = move_toward(_contam_exibida, float(_contam_pct), delta * 55.0)
+	if _saude_exibida == float(_saude_pct) \
+			and _contam_exibida == float(_contam_pct):
+		# Onda 23: barras assentadas no valor real nao
+		# pagam dois move_toward por frame.
+		escritas_evitadas23 += 1
+	else:
+		_saude_exibida = move_toward(_saude_exibida,
+			float(_saude_pct), delta * 55.0)
+		_contam_exibida = move_toward(_contam_exibida,
+			float(_contam_pct), delta * 55.0)
 	# Barra so redimensiona quando anda >0,5px (onda 6).
 	if _barra_saude != null and _barra_saude_fundo.visible:
-		var largura_s: float = 172.0 * _saude_exibida / 100.0
-		if absf(_barra_saude.size.x - largura_s) > 0.5:
+		var largura_s: float
+		if _saude_exibida == _larg_saude_exibida:
+			largura_s = _larg_saude_cache
+			escritas_evitadas27 += 1
+		else:
+			_larg_saude_exibida = _saude_exibida
+			_larg_saude_cache = 172.0 * _saude_exibida / 100.0
+			largura_s = _larg_saude_cache
+		if largura_s == _larg_saude_aplicada:
+			escritas_evitadas28 += 1
+		elif absf(_barra_saude.size.x - largura_s) > 0.5:
 			_barra_saude.size.x = largura_s
+			_larg_saude_aplicada = largura_s
 			escritas_hud += 1
+		else:
+			_larg_saude_aplicada = largura_s
 	if _barra_contam != null and _barra_contam_fundo.visible:
-		var largura_c: float = 172.0 * _contam_exibida / 100.0
-		if absf(_barra_contam.size.x - largura_c) > 0.5:
+		var largura_c: float
+		if _contam_exibida == _larg_contam_exibida:
+			largura_c = _larg_contam_cache
+			escritas_evitadas27 += 1
+		else:
+			_larg_contam_exibida = _contam_exibida
+			_larg_contam_cache = 172.0 * _contam_exibida / 100.0
+			largura_c = _larg_contam_cache
+		if largura_c == _larg_contam_aplicada:
+			escritas_evitadas28 += 1
+		elif absf(_barra_contam.size.x - largura_c) > 0.5:
 			_barra_contam.size.x = largura_c
+			_larg_contam_aplicada = largura_c
 			escritas_hud += 1
-	if not is_equal_approx(_aviso_t, _aviso_alvo):
+		else:
+			_larg_contam_aplicada = largura_c
+	# Onda 30: aviso assentado exato (sem aviso, o
+	# caso comum) nao paga is_equal_approx por frame
+	# — era o ultimo fade sem o guarda da onda 29.
+	if _aviso_t == _aviso_alvo:
+		escritas_evitadas30 += 1
+	elif not is_equal_approx(_aviso_t, _aviso_alvo):
 		_aviso_t = move_toward(_aviso_t, _aviso_alvo, delta * 3.6)
 		if _aviso_painel != null:
 			_aviso_painel.visible = _aviso_t > 0.01
@@ -1205,21 +1348,52 @@ func _process(delta: float) -> void:
 			_aviso_texto = ""
 	# Objetivo some no letterbox (cutscene) e volta depois, sem perder texto.
 	var objetivo_alvo: float = 1.0 if (_objetivo_texto != "" and _letterbox_alvo < 0.5 and not _modo_foco) else 0.0
-	_objetivo_alfa = move_toward(_objetivo_alfa, objetivo_alvo, delta * 3.0)
-	_escrever_cor(_objetivo_painel,
-		Color(1.0 + _objetivo_pulso * 0.35,
-			1.0 + _objetivo_pulso * 0.22, 1.0,
-			_objetivo_alfa * _hud_opacidade))
+	if _objetivo_alfa == objetivo_alvo:
+		# Onda 24: alfa do objetivo assentado nao paga
+		# move_toward por frame.
+		escritas_evitadas24 += 1
+	else:
+		_objetivo_alfa = move_toward(_objetivo_alfa, objetivo_alvo, delta * 3.0)
+	if _objetivo_alfa <= 0.0 and objetivo_alvo <= 0.0 \
+			and _objetivo_pulso <= 0.0 \
+			and _objetivo_painel.modulate.a <= 0.001:
+		# Onda 21: objetivo apagado assentado nao monta
+		# Color nem consulta o cache de cor por frame.
+		escritas_evitadas21 += 1
+	else:
+		_escrever_cor(_objetivo_painel,
+			Color(1.0 + _objetivo_pulso * 0.35,
+				1.0 + _objetivo_pulso * 0.22, 1.0,
+				_objetivo_alfa * _hud_opacidade))
 	# Entra em ~0,2s, sai em ~0,15s; só esconde de vez no fim do fade.
-	var velocidade_legenda: float = 5.0 if _legenda_alvo > _legenda_alfa else 7.0
-	_legenda_alfa = move_toward(_legenda_alfa, _legenda_alvo, delta * velocidade_legenda)
-	_escrever_alfa(_legenda_painel, _legenda_alfa)
+	if _legenda_alfa == _legenda_alvo:
+		# Onda 24: alfa da legenda assentado (sem fala, o
+		# caso comum) nao paga ternario+move_toward/frame.
+		escritas_evitadas24 += 1
+	else:
+		var velocidade_legenda: float = 5.0 if _legenda_alvo > _legenda_alfa else 7.0
+		_legenda_alfa = move_toward(_legenda_alfa, _legenda_alvo, delta * velocidade_legenda)
+	if _legenda_alfa <= 0.0 and _legenda_alvo <= 0.0 \
+			and not _legenda_painel.visible:
+		escritas_evitadas22 += 1
+	else:
+		_escrever_alfa(_legenda_painel, _legenda_alfa)
 	if _legenda_alvo <= 0.0 and _legenda_alfa <= 0.01 and _legenda_painel.visible:
 		_legenda_painel.visible = false
 		_posicionar()
-	_interagir_alfa = move_toward(_interagir_alfa, 1.0 if _botao_interagir.visible else 0.0, delta * 6.0)
-	_escrever_alfa(_botao_interagir,
-		_interagir_alfa * _hud_opacidade)
+	var interagir_alvo: float = 1.0 if _botao_interagir.visible else 0.0
+	if _interagir_alfa == interagir_alvo:
+		# Onda 25: alfa do interagir assentado nao paga
+		# ternario + move_toward por frame.
+		escritas_evitadas25 += 1
+	else:
+		_interagir_alfa = move_toward(_interagir_alfa, interagir_alvo, delta * 6.0)
+	if _interagir_alfa <= 0.0 \
+			and not _botao_interagir.visible:
+		escritas_evitadas22 += 1
+	else:
+		_escrever_alfa(_botao_interagir,
+			_interagir_alfa * _hud_opacidade)
 	if _pausa != null:
 		# Perf (onda 7): alfa/visivel assentados nao
 		# reescrevem o canvas todo frame.
@@ -1233,39 +1407,57 @@ func _process(delta: float) -> void:
 	var status_alvo: float = 1.0 if (_letterbox_alvo < 0.5 and not _modo_foco
 		and (_ferimento != "inteiro" or _contam_faixa != "limpo"
 			or _arma != "")) else 0.0
-	_status_pulso = maxf(_status_pulso - delta * 2.2, 0.0)
-	_status_alfa = move_toward(_status_alfa, status_alvo, delta * 3.5)
+	# Onda 26: status assentado (inteiro/limpo/sem arma,
+	# o caso comum da casa) nao paga maxf+move_toward
+	# por frame — eram os ultimos dois sem guarda.
+	if _status_pulso > 0.0:
+		_status_pulso = maxf(_status_pulso - delta * 2.2, 0.0)
+	else:
+		escritas_evitadas26 += 1
+	if _status_alfa == status_alvo:
+		escritas_evitadas26 += 1
+	else:
+		_status_alfa = move_toward(_status_alfa, status_alvo,
+			delta * 3.5)
 	if _status_painel != null:
 		var status_visivel: bool = _status_alfa > 0.01 \
 			or status_alvo > 0.0
 		if _status_painel.visible != status_visivel:
 			_status_painel.visible = status_visivel
 			escritas_hud += 1
-		_escrever_cor(_status_painel,
-			Color(1.0 + _status_pulso * 0.4,
-				1.0 + _status_pulso * 0.05,
-				1.0 - _status_pulso * 0.3,
-				_status_alfa * _hud_opacidade))
+		if _status_alfa <= 0.0 and status_alvo <= 0.0 \
+				and _status_pulso <= 0.0:
+			# Onda 21: idem status apagado assentado.
+			escritas_evitadas21 += 1
+		else:
+			_escrever_cor(_status_painel,
+				Color(1.0 + _status_pulso * 0.4,
+					1.0 + _status_pulso * 0.05,
+					1.0 - _status_pulso * 0.3,
+					_status_alfa * _hud_opacidade))
 	if sujo:
 		_posicionar()
 	# Assentou tudo? Dorme até a próxima chamada da API/toque.
-	if is_equal_approx(_letterbox_t, _letterbox_alvo) \
-			and is_equal_approx(_whats_t, _whats_alvo) \
-			and is_equal_approx(_notif_t, _notif_alvo) \
+	# Onda 30: exato primeiro (or curto-circuita) —
+	# assentado nao paga os 11 is_equal_approx/frame.
+	if (_letterbox_t == _letterbox_alvo or is_equal_approx(_letterbox_t, _letterbox_alvo)) \
+			and (_whats_t == _whats_alvo or is_equal_approx(_whats_t, _whats_alvo)) \
+			and (_notif_t == _notif_alvo or is_equal_approx(_notif_t, _notif_alvo)) \
 			and _whats_fechar_em <= 0.0 and _notif_fechar_em <= 0.0 \
-			and is_equal_approx(_aviso_t, _aviso_alvo) \
+			and (_aviso_t == _aviso_alvo or is_equal_approx(_aviso_t, _aviso_alvo)) \
 			and _aviso_fechar_em <= 0.0 \
-			and is_equal_approx(_objetivo_alfa, objetivo_alvo) \
-			and is_equal_approx(_legenda_alfa, _legenda_alvo) \
-			and is_equal_approx(_status_alfa, status_alvo) \
+			and (_objetivo_alfa == objetivo_alvo or is_equal_approx(_objetivo_alfa, objetivo_alvo)) \
+			and (_legenda_alfa == _legenda_alvo or is_equal_approx(_legenda_alfa, _legenda_alvo)) \
+			and (_status_alfa == status_alvo or is_equal_approx(_status_alfa, status_alvo)) \
 			and _status_pulso <= 0.0 \
-			and is_equal_approx(_examinar_alfa, ex_alvo) \
-			and is_equal_approx(_insp_alfa, insp_alvo) \
-			and is_equal_approx(_saude_exibida, float(_saude_pct)) \
-			and is_equal_approx(_contam_exibida, float(_contam_pct)) \
+			and (_examinar_alfa == ex_alvo or is_equal_approx(_examinar_alfa, ex_alvo)) \
+			and (_insp_alfa == insp_alvo or is_equal_approx(_insp_alfa, insp_alvo)) \
+			and (_saude_exibida == float(_saude_pct) or is_equal_approx(_saude_exibida, float(_saude_pct))) \
+			and (_contam_exibida == float(_contam_pct) or is_equal_approx(_contam_exibida, float(_contam_pct))) \
 			and _objetivo_pulso <= 0.0 and _som_restante <= 0.0 \
 			and not _whats_digitando \
-			and is_equal_approx(_interagir_alfa, 1.0 if _botao_interagir.visible else 0.0):
+			and (_interagir_alfa == (1.0 if _botao_interagir.visible else 0.0) or is_equal_approx(_interagir_alfa, 1.0 if _botao_interagir.visible else 0.0)):
+		escritas_evitadas30 += 1
 		set_process(false)
 
 
@@ -1427,7 +1619,11 @@ func mostrar_legenda(texto: String) -> void:
 	# Contraste adaptativo por fala (so apresentacao; texto intacto).
 	var alfa_novo: float = alfa_fundo_legenda(_legenda_cor_nome,
 		texto_puro.length())
-	if not is_equal_approx(alfa_novo, _legenda_alfa_fundo):
+	# Onda 31: alfa de fundo exato (mesma fala/comprimento)
+	# nao paga approx nem reaplica estilo.
+	if alfa_novo == _legenda_alfa_fundo:
+		escritas_evitadas31 += 1
+	elif not is_equal_approx(alfa_novo, _legenda_alfa_fundo):
 		_legenda_alfa_fundo = alfa_novo
 		_aplicar_estilo_legenda()
 	_legenda_texto = texto
@@ -2255,7 +2451,11 @@ func _aplicar_estado_sobrevivencia(registro: Dictionary,
 			# Desabilitado esmaece o conteúdo inteiro, mas o motivo
 			# continua legível (0,62, não some).
 			var alfa: float = 1.0 if disponivel else 0.62
-			if not is_equal_approx(caixa.modulate.a, alfa):
+			# Onda 31: alfa exato (1,0/0,62) assentado nao
+			# paga approx por item de fabricacao.
+			if caixa.modulate.a == alfa:
+				escritas_evitadas31 += 1
+			elif not is_equal_approx(caixa.modulate.a, alfa):
 				caixa.modulate.a = alfa
 		var contagem: Variant = refs_c["contagem"]
 		if is_instance_valid(contagem):
@@ -2766,6 +2966,11 @@ func _unhandled_input(event: InputEvent) -> void:
 
 func definir_letterbox(ligado: bool) -> void:
 	var alvo: float = 1.0 if ligado else 0.0
+	# Onda 33: letterbox assentado exato (0/1) nao
+	# paga os 2 is_equal_approx do repetido.
+	if alvo == _letterbox_alvo and _letterbox_t == alvo:
+		escritas_evitadas33 += 1
+		return
 	if is_equal_approx(alvo, _letterbox_alvo) \
 			and is_equal_approx(_letterbox_t, alvo):
 		return  # repetido assentado não acorda a HUD
@@ -2778,6 +2983,11 @@ func definir_letterbox(ligado: bool) -> void:
 
 func definir_fade(alfa: float) -> void:
 	alfa = clampf(alfa, 0.0, 1.0)
+	# Onda 33: fade assentado exato idem, sem approx.
+	if alfa == _fade_alfa and (_tween_fade == null \
+			or not _tween_fade.is_valid()):
+		escritas_evitadas33 += 1
+		return
 	if is_equal_approx(alfa, _fade_alfa) \
 			and (_tween_fade == null or not _tween_fade.is_valid()):
 		return
@@ -2792,6 +3002,11 @@ func definir_fade(alfa: float) -> void:
 
 func definir_flash(alfa: float) -> void:
 	alfa = clampf(alfa, 0.0, 1.0)
+	# Onda 33: flash assentado exato idem, sem approx.
+	if alfa == _flash_alfa and (_tween_flash == null \
+			or not _tween_flash.is_valid()):
+		escritas_evitadas33 += 1
+		return
 	if is_equal_approx(alfa, _flash_alfa) \
 			and (_tween_flash == null or not _tween_flash.is_valid()):
 		return
@@ -2808,6 +3023,13 @@ func animar_fade(alfa_alvo: float, duracao: float = 0.6) -> void:
 	alfa_alvo = clampf(alfa_alvo, 0.0, 1.0)
 	# Repetido pro mesmo alvo (tween a caminho ou já assentado) é
 	# no-op: não reinicia a animação por baixo do jogador.
+	# Onda 35: alvo exato assentado nao paga os
+	# 2 is_equal_approx do repetido.
+	if alfa_alvo == _fade_alfa and (_fade == null \
+			or (_tween_fade != null and _tween_fade.is_valid()) \
+			or _fade.color.a == alfa_alvo):
+		escritas_evitadas35 += 1
+		return
 	if is_equal_approx(alfa_alvo, _fade_alfa) and (_fade == null \
 			or (_tween_fade != null and _tween_fade.is_valid()) \
 			or is_equal_approx(_fade.color.a, alfa_alvo)):
@@ -2852,6 +3074,14 @@ func animar_flash(duracao: float = 0.5) -> void:
 ## so aparece com a opcao de acessibilidade ligada (Config).
 func definir_direcao_fala(direcao: float) -> void:
 	var nova: float = clampf(direcao, -1.0, 1.0)
+	# Onda 35: direcao exata repetida nao paga
+	# signf/absf nem reescreve o rotulo.
+	if nova == _direcao_fala and _direcao_rotulo != null \
+			and _direcao_rotulo.visible == (_direcao_ligada \
+				and _legenda_alvo > 0.5) \
+			and escritas_hud > 0:
+		escritas_evitadas35 += 1
+		return
 	# Perf (onda 9): direcao assentada nao reescreve o
 	# rotulo nem suja o canvas (chamada por fala/frame).
 	if _direcao_rotulo != null \
@@ -2878,16 +3108,29 @@ func mostrar_som_ambiente(texto: String, direcao: float = 0.0,
 		duracao: float = 2.8) -> void:
 	if _som_rotulo == null or texto == "":
 		return
-	var seta: String = "◀ " if direcao < -0.33 else \
-		("▶ " if direcao > 0.33 else "")
+	var bucket: int = -1 if direcao < -0.33 else \
+		(1 if direcao > 0.33 else 0)
+	# Onda 35: mesmo som/direcao assentado renova o
+	# expira sem montar a string do rotulo de novo
+	# (bucket guardado da escrita anterior).
+	if texto == _som_texto and texto != "" \
+			and bucket == _som_direcao_bucket \
+			and _som_rotulo.visible == _direcao_ligada:
+		escritas_evitadas35 += 1
+		_som_restante = maxf(duracao, 0.5)
+		return
+	var seta: String = "◀ " if bucket < 0 else \
+		("▶ " if bucket > 0 else "")
 	# Perf (onda 10): mesmo som assentado nao reescreve
 	# o rotulo nem reposiciona; so renova o expira.
 	if texto == _som_texto \
 			and _som_rotulo.visible == _direcao_ligada \
 			and _som_rotulo.text == seta + "[" + texto + "]":
+		_som_direcao_bucket = bucket
 		_som_restante = maxf(duracao, 0.5)
 		return
 	escritas_hud += 1
+	_som_direcao_bucket = bucket
 	_som_texto = texto
 	_som_rotulo.text = seta + "[" + texto + "]"
 	_som_rotulo.visible = _direcao_ligada
@@ -2900,10 +3143,15 @@ func mostrar_som_ambiente(texto: String, direcao: float = 0.0,
 func definir_interacao_progresso(fracao: float) -> void:
 	# Perf (onda 10): progresso assentado nao reescreve
 	# a barra nem reposiciona (chamada por frame).
+	# Onda 34: fracao exata repetida nao paga approx.
 	if _progresso_interagir != null \
-			and is_equal_approx(fracao, _progresso_fracao) \
+			and (fracao == _progresso_fracao
+				or is_equal_approx(fracao,
+					_progresso_fracao)) \
 			and _progresso_interagir.visible == (fracao >= 0.0
 				and _botao_interagir.visible):
+		if fracao == _progresso_fracao:
+			escritas_evitadas34 += 1
 		return
 	_progresso_fracao = fracao
 	if _progresso_interagir == null:
@@ -2934,8 +3182,13 @@ func definir_analogico_canhoto(canhoto: bool) -> void:
 func definir_hud_opacidade(valor: float) -> void:
 	# Perf (onda 11): opacidade assentada nao acorda.
 	var nova_opacidade: float = clampf(valor, 0.55, 1.0)
-	if is_equal_approx(nova_opacidade, _hud_opacidade) \
+	# Onda 34: opacidade exata repetida idem.
+	if (nova_opacidade == _hud_opacidade
+				or is_equal_approx(nova_opacidade,
+					_hud_opacidade)) \
 			and escritas_hud > 0:
+		if nova_opacidade == _hud_opacidade:
+			escritas_evitadas34 += 1
 		return
 	_hud_opacidade = nova_opacidade
 	escritas_hud += 1

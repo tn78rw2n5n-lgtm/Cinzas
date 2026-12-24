@@ -7816,8 +7816,385 @@ static func preaquecer_casa_noite() -> int:
 		for acao: String in ["pegar", "girar", "devolver"]:
 			if inspecao_som(acao, material, 0) != null:
 				prontos += 1
+	# Onda 19: palma do papagaio e conchas do móbile
+	# da varanda (casa 18) nascem aquecidas.
+	if palma_som(0) != null:
+		prontos += 1
+	if conchas_mobile(0) != null:
+		prontos += 1
+	# Onda 20: pendulo da sala e chaves do hall (casa 19).
+	if pendulo_relogio(0) != null:
+		prontos += 1
+	if chaves_porta(0) != null:
+		prontos += 1
+	# Onda 21: vinil da sala e catavento da sacada
+	# (casa 20) nascem aquecidos.
+	if vinil_estalido(0) != null:
+		prontos += 1
+	if catavento_giro(0) != null:
+		prontos += 1
+	# Onda 22: bandeirinhas da sacada e torneira da
+	# garagem (casa 21) nascem aquecidas.
+	if bandeirinhas_vento(0) != null:
+		prontos += 1
+	if torneira_pingo(0) != null:
+		prontos += 1
+	# Onda 23: samambaia da varanda e caixa de correio do
+	# quintal (casa 22) nascem aquecidas.
+	if samambaia_folhas(0) != null:
+		prontos += 1
+	if correio_tampa(0) != null:
+		prontos += 1
+	# Onda 24: pendulo da parede sul e chaveiro do hall
+	# (casa 23) nascem aquecidos.
+	if pendulo_parede_sul(0) != null:
+		prontos += 1
+	if chaveiro_hall(0) != null:
+		prontos += 1
+	# Onda 25: mobile de conchas da sala e panelas
+	# suspensas da cozinha (casa 24) nascem aquecidos.
+	if mobile_conchas_sala(0) != null:
+		prontos += 1
+	if panelas_suspensas(0) != null:
+		prontos += 1
+	# Onda 26: xicaras penduradas, catavento central,
+	# planta pendente e latas da garagem (casa 25).
+	if xicaras_penduradas(0) != null:
+		prontos += 1
+	if catavento_central(0) != null:
+		prontos += 1
+	if planta_pendente(0) != null:
+		prontos += 1
+	if latas_prateleira_garagem(0) != null:
+		prontos += 1
+	# Onda 27: sino de vento, pendente da sala,
+	# ferramentas do muro e frascos do banheiro (casa 26).
+	if sino_vento_sacada(0) != null:
+		prontos += 1
+	if pendente_mesinha_sala(0) != null:
+		prontos += 1
+	if ferramentas_muro_quintal(0) != null:
+		prontos += 1
+	if frascos_prateleira_toalha(0) != null:
+		prontos += 1
+	# Onda 28: comedouro, casinha do cachorro, nicho de
+	# vela e mobile de origami (casa 27).
+	if comedouro_passaros(0) != null:
+		prontos += 1
+	if casinha_cachorro_varanda(0) != null:
+		prontos += 1
+	if nicho_vela_corredor(0) != null:
+		prontos += 1
+	if mobile_origami_quarto(0) != null:
+		prontos += 1
+	# Onda 29: piscina, aquario, globo e porta-chaves
+	# (casa 28).
+	if piscina_inflavel_quintal(0) != null:
+		prontos += 1
+	if aquario_cozinha(0) != null:
+		prontos += 1
+	if globo_estar_superior(0) != null:
+		prontos += 1
+	if porta_chaves_hall(0) != null:
+		prontos += 1
+	# Onda 31: pipa, pebolim, prancha e compressor
+	# (casa 30).
+	if pipa_quintal(0) != null:
+		prontos += 1
+	if pebolim_estar_superior(0) != null:
+		prontos += 1
+	if prancha_surf_quarto(0) != null:
+		prontos += 1
+	if compressor_garagem(0) != null:
+		prontos += 1
+	# Onda 32: rede da sacada, caixa de som do estar
+	# superior e guarda-chuvas do hall (casa 31).
+	if rede_sacada(0) != null:
+		prontos += 1
+	if caixa_som_estar_superior(0) != null:
+		prontos += 1
+	if guarda_chuvas_hall(0) != null:
+		prontos += 1
+	# Onda 33: mobile de avioezinhos, bicicleta da
+	# garagem e planta pendente da sacada (casa 32).
+	if mobile_avioes_quarto(0) != null:
+		prontos += 1
+	if bicicleta_garagem(0) != null:
+		prontos += 1
+	if planta_pendente_sacada(0) != null:
+		prontos += 1
+	# Onda 34: cadeira de balanco da sacada e varal de
+	# fotos do quarto do Marley (casa 33).
+	if balanco_sacada(0) != null:
+		prontos += 1
+	if varal_fotos_quarto(0) != null:
+		prontos += 1
+	# Onda 35: ventilador de pe do estar superior e
+	# cafeteira da cozinha (casa 34).
+	if ventilador_pe_estar(0) != null:
+		prontos += 1
+	if cafeteira_cozinha(0) != null:
+		prontos += 1
+	# Onda 30: telescopio, telefone fixo, cesta e
+	# patins (casa 29).
+	if telescopio_sacada(0) != null:
+		prontos += 1
+	if telefone_fixo_cozinha(0) != null:
+		prontos += 1
+	if cesta_basquete_quintal(0) != null:
+		prontos += 1
+	if patins_hall(0) != null:
+		prontos += 1
 	return prontos
 
+
+
+## Rede de descanso da sacada oeste (casa 31, onda 32):
+## corda range devagar no balanco, tecido ao fundo.
+static func rede_sacada(
+		variacao: int = 0) -> AudioStreamWAV:
+	var var_n: int = clampi(variacao, 0, 2)
+	return _cacheado("rede_sacada_%d" % var_n,
+		func() -> AudioStreamWAV:
+			return _rede_sacada_impl(var_n))
+
+
+static func _rede_sacada_impl(
+		variacao: int) -> AudioStreamWAV:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = _semente("rede_sacada", variacao)
+	var amostras := _novo(1.2)
+	for k: int in 3:
+		_somar_arrasto(amostras,
+			0.06 + float(k) * rng.randf_range(0.32, 0.42),
+			0.28, 0.016, 0.5, rng)
+		_ping(amostras, 0.12 + float(k)
+			* rng.randf_range(0.32, 0.42),
+			rng.randf_range(240.0, 340.0), 0.008, 45.0)
+	_eco_sala(amostras, 0.03, 0.05)
+	return _finalizar(amostras)
+
+
+## Caixa de som portatil do estar superior (casa 31,
+## onda 32): chiado curto de standby, sem musica —
+## nao vira evento de roteiro.
+static func caixa_som_estar_superior(
+		variacao: int = 0) -> AudioStreamWAV:
+	var var_n: int = clampi(variacao, 0, 2)
+	return _cacheado("caixa_som_%d" % var_n,
+		func() -> AudioStreamWAV:
+			return _caixa_som_estar_superior_impl(var_n))
+
+
+static func _caixa_som_estar_superior_impl(
+		variacao: int) -> AudioStreamWAV:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = _semente("caixa_som", variacao)
+	var amostras := _novo(0.7)
+	_somar_arrasto(amostras, 0.04, 0.45, 0.01, 0.85, rng)
+	_ping(amostras, 0.08, rng.randf_range(90.0, 120.0),
+		0.012, 35.0)
+	_eco_sala(amostras, 0.02, 0.04)
+	return _finalizar(amostras)
+
+
+## Suporte de guarda-chuvas do hall (casa 31, onda 32):
+## gota residual pinga no suporte, guarda-chuva encosta.
+static func guarda_chuvas_hall(
+		variacao: int = 0) -> AudioStreamWAV:
+	var var_n: int = clampi(variacao, 0, 2)
+	return _cacheado("guarda_chuvas_%d" % var_n,
+		func() -> AudioStreamWAV:
+			return _guarda_chuvas_hall_impl(var_n))
+
+
+static func _guarda_chuvas_hall_impl(
+		variacao: int) -> AudioStreamWAV:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = _semente("guarda_chuvas", variacao)
+	var amostras := _novo(0.9)
+	for k: int in 3:
+		_ping(amostras, 0.06 + float(k)
+			* rng.randf_range(0.22, 0.32),
+			rng.randf_range(1500.0, 2100.0),
+			rng.randf_range(0.008, 0.014), 70.0)
+	_somar_arrasto(amostras, 0.3, 0.18, 0.008, 0.6, rng)
+	_eco_sala(amostras, 0.025, 0.05)
+	return _finalizar(amostras)
+
+
+## Mobile de avioezinhos do quarto do Marley (casa 32,
+## onda 33): gira devagar, fio e madeira tilintam leve.
+static func mobile_avioes_quarto(
+		variacao: int = 0) -> AudioStreamWAV:
+	var var_n: int = clampi(variacao, 0, 2)
+	return _cacheado("mobile_avioes_%d" % var_n,
+		func() -> AudioStreamWAV:
+			return _mobile_avioes_quarto_impl(var_n))
+
+
+static func _mobile_avioes_quarto_impl(
+		variacao: int) -> AudioStreamWAV:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = _semente("mobile_avioes", variacao)
+	var amostras := _novo(1.0)
+	for k: int in 3:
+		_ping(amostras, 0.08 + float(k)
+			* rng.randf_range(0.24, 0.34),
+			rng.randf_range(1800.0, 2600.0),
+			rng.randf_range(0.006, 0.010), 60.0)
+	_somar_arrasto(amostras, 0.1, 0.5, 0.006, 0.7, rng)
+	_eco_sala(amostras, 0.025, 0.04)
+	return _finalizar(amostras)
+
+
+## Bicicleta pendurada na garagem (casa 32, onda 33):
+## corrente e aro tilintam raro no gancho, sem pedalar.
+static func bicicleta_garagem(
+		variacao: int = 0) -> AudioStreamWAV:
+	var var_n: int = clampi(variacao, 0, 2)
+	return _cacheado("bicicleta_garagem_%d" % var_n,
+		func() -> AudioStreamWAV:
+			return _bicicleta_garagem_impl(var_n))
+
+
+static func _bicicleta_garagem_impl(
+		variacao: int) -> AudioStreamWAV:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = _semente("bicicleta_garagem", variacao)
+	var amostras := _novo(0.8)
+	for k: int in 4:
+		_ping(amostras, 0.05 + float(k)
+			* rng.randf_range(0.10, 0.16),
+			rng.randf_range(2400.0, 3400.0),
+			rng.randf_range(0.005, 0.009), 55.0)
+	_somar_arrasto(amostras, 0.2, 0.25, 0.008, 0.6, rng)
+	_eco_sala(amostras, 0.03, 0.05)
+	return _finalizar(amostras)
+
+
+## Planta pendente na grade da sacada (casa 32, onda
+## 33): folhas caindo mexem no vento da noite.
+static func planta_pendente_sacada(
+		variacao: int = 0) -> AudioStreamWAV:
+	var var_n: int = clampi(variacao, 0, 2)
+	return _cacheado("planta_sacada_%d" % var_n,
+		func() -> AudioStreamWAV:
+			return _planta_pendente_sacada_impl(var_n))
+
+
+static func _planta_pendente_sacada_impl(
+		variacao: int) -> AudioStreamWAV:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = _semente("planta_sacada", variacao)
+	var amostras := _novo(1.1)
+	_somar_arrasto(amostras, 0.05, 0.7, 0.010, 0.75, rng)
+	_somar_arrasto(amostras, 0.45, 0.4, 0.008, 0.85, rng)
+	_eco_sala(amostras, 0.02, 0.03)
+	return _finalizar(amostras)
+
+
+## Cadeira de balanco da sacada (casa 33, onda 34):
+## patins de madeira rangem baixo no vai-e-vem, sem
+## ninguem sentado — vento empurrando devagar.
+static func balanco_sacada(
+		variacao: int = 0) -> AudioStreamWAV:
+	var var_n: int = clampi(variacao, 0, 2)
+	return _cacheado("balanco_sacada_%d" % var_n,
+		func() -> AudioStreamWAV:
+			return _balanco_sacada_impl(var_n))
+
+
+static func _balanco_sacada_impl(
+		variacao: int) -> AudioStreamWAV:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = _semente("balanco_sacada", variacao)
+	var amostras := _novo(1.4)
+	for k: int in 2:
+		_ping(amostras, 0.10 + float(k)
+			* rng.randf_range(0.55, 0.70),
+			rng.randf_range(180.0, 260.0),
+			rng.randf_range(0.010, 0.016), 14.0)
+	_somar_arrasto(amostras, 0.08, 0.9, 0.006, 0.92, rng)
+	_eco_sala(amostras, 0.02, 0.03)
+	return _finalizar(amostras)
+
+
+## Varal de fotos do quarto do Marley (casa 33, onda
+## 34): papel das fotos e pregadores mexem no vento
+## que entra pela janela.
+static func varal_fotos_quarto(
+		variacao: int = 0) -> AudioStreamWAV:
+	var var_n: int = clampi(variacao, 0, 2)
+	return _cacheado("varal_fotos_%d" % var_n,
+		func() -> AudioStreamWAV:
+			return _varal_fotos_quarto_impl(var_n))
+
+
+static func _varal_fotos_quarto_impl(
+		variacao: int) -> AudioStreamWAV:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = _semente("varal_fotos", variacao)
+	var amostras := _novo(1.0)
+	_somar_arrasto(amostras, 0.05, 0.55, 0.009, 0.55, rng)
+	for k: int in 3:
+		_ping(amostras, 0.15 + float(k)
+			* rng.randf_range(0.18, 0.28),
+			rng.randf_range(1400.0, 2000.0),
+			rng.randf_range(0.004, 0.007), 70.0)
+	_eco_sala(amostras, 0.025, 0.04)
+	return _finalizar(amostras)
+
+
+## Ventilador de pe do estar superior (casa 34, onda
+## 35): motor zumbindo baixo e pas cortando o ar no
+## vai-e-vem da oscilacao, sem virar ruido de fundo.
+static func ventilador_pe_estar(
+		variacao: int = 0) -> AudioStreamWAV:
+	var var_n: int = clampi(variacao, 0, 2)
+	return _cacheado("ventilador_pe_%d" % var_n,
+		func() -> AudioStreamWAV:
+			return _ventilador_pe_estar_impl(var_n))
+
+
+static func _ventilador_pe_estar_impl(
+		variacao: int) -> AudioStreamWAV:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = _semente("ventilador_pe", variacao)
+	var amostras := _novo(1.3)
+	for k: int in 3:
+		_ping(amostras, 0.08 + float(k) * 0.36,
+			rng.randf_range(95.0, 125.0),
+			rng.randf_range(0.008, 0.012), 9.0)
+	_somar_arrasto(amostras, 0.05, 1.0, 0.007, 0.88, rng)
+	_eco_sala(amostras, 0.02, 0.03)
+	return _finalizar(amostras)
+
+
+## Cafeteira da mesa da cozinha (casa 34, onda 35):
+## borbulha baixa da jarra e gota caindo no cafe,
+## perto so — de longe a cozinha fica quieta.
+static func cafeteira_cozinha(
+		variacao: int = 0) -> AudioStreamWAV:
+	var var_n: int = clampi(variacao, 0, 2)
+	return _cacheado("cafeteira_%d" % var_n,
+		func() -> AudioStreamWAV:
+			return _cafeteira_cozinha_impl(var_n))
+
+
+static func _cafeteira_cozinha_impl(
+		variacao: int) -> AudioStreamWAV:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = _semente("cafeteira", variacao)
+	var amostras := _novo(1.1)
+	for k: int in 4:
+		_ping(amostras, 0.10 + float(k)
+			* rng.randf_range(0.20, 0.28),
+			rng.randf_range(700.0, 1100.0),
+			rng.randf_range(0.004, 0.007), 55.0)
+	_somar_arrasto(amostras, 0.06, 0.7, 0.005, 0.62, rng)
+	_eco_sala(amostras, 0.02, 0.03)
+	return _finalizar(amostras)
 
 
 ## Micro-cutscene de inspecao (pegar foto, violao, papagaio,
@@ -7846,12 +8223,975 @@ const _MATERIAIS_INSPECAO: Dictionary = {
 }
 
 
+## Palma seca (onda 19): chamar o papagaio batendo palma
+## — estalo curto de ruído filtrado + corpo grave breve,
+## sem eco de sala grande. Cacheado por variação.
+static func palma_som(variacao: int = 0) -> AudioStreamWAV:
+	var var_n: int = clampi(variacao, 0, 2)
+	return _cacheado("palma_%d" % var_n,
+		func() -> AudioStreamWAV:
+			return _palma_som_impl(var_n))
+
+
+static func _palma_som_impl(variacao: int) -> AudioStreamWAV:
+	var amostras := _novo(0.28)
+	_ruido_filtrado(amostras, 0.0, 0.09, 0.55, 0.55,
+		13500 + variacao, 0.012)
+	_corpo_grave(amostras, 0.0, 320.0 + variacao * 40.0,
+		0.30, 42.0)
+	_ruido_filtrado(amostras, 0.05, 0.10, 0.16, 0.4,
+		13600 + variacao, 0.03)
+	_eco_sala(amostras, 0.03, 0.10)
+	return _finalizar(amostras)
+
+
+## Conchas do móbile da varanda leste (casa 18, onda 19):
+## tilintar irregular de conchas no vento da noite —
+## pings agudos esparsos sobre ruído de tecido/vento leve.
+static func conchas_mobile(variacao: int = 0) -> AudioStreamWAV:
+	var var_n: int = clampi(variacao, 0, 2)
+	return _cacheado("conchas_mobile_%d" % var_n,
+		func() -> AudioStreamWAV:
+			return _conchas_mobile_impl(var_n))
+
+
+static func _conchas_mobile_impl(variacao: int) -> AudioStreamWAV:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = _semente("conchas", variacao)
+	var amostras := _novo(2.4)
+	_ruido_filtrado(amostras, 0.0, 2.2, 0.028, 0.25,
+		13700 + variacao, 0.5)
+	for k: int in 9:
+		var t: float = rng.randf_range(0.05, 2.1)
+		_ping(amostras, t, rng.randf_range(2400.0, 4600.0),
+			rng.randf_range(0.03, 0.085), rng.randf_range(28.0, 55.0))
+		if rng.randf() < 0.5:
+			_ping(amostras, t + rng.randf_range(0.04, 0.11),
+				rng.randf_range(3000.0, 5200.0), 0.04, 45.0)
+	_eco_sala(amostras, 0.05, 0.16)
+	return _finalizar(amostras)
+
+
+## Pendulo do relogio da sala (casa 19, onda 20): tic-tac
+## de madeira, dois estalos secos alternados. Cacheado.
+static func pendulo_relogio(variacao: int = 0) -> AudioStreamWAV:
+	var var_n: int = clampi(variacao, 0, 2)
+	return _cacheado("pendulo_relogio_%d" % var_n,
+		func() -> AudioStreamWAV:
+			return _pendulo_relogio_impl(var_n))
+
+
+static func _pendulo_relogio_impl(variacao: int) -> AudioStreamWAV:
+	var amostras := _novo(1.1)
+	_ruido_filtrado(amostras, 0.02, 0.05, 0.30, 0.35,
+		13800 + variacao, 0.008)
+	_corpo_grave(amostras, 0.02, 900.0 + variacao * 60.0,
+		0.10, 60.0)
+	_ruido_filtrado(amostras, 0.55, 0.05, 0.24, 0.30,
+		13810 + variacao, 0.008)
+	_corpo_grave(amostras, 0.55, 760.0 + variacao * 50.0,
+		0.08, 60.0)
+	_eco_sala(amostras, 0.04, 0.08)
+	return _finalizar(amostras)
+
+
+## Chaves no porta-chaves do hall (casa 19, onda 20):
+## tilintar metalico curto, como vento na porta. Cacheado.
+static func chaves_porta(variacao: int = 0) -> AudioStreamWAV:
+	var var_n: int = clampi(variacao, 0, 2)
+	return _cacheado("chaves_porta_%d" % var_n,
+		func() -> AudioStreamWAV:
+			return _chaves_porta_impl(var_n))
+
+
+static func _chaves_porta_impl(variacao: int) -> AudioStreamWAV:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = _semente("chaves_porta", variacao)
+	var amostras := _novo(0.9)
+	for k: int in 6:
+		var t: float = rng.randf_range(0.02, 0.65)
+		_ping(amostras, t, rng.randf_range(2800.0, 5200.0),
+			rng.randf_range(0.03, 0.07),
+			rng.randf_range(35.0, 60.0))
+	_ruido_filtrado(amostras, 0.0, 0.5, 0.02, 0.4,
+		13820 + variacao, 0.2)
+	_eco_sala(amostras, 0.03, 0.10)
+	return _finalizar(amostras)
+
+
+## Estalido do vinil na prateleira da sala (casa 20,
+## onda 21): chiado curto de agulha e estalos secos,
+## como disco esquecido girando baixo. Cacheado.
+static func vinil_estalido(variacao: int = 0) -> AudioStreamWAV:
+	var var_n: int = clampi(variacao, 0, 2)
+	return _cacheado("vinil_estalido_%d" % var_n,
+		func() -> AudioStreamWAV:
+			return _vinil_estalido_impl(var_n))
+
+
+static func _vinil_estalido_impl(variacao: int) -> AudioStreamWAV:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = _semente("vinil_estalido", variacao)
+	var amostras := _novo(1.6)
+	_ruido_filtrado(amostras, 0.0, 1.5, 0.018, 0.55,
+		13830 + variacao, 0.35)
+	for k: int in 7:
+		var t: float = rng.randf_range(0.03, 1.45)
+		_ruido_filtrado(amostras, t, 0.012,
+			rng.randf_range(0.05, 0.11), 0.7,
+			13840 + variacao * 7 + k, 0.004)
+	_eco_sala(amostras, 0.03, 0.08)
+	return _finalizar(amostras)
+
+
+## Catavento da grade da sacada (casa 20, onda 21):
+## pas cortando o vento em rajada lenta, tique leve a
+## cada volta. Cacheado.
+static func catavento_giro(variacao: int = 0) -> AudioStreamWAV:
+	var var_n: int = clampi(variacao, 0, 2)
+	return _cacheado("catavento_giro_%d" % var_n,
+		func() -> AudioStreamWAV:
+			return _catavento_giro_impl(var_n))
+
+
+static func _catavento_giro_impl(variacao: int) -> AudioStreamWAV:
+	var amostras := _novo(1.8)
+	for volta: int in 4:
+		var t0: float = 0.08 + float(volta) * 0.42
+		_ruido_filtrado(amostras, t0, 0.30,
+			0.035 + 0.012 * float(volta % 2), 0.30,
+			13860 + variacao * 4 + volta, 0.10)
+		_ping(amostras, t0 + 0.05, 1900.0 + variacao * 140.0,
+			0.018, 42.0)
+	_eco_sala(amostras, 0.02, 0.06)
+	return _finalizar(amostras)
+
+
+## Bandeirinhas da grade da sacada (casa 21, onda 22):
+## tecido tremulando em rajada lenta, estalos macios de
+## pano no vento da noite. Cacheado por variacao.
+static func bandeirinhas_vento(variacao: int = 0) -> AudioStreamWAV:
+	var var_n: int = clampi(variacao, 0, 2)
+	return _cacheado("bandeirinhas_vento_%d" % var_n,
+		func() -> AudioStreamWAV:
+			return _bandeirinhas_vento_impl(var_n))
+
+
+static func _bandeirinhas_vento_impl(variacao: int) -> AudioStreamWAV:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = _semente("bandeirinhas", variacao)
+	var amostras := _novo(1.9)
+	for rajada: int in 3:
+		var t0: float = 0.06 + float(rajada) * 0.58
+		_ruido_filtrado(amostras, t0, 0.42,
+			0.030 + 0.010 * float(rajada % 2), 0.35,
+			13880 + variacao * 3 + rajada, 0.08)
+		for k: int in 3:
+			_ruido_filtrado(amostras,
+				t0 + rng.randf_range(0.04, 0.36), 0.03,
+				rng.randf_range(0.04, 0.08), 0.5,
+				13890 + variacao * 9 + rajada * 3 + k, 0.01)
+	_eco_sala(amostras, 0.02, 0.06)
+	return _finalizar(amostras)
+
+
+## Torneira sob a mangueira da garagem (casa 21, onda
+## 22): pingos esparsos em metal/concreto, registro
+## antigo que nao fecha de vez. Cacheado por variacao.
+static func torneira_pingo(variacao: int = 0) -> AudioStreamWAV:
+	var var_n: int = clampi(variacao, 0, 2)
+	return _cacheado("torneira_pingo_%d" % var_n,
+		func() -> AudioStreamWAV:
+			return _torneira_pingo_impl(var_n))
+
+
+static func _torneira_pingo_impl(variacao: int) -> AudioStreamWAV:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = _semente("torneira_pingo", variacao)
+	var amostras := _novo(1.7)
+	for k: int in 4:
+		var t: float = 0.08 + float(k) * rng.randf_range(0.32, 0.44)
+		_ping(amostras, t, rng.randf_range(1500.0, 2100.0),
+			rng.randf_range(0.05, 0.09), 55.0)
+		_corpo_grave(amostras, t,
+			rng.randf_range(420.0, 560.0), 0.05, 40.0)
+	_ruido_filtrado(amostras, 0.0, 1.4, 0.012, 0.4,
+		13910 + variacao, 0.3)
+	_eco_sala(amostras, 0.03, 0.10)
+	return _finalizar(amostras)
+
+
+## Samambaia suspensa da varanda (casa 22, onda 23):
+## folhas roçando no vento da noite, rajada lenta com
+## farfalho macio. Cacheado por variacao.
+static func samambaia_folhas(variacao: int = 0) -> AudioStreamWAV:
+	var var_n: int = clampi(variacao, 0, 2)
+	return _cacheado("samambaia_folhas_%d" % var_n,
+		func() -> AudioStreamWAV:
+			return _samambaia_folhas_impl(var_n))
+
+
+static func _samambaia_folhas_impl(variacao: int) -> AudioStreamWAV:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = _semente("samambaia", variacao)
+	var amostras := _novo(2.1)
+	for rajada: int in 3:
+		var t0: float = 0.08 + float(rajada) * 0.64
+		_ruido_filtrado(amostras, t0, 0.5,
+			0.024 + 0.008 * float(rajada % 2), 0.3,
+			13940 + variacao * 3 + rajada, 0.1)
+		for k: int in 4:
+			_ruido_filtrado(amostras,
+				t0 + rng.randf_range(0.05, 0.42), 0.025,
+				rng.randf_range(0.03, 0.06), 0.55,
+				13950 + variacao * 9 + rajada * 3 + k, 0.01)
+	_eco_sala(amostras, 0.02, 0.06)
+	return _finalizar(amostras)
+
+
+## Tampa da caixa de correio do muro do quintal (casa 22,
+## onda 23): metal fino batendo no vento, jornal enrolado
+## farfalhando junto. Cacheado por variacao.
+static func correio_tampa(variacao: int = 0) -> AudioStreamWAV:
+	var var_n: int = clampi(variacao, 0, 2)
+	return _cacheado("correio_tampa_%d" % var_n,
+		func() -> AudioStreamWAV:
+			return _correio_tampa_impl(var_n))
+
+
+static func _correio_tampa_impl(variacao: int) -> AudioStreamWAV:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = _semente("correio_tampa", variacao)
+	var amostras := _novo(1.5)
+	for k: int in 3:
+		var t: float = 0.1 + float(k) * rng.randf_range(0.38, 0.5)
+		_ping(amostras, t, rng.randf_range(900.0, 1300.0),
+			rng.randf_range(0.04, 0.07), 48.0)
+		_corpo_grave(amostras, t,
+			rng.randf_range(300.0, 420.0), 0.04, 36.0)
+		_ruido_filtrado(amostras, t + 0.03, 0.18, 0.02, 0.45,
+			13980 + variacao * 3 + k, 0.05)
+	_eco_sala(amostras, 0.03, 0.09)
+	return _finalizar(amostras)
+
+
+## Pendulo da parede sul da sala (casa 23, onda 24):
+## tic-tac seco de madeira sobre o aparador, dois toques
+## alternados graves. Cacheado por variacao.
+static func pendulo_parede_sul(variacao: int = 0) -> AudioStreamWAV:
+	var var_n: int = clampi(variacao, 0, 2)
+	return _cacheado("pendulo_parede_sul_%d" % var_n,
+		func() -> AudioStreamWAV:
+			return _pendulo_parede_sul_impl(var_n))
+
+
+static func _pendulo_parede_sul_impl(variacao: int) -> AudioStreamWAV:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = _semente("pendulo_sul", variacao)
+	var amostras := _novo(1.6)
+	for k: int in 3:
+		var t: float = 0.1 + float(k) * 0.52
+		var grave: bool = k % 2 == 0
+		_ping(amostras, t,
+			(720.0 if grave else 940.0)
+				+ rng.randf_range(-40.0, 40.0),
+			rng.randf_range(0.03, 0.045), 70.0)
+		_corpo_grave(amostras, t,
+			240.0 if grave else 300.0, 0.025, 44.0)
+	_eco_sala(amostras, 0.03, 0.08)
+	return _finalizar(amostras)
+
+
+## Chaveiro do hall de entrada (casa 23, onda 24): quatro
+## chaves penduradas tilintando leve no vento da porta.
+## Cacheado por variacao.
+static func chaveiro_hall(variacao: int = 0) -> AudioStreamWAV:
+	var var_n: int = clampi(variacao, 0, 2)
+	return _cacheado("chaveiro_hall_%d" % var_n,
+		func() -> AudioStreamWAV:
+			return _chaveiro_hall_impl(var_n))
+
+
+static func _chaveiro_hall_impl(variacao: int) -> AudioStreamWAV:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = _semente("chaveiro_hall", variacao)
+	var amostras := _novo(1.2)
+	for k: int in 6:
+		var t: float = 0.06 + float(k) \
+			* rng.randf_range(0.09, 0.16)
+		_ping(amostras, t,
+			rng.randf_range(2600.0, 4200.0),
+			rng.randf_range(0.018, 0.035), 90.0)
+		_ruido_filtrado(amostras, t, 0.05, 0.012, 0.6,
+			14010 + variacao * 7 + k, 0.01)
+	_eco_sala(amostras, 0.02, 0.06)
+	return _finalizar(amostras)
+
+
+## Mobile de conchas da janela norte da sala (casa 24,
+## onda 25): conchas rocam leve na brisa, mais agudas e
+## esparsas que as do mobile da varanda (casa 18).
+static func mobile_conchas_sala(variacao: int = 0) -> AudioStreamWAV:
+	var var_n: int = clampi(variacao, 0, 2)
+	return _cacheado("mobile_conchas_sala_%d" % var_n,
+		func() -> AudioStreamWAV:
+			return _mobile_conchas_sala_impl(var_n))
+
+
+static func _mobile_conchas_sala_impl(variacao: int) -> AudioStreamWAV:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = _semente("mobile_sala", variacao)
+	var amostras := _novo(1.4)
+	for k: int in 5:
+		var t: float = 0.08 + float(k) \
+			* rng.randf_range(0.16, 0.26)
+		_ping(amostras, t,
+			rng.randf_range(3200.0, 5200.0),
+			rng.randf_range(0.015, 0.03), 95.0)
+		_ruido_filtrado(amostras, t, 0.04, 0.010, 0.6,
+			15210 + variacao * 7 + k, 0.01)
+	_eco_sala(amostras, 0.02, 0.06)
+	return _finalizar(amostras)
+
+
+## Panelas suspensas sobre a mesa da cozinha (casa 24,
+## onda 25): metal leve tilintando raro no trilho.
+static func panelas_suspensas(variacao: int = 0) -> AudioStreamWAV:
+	var var_n: int = clampi(variacao, 0, 2)
+	return _cacheado("panelas_suspensas_%d" % var_n,
+		func() -> AudioStreamWAV:
+			return _panelas_suspensas_impl(var_n))
+
+
+static func _panelas_suspensas_impl(variacao: int) -> AudioStreamWAV:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = _semente("panelas", variacao)
+	var amostras := _novo(1.1)
+	for k: int in 3:
+		var t: float = 0.06 + float(k) \
+			* rng.randf_range(0.14, 0.24)
+		_ping(amostras, t,
+			rng.randf_range(1400.0, 2300.0),
+			rng.randf_range(0.03, 0.05), 70.0)
+		_corpo_grave(amostras, t,
+			rng.randf_range(380.0, 520.0), 0.03, 40.0)
+	_eco_sala(amostras, 0.03, 0.08)
+	return _finalizar(amostras)
+
+
+## Xicaras penduradas no trilho da cozinha (casa 25,
+## onda 26): ceramica tilintando leve nos ganchos.
+static func xicaras_penduradas(variacao: int = 0) -> AudioStreamWAV:
+	var var_n: int = clampi(variacao, 0, 2)
+	return _cacheado("xicaras_penduradas_%d" % var_n,
+		func() -> AudioStreamWAV:
+			return _xicaras_penduradas_impl(var_n))
+
+
+static func _xicaras_penduradas_impl(variacao: int) -> AudioStreamWAV:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = _semente("xicaras_pend", variacao)
+	var amostras := _novo(1.0)
+	for k: int in 3:
+		var t: float = 0.05 + float(k) \
+			* rng.randf_range(0.12, 0.22)
+		_ping(amostras, t,
+			rng.randf_range(2100.0, 3200.0),
+			rng.randf_range(0.02, 0.035), 80.0)
+	_eco_sala(amostras, 0.02, 0.06)
+	return _finalizar(amostras)
+
+
+## Catavento central da grade da sacada (casa 25, onda
+## 26): giro mais lento e grave que o do canto leste
+## (casa 20) — pas maiores, rajada longa.
+static func catavento_central(variacao: int = 0) -> AudioStreamWAV:
+	var var_n: int = clampi(variacao, 0, 2)
+	return _cacheado("catavento_central_%d" % var_n,
+		func() -> AudioStreamWAV:
+			return _catavento_central_impl(var_n))
+
+
+static func _catavento_central_impl(variacao: int) -> AudioStreamWAV:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = _semente("catavento_central", variacao)
+	var amostras := _novo(1.6)
+	for k: int in 6:
+		var t: float = 0.06 + float(k) \
+			* rng.randf_range(0.18, 0.26)
+		_ruido_filtrado(amostras, t, 0.09, 0.016, 0.55,
+			16310 + variacao * 7 + k, 0.01)
+		_ping(amostras, t,
+			rng.randf_range(700.0, 1100.0),
+			rng.randf_range(0.008, 0.016), 60.0)
+	return _finalizar(amostras)
+
+
+## Planta pendente da prateleira suspensa do quarto
+## superior (casa 25, onda 26): folhas rocam no ar
+## parado do quarto, quase sussurro.
+static func planta_pendente(variacao: int = 0) -> AudioStreamWAV:
+	var var_n: int = clampi(variacao, 0, 2)
+	return _cacheado("planta_pendente_%d" % var_n,
+		func() -> AudioStreamWAV:
+			return _planta_pendente_impl(var_n))
+
+
+static func _planta_pendente_impl(variacao: int) -> AudioStreamWAV:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = _semente("planta_pendente", variacao)
+	var amostras := _novo(1.3)
+	for k: int in 4:
+		var t: float = 0.08 + float(k) \
+			* rng.randf_range(0.2, 0.32)
+		_ruido_filtrado(amostras, t, 0.12, 0.012, 0.6,
+			17120 + variacao * 7 + k, 0.01)
+	_eco_sala(amostras, 0.02, 0.05)
+	return _finalizar(amostras)
+
+
+## Latas de tinta da prateleira alta da garagem (casa
+## 25, onda 26): metal oco tilintando raro sobre o carro.
+static func latas_prateleira_garagem(
+		variacao: int = 0) -> AudioStreamWAV:
+	var var_n: int = clampi(variacao, 0, 2)
+	return _cacheado("latas_garagem_%d" % var_n,
+		func() -> AudioStreamWAV:
+			return _latas_prateleira_garagem_impl(var_n))
+
+
+static func _latas_prateleira_garagem_impl(
+		variacao: int) -> AudioStreamWAV:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = _semente("latas_garagem", variacao)
+	var amostras := _novo(1.1)
+	for k: int in 2:
+		var t: float = 0.06 + float(k) \
+			* rng.randf_range(0.16, 0.28)
+		_ping(amostras, t,
+			rng.randf_range(1100.0, 1700.0),
+			rng.randf_range(0.025, 0.04), 55.0)
+		_corpo_grave(amostras, t,
+			rng.randf_range(300.0, 430.0), 0.025, 35.0)
+	_eco_sala(amostras, 0.03, 0.08)
+	return _finalizar(amostras)
+
+
+## Sino de vento de cinco tubos da grade leste da sacada
+## (casa 26, onda 27): tubos metalicos tilintam na brisa,
+## mais agudo/curto que as conchas do mobile da sala.
+static func sino_vento_sacada(
+		variacao: int = 0) -> AudioStreamWAV:
+	var var_n: int = clampi(variacao, 0, 2)
+	return _cacheado("sino_vento_%d" % var_n,
+		func() -> AudioStreamWAV:
+			return _sino_vento_sacada_impl(var_n))
+
+
+static func _sino_vento_sacada_impl(variacao: int) -> AudioStreamWAV:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = _semente("sino_vento", variacao)
+	var amostras := _novo(1.4)
+	for k: int in 5:
+		var t: float = 0.04 + float(k) \
+			* rng.randf_range(0.09, 0.17)
+		_ping(amostras, t,
+			rng.randf_range(1900.0, 3400.0),
+			rng.randf_range(0.02, 0.034), 65.0)
+	_eco_sala(amostras, 0.02, 0.05)
+	return _finalizar(amostras)
+
+
+## Pendente sobre a mesinha da sala (casa 26, onda 27):
+## cupula balanca leve — zumbido grave curto + toque
+## metalico fino do suporte, raro e discreto.
+static func pendente_mesinha_sala(
+		variacao: int = 0) -> AudioStreamWAV:
+	var var_n: int = clampi(variacao, 0, 2)
+	return _cacheado("pendente_sala_%d" % var_n,
+		func() -> AudioStreamWAV:
+			return _pendente_mesinha_sala_impl(var_n))
+
+
+static func _pendente_mesinha_sala_impl(
+		variacao: int) -> AudioStreamWAV:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = _semente("pendente_sala", variacao)
+	var amostras := _novo(0.9)
+	_corpo_grave(amostras, 0.05,
+		rng.randf_range(110.0, 130.0), 0.02, 12.0)
+	_ping(amostras, 0.18,
+		rng.randf_range(2600.0, 3100.0), 0.012, 70.0)
+	_eco_sala(amostras, 0.03, 0.07)
+	return _finalizar(amostras)
+
+
+## Pa e enxada encostadas no muro do quintal (casa 26,
+## onda 27): metal oco raro contra o muro, grave.
+static func ferramentas_muro_quintal(
+		variacao: int = 0) -> AudioStreamWAV:
+	var var_n: int = clampi(variacao, 0, 2)
+	return _cacheado("ferramentas_muro_%d" % var_n,
+		func() -> AudioStreamWAV:
+			return _ferramentas_muro_quintal_impl(var_n))
+
+
+static func _ferramentas_muro_quintal_impl(
+		variacao: int) -> AudioStreamWAV:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = _semente("ferramentas_muro", variacao)
+	var amostras := _novo(1.0)
+	for k: int in 2:
+		var t: float = 0.05 + float(k) \
+			* rng.randf_range(0.14, 0.24)
+		_ping(amostras, t,
+			rng.randf_range(800.0, 1250.0),
+			rng.randf_range(0.022, 0.036), 45.0)
+		_corpo_grave(amostras, t,
+			rng.randf_range(220.0, 320.0), 0.024, 30.0)
+	_eco_sala(amostras, 0.03, 0.06)
+	return _finalizar(amostras)
+
+
+## Frascos da prateleira de toalhas do banheiro (casa
+## 26, onda 27): vidro/plastico leve tilinta no azulejo.
+static func frascos_prateleira_toalha(
+		variacao: int = 0) -> AudioStreamWAV:
+	var var_n: int = clampi(variacao, 0, 2)
+	return _cacheado("frascos_toalha_%d" % var_n,
+		func() -> AudioStreamWAV:
+			return _frascos_prateleira_toalha_impl(var_n))
+
+
+static func _frascos_prateleira_toalha_impl(
+		variacao: int) -> AudioStreamWAV:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = _semente("frascos_toalha", variacao)
+	var amostras := _novo(0.8)
+	for k: int in 3:
+		var t: float = 0.04 + float(k) \
+			* rng.randf_range(0.08, 0.15)
+		_ping(amostras, t,
+			rng.randf_range(1700.0, 2600.0),
+			rng.randf_range(0.016, 0.028), 75.0)
+	_eco_sala(amostras, 0.02, 0.08)
+	return _finalizar(amostras)
+
+
+
+## Comedouro de passaros do quintal (casa 27, onda 28):
+## bicadas curtas na bandeja de sementes + graos rolando,
+## sem canto (noite: passarinho quieto, so o bico).
+static func comedouro_passaros(
+		variacao: int = 0) -> AudioStreamWAV:
+	var var_n: int = clampi(variacao, 0, 2)
+	return _cacheado("comedouro_%d" % var_n,
+		func() -> AudioStreamWAV:
+			return _comedouro_passaros_impl(var_n))
+
+
+static func _comedouro_passaros_impl(
+		variacao: int) -> AudioStreamWAV:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = _semente("comedouro", variacao)
+	var amostras := _novo(1.1)
+	for k: int in 4:
+		var t: float = 0.05 + float(k) \
+			* rng.randf_range(0.13, 0.24)
+		_ping(amostras, t,
+			rng.randf_range(2400.0, 3600.0),
+			rng.randf_range(0.012, 0.022), 110.0)
+	_somar_graos(amostras, 0.1, 0.7, 0.02, 10, rng)
+	return _finalizar(amostras)
+
+
+## Casinha do cachorro da varanda (casa 27, onda 28):
+## tigela de metal tilinta raro contra o piso + arrasto
+## curto de quem se ajeita la dentro, bem discreto.
+static func casinha_cachorro_varanda(
+		variacao: int = 0) -> AudioStreamWAV:
+	var var_n: int = clampi(variacao, 0, 2)
+	return _cacheado("casinha_cachorro_%d" % var_n,
+		func() -> AudioStreamWAV:
+			return _casinha_cachorro_varanda_impl(var_n))
+
+
+static func _casinha_cachorro_varanda_impl(
+		variacao: int) -> AudioStreamWAV:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = _semente("casinha_cachorro", variacao)
+	var amostras := _novo(1.0)
+	_somar_arrasto(amostras, 0.05, 0.45, 0.03, 0.22, rng)
+	_ping(amostras, rng.randf_range(0.3, 0.55),
+		rng.randf_range(1500.0, 2100.0), 0.02, 70.0)
+	_eco_sala(amostras, 0.03, 0.06)
+	return _finalizar(amostras)
+
+
+## Nicho com vela do corredor (casa 27, onda 28): chama
+## crepita baixinho — micro-estalos de ruido filtrado,
+## sem zumbido de lampada (vela nao zumbe).
+static func nicho_vela_corredor(
+		variacao: int = 0) -> AudioStreamWAV:
+	var var_n: int = clampi(variacao, 0, 2)
+	return _cacheado("nicho_vela_%d" % var_n,
+		func() -> AudioStreamWAV:
+			return _nicho_vela_corredor_impl(var_n))
+
+
+static func _nicho_vela_corredor_impl(
+		variacao: int) -> AudioStreamWAV:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = _semente("nicho_vela", variacao)
+	var amostras := _novo(1.2)
+	for k: int in 6:
+		_ruido_filtrado(amostras,
+			0.06 + float(k) * rng.randf_range(0.12, 0.2),
+			0.05, rng.randf_range(0.02, 0.04), 0.55,
+			28100 + variacao * 10 + k, 0.004)
+	_eco_sala(amostras, 0.025, 0.07)
+	return _finalizar(amostras)
+
+
+## Mobile de origami do quarto 3 (casa 27, onda 28):
+## passaros de papel girando na brisa — farfalho leve
+## de papel, mais seco/curto que as conchas da sala.
+static func mobile_origami_quarto(
+		variacao: int = 0) -> AudioStreamWAV:
+	var var_n: int = clampi(variacao, 0, 2)
+	return _cacheado("mobile_origami_%d" % var_n,
+		func() -> AudioStreamWAV:
+			return _mobile_origami_quarto_impl(var_n))
+
+
+static func _mobile_origami_quarto_impl(
+		variacao: int) -> AudioStreamWAV:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = _semente("mobile_origami", variacao)
+	var amostras := _novo(1.3)
+	for k: int in 3:
+		_somar_arrasto(amostras,
+			0.05 + float(k) * rng.randf_range(0.28, 0.4),
+			0.3, 0.028, 0.5, rng)
+	_eco_sala(amostras, 0.02, 0.06)
+	return _finalizar(amostras)
+
+
+## Piscina inflavel do quintal leste (casa 28, onda 29):
+## agua balanca contra o anel de vinil, sem splash de
+## mergulho (noite, piscina parada so respira).
+static func piscina_inflavel_quintal(
+		variacao: int = 0) -> AudioStreamWAV:
+	var var_n: int = clampi(variacao, 0, 2)
+	return _cacheado("piscina_inflavel_%d" % var_n,
+		func() -> AudioStreamWAV:
+			return _piscina_inflavel_quintal_impl(var_n))
+
+
+static func _piscina_inflavel_quintal_impl(
+		variacao: int) -> AudioStreamWAV:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = _semente("piscina_inflavel", variacao)
+	var amostras := _novo(1.4)
+	for k: int in 3:
+		_ruido_filtrado(amostras,
+			0.05 + float(k) * rng.randf_range(0.32, 0.45),
+			0.28, rng.randf_range(0.02, 0.035), 0.35,
+			29100 + variacao * 10 + k, 0.06)
+	_eco_sala(amostras, 0.03, 0.05)
+	return _finalizar(amostras)
+
+
+## Aquario da cozinha (casa 28, onda 29): filtro
+## borbulha baixinho na prateleira alta, bolhas curtas
+## subindo — sem zumbido de motor continuo.
+static func aquario_cozinha(
+		variacao: int = 0) -> AudioStreamWAV:
+	var var_n: int = clampi(variacao, 0, 2)
+	return _cacheado("aquario_%d" % var_n,
+		func() -> AudioStreamWAV:
+			return _aquario_cozinha_impl(var_n))
+
+
+static func _aquario_cozinha_impl(
+		variacao: int) -> AudioStreamWAV:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = _semente("aquario", variacao)
+	var amostras := _novo(1.2)
+	for k: int in 7:
+		_ping(amostras, 0.04 + float(k)
+			* rng.randf_range(0.11, 0.17),
+			rng.randf_range(700.0, 1300.0),
+			rng.randf_range(0.008, 0.016), 90.0)
+	_eco_sala(amostras, 0.02, 0.06)
+	return _finalizar(amostras)
+
+
+## Globo terrestre do estar superior (casa 28, onda 29):
+## eixo inclinado gira devagar — atrito seco curtinho
+## do suporte, sem clique de catraca.
+static func globo_estar_superior(
+		variacao: int = 0) -> AudioStreamWAV:
+	var var_n: int = clampi(variacao, 0, 2)
+	return _cacheado("globo_%d" % var_n,
+		func() -> AudioStreamWAV:
+			return _globo_estar_superior_impl(var_n))
+
+
+static func _globo_estar_superior_impl(
+		variacao: int) -> AudioStreamWAV:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = _semente("globo", variacao)
+	var amostras := _novo(1.1)
+	for k: int in 2:
+		_somar_arrasto(amostras,
+			0.06 + float(k) * rng.randf_range(0.4, 0.55),
+			0.32, 0.018, 0.6, rng)
+	_eco_sala(amostras, 0.02, 0.05)
+	return _finalizar(amostras)
+
+
+## Porta-chaves do hall (casa 28, onda 29): chaves
+## tilintam raro nos ganchos quando a casa respira,
+## metal curto contra o quadro de madeira.
+static func porta_chaves_hall(
+		variacao: int = 0) -> AudioStreamWAV:
+	var var_n: int = clampi(variacao, 0, 2)
+	return _cacheado("porta_chaves_%d" % var_n,
+		func() -> AudioStreamWAV:
+			return _porta_chaves_hall_impl(var_n))
+
+
+static func _porta_chaves_hall_impl(
+		variacao: int) -> AudioStreamWAV:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = _semente("porta_chaves", variacao)
+	var amostras := _novo(0.9)
+	for k: int in 3:
+		_ping(amostras, 0.05 + float(k)
+			* rng.randf_range(0.14, 0.24),
+			rng.randf_range(2600.0, 4200.0),
+			rng.randf_range(0.01, 0.02), 120.0)
+	_eco_sala(amostras, 0.025, 0.06)
+	return _finalizar(amostras)
+
+
+## Telescopio da sacada (casa 29, onda 30): tubo
+## varre o ceu devagar no tripe — atrito seco do
+## eixo, sem clique de trava.
+static func telescopio_sacada(
+		variacao: int = 0) -> AudioStreamWAV:
+	var var_n: int = clampi(variacao, 0, 2)
+	return _cacheado("telescopio_%d" % var_n,
+		func() -> AudioStreamWAV:
+			return _telescopio_sacada_impl(var_n))
+
+
+static func _telescopio_sacada_impl(
+		variacao: int) -> AudioStreamWAV:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = _semente("telescopio", variacao)
+	var amostras := _novo(1.2)
+	for k: int in 2:
+		_somar_arrasto(amostras,
+			0.06 + float(k) * rng.randf_range(0.45, 0.6),
+			0.34, 0.016, 0.55, rng)
+	_eco_sala(amostras, 0.03, 0.05)
+	return _finalizar(amostras)
+
+
+## Telefone fixo da cozinha (casa 29, onda 30):
+## toque curto e raro na parede sul — sino abafado,
+## ninguem atende de verdade na exploracao.
+static func telefone_fixo_cozinha(
+		variacao: int = 0) -> AudioStreamWAV:
+	var var_n: int = clampi(variacao, 0, 2)
+	return _cacheado("telefone_fixo_%d" % var_n,
+		func() -> AudioStreamWAV:
+			return _telefone_fixo_cozinha_impl(var_n))
+
+
+static func _telefone_fixo_cozinha_impl(
+		variacao: int) -> AudioStreamWAV:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = _semente("telefone_fixo", variacao)
+	var amostras := _novo(1.0)
+	for k: int in 4:
+		_ping(amostras, 0.05 + float(k) * 0.16,
+			rng.randf_range(1350.0, 1500.0),
+			rng.randf_range(0.012, 0.02), 70.0)
+	_eco_sala(amostras, 0.025, 0.06)
+	return _finalizar(amostras)
+
+
+## Cesta de basquete do quintal (casa 29, onda 30):
+## rede balanca no vento contra o aro, bola parada
+## no chao — sem quique de jogo.
+static func cesta_basquete_quintal(
+		variacao: int = 0) -> AudioStreamWAV:
+	var var_n: int = clampi(variacao, 0, 2)
+	return _cacheado("cesta_basquete_%d" % var_n,
+		func() -> AudioStreamWAV:
+			return _cesta_basquete_quintal_impl(var_n))
+
+
+static func _cesta_basquete_quintal_impl(
+		variacao: int) -> AudioStreamWAV:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = _semente("cesta_basquete", variacao)
+	var amostras := _novo(1.1)
+	for k: int in 3:
+		_somar_arrasto(amostras,
+			0.05 + float(k) * rng.randf_range(0.3, 0.42),
+			0.26, 0.02, 0.5, rng)
+		_ping(amostras, 0.12 + float(k)
+			* rng.randf_range(0.3, 0.42),
+			rng.randf_range(1900.0, 2600.0),
+			rng.randf_range(0.006, 0.012), 110.0)
+	_eco_sala(amostras, 0.03, 0.05)
+	return _finalizar(amostras)
+
+
+## Patins do hall (casa 29, onda 30): roda gira
+## curta no piso quando a casa respira, capacete
+## pendurado nao soa sozinho.
+static func patins_hall(
+		variacao: int = 0) -> AudioStreamWAV:
+	var var_n: int = clampi(variacao, 0, 2)
+	return _cacheado("patins_%d" % var_n,
+		func() -> AudioStreamWAV:
+			return _patins_hall_impl(var_n))
+
+
+static func _patins_hall_impl(
+		variacao: int) -> AudioStreamWAV:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = _semente("patins", variacao)
+	var amostras := _novo(0.9)
+	for k: int in 5:
+		_ping(amostras, 0.05 + float(k)
+			* rng.randf_range(0.1, 0.16),
+			rng.randf_range(900.0, 1400.0),
+			rng.randf_range(0.008, 0.015), 100.0)
+	_eco_sala(amostras, 0.02, 0.06)
+	return _finalizar(amostras)
+
+
+## Pipa do quintal leste (casa 30, onda 31): rabiola
+## de papel farfalha no vento, fio tenso ao fundo.
+static func pipa_quintal(
+		variacao: int = 0) -> AudioStreamWAV:
+	var var_n: int = clampi(variacao, 0, 2)
+	return _cacheado("pipa_%d" % var_n,
+		func() -> AudioStreamWAV:
+			return _pipa_quintal_impl(var_n))
+
+
+static func _pipa_quintal_impl(
+		variacao: int) -> AudioStreamWAV:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = _semente("pipa", variacao)
+	var amostras := _novo(1.1)
+	for k: int in 4:
+		_somar_arrasto(amostras,
+			0.05 + float(k) * rng.randf_range(0.2, 0.3),
+			0.2, 0.028, 0.65, rng)
+	_eco_sala(amostras, 0.03, 0.04)
+	return _finalizar(amostras)
+
+
+## Pebolim do estar superior (casa 30, onda 31): bola
+## rola curta e bate no varao, ninguem jogando.
+static func pebolim_estar_superior(
+		variacao: int = 0) -> AudioStreamWAV:
+	var var_n: int = clampi(variacao, 0, 2)
+	return _cacheado("pebolim_%d" % var_n,
+		func() -> AudioStreamWAV:
+			return _pebolim_estar_superior_impl(var_n))
+
+
+static func _pebolim_estar_superior_impl(
+		variacao: int) -> AudioStreamWAV:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = _semente("pebolim", variacao)
+	var amostras := _novo(0.9)
+	for k: int in 5:
+		_ping(amostras, 0.06 + float(k)
+			* rng.randf_range(0.11, 0.17),
+			rng.randf_range(700.0, 1050.0),
+			rng.randf_range(0.008, 0.014), 90.0)
+	_eco_sala(amostras, 0.025, 0.06)
+	return _finalizar(amostras)
+
+
+## Prancha de surf do quarto do Marley (casa 30, onda
+## 31): fibra range encostada na parede leste.
+static func prancha_surf_quarto(
+		variacao: int = 0) -> AudioStreamWAV:
+	var var_n: int = clampi(variacao, 0, 2)
+	return _cacheado("prancha_%d" % var_n,
+		func() -> AudioStreamWAV:
+			return _prancha_surf_quarto_impl(var_n))
+
+
+static func _prancha_surf_quarto_impl(
+		variacao: int) -> AudioStreamWAV:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = _semente("prancha", variacao)
+	var amostras := _novo(1.0)
+	for k: int in 2:
+		_somar_arrasto(amostras,
+			0.08 + float(k) * rng.randf_range(0.4, 0.55),
+			0.3, 0.014, 0.45, rng)
+		_ping(amostras, 0.14 + float(k)
+			* rng.randf_range(0.4, 0.55),
+			rng.randf_range(320.0, 460.0), 0.01, 55.0)
+	_eco_sala(amostras, 0.03, 0.05)
+	return _finalizar(amostras)
+
+
+## Compressor de ar da garagem (casa 30, onda 31):
+## motor liga curto pra manter pressao e desliga —
+## raro, nao vira loop de oficina.
+static func compressor_garagem(
+		variacao: int = 0) -> AudioStreamWAV:
+	var var_n: int = clampi(variacao, 0, 2)
+	return _cacheado("compressor_%d" % var_n,
+		func() -> AudioStreamWAV:
+			return _compressor_garagem_impl(var_n))
+
+
+static func _compressor_garagem_impl(
+		variacao: int) -> AudioStreamWAV:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = _semente("compressor", variacao)
+	var amostras := _novo(1.3)
+	for k: int in 6:
+		_ping(amostras, 0.05 + float(k) * 0.16,
+			rng.randf_range(110.0, 140.0),
+			rng.randf_range(0.02, 0.03), 30.0)
+	_somar_arrasto(amostras, 0.05, 0.95, 0.01, 0.35, rng)
+	_eco_sala(amostras, 0.04, 0.07)
+	return _finalizar(amostras)
+
+
+static var leituras_evitadas35: int = 0
+
+
 static func inspecao_som(acao: String, material: String = "papel",
 		variacao: int = 0) -> AudioStreamWAV:
-	var acao_n: String = acao if acao in ["pegar", "girar",
-		"devolver"] else "pegar"
-	var material_n: String = material.to_lower() \
-		if material.to_lower() in _MATERIAIS_INSPECAO else "papel"
+	# Onda 35: acao por match (o Array de membership
+	# alocava a cada som de contato) e material com um
+	# to_lower so (eram dois por chamada).
+	leituras_evitadas35 += 1
+	var acao_n: String = "pegar"
+	match acao:
+		"pegar", "girar", "devolver":
+			acao_n = acao
+	var material_minusculo: String = material.to_lower()
+	var material_n: String = material_minusculo \
+		if material_minusculo in _MATERIAIS_INSPECAO \
+		else "papel"
 	var var_n: int = clampi(variacao, 0, 2)
 	var chave: String = "inspecao_%s_%s_%d" % [acao_n, material_n, var_n]
 	return _cacheado(chave, func() -> AudioStreamWAV:

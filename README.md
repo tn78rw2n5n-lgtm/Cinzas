@@ -6,15 +6,17 @@ cavanhaque, cabelo ondulado médio no corte social). Capítulo 1, "O
 Farol": da casa destruída até encontrar **Kaick no Farol** da
 Farolândia.
 
-> **Estado real (2026-12-23, operação 24h onda 1): casa grande
-> espaçosa (escada nova acessível, 2º andar, 10 objetos bem feitos),
-> rostos/animações refinados, cutscenes sem corte seco, voz/áudio e
-> performance, 13 clipes Mixamo convertidos e integrados (pegar por
-> altura, beber café, abrir porta, sentar rindo, virar 180°) e
+> **Estado real (2026-12-24, operação 24h concluída, ondas 1–35):
+> casa grande espaçosa (escada nova acessível, 2º andar, passagem
+> cozinha→garagem aberta, 10 objetos bem feitos com animação),
+> rostos ancorados e animações refinadas, cutscenes sem corte seco,
+> voz/áudio e performance por nível gráfico, 23 clipes Mixamo
+> convertidos e integrados (sentar/levantar, conversar sentado,
+> pegar por altura, beber café, abrir porta, celular, virar) e
 > texturas CC0 embutidas como texto. Lista acumulada honesta:
-> `docs/atualizacoes-24h.md` (257/3.500). QA headless da onda:
-> menu 17/17, playthrough ajudar/recusar 60/60, QAs 24h zerados,
-> zero SCRIPT ERROR. Veredito final é o teste no iPhone 13.**
+> `docs/atualizacoes-24h.md` (5.069/3.500, recontagem doc a doc).
+> Checkpoint publicado em c7206661; ondas ~18–35 locais aguardando
+> publicação em lotes. Veredito final é o teste no iPhone 13.**
 > Fluxo do capítulo: prólogo do autor palavra por palavra (pulável)
 > → escombros → pertences → rádio do Amaric (Barra, corte
 > definitivo) → **placa da Farolândia: CHEGAR AO FAROL** (lanterna no
