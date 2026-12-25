@@ -39,7 +39,7 @@ Quando o polo degenerar, um eixo alternativo é projetado no plano perpendicular
 
 A camada é aplicada depois da locomoção procedural. O deslocamento da raiz é substituível: a posição-base do quadril é preservada e o offset do quadro anterior é retirado antes de aplicar o novo. Se a animação procedural tiver atualizado a posição-base entre os ticks, essa nova base é mantida.
 
-Ao trocar diretamente de uma ação para outra, o reprodutor mantém a amostra anterior e interpola as rotações e o deslocamento do quadril até o novo clipe. Isso evita saltos instantâneos entre ações. Reconfigurar o esqueleto limpa o estado de reprodução, a transição e o offset anterior. Deltas não finitos ou não positivos são ignorados.
+Ao trocar diretamente de uma ação para outra, o reprodutor mantém a amostra anterior e interpola as rotações e o deslocamento do quadril até o novo clipe. Canais presentes apenas na ação anterior retornam gradualmente à pose-base; canais comuns interpolam entre as duas ações. Isso evita saltos instantâneos e membros presos em uma pose antiga quando os clipes têm conjuntos diferentes de ossos. Reconfigurar o esqueleto limpa o estado de reprodução, a transição e o offset anterior. Deltas não finitos ou não positivos são ignorados.
 
 O validador dos clipes exige duração positiva, quadros bem formados, fases ordenadas cobrindo de 0 a 1, canais consistentes entre amostras, ao menos um canal reconhecido pelo mapa do rig, valores finitos e deslocamento de raiz dentro do envelope permitido.
 
