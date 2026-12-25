@@ -39,6 +39,9 @@ var _has_root_application := false
 func setup(target: Skeleton3D) -> void:
     skeleton = target
     _bone_indices.clear()
+    _last_root_offset = Vector3.ZERO
+    _last_root_base = Vector3.ZERO
+    _has_root_application = false
     if skeleton == null or skeleton.get_bone_count() == 0:
         push_error("Mixamo: esqueleto ausente ou sem ossos.")
         return
