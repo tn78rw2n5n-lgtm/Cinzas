@@ -15,6 +15,7 @@ var page = []
 var duration = 0.
 var calls = 0.
 var initialized := false
+var initialization_failed := false
 var _page_index := -1
 var _chat_index := -1
 var _last_scene_time := -INF
@@ -36,8 +37,15 @@ func _ready():
     await get_tree().process_frame
     await get_tree().process_frame
     await get_tree().process_frame
-    await get_tree().process_frame
-    await get_tree().process_frame
+    var cast_wait_frames := 0
+    while get_parent().get_node_or_null("Elenco") == null and cast_wait_frames < 900:
+        await get_tree().process_frame
+        cast_wait_frames += 1
+    if get_parent().get_node_or_null("Elenco") == null:
+        push_error("Cutscene: elenco não foi carregado.")
+        initialization_failed = true
+        initialized = true
+        return
     m = Rig.new("Marley")
     base.add_child(m.actor)
     await get_tree().process_frame
