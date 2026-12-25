@@ -163,6 +163,8 @@ func act():
     elif nearby()=="Pegar o celular no sofá": leave()
     elif nearby()=="Examinar o farol":
         ui.detail = 4.
+        # O farol e uma miniatura: Marley se abaixa para examiná-lo.
+        player.play_mixamo("pegar_objeto_mixamo", 0.22)
 
 func leave():
     phase = CELULAR
