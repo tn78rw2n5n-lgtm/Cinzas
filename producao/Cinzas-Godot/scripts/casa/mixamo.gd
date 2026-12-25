@@ -76,7 +76,10 @@ func _load_library() -> void:
     if file == null:
         push_warning("Nao foi possivel abrir a biblioteca Mixamo.")
         return
-    var parsed = JSON.parse_string(file.get_as_text())
+    var source_text: String = file.get_as_text()
+    file.close()
+    var parsed = JSON.parse_string(source_text)
+    source_text = ""
     if typeof(parsed) != TYPE_DICTIONARY or not parsed.has("clipes") or typeof(parsed["clipes"]) != TYPE_DICTIONARY:
         push_warning("Formato invalido em animacoes_mixamo.json.")
         return
