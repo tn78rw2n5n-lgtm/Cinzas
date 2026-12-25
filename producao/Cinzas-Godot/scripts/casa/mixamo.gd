@@ -313,7 +313,9 @@ func _sample_clip(clip: Dictionary, clip_time: float) -> Array:
         var qa: Quaternion = pose_a[key]
         var qb: Quaternion = pose_b.get(key, qa)
         sampled_pose[key] = qa.slerp(qb, amount).normalized()
-    var sampled_root: Vector3 = (a[2] as Vector3).lerp(b[2] as Vector3, amount)
+    var root_a: Vector3 = a[2]
+    var root_b: Vector3 = b[2]
+    var sampled_root := root_a.lerp(root_b, amount)
     return [sampled_pose, sampled_root]
 
 ## Substitui o deslocamento aplicado no tick anterior em vez de acumulá-lo.
