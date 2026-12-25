@@ -1,0 +1,44 @@
+# Otimização de carregamento e cutscenes — Cinzas
+
+Alvo mantido: Godot 4.3, renderer Mobile, iPhone 13, orientação horizontal e viewport 1280×720. A meta é reduzir trabalho repetido e picos de CPU sem remover cômodos, personagens, animações, iluminação ou composição cinematográfica.
+
+## Carregamento
+
+- A cena principal agora contém apenas o controlador, o ambiente, Marley, câmera, áudio e interface. As cenas pesadas `interior.scn` e `elenco.scn` deixaram de ser instanciadas automaticamente junto com a cena raiz.
+- O controlador apresenta o véu `Carregando…` antes de solicitar `interior.scn` e `elenco.scn` por `ResourceLoader.load_threaded_request`. Os recursos são anexados em etapas e o jogo só libera o menu de abertura quando casa, personagem e elenco terminam a preparação.
+- A preparação procedural do ambiente, a validação/instanciação do Marley e os rigs da cutscene são escalonados por frames.
+- O carregador valida os recursos, metadados de câmera/diálogo e rigs. Falhas exibem uma mensagem em vez de deixar a tela de carregamento presa indefinidamente.
+- A entrada do jogador fica bloqueada enquanto o véu está ativo.
+- A limpeza de decoração só examina as duas malhas que realmente podem conter os adornos removidos. A malha substituta só é reconstruída quando alguma superfície precisa sair.
+- A validação de pesos de skin no runtime examina até 256 vértices distribuídos por superfície. A validação headless continua exaustiva, percorrendo todos os vértices e influências.
+- Os streams procedurais dos passos são gerados uma vez e reutilizados entre instâncias.
+
+Observação: a leitura/parse dos PackedScenes ocorre em background; a chamada final de `instantiate()` e a inserção na árvore continuam na thread principal. O perfilador separa o tempo de carregamento do recurso, instanciação da cena raiz e preparação escalonada para revelar o custo que ainda restar.
+
+## Cutscenes
+
+- Os takes de câmera e as poses importadas são amostrados a 12 Hz. O `AnimationPlayer.seek()` só é executado quando a amostra muda, não repetidamente nos frames intermediários.
+- Na cutscene do sofá, a câmera já é conduzida por `sala.intro()`; o diretor não aplica antes outra transformação que seria imediatamente sobrescrita.
+- O foco cinematográfico só recebe a alteração quando cruza o ponto previsto.
+- O diretor avança pelo roteiro com um cursor temporal, em vez de percorrer todas as falas em todos os frames.
+- A encenação do celular usa cursores para a fala ativa e as mensagens. As mensagens só são reconstruídas quando a contagem muda.
+- A interface redesenha por mudança real de diálogo/estado; animações de véu e detalhe são limitadas a 30 atualizações por segundo, sem perder a atualização do texto quando uma fala muda.
+- A sala só atualiza a visibilidade dos grupos quando o jogador cruza o limite entre cômodos; a reverberação é suavizada em passos de 80 ms, em vez de escrever parâmetros de áudio a cada frame.
+
+## Medição
+
+Execute dentro de `producao/Cinzas-Godot`:
+
+```sh
+godot --headless --path . --script res://docs/testar_casa.gd
+godot --headless --path . --script res://docs/perfilar_casa.gd
+```
+
+O perfilador registra:
+- tempo de leitura do recurso principal;
+- tempo de instanciação da cena raiz;
+- tempo e número de frames da preparação escalonada;
+- média, P95 e máximo de frame time em exploração, cutscene do sofá, jantar e cena do celular;
+- memória estática, quantidade de objetos, objetos renderizados e primitivas.
+
+Os testes de continuidade verificam também que duas chamadas do diretor dentro da mesma amostra não repetem o seek nem reescrevem a câmera. Não há números de FPS declarados nesta documentação: a medição real no iPhone 13 ainda precisa ser executada. Headless confirma lógica e regressões, não desempenho térmico/GPU nem qualidade visual renderizada.
