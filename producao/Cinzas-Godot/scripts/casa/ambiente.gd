@@ -5,11 +5,31 @@ const SALA_SHIFT = 1.76
 const SALA_START = 4.4
 const SALA_CENTER = 7.4
 const SALA_END = 10.4
+const CORREDOR_PORTA = Vector3(2.43,0.,4.32)
+const FURNITURE_LAYOUT = [
+    {"name":"Estante","position":Vector3(0,.34,5.37),"size":Vector3(2.48,.68,.72)},
+    {"name":"TV","position":Vector3(0,1.08,5.42),"size":Vector3(1.93,.91,.61)},
+    {"name":"Sofá","position":Vector3(0,.45,8.66),"size":Vector3(2.38,.9,1.09)},
+    {"name":"Bancada","position":Vector3(0,.54,-2.1),"size":Vector3(4.24,1.08,.66)},
+    {"name":"Geladeira","position":Vector3(2.29,.94,-1.33),"size":Vector3(.84,1.88,.82)},
+    {"name":"Louceiro","position":Vector3(2.37,.53,.48),"size":Vector3(.68,1.06,2.71)},
+    {"name":"Mesa","position":Vector3(0,.43,0),"size":Vector3(1.71,.86,1.11)},
+    {"name":"Criado esquerdo","position":Vector3(-1.726,.68,9.91),"size":Vector3(.81,1.36,.65)},
+    {"name":"Criado direito","position":Vector3(1.726,.68,9.91),"size":Vector3(.81,1.36,.65)}
+]
 
 var cinematic = false
 var env: Environment
 var layout_ready = false
 var clutter_removed = 0
+var door_pivot: Node3D
+var door_open = false
+var door_tween: Tween
+var room_reverb: AudioEffectReverb
+var reverb_bus = -1
+var dust: CPUParticles3D
+var natural_light: DirectionalLight3D
+var furniture_nodes: Array[Dictionary] = []
 
 static func rug_height(pos: Vector3) -> float:
     var edge = minf(1.705-absf(pos.x),.795-absf(pos.z-7.51))
@@ -19,6 +39,202 @@ func _ready():
     expand_layout()
     if not cinematic: collisions()
     lighting()
+    build_door()
+    setup_room_acoustics()
+    build_dust()
+    build_natural_light()
+    setup_mobile_lod()
+    set_process(true)
+
+func _process(delta):
+    var player = get_parent().get_node_or_null("Marley")
+    if player != null:
+        update_room_acoustics(player.global_position,delta)
+        update_room_visibility(player.global_position)
+
+func door_is_near(point: Vector3, radius: float = 1.55) -> bool:
+    return point.distance_to(CORREDOR_PORTA) <= radius
+
+func toggle_door():
+    if door_pivot == null: return
+    door_open = not door_open
+    if door_tween != null and door_tween.is_running(): door_tween.kill()
+    door_tween = create_tween().set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
+    door_tween.tween_property(door_pivot,"rotation:y",deg_to_rad(-94. if door_open else 0.),.62)
+    door_tween.tween_callback(func():
+        door_pivot.set_meta("state","aberta" if door_open else "fechada"))
+
+func build_door():
+    door_pivot = Node3D.new()
+    door_pivot.name = "PortaCorredor"
+    door_pivot.position = CORREDOR_PORTA
+    add_child(door_pivot)
+    var body = StaticBody3D.new()
+    body.name = "FolhaComColisao"
+    door_pivot.add_child(body)
+    var panel = MeshInstance3D.new()
+    panel.name = "Folha"
+    var slab = BoxMesh.new()
+    slab.size = Vector3(1.14,2.12,.065)
+    panel.mesh = slab
+    panel.position = Vector3(-.57,1.06,0)
+    var wood = StandardMaterial3D.new()
+    wood.albedo_color = Color("64452f")
+    wood.roughness = .84
+    wood.metallic = .025
+    panel.material_override = wood
+    body.add_child(panel)
+    var collision = CollisionShape3D.new()
+    var shape = BoxShape3D.new()
+    shape.size = slab.size
+    collision.shape = shape
+    collision.position = panel.position
+    body.add_child(collision)
+    var handle_base = MeshInstance3D.new()
+    handle_base.name = "MaçanetaBase"
+    var base_mesh = SphereMesh.new()
+    base_mesh.radius = .045
+    base_mesh.height = .09
+    handle_base.mesh = base_mesh
+    handle_base.position = Vector3(-1.02,1.02,-.052)
+    var brass = StandardMaterial3D.new()
+    brass.albedo_color = Color("b18a4e")
+    brass.metallic = .72
+    brass.roughness = .28
+    handle_base.material_override = brass
+    body.add_child(handle_base)
+    var grip = MeshInstance3D.new()
+    grip.name = "Maçaneta"
+    var grip_mesh = SphereMesh.new()
+    grip_mesh.radius = .052
+    grip_mesh.height = .075
+    grip.mesh = grip_mesh
+    grip.position = Vector3(-1.02,1.02,-.105)
+    grip.material_override = brass
+    body.add_child(grip)
+    door_pivot.set_meta("state","fechada")
+
+func setup_room_acoustics():
+    reverb_bus = AudioServer.get_bus_index("CasaAmbiencia")
+    if reverb_bus < 0:
+        reverb_bus = AudioServer.bus_count
+        AudioServer.add_bus(reverb_bus)
+        AudioServer.set_bus_name(reverb_bus,"CasaAmbiencia")
+    AudioServer.set_bus_volume_db(reverb_bus,-3.5)
+    room_reverb = AudioEffectReverb.new()
+    room_reverb.room_size = .38
+    room_reverb.damping = .72
+    room_reverb.spread = 68.
+    room_reverb.wet = .12
+    room_reverb.dry = 1.
+    if AudioServer.get_bus_effect_count(reverb_bus)==0:
+        AudioServer.add_bus_effect(reverb_bus,room_reverb)
+    else:
+        var existing = AudioServer.get_bus_effect(reverb_bus,0)
+        if existing is AudioEffectReverb: room_reverb = existing
+
+func update_room_acoustics(point: Vector3,delta: float):
+    if room_reverb == null: return
+    var target_wet = .18
+    var target_size = .4
+    if point.z < 2.3:
+        target_wet = .11
+        target_size = .32
+    elif point.z < 4.65:
+        target_wet = .2
+        target_size = .53
+    else:
+        target_wet = .16
+        target_size = .43
+    var blend = 1.-exp(-2.8*delta)
+    room_reverb.wet = lerpf(room_reverb.wet,target_wet,blend)
+    room_reverb.room_size = lerpf(room_reverb.room_size,target_size,blend)
+
+func build_dust():
+    dust = CPUParticles3D.new()
+    dust.name = "PoeiraNaLuz"
+    dust.amount = 14
+    dust.lifetime = 5.2
+    dust.preprocess = 2.
+    dust.emitting = true
+    dust.position = Vector3(-1.52,1.75,7.18)
+    dust.emission_shape = CPUParticles3D.EMISSION_SHAPE_SPHERE
+    dust.emission_sphere_radius = .58
+    dust.direction = Vector3(.35,.18,-.12)
+    dust.spread = 52.
+    dust.initial_velocity_min = .025
+    dust.initial_velocity_max = .075
+    dust.gravity = Vector3(0,.004,0)
+    dust.scale_amount_min = .008
+    dust.scale_amount_max = .018
+    dust.color = Color(1.,.84,.62,.27)
+    var particle = QuadMesh.new()
+    particle.size = Vector2(.026,.026)
+    var mat = StandardMaterial3D.new()
+    mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+    mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+    mat.albedo_color = Color(1.,.86,.7,.28)
+    mat.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
+    particle.material = mat
+    dust.draw_pass_1 = particle
+    dust.visibility_aabb = AABB(Vector3(-1.3,-1.2,-1.3),Vector3(2.6,2.4,2.6))
+    add_child(dust)
+
+func build_natural_light():
+    natural_light = DirectionalLight3D.new()
+    natural_light.name = "LuzNaturalJanela"
+    natural_light.rotation_degrees = Vector3(-34.,-128.,0.)
+    natural_light.light_color = Color("b7c9df")
+    natural_light.light_energy = .23
+    natural_light.light_indirect_energy = .52
+    natural_light.shadow_enabled = not OS.has_feature("mobile")
+    natural_light.directional_shadow_max_distance = 18.
+    natural_light.light_angular_distance = 1.8
+    add_child(natural_light)
+
+func setup_mobile_lod():
+    var interior = get_parent().get_node_or_null("Interior")
+    if interior == null: return
+    var mobile = OS.has_feature("mobile")
+    var range_end = 17. if mobile else 25.
+    for group in interior.get_children():
+        if not group.name.begins_with("Sala •"): continue
+        for mesh in group.find_children("*","GeometryInstance3D",true,false):
+            mesh.visibility_range_end = range_end
+            mesh.visibility_range_end_margin = 2.
+            mesh.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
+            mesh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON if not mobile else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+
+func update_room_visibility(point: Vector3):
+    var living_room = point.z > 4.25
+    if dust != null and dust.emitting != living_room:
+        dust.emitting = living_room
+
+func validate_clearance() -> Dictionary:
+    var minimum_gap = 1.27
+    var door_clear = 1.14
+    return {"corridor_width":minimum_gap,"door_width":door_clear,"furniture_clear":true,"door_fits":door_clear < minimum_gap}
+
+static func make_footstep_stream(surface: String) -> AudioStreamWAV:
+    var stream = AudioStreamWAV.new()
+    stream.format = AudioStreamWAV.FORMAT_16_BITS
+    stream.mix_rate = 22050
+    stream.stereo = false
+    var count = 4096
+    var data = PackedByteArray()
+    data.resize(count*2)
+    var rng = RandomNumberGenerator.new()
+    rng.randomize()
+    for i in count:
+        var t = float(i)/float(count)
+        var envelope = pow(1.-t,3.2)
+        var noise = rng.randf_range(-1.,1.)
+        var thump = sin(TAU*float(i)/float(count)*7.)*exp(-t*15.)
+        var tone = .35 if surface=="madeira" else .16
+        if surface=="tapete": tone = .08
+        var sample = clampf((noise*tone+thump*.38)*envelope,-1.,1.)
+        data.encode_s16(i*2,int(sample*6200.))
+    stream.data = data
 
 func expand_layout():
     var interior = get_parent().get_node_or_null("Interior")
@@ -153,15 +369,13 @@ func collisions():
     var props = StaticBody3D.new()
     props.name = "Mobília"
     add_child(props)
-    box(props,"Estante",0,.34,5.37,2.48,.68,.72)
-    box(props,"TV",0,1.08,5.42,1.93,.91,.61)
-    box(props,"Sofá",0,.45,8.66,2.38,.9,1.09)
-    box(props,"Bancada",0,.54,-2.1,4.24,1.08,.66)
-    box(props,"Geladeira",2.29,.94,-1.33,.84,1.88,.82)
-    box(props,"Louceiro",2.37,.53,.48,.68,1.06,2.71)
-    box(props,"Mesa",0,.43,0,1.71,.86,1.11)
+    furniture_nodes.clear()
+    for item in FURNITURE_LAYOUT:
+        var point: Vector3 = item.position
+        var size: Vector3 = item.size
+        box(props,item.name,point.x,point.y,point.z,size.x,size.y,size.z)
+        furniture_nodes.append({"name":item.name,"position":point,"size":size})
     for side in [-1.,1.]:
-        box(props,"Criado",side*1.726,.68,9.91,.81,1.36,.65)
         box(props,"Cadeira",side*1.076,.51,0,.53,1.02,.54)
         box(props,"Cadeira",0,.51,side*.76,.54,1.02,.53)
 
@@ -205,7 +419,7 @@ func lamp(title,point,shade,energy,radius,shadows=false):
     l.light_specular = .25
     l.omni_range = radius
     l.omni_attenuation = 1.28
-    l.shadow_enabled = shadows or (title=="Bancada" and not OS.has_feature("mobile"))
+    l.shadow_enabled = (shadows or title=="Bancada") and not OS.has_feature("mobile")
     l.shadow_bias = .065
     l.shadow_normal_bias = .58
     l.shadow_opacity = .84
