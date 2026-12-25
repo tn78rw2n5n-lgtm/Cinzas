@@ -70,6 +70,29 @@ func run() -> void:
         check(is_equal_approx(float(sampled_pair[0][0]), float(reference_frames[expected_left][0]))
             and is_equal_approx(float(sampled_pair[1][0]), float(reference_frames[expected_right][0])),
             "busca binária preserva o par temporal em fase " + str(phase))
+    var raw_reference: Dictionary = animation_layer.clips[clips[0]]
+    var compiled_reference: Dictionary = animation_layer.compiled_clips[clips[0]]
+    check(compiled_reference["quadros"].size() == raw_reference["quadros"].size(),
+        "compilacao preserva todos os quadros do clipe")
+    var compiled_frame: Array = compiled_reference["quadros"][0]
+    check(compiled_frame[1] is Dictionary and compiled_frame[2] is Vector3,
+        "quadros compilados armazenam quaternions e raiz vetorial")
+    for phase in [0.0, 0.13, 0.37, 0.61, 0.88, 1.0]:
+        var compiled_sample: Array = animation_layer._sample_clip(
+            compiled_reference, phase * float(compiled_reference["dur"]))
+        var raw_pair: Array = animation_layer._find_frames(raw_reference["quadros"], phase)
+        var raw_a: Array = raw_pair[0]
+        var raw_b: Array = raw_pair[1]
+        var raw_amount: float = raw_pair[2]
+        var checked_bone: String = raw_a[1].keys()[0]
+        var angles_a: Array = raw_a[1][checked_bone]
+        var angles_b: Array = raw_b[1].get(checked_bone, angles_a)
+        var expected_rotation := Quaternion.from_euler(
+            Vector3(angles_a[0], angles_a[1], angles_a[2])).slerp(
+            Quaternion.from_euler(Vector3(angles_b[0], angles_b[1], angles_b[2])), raw_amount).normalized()
+        var actual_rotation: Quaternion = compiled_sample[0][checked_bone]
+        check(absf(expected_rotation.dot(actual_rotation)) > 0.99999,
+            "quaternion precompilado preserva a pose em fase " + str(phase))
     var reference_clip: Dictionary = animation_layer.clips[clips[0]].duplicate(true)
     var bad_phase: Dictionary = reference_clip.duplicate(true)
     bad_phase["quadros"][0][0] = 0.1
