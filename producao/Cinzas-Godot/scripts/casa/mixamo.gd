@@ -25,6 +25,8 @@ var skeleton: Skeleton3D
 var suffix := ""
 var clips: Dictionary = {}
 var compiled_clips: Dictionary = {}
+var _source_clip_count := 0
+var _released_source_clip_count := 0
 var active_clip: Dictionary = {}
 var active_name := ""
 var elapsed := 0.0
@@ -79,8 +81,11 @@ func _load_library() -> void:
         push_warning("Formato invalido em animacoes_mixamo.json.")
         return
     var processed_clips := 0
-    for key in parsed["clipes"]:
-        var clip = parsed["clipes"][key]
+    var clip_keys: Array = parsed["clipes"].keys()
+    _source_clip_count = clip_keys.size()
+    _released_source_clip_count = 0
+    for key in clip_keys:
+        var clip: Variant = parsed["clipes"][key]
         if _valid_clip(clip):
             # Mantém apenas metadados leves no catálogo. Os quadros Euler
             # originais deixam de ocupar memória depois da compilação.
@@ -92,6 +97,12 @@ func _load_library() -> void:
             compiled_clips[key] = _compile_clip(clip)
         else:
             push_warning("Clipe Mixamo ignorado por metadados/quadros invalidos: " + str(key))
+        # O JSON completo pode conter dezenas de milhares de amostras.
+        # Remove cada fonte assim que ela vira dados compilados para não
+        # manter a biblioteca bruta inteira viva durante os yields.
+        parsed["clipes"].erase(key)
+        clip = null
+        _released_source_clip_count += 1
         processed_clips += 1
         # Validação e conversão de cada clipe podem percorrer centenas de
         # amostras. Ceder entre clipes mantém a tela de carregamento responsiva.
