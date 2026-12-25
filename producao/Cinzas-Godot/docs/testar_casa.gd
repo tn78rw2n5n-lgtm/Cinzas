@@ -123,7 +123,8 @@ func run():
     c.audio.stop()
     c.video.stop()
     await create_timer(.28).timeout
-    c.free()
+    c.queue_free()
+    await process_frame
     await create_timer(.3).timeout
     print("Fim do percurso. Falhas ",errors)
     quit(errors)
