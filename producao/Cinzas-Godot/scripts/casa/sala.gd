@@ -30,6 +30,9 @@ func _ready():
     # A cutscene começa depois do plantão. Distribui a instanciação dos
     # dois rigs por frames para não bloquear a primeira imagem da casa.
     await get_tree().process_frame
+    await get_tree().process_frame
+    await get_tree().process_frame
+    await get_tree().process_frame
     m = Rig.new("Marley")
     base.add_child(m.actor)
     await get_tree().process_frame
