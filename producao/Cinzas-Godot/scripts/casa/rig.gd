@@ -73,8 +73,13 @@ func world(key: String) -> Transform3D:
         push_error("Rig: osso inexistente ao consultar pose: " + key)
         return Transform3D.IDENTITY
     return sk.transform * sk.get_bone_global_pose(id)
+## Posição em espaço local do ator, usada pelo solver e pelos ciclos.
 func at(key: String) -> Vector3:
     return world(key).origin
+
+## Posição no espaço do pai do ator, para objetos irmãos como o celular.
+func at_parent(key: String) -> Vector3:
+    return actor.transform * at(key)
 func parent(key: String) -> Transform3D:
     var id: int = bone(key)
     if id < 0:
