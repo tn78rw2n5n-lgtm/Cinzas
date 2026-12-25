@@ -22,6 +22,7 @@ const BONE_MAP := {
 }
 
 var skeleton: Skeleton3D
+var suffix := ""
 var clips: Dictionary = {}
 var active_clip: Dictionary = {}
 var active_name := ""
@@ -34,9 +35,10 @@ var _bone_indices: Dictionary = {}
 
 func setup(target: Skeleton3D) -> void:
 	skeleton = target
+	suffix = skeleton.get_bone_name(0).trim_prefix("Root")
 	_bone_indices.clear()
 	for key in BONE_MAP:
-		_bone_indices[key] = skeleton.find_bone(BONE_MAP[key])
+		_bone_indices[key] = skeleton.find_bone(BONE_MAP[key] + suffix)
 	_load_library()
 
 func _load_library() -> void:
@@ -78,7 +80,7 @@ func available_clips() -> PackedStringArray:
 	result.sort()
 	return result
 
-func _process(delta: float) -> void:
+func advance(delta: float) -> void:
 	if skeleton == null or active_clip.is_empty():
 		return
 	weight = move_toward(weight, target_weight, delta / blend_seconds)
