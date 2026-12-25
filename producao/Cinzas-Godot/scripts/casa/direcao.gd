@@ -339,7 +339,7 @@ func leave():
     ui.fade(.38)
     clock = 0.
     if (not audio.playing or audio.stream != audio_noite) and DisplayServer.get_name()!="headless":
-        audio.stream = preload("res://assets/casa/noite.ogg")
+        audio.stream = audio_noite
         audio.stream.loop = true
         audio.volume_db = -17.
         audio.play()
