@@ -118,13 +118,14 @@ func build_door():
     door_pivot.set_meta("state","aberta")
 
 func setup_room_acoustics():
+    room_reverb = AudioEffectReverb.new()
+    if DisplayServer.get_name()=="headless": return
     reverb_bus = AudioServer.get_bus_index("CasaAmbiencia")
     if reverb_bus < 0:
         reverb_bus = AudioServer.bus_count
         AudioServer.add_bus(reverb_bus)
         AudioServer.set_bus_name(reverb_bus,"CasaAmbiencia")
     AudioServer.set_bus_volume_db(reverb_bus,-3.5)
-    room_reverb = AudioEffectReverb.new()
     room_reverb.room_size = .38
     room_reverb.damping = .72
     room_reverb.spread = 68.
@@ -137,7 +138,7 @@ func setup_room_acoustics():
         if existing is AudioEffectReverb: room_reverb = existing
 
 func update_room_acoustics(point: Vector3,delta: float):
-    if room_reverb == null: return
+    if room_reverb == null or DisplayServer.get_name()=="headless": return
     var target_wet = .18
     var target_size = .4
     if point.z < 2.3:
@@ -159,7 +160,7 @@ func build_dust():
     dust.amount = 14
     dust.lifetime = 5.2
     dust.preprocess = 2.
-    dust.emitting = true
+    dust.emitting = DisplayServer.get_name()!="headless"
     dust.position = Vector3(-1.52,1.75,7.18)
     dust.emission_shape = CPUParticles3D.EMISSION_SHAPE_SPHERE
     dust.emission_sphere_radius = .58
