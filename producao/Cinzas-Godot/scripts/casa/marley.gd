@@ -26,8 +26,15 @@ var footstep_player: AudioStreamPlayer3D
 var footstep_streams: Dictionary = {}
 var step_distance = 0.
 var step_index = 0
+var initialized := false
 
 func _ready():
+    set_physics_process(false)
+    # A instância do rig e a auditoria de skin são adiadas até a tela
+    # de carregamento estar visível.
+    await get_tree().process_frame
+    await get_tree().process_frame
+    await get_tree().process_frame
     rig = Rig.new("Marley")
     add_child(rig.actor)
     if not rig.valid:
@@ -85,6 +92,7 @@ func _ready():
         add_child(footstep_player)
     for surface in ["madeira","ceramica","tapete"]:
         footstep_streams[surface] = House.make_footstep_stream(surface)
+    initialized = true
     set_physics_process(false)
 
 func start(pos,ang):
