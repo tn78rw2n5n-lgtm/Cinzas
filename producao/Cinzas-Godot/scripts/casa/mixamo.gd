@@ -31,6 +31,10 @@ var weight := 0.0
 var target_weight := 0.0
 var blend_seconds := 0.18
 var hold_last := false
+var previous_clip: Dictionary = {}
+var previous_elapsed := 0.0
+var transition_elapsed := 0.0
+var transition_duration := 0.18
 var _bone_indices: Dictionary = {}
 var _last_root_offset := Vector3.ZERO
 var _last_root_base := Vector3.ZERO
@@ -39,6 +43,9 @@ var _has_root_application := false
 func setup(target: Skeleton3D) -> void:
     skeleton = target
     _bone_indices.clear()
+    previous_clip.clear()
+    previous_elapsed = 0.0
+    transition_elapsed = 0.0
     _last_root_offset = Vector3.ZERO
     _last_root_base = Vector3.ZERO
     _has_root_application = false
@@ -129,6 +136,14 @@ func play_clip(clip_name: String, blend: float = 0.18) -> bool:
     if not clips.has(clip_name):
         push_warning("Clipe Mixamo inexistente ou invalido: " + clip_name)
         return false
+    if not active_clip.is_empty() and weight > 0.001:
+        previous_clip = active_clip
+        previous_elapsed = elapsed
+        transition_elapsed = 0.0
+        transition_duration = maxf(0.01, blend)
+    else:
+        previous_clip.clear()
+        transition_elapsed = transition_duration
     active_clip = clips[clip_name]
     active_name = clip_name
     elapsed = 0.0
@@ -186,32 +201,71 @@ func advance(delta: float) -> void:
         weight = 0.0
         return
 
-    var frames: Array = active_clip["quadros"]
-    var phase := clampf(elapsed / duration, 0.0, 1.0)
-    var pair := _find_frames(frames, phase)
-    var a: Array = pair[0]
-    var b: Array = pair[1]
-    var t: float = pair[2]
-    var pose_a: Dictionary = a[1]
-    var pose_b: Dictionary = b[1]
-    for key in pose_a:
-        if not BONE_MAP.has(key):
-            continue
+    var incoming := _sample_clip(active_clip, elapsed)
+    var incoming_pose: Dictionary = incoming[0]
+    var incoming_root: Vector3 = incoming[1]
+    var transition := 1.0
+    var outgoing_pose: Dictionary = {}
+    var outgoing_root := Vector3.ZERO
+    if not previous_clip.is_empty():
+        var previous_duration := maxf(0.001, float(previous_clip["dur"]))
+        previous_elapsed += step
+        if bool(previous_clip.get("loop", false)):
+            previous_elapsed = fposmod(previous_elapsed, previous_duration)
+        else:
+            previous_elapsed = minf(previous_elapsed, previous_duration)
+        transition_elapsed += step
+        transition = clampf(transition_elapsed / transition_duration, 0.0, 1.0)
+        var outgoing := _sample_clip(previous_clip, previous_elapsed)
+        outgoing_pose = outgoing[0]
+        outgoing_root = outgoing[1]
+        if transition >= 1.0:
+            previous_clip.clear()
+            outgoing_pose.clear()
+            outgoing_root = Vector3.ZERO
+
+    for key in BONE_MAP:
         var index: int = int(_bone_indices.get(key, -1))
         if index < 0:
+            continue
+        var current: Quaternion = skeleton.get_bone_pose_rotation(index)
+        var has_incoming := incoming_pose.has(key)
+        var has_outgoing := outgoing_pose.has(key)
+        if not has_incoming and not has_outgoing:
+            continue
+        var target: Quaternion = current
+        if has_outgoing:
+            target = outgoing_pose[key]
+        if has_incoming:
+            target = target.slerp(incoming_pose[key], transition) if has_outgoing else incoming_pose[key]
+        skeleton.set_bone_pose_rotation(index, current.slerp(target, weight).normalized())
+
+    var root_offset := outgoing_root.lerp(incoming_root, transition) if not outgoing_pose.is_empty() else incoming_root
+    _apply_root_offset(root_offset * weight)
+
+func _sample_clip(clip: Dictionary, clip_time: float) -> Array:
+    var duration := maxf(0.001, float(clip["dur"]))
+    var phase := clampf(clip_time / duration, 0.0, 1.0)
+    var pair := _find_frames(clip["quadros"], phase)
+    var a: Array = pair[0]
+    var b: Array = pair[1]
+    var amount: float = pair[2]
+    var pose_a: Dictionary = a[1]
+    var pose_b: Dictionary = b[1]
+    var sampled_pose := {}
+    for key in pose_a:
+        if not BONE_MAP.has(key):
             continue
         var av: Array = pose_a[key]
         var bv: Array = pose_b.get(key, av)
         var qa := Quaternion.from_euler(Vector3(av[0], av[1], av[2])).normalized()
         var qb := Quaternion.from_euler(Vector3(bv[0], bv[1], bv[2])).normalized()
-        var current := skeleton.get_bone_pose_rotation(index)
-        skeleton.set_bone_pose_rotation(index, current.slerp(qa.slerp(qb, t), weight).normalized())
-
+        sampled_pose[key] = qa.slerp(qb, amount).normalized()
     var root_a: Array = a[2]
     var root_b: Array = b[2]
-    var root_offset := Vector3(root_a[0], root_a[1], root_a[2]).lerp(
-        Vector3(root_b[0], root_b[1], root_b[2]), t) * weight
-    _apply_root_offset(root_offset)
+    var sampled_root := Vector3(root_a[0], root_a[1], root_a[2]).lerp(
+        Vector3(root_b[0], root_b[1], root_b[2]), amount)
+    return [sampled_pose, sampled_root]
 
 ## Substitui o deslocamento aplicado no tick anterior em vez de acumulá-lo.
 ## Assim a camada Mixamo pode coexistir com a pose procedural sem deriva.
