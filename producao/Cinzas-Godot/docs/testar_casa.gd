@@ -101,6 +101,10 @@ func run():
     await snap("sentado")
     c.clock = 27.73
     for k in 12: await physics_frame
+    var exploration_seeks_before: int = c._pose_seek_count
+    for frame in 6: await process_frame
+    check(c._pose_seek_count - exploration_seeks_before <= 5,
+        "animação de fundo não executa seek em todos os frames renderizados")
     check(c.phase==c.EXPLORAR and p.camera.current,"entrada no controle")
     check(not c.get_node("Elenco/Marley").visible,"apenas um Marley")
     c.pause_game()
