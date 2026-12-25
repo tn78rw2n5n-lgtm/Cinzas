@@ -30,7 +30,7 @@ var reverb_bus = -1
 var dust: CPUParticles3D
 var natural_light: DirectionalLight3D
 var furniture_nodes: Array[Dictionary] = []
-var room_groups: Array[Node] = []
+var room_groups: Array[Node3D] = []
 
 static func rug_height(pos: Vector3) -> float:
     var edge = minf(1.705-absf(pos.x),.795-absf(pos.z-7.51))
@@ -202,7 +202,9 @@ func setup_mobile_lod():
     var range_end = 17. if mobile else 25.
     for group in interior.get_children():
         if not group.name.begins_with("Sala •"): continue
-        for mesh in group.find_children("*","GeometryInstance3D",true,false):
+        for node in group.find_children("*","GeometryInstance3D",true,false):
+            var mesh = node as GeometryInstance3D
+            if mesh == null: continue
             mesh.visibility_range_end = range_end
             mesh.visibility_range_end_margin = 2.
             mesh.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
