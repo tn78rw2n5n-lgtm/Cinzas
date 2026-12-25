@@ -51,6 +51,8 @@ func run() -> void:
         "pose do osso permanece no espaço local após girar/transladar o ator")
     check(rig.point("Head").distance_to(head_actor_local) < 0.0001,
         "referência de repouso e pose atual usam o mesmo espaço local")
+    check(rig.at_parent("Head").distance_to(rig.actor.transform * head_actor_local) < 0.0001,
+        "conversão para o espaço do pai do ator é explícita e correta")
     rig.actor.transform = actor_transform
 
     var hip_rest_position: Vector3 = rig.at("Hips")
