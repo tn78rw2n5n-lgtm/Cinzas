@@ -6,6 +6,7 @@ var head: MeshInstance3D
 var suffix: String
 var original: Dictionary = {}
 var valid := false
+var normalized_basis: Basis = Basis.IDENTITY
 var eyes = -1
 var mouth = -1
 var joy = -1
@@ -39,8 +40,11 @@ func _init(who):
     actor.basis = source_basis.inverse() * actor_basis
     var root_in_actor: Vector3 = (sk.transform * root_rest).origin
     actor.position = -(actor.basis * root_in_actor)
+    # O basis normalizado carrega a escala do modelo (mm -> m) e a correção
+    # de orientação. Guardamos sem a translação para o IK não depender do yaw.
+    normalized_basis = actor.basis
     for i in sk.get_bone_count():
-        original[sk.get_bone_name(i).trim_suffix(suffix)] = sk.transform * sk.get_bone_global_rest(i)
+        original[sk.get_bone_name(i).trim_suffix(suffix)] = normalized_basis * sk.transform * sk.get_bone_global_rest(i)
     for node in actor.find_children("*","MeshInstance3D",true,false):
         if node.name.begins_with("Celular"): node.hide()
         if node.skin!=null:
@@ -60,7 +64,7 @@ func bind(key: String) -> Transform3D:
     if id < 0:
         push_error("Rig: osso inexistente ao consultar bind: " + key)
         return Transform3D.IDENTITY
-    return sk.transform * sk.get_bone_global_rest(id)
+    return normalized_basis * sk.transform * sk.get_bone_global_rest(id)
 func point(key: String) -> Vector3:
     if not original.has(key):
         push_error("Rig: ponto anatômico inexistente: " + key)
@@ -72,14 +76,14 @@ func world(key: String) -> Transform3D:
     if id < 0:
         push_error("Rig: osso inexistente ao consultar pose: " + key)
         return Transform3D.IDENTITY
-    return sk.transform * sk.get_bone_global_pose(id)
+    return normalized_basis * sk.transform * sk.get_bone_global_pose(id)
 ## Posição em espaço local do ator, usada pelo solver e pelos ciclos.
 func at(key: String) -> Vector3:
     return world(key).origin
 
 ## Posição no espaço do pai do ator, para objetos irmãos como o celular.
 func at_parent(key: String) -> Vector3:
-    return actor.transform * at(key)
+    return actor.position + (actor.basis * normalized_basis.inverse()) * at(key)
 func parent(key: String) -> Transform3D:
     var id: int = bone(key)
     if id < 0:
@@ -89,7 +93,7 @@ func parent(key: String) -> Transform3D:
     if parent_id < 0:
         push_error("Rig: o osso " + key + " não possui pai.")
         return Transform3D.IDENTITY
-    return sk.transform * sk.get_bone_global_pose(parent_id)
+    return normalized_basis * sk.transform * sk.get_bone_global_pose(parent_id)
 func turn(key: String, orientation: Basis) -> void:
     var id: int = bone(key)
     if id < 0:
