@@ -32,6 +32,7 @@ var target_weight := 0.0
 var blend_seconds := 0.18
 var hold_last := false
 var _bone_indices: Dictionary = {}
+var _last_root_offset := Vector3.ZERO
 
 func setup(target: Skeleton3D) -> void:
     skeleton = target
@@ -87,6 +88,9 @@ func _valid_clip(clip: Variant) -> bool:
     var frames = clip.get("quadros", null)
     if typeof(frames) != TYPE_ARRAY or frames.size() < 2:
         return false
+    if absf(float(frames[0][0])) > 0.0001 or absf(float(frames[-1][0]) - 1.0) > 0.0001:
+        return false
+    var expected_bones: Dictionary = frames[0][1].duplicate()
     var previous_phase := -1.0
     for sample in frames:
         if typeof(sample) != TYPE_ARRAY or sample.size() != 3:
@@ -98,6 +102,13 @@ func _valid_clip(clip: Variant) -> bool:
             return false
         previous_phase = phase
         if typeof(sample[1]) != TYPE_DICTIONARY or not _finite_vector(sample[2]):
+            return false
+        if sample[1].size() != expected_bones.size():
+            return false
+        for expected_key in expected_bones:
+            if not sample[1].has(expected_key):
+                return false
+        if Vector3(sample[2][0], sample[2][1], sample[2][2]).length() > 2.0:
             return false
         for bone_key in sample[1]:
             if not _finite_vector(sample[1][bone_key]):
@@ -158,6 +169,7 @@ func advance(delta: float) -> void:
         if not hold_last:
             target_weight = 0.0
     if weight <= 0.0001 and target_weight == 0.0:
+        _apply_root_offset(Vector3.ZERO)
         active_clip.clear()
         active_name = ""
         elapsed = 0.0
@@ -189,12 +201,19 @@ func advance(delta: float) -> void:
     var root_b: Array = b[2]
     var root_offset := Vector3(root_a[0], root_a[1], root_a[2]).lerp(
         Vector3(root_b[0], root_b[1], root_b[2]), t) * weight
+    _apply_root_offset(root_offset)
+
+## Substitui o deslocamento aplicado no tick anterior em vez de acumulá-lo.
+## Assim a camada Mixamo pode coexistir com a pose procedural sem deriva.
+func _apply_root_offset(root_offset: Vector3) -> void:
     var hips: int = int(_bone_indices.get("bacia", -1))
-    if hips >= 0:
-        # A locomocao procedural e avaliada antes desta camada em cada tick.
-        # Somar ao valor atual preserva o deslocamento da raiz do clipe.
-        var base_position := skeleton.get_bone_pose_position(hips)
-        skeleton.set_bone_pose_position(hips, base_position + root_offset)
+    if hips < 0:
+        _last_root_offset = Vector3.ZERO
+        return
+    var current_position := skeleton.get_bone_pose_position(hips)
+    var base_position := current_position - _last_root_offset
+    skeleton.set_bone_pose_position(hips, base_position + root_offset)
+    _last_root_offset = root_offset
 
 func _find_frames(frames: Array, phase: float) -> Array:
     var right := 1
