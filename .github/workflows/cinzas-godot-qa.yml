@@ -1,0 +1,35 @@
+name: Cinzas Godot QA
+
+on:
+  push:
+    branches:
+      - main
+      - feature/mixamo-casa
+    paths:
+      - "producao/Cinzas-Godot/**"
+      - ".github/workflows/cinzas-godot-qa.yml"
+  pull_request:
+    paths:
+      - "producao/Cinzas-Godot/**"
+      - ".github/workflows/cinzas-godot-qa.yml"
+  workflow_dispatch:
+
+jobs:
+  mixamo-runtime:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install Godot 4.3
+        uses: chickensoft-games/setup-godot@v1
+        with:
+          version: 4.3.0
+          use-dotnet: false
+          include-templates: false
+
+      - name: Import project resources
+        run: godot --headless --editor --path producao/Cinzas-Godot --quit
+
+      - name: Validate Mixamo library and playback
+        run: godot --headless --path producao/Cinzas-Godot --script res://docs/testar_mixamo.gd
