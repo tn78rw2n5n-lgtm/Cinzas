@@ -15,6 +15,7 @@ var joy = -1
 ## completa dos pesos custa O(vertices × influências) e pode ser reutilizada
 ## entre instâncias do mesmo personagem (Marley aparece em gameplay e cutscene).
 static var _skin_validation_cache: Dictionary = {}
+const MAX_RUNTIME_SKIN_SAMPLES := 256
 
 func _init(who: String):
     var packed: PackedScene = load("res://assets/casa/"+who+".scn") as PackedScene
@@ -118,10 +119,20 @@ func _validate_skinning(who: String) -> bool:
             if indices.size() != weights.size() or indices.size() % 4 != 0 or weights.is_empty():
                 push_error("Rig " + who + ": pesos de skin inconsistentes em " + mesh_node.name + ".")
                 return false
-            for vertex in range(0, weights.size(), 4):
+            # O jogo precisa de uma validação rápida no arranque. A auditoria
+            # exaustiva de todos os vértices continua em docs/testar_rig_marley.gd;
+            # aqui amostramos pontos distribuídos pela superfície para não
+            # percorrer centenas de milhares de influências na tela de loading.
+            var vertex_count := weights.size() / 4
+            var sample_count := mini(vertex_count, MAX_RUNTIME_SKIN_SAMPLES)
+            for sample_index in sample_count:
+                var vertex_offset := int(round(
+                    float(sample_index) * float(vertex_count - 1)
+                    / float(maxi(1, sample_count - 1))
+                )) * 4
                 var total := 0.0
                 for influence in 4:
-                    var offset := vertex + influence
+                    var offset := vertex_offset + influence
                     var weight: float = weights[offset]
                     if is_nan(weight) or is_inf(weight) or weight < 0.0:
                         push_error("Rig " + who + ": peso nao finito/negativo em " + mesh_node.name + ".")
