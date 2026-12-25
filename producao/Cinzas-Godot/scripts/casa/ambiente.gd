@@ -304,44 +304,48 @@ func expand_layout():
     layout_ready = true
 
 func reduce_clutter(group: Node):
+    # Só duas malhas contêm os adornos redundantes que a limpeza remove.
+    # Evita copiar todas as superfícies de cada grupo da casa na inicialização.
+    if group.name not in ["Sala • estante e televisão", "Sala • janela e abajur"]:
+        return
     var mesh_instance = group as MeshInstance3D
     if mesh_instance == null or mesh_instance.mesh == null: return
     var source: Mesh = mesh_instance.mesh
-    var cleaned = ArrayMesh.new()
-    var removed_here = 0
+    var remove_surfaces: Dictionary = {}
     for surface in source.get_surface_count():
         var material = source.surface_get_material(surface)
         var material_name = material.resource_name.to_lower() if material != null else ""
-        var arrays = source.surface_get_arrays(surface)
-        var remove_surface = false
-
-        # A maioria das superfícies não participa da limpeza. Evita percorrer
-        # todos os vértices delas apenas para calcular um AABB descartável.
         if group.name == "Sala • estante e televisão" and material_name in ["areia","barro","linho"]:
-            remove_surface = true
-        elif group.name in ["Sala • estante e televisão","Sala • janela e abajur"]:
-            var vertices: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
-            if not vertices.is_empty():
-                var bounds = AABB(vertices[0],Vector3.ZERO)
-                for vertex in vertices:
-                    bounds = bounds.expand(vertex)
-                var center = bounds.get_center()
-                if group.name == "Sala • estante e televisão":
-                    if center.x > .48 and center.x < 1.12 and center.y > .72 and center.z > 3.1 and center.z < 4.2 and bounds.size.y > .35:
-                        remove_surface = true
-                elif center.x > 1.25 and center.x < 2.2 and center.y > .72 and center.z > 7.4 and center.z < 8.8 and bounds.size.y > .35:
-                    remove_surface = true
-
-        if remove_surface:
-            clutter_removed += 1
-            removed_here += 1
+            remove_surfaces[surface] = true
             continue
+        var arrays = source.surface_get_arrays(surface)
+        var vertices: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
+        if vertices.is_empty():
+            continue
+        var bounds = AABB(vertices[0],Vector3.ZERO)
+        for vertex in vertices:
+            bounds = bounds.expand(vertex)
+        var center = bounds.get_center()
+        if group.name == "Sala • estante e televisão":
+            if center.x > .48 and center.x < 1.12 and center.y > .72 and center.z > 3.1 and center.z < 4.2 and bounds.size.y > .35:
+                remove_surfaces[surface] = true
+        elif center.x > 1.25 and center.x < 2.2 and center.y > .72 and center.z > 7.4 and center.z < 8.8 and bounds.size.y > .35:
+            remove_surfaces[surface] = true
+    if remove_surfaces.is_empty():
+        return
+    var cleaned := ArrayMesh.new()
+    for surface in source.get_surface_count():
+        if remove_surfaces.has(surface):
+            clutter_removed += 1
+            continue
+        var arrays = source.surface_get_arrays(surface)
         cleaned.add_surface_from_arrays(source.surface_get_primitive_type(surface),arrays)
         var target = cleaned.get_surface_count()-1
-        if material != null: cleaned.surface_set_material(target,material)
+        var material = source.surface_get_material(surface)
+        if material != null:
+            cleaned.surface_set_material(target,material)
         cleaned.surface_set_name(target,source.surface_get_name(surface))
-    if removed_here > 0:
-        mesh_instance.mesh = cleaned
+    mesh_instance.mesh = cleaned
 
 func build_expanded_architecture():
     var architecture = Node3D.new()
