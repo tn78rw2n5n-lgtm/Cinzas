@@ -4,6 +4,7 @@ enum { NOTICIAS, SOFA, EXPLORAR, JANTAR, VOLTAR, CELULAR, LIVRE }
 const INICIO = 16.
 const MESA = 334./12.
 const FIM = 1187./12.
+const SALA_SHIFT = 1.76
 const CLIP = "Uma noite qualquer"
 @onready var film = $Elenco/AnimationPlayer
 @onready var player = $Marley
@@ -30,6 +31,7 @@ func _ready():
     film.callback_mode_process = AnimationMixer.ANIMATION_CALLBACK_MODE_PROCESS_MANUAL
     film.play(CLIP)
     film.seek(0.,true)
+    offset_sofa_animation()
     player.stop()
     lens.mesh = QuadMesh.new()
     lens.mesh.size = Vector2(2.,2.)
@@ -62,6 +64,17 @@ func _ready():
     elif "--sofa" in args: leave()
     elif "--jantar" in args: cinema(JANTAR)
     else: opening()
+
+func offset_sofa_animation():
+    var animation = film.get_animation(CLIP)
+    for track in animation.get_track_count():
+        if animation.track_get_type(track) != Animation.TYPE_POSITION_3D: continue
+        if not str(animation.track_get_path(track)).contains("Marley"): continue
+        for key in animation.track_get_key_count(track):
+            if animation.track_get_key_time(track,key) > 11.83: continue
+            var value: Vector3 = animation.track_get_key_value(track,key)
+            value.z += SALA_SHIFT
+            animation.track_set_key_value(track,key,value)
 
 func opening():
     lens.hide()
@@ -106,7 +119,7 @@ func direct(t):
     var i = clampi(floori((t-INICIO)*12.+.0001),0,takes.size()-1)
     var shot = takes[i]
     pose(INICIO+i/12.)
-    cam.position = Vector3(shot[0],shot[1],shot[2])
+    cam.position = Vector3(shot[0],shot[1],shot[2] + (SALA_SHIFT if i < 142 else 0.))
     cam.look_at(cam.position+Vector3(shot[3],shot[4],shot[5]))
     lens.visible = not OS.has_feature("mobile")
     lens.material_override.set_shader_parameter("foco",shot[7])
@@ -140,7 +153,7 @@ func explore(after):
     ui.clear()
     ui.goal = "Volte ao sofá" if after else "Junte-se à família na copa"
     if after: player.start(Vector3(-1.53,.01,1.21),-2.03)
-    else: player.start(Vector3(.04,.01,5.93),-.38)
+    else: player.start(Vector3(.04,.01,7.69),-.38)
     Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
     ui.fade(.44)
 
@@ -148,9 +161,9 @@ func nearby():
     var p = player.position
     if phase in [EXPLORAR,LIVRE] and p.z<1.75 and p.z> -1.53 and p.x<.36:
         return "Sentar para jantar"
-    if phase in [VOLTAR,LIVRE] and p.z>5.03 and abs(p.x)<1.66:
+    if phase in [VOLTAR,LIVRE] and p.z>6.79 and abs(p.x)<1.66:
         return "Pegar o celular no sofá"
-    if p.z>3.82 and p.z<5.07 and abs(p.x+.73)<.83:
+    if p.z>5.58 and p.z<6.83 and abs(p.x+.73)<.83:
         return "Examinar o farol"
     return ""
 
