@@ -61,6 +61,33 @@ func run() -> void:
         "IK do quadril preserva a posição neutra sem deslocamento")
     rig.sk.reset_bone_poses()
 
+    # Testa os quatro membros com polo paralelo ao alvo. O solver deve criar
+    # um plano de flexão alternativo sem colapsar cotovelos ou joelhos.
+    for chain in [
+        ["LeftUpLeg", "LeftLeg", "LeftFoot"],
+        ["RightUpLeg", "RightLeg", "RightFoot"],
+        ["LeftArm", "LeftForeArm", "LeftHand"],
+        ["RightArm", "RightForeArm", "RightHand"]
+    ]:
+        var first: String = chain[0]
+        var mid: String = chain[1]
+        var tip: String = chain[2]
+        var start: Vector3 = rig.at(first)
+        var goal: Vector3 = rig.at(tip) + Vector3(0.025, 0.018, -0.022)
+        var pole: Vector3 = (goal - start).normalized() * 2.0
+        var upper_expected: float = Vector3(rig.point(mid)).distance_to(Vector3(rig.point(first)))
+        var lower_expected: float = Vector3(rig.point(tip)).distance_to(Vector3(rig.point(mid)))
+        rig.solve(first, mid, tip, goal, pole)
+        var upper_actual: float = rig.at(mid).distance_to(rig.at(first))
+        var lower_actual: float = rig.at(tip).distance_to(rig.at(mid))
+        check(rig.at(mid).is_finite() and rig.at(tip).is_finite(),
+            first + " mantém articulações finitas com polo degenerado")
+        check(absf(upper_actual - upper_expected) < 0.004,
+            first + " mantém o comprimento do segmento proximal")
+        check(absf(lower_actual - lower_expected) < 0.004,
+            first + " mantém o comprimento do segmento distal")
+        rig.sk.reset_bone_poses()
+
     var shoulders: float = Vector3(rig.point("RightArm")).distance_to(Vector3(rig.point("LeftArm")))
     var pelvis: float = Vector3(rig.point("RightUpLeg")).distance_to(Vector3(rig.point("LeftUpLeg")))
     var head_pos: Vector3 = Vector3(rig.point("Head"))
