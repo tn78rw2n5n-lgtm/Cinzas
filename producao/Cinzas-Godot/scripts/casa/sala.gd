@@ -19,6 +19,7 @@ var _page_index := -1
 var _chat_index := -1
 var _last_scene_time := -INF
 var _chat_indices: Array[int] = []
+var _last_message_count := -1
 var _walk_pose: Array[Transform3D] = []
 
 func _ready():
@@ -161,6 +162,7 @@ func scene(t,cam,ui):
     if t < _last_scene_time:
         _page_index = -1
         _chat_index = -1
+        _last_message_count = -1
     _last_scene_time = t
     while _page_index + 1 < page.size() and page[_page_index + 1][0] <= t:
         _page_index += 1
@@ -173,16 +175,21 @@ func scene(t,cam,ui):
             who = line[2]
             caption = line[3]
 
-    var messages: Array = []
     if t < calls + .23:
         while _chat_index + 1 < _chat_indices.size() and page[_chat_indices[_chat_index + 1]][0] <= t:
             _chat_index += 1
-        for message_index in _chat_index + 1:
-            var message: Array = page[_chat_indices[message_index]]
-            messages.append([message[2], message[3]])
     else:
         _chat_index = _chat_indices.size() - 1
-    ui.set_dialogue(who, caption, messages)
+    var message_count := _chat_index + 1 if t < calls + .23 else 0
+    if message_count != _last_message_count:
+        var messages: Array = []
+        for message_index in message_count:
+            var message: Array = page[_chat_indices[message_index]]
+            messages.append([message[2], message[3]])
+        ui.set_dialogue(who, caption, messages)
+        _last_message_count = message_count
+    else:
+        ui.set_dialogue(who, caption, ui.messages)
 
     var turn = smoothstep(calls+.55,calls+1.62,t)
     var smile = smoothstep(calls-1.2,calls,t)*(1.-smoothstep(calls+1.64,calls+3.3,t))
