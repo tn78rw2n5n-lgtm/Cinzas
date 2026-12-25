@@ -3,6 +3,7 @@ extends CharacterBody3D
 const Rig = preload("res://scripts/casa/rig.gd")
 const Gait = preload("res://scripts/casa/passada.gd")
 const House = preload("res://scripts/casa/ambiente.gd")
+const Mixamo = preload("res://scripts/casa/mixamo.gd")
 const PASSO = 1.45
 const CORRIDA = 3.35
 var rig
@@ -19,6 +20,7 @@ var enabled = false
 var distance = 2.38
 var rest_basis: Basis
 var rest_height: float
+var mixamo: Node
 var giro = 0.
 
 func _ready():
@@ -26,6 +28,10 @@ func _ready():
     add_child(rig.actor)
     rest_basis = rig.actor.basis
     rest_height = rig.actor.position.y
+	mixamo = Mixamo.new()
+	mixamo.name = "AnimacoesMixamo"
+	rig.actor.add_child(mixamo)
+	mixamo.setup(rig.sk)
     var player = AnimationPlayer.new()
     player.name = "Locomocao"
     rig.actor.add_child(player)
@@ -147,3 +153,19 @@ func pose_at(rate,delta):
         lift = maxf(lift,ground + depth - foot.origin.y)
     if lift>0.: rig.hips(rig.at("Hips")+Vector3.UP*lift)
 
+
+## API para o diretor: ex. play_mixamo("beber_cafe_mixamo").
+## A camada Mixamo entra depois da locomocao e sai em crossfade.
+func play_mixamo(clip_name: String, blend: float = 0.18) -> bool:
+	if mixamo == null:
+		return false
+	return mixamo.play_clip(clip_name, blend)
+
+func stop_mixamo(blend: float = 0.2) -> void:
+	if mixamo != null:
+		mixamo.stop_clip(blend)
+
+func mixamo_disponiveis() -> PackedStringArray:
+	if mixamo == null:
+		return PackedStringArray()
+	return mixamo.available_clips()
