@@ -5,6 +5,7 @@ const INICIO = 16.
 const MESA = 334./12.
 const FIM = 1187./12.
 const SALA_SHIFT = 1.76
+const EXPLORATION_POSE_RATE = 30.0
 const CLIP = "Uma noite qualquer"
 const RESOURCE_PATHS := [
     "res://assets/casa/interior.scn",
@@ -36,6 +37,7 @@ var lens = MeshInstance3D.new()
 ## Os planos de câmera e a animação do elenco são amostrados a 12 Hz.
 ## Não é necessário reavaliar AnimationPlayer 60 vezes por segundo.
 var _last_pose_sample := -1
+var _last_exploration_pose_sample := -1
 var _last_camera_sample := -1
 var _dialogue_cursor := -1
 var _last_direct_time := -INF
@@ -288,7 +290,8 @@ func explore(after):
     marley_at_table(false)
     clock = 0.
     loop = 57. if after else 13.
-    pose(loop+INICIO)
+    _last_exploration_pose_sample = floori(loop * EXPLORATION_POSE_RATE)
+    pose(INICIO + float(_last_exploration_pose_sample) / EXPLORATION_POSE_RATE)
     audio.stream = audio_noite
     audio.stream.loop = true
     audio.volume_db = -17.
@@ -365,8 +368,16 @@ func _process(dt):
         else: sala.scene(clock,cam,ui)
     elif phase in [EXPLORAR,VOLTAR,LIVRE]:
         loop += dt
-        if loop > 82.7: loop = 13.
-        pose(INICIO+loop)
+        if loop > 82.7:
+            loop = 13.
+            _last_exploration_pose_sample = -1
+        # A animação do elenco de fundo não precisa de um seek por frame
+        # renderizado. Atualizamos em amostras de 30 Hz; o rig controlado
+        # pelo jogador continua na cadência física normal.
+        var pose_sample := floori(loop * EXPLORATION_POSE_RATE)
+        if pose_sample != _last_exploration_pose_sample:
+            _last_exploration_pose_sample = pose_sample
+            pose(INICIO + float(pose_sample) / EXPLORATION_POSE_RATE)
         ui.set_action(nearby())
 
 func pause_game():
