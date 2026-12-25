@@ -123,6 +123,13 @@ func stop_clip(blend: float = 0.2) -> void:
 func is_playing() -> bool:
     return not active_clip.is_empty() and (weight > 0.001 or target_weight > 0.0)
 
+func is_action_active() -> bool:
+    if active_clip.is_empty():
+        return false
+    if bool(active_clip.get("loop", false)):
+        return weight > 0.001 or target_weight > 0.0
+    return elapsed < float(active_clip["dur"]) and (weight > 0.001 or target_weight > 0.0)
+
 func available_clips() -> PackedStringArray:
     var result := PackedStringArray()
     for key in clips:
