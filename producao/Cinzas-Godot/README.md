@@ -16,7 +16,7 @@ Execute os comandos a partir da pasta que contém `Cinzas-Godot`.
 
 Use **WASD** para andar, **Shift** para correr, o mouse para olhar e a roda para mudar a distância da câmera. **E** interage com a mesa, o sofá ou a miniatura do farol. **Esc** pausa e libera o mouse. **Tab** pula a cena. Durante o jogo, **F6** abre o sofá, **F7** o jantar e **F8** o início.
 
-O projeto usa o diretório local `.godot-local/novo`. Os dois textos em `docs` são a única parte aproveitada do jogo anterior. O protótipo anterior continua acessível por `./jogar-anterior.sh` com os dados dele.
+O projeto usa o diretório local `.godot-local/novo`. Os roteiros em `docs` preservam a base narrativa; a biblioteca Mixamo em `assets/casa` alimenta a camada de ações do personagem. O protótipo anterior continua acessível por `./jogar-anterior.sh` com os dados dele.
 
 ## Cena e personagens
 
