@@ -6,12 +6,12 @@ const MESA = 334./12.
 const FIM = 1187./12.
 const SALA_SHIFT = 1.76
 const CLIP = "Uma noite qualquer"
-@onready var film = $Elenco/AnimationPlayer
+var film: AnimationPlayer
 @onready var player = $Marley
 @onready var cam = $Diretor
 @onready var audio = $Trilha
-@onready var takes = $Elenco.get_meta("cameras")
-@onready var lines = $Elenco.get_meta("falas")
+var takes: Array = []
+var lines: Array = []
 var sala = preload("res://scripts/casa/sala.gd").new()
 var phase = NOTICIAS
 var clock = 0.
@@ -38,9 +38,8 @@ func _ready():
     add_child(sala)
     sala.hide()
     if AudioServer.get_bus_index("CasaAmbiencia")>=0: audio.bus = "CasaAmbiencia"
-    film.callback_mode_process = AnimationMixer.ANIMATION_CALLBACK_MODE_PROCESS_MANUAL
-    film.play(CLIP)
     player.stop()
+
     lens.mesh = QuadMesh.new()
     lens.mesh.size = Vector2(2.,2.)
     lens.position.z = -1.
@@ -49,6 +48,7 @@ func _ready():
     lens.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
     cam.add_child(lens)
     lens.hide()
+
     var grade = ColorRect.new()
     grade.material = ShaderMaterial.new()
     grade.material.shader = preload("res://scripts/casa/acabamento.gdshader")
@@ -68,12 +68,44 @@ func _ready():
     video.finished.connect(func():
         if phase == NOTICIAS: cinema(SOFA))
 
-    # A cena já foi instanciada, mas o trabalho procedural pesado acontece
-    # em etapas. Mantém um véu real até casa, jogador e elenco estarem prontos.
+    # A cena principal agora sobe leve. Interior e elenco são pedidos em
+    # background e anexados em etapas, com o véu já desenhado.
     ui.set_loading(true)
     await get_tree().process_frame
+
+    var interior_packed: PackedScene = await _load_packed_scene_async("res://assets/casa/interior.scn")
+    if interior_packed == null:
+        _show_loading_error("Não foi possível carregar o interior da casa.")
+        return
+    var interior := interior_packed.instantiate()
+    interior.name = "Interior"
+    add_child(interior)
+    await get_tree().process_frame
+
+    var cast_packed: PackedScene = await _load_packed_scene_async("res://assets/casa/elenco.scn")
+    if cast_packed == null:
+        _show_loading_error("Não foi possível carregar o elenco da cutscene.")
+        return
+    var cast := cast_packed.instantiate()
+    cast.name = "Elenco"
+    add_child(cast)
+    await get_tree().process_frame
+
+    film = cast.get_node_or_null("AnimationPlayer") as AnimationPlayer
+    if film == null:
+        _show_loading_error("A animação principal do elenco não foi encontrada.")
+        return
+    takes = cast.get_meta("cameras", [])
+    lines = cast.get_meta("falas", [])
+    if takes.is_empty():
+        _show_loading_error("A sequência de câmeras da cutscene está vazia.")
+        return
+
+    film.callback_mode_process = AnimationMixer.ANIMATION_CALLBACK_MODE_PROCESS_MANUAL
+    film.play(CLIP)
     await offset_sofa_animation()
     film.seek(0.,true)
+
     var house = get_node_or_null("Ambiente")
     while (house != null and not house.initialized) or not player.initialized or not sala.initialized:
         await get_tree().process_frame
@@ -84,6 +116,27 @@ func _ready():
     elif "--sofa" in args: leave()
     elif "--jantar" in args: cinema(JANTAR)
     else: opening()
+
+func _load_packed_scene_async(path: String) -> PackedScene:
+    var request_error := ResourceLoader.load_threaded_request(path, "PackedScene", true)
+    if request_error != OK and request_error != ERR_BUSY:
+        push_error("Falha ao solicitar recurso em background: " + path)
+        return null
+    var status := ResourceLoader.load_threaded_get_status(path)
+    while status == ResourceLoader.THREAD_LOAD_IN_PROGRESS:
+        await get_tree().process_frame
+        status = ResourceLoader.load_threaded_get_status(path)
+    if status != ResourceLoader.THREAD_LOAD_LOADED:
+        push_error("Recurso não foi carregado em background: " + path)
+        return null
+    return ResourceLoader.load_threaded_get(path) as PackedScene
+
+func _show_loading_error(message: String) -> void:
+    push_error(message)
+    if ui != null:
+        ui.set_loading(false)
+        ui.set_dialogue("ERRO", message)
+    set_process(false)
 
 func offset_sofa_animation():
     var animation = film.get_animation(CLIP)
