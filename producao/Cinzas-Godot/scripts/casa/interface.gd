@@ -55,6 +55,12 @@ func set_loading(value: bool) -> void:
     loading = value
     queue_redraw()
 
+func set_action(value: String) -> void:
+    if action == value:
+        return
+    action = value
+    queue_redraw()
+
 func set_detail(seconds: float) -> void:
     detail = maxf(0.0, seconds)
     queue_redraw()
