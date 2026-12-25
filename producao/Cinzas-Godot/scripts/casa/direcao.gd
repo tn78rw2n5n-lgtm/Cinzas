@@ -29,6 +29,8 @@ var _last_pose_sample := -1
 var _last_camera_sample := -1
 var _dialogue_cursor := -1
 var _last_direct_time := -INF
+var _pose_seek_count := 0
+var _camera_update_count := 0
 
 func _ready():
     add_child(preload("res://scripts/casa/almofada.gd").new())
@@ -136,6 +138,7 @@ func marley_at_table(value):
 
 func pose(t):
     film.seek(clampf(t-INICIO,0.,FIM-INICIO),true)
+    _pose_seek_count += 1
     _last_pose_sample = floori((t-INICIO)*12.+.0001)
 
 func direct(t):
@@ -152,6 +155,7 @@ func direct(t):
         lens.visible = not OS.has_feature("mobile")
         lens.material_override.set_shader_parameter("foco",shot[7])
         cam.fov = rad_to_deg(2.*atan(10.125/shot[6]))
+        _camera_update_count += 1
         _last_camera_sample = i
     if phase==SOFA:
         sala.intro(t,cam)
