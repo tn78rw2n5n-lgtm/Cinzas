@@ -58,9 +58,20 @@ func run() -> void:
     check(preview_scene != null, "cena de auditoria visual pode ser carregada")
 
     # O validador deve rejeitar dados incompletos sem indexar arrays inválidos.
+    var reference_clip: Dictionary = {
+        "dur": 1.0,
+        "loop": false,
+        "segura": false,
+        "quadros": [
+            [0.0, {"bacia": [0.0, 0.0, 0.0]}, [0.0, 0.0, 0.0]],
+            [1.0, {"bacia": [0.2, 0.1, -0.1]}, [0.1, 0.2, -0.1]]
+        ]
+    }
+    check(animation_layer._valid_clip(reference_clip),
+        "clipe de referência válido é aceito")
     check(not animation_layer._valid_clip({"dur": 1.0, "quadros": [[0.0], [1.0, {}, [0.0, 0.0, 0.0]]]}),
         "quadro malformado e recusado sem excecao")
-    var reference_frames: Array = animation_layer.clips[clips[0]]["quadros"]
+    var reference_frames: Array = animation_layer.compiled_clips[clips[0]]["quadros"]
     for phase in [0.0, 0.01, 0.1, 0.25, 0.5, 0.75, 0.99, 1.0]:
         var sampled_pair: Array = animation_layer._find_frames(reference_frames, phase)
         var expected_right := 1
@@ -70,9 +81,9 @@ func run() -> void:
         check(is_equal_approx(float(sampled_pair[0][0]), float(reference_frames[expected_left][0]))
             and is_equal_approx(float(sampled_pair[1][0]), float(reference_frames[expected_right][0])),
             "busca binária preserva o par temporal em fase " + str(phase))
-    var raw_reference: Dictionary = animation_layer.clips[clips[0]]
-    var compiled_reference: Dictionary = animation_layer.compiled_clips[clips[0]]
-    check(compiled_reference["quadros"].size() == raw_reference["quadros"].size(),
+
+    var compiled_reference: Dictionary = animation_layer._compile_clip(reference_clip)
+    check(compiled_reference["quadros"].size() == reference_clip["quadros"].size(),
         "compilacao preserva todos os quadros do clipe")
     var compiled_frame: Array = compiled_reference["quadros"][0]
     check(compiled_frame[1] is Dictionary and compiled_frame[2] is Vector3,
@@ -80,25 +91,28 @@ func run() -> void:
     for phase in [0.0, 0.13, 0.37, 0.61, 0.88, 1.0]:
         var compiled_sample: Array = animation_layer._sample_clip(
             compiled_reference, phase * float(compiled_reference["dur"]))
-        var raw_pair: Array = animation_layer._find_frames(raw_reference["quadros"], phase)
+        var raw_pair: Array = animation_layer._find_frames(reference_clip["quadros"], phase)
         var raw_a: Array = raw_pair[0]
         var raw_b: Array = raw_pair[1]
         var raw_amount: float = raw_pair[2]
-        var checked_bone: String = raw_a[1].keys()[0]
-        var angles_a: Array = raw_a[1][checked_bone]
-        var angles_b: Array = raw_b[1].get(checked_bone, angles_a)
+        var angles_a: Array = raw_a[1]["bacia"]
+        var angles_b: Array = raw_b[1]["bacia"]
         var expected_rotation := Quaternion.from_euler(
             Vector3(angles_a[0], angles_a[1], angles_a[2])).slerp(
             Quaternion.from_euler(Vector3(angles_b[0], angles_b[1], angles_b[2])), raw_amount).normalized()
-        var actual_rotation: Quaternion = compiled_sample[0][checked_bone]
+        var actual_rotation: Quaternion = compiled_sample[0]["bacia"]
+        var expected_root := Vector3(raw_a[2][0], raw_a[2][1], raw_a[2][2]).lerp(
+            Vector3(raw_b[2][0], raw_b[2][1], raw_b[2][2]), raw_amount)
         check(absf(expected_rotation.dot(actual_rotation)) > 0.99999,
             "quaternion precompilado preserva a pose em fase " + str(phase))
-    var reference_clip: Dictionary = animation_layer.clips[clips[0]].duplicate(true)
+        check((compiled_sample[1] as Vector3).distance_to(expected_root) < 0.00001,
+            "raiz pré-compilada preserva a interpolação em fase " + str(phase))
+
     var bad_phase: Dictionary = reference_clip.duplicate(true)
     bad_phase["quadros"][0][0] = 0.1
     check(not animation_layer._valid_clip(bad_phase), "clipe sem amostra inicial em zero e recusado")
     var bad_channels: Dictionary = reference_clip.duplicate(true)
-    bad_channels["quadros"][1][1].erase(bad_channels["quadros"][1][1].keys()[0])
+    bad_channels["quadros"][1][1].erase("bacia")
     check(not animation_layer._valid_clip(bad_channels), "clipe com canais inconsistentes e recusado")
     var bad_root: Dictionary = reference_clip.duplicate(true)
     bad_root["quadros"][1][2][1] = 9.0
