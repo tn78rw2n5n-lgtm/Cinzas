@@ -20,7 +20,7 @@ O projeto usa o diretório local `.godot-local/novo`. Os roteiros em `docs` pres
 
 ## Cena e personagens
 
-A [casa](scenes/casa.tscn) usa o mesmo interior na exploração e nas cenas dirigidas. Nesta revisão, a sala foi afastada 1,76 m da copa e conectada por uma passagem de 1,30 m, com vãos alinhados, colisões próprias e extensão do piso e do teto. A decoração redundante do móvel da TV foi reduzida sem remover o farol, a televisão, o sofá ou a iluminação de cena. O inventário das 50 melhorias e seus estados está em [50 melhorias da casa](docs/50-melhorias-casa.md). O plantão inicial é um vídeo de 16 segundos. O restante roda em 3D, com legendas e som ambiente. O jantar usa a animação da nova cena de Blender. Veja as [fontes do elenco, cenário e áudio](../Prologo/LEIA-ME.md#fontes-e-autoria).
+A [casa](scenes/casa.tscn) usa o mesmo interior na exploração e nas cenas dirigidas. Nesta revisão, a sala foi afastada 1,76 m da copa e conectada por uma passagem de 1,30 m, com vãos alinhados, colisões próprias e extensão do piso e do teto. A decoração redundante do móvel da TV foi reduzida sem remover o farol, a televisão, o sofá ou a iluminação de cena. O inventário das 50 melhorias e seus estados está em [50 melhorias da casa](docs/50-melhorias-casa.md). A porta do corredor pode ser aberta ou fechada pela interação de proximidade; passos, acústica por cômodo, poeira na luz e LOD foram adicionados. Para medir o perfil em um dispositivo, execute `res://docs/perfilar_casa.gd`; as amostras são gravadas em `user://perfil_casa.csv`. O plantão inicial é um vídeo de 16 segundos. O restante roda em 3D, com legendas e som ambiente. O jantar usa a animação da nova cena de Blender. Veja as [fontes do elenco, cenário e áudio](../Prologo/LEIA-ME.md#fontes-e-autoria).
 
 - [rig.gd](scripts/casa/rig.gd) mede o esqueleto de cada modelo e resolve cotovelos, joelhos e mãos.
 - [passada.gd](scripts/casa/passada.gd) define os ciclos. [gravar.gd](scripts/casa/gravar.gd) grava a biblioteca de animação do Marley.
@@ -40,7 +40,7 @@ O primeiro teste aplica os pesos dos ossos aos vértices. Mede os tênis em sete
 
 ## Verificação contínua
 
-O workflow `.github/workflows/cinzas-godot-qa.yml` instala Godot 4.3 em runner Linux, importa os recursos em modo headless e executa o teste de reprodução dos clipes. O workflow importa os recursos, valida a biblioteca Mixamo e percorre a casa em modo headless para conferir layout, colisões e transições. O resultado fica na aba **Actions** do GitHub para cada push ou pull request que altere o projeto.
+O workflow `.github/workflows/cinzas-godot-qa.yml` instala Godot 4.3 em runner Linux, importa os recursos em modo headless e executa o teste de reprodução dos clipes. O workflow importa os recursos, valida a biblioteca Mixamo e percorre a casa em modo headless para conferir layout, colisões, porta, folgas, acústica, partículas e câmera. O perfilador de desempenho deve ser executado no dispositivo-alvo para obter números representativos. O resultado fica na aba **Actions** do GitHub para cada push ou pull request que altere o projeto.
 
 ## Biblioteca Mixamo
 
