@@ -28,6 +28,7 @@ var step_distance = 0.
 var step_index = 0
 var initialized := false
 var initialization_failed := false
+var mixamo_setup_ms := 0.0
 
 func _ready():
     set_physics_process(false)
@@ -67,7 +68,9 @@ func _ready():
     mixamo = Mixamo.new()
     mixamo.name = "AnimacoesMixamo"
     rig.actor.add_child(mixamo)
+    var mixamo_started := Time.get_ticks_usec()
     await mixamo.setup(rig.sk)
+    mixamo_setup_ms = float(Time.get_ticks_usec()-mixamo_started)/1000.0
     var player = AnimationPlayer.new()
     player.name = "Locomocao"
     rig.actor.add_child(player)
