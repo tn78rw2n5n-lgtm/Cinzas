@@ -112,20 +112,40 @@ func hips(target: Vector3) -> void:
     # está em coordenadas locais do ator; não aplicar o rest duas vezes.
     sk.set_bone_pose_position(id, parent("Hips").affine_inverse() * target)
 func aim(key: String, child: String, direction: Vector3) -> void:
-    var base = world(key).basis.orthonormalized()
-    var change = Quaternion((at(child)-at(key)).normalized(),direction.normalized())
-    turn(key,Basis(change)*base)
+    var current_direction: Vector3 = at(child) - at(key)
+    if current_direction.length_squared() < 0.000001 or direction.length_squared() < 0.000001:
+        push_error("Rig: direção degenerada ao orientar " + key + " para " + child)
+        return
+    var base: Basis = world(key).basis.orthonormalized()
+    var change := Quaternion(current_direction.normalized(), direction.normalized())
+    turn(key, Basis(change) * base)
 func solve(first: String, mid: String, tip: String, goal: Vector3, pole: Vector3) -> void:
     # Triângulo de comprimentos fixos. O polo mantém o joelho ou cotovelo
     # no mesmo plano de flexão, inclusive junto ao limite de extensão.
-    var a = point(mid).distance_to(point(first))
-    var b = point(tip).distance_to(point(mid))
-    var ray = goal-at(first)
-    var dist = clampf(ray.length(),absf(a-b)+.01,a+b-.0015)
-    var axis = ray.normalized()
-    var along = (a*a-b*b+dist*dist)/(2.*dist)
-    var bend = sqrt(maxf(0.,a*a-along*along))
-    var next = axis*along + pole.slide(axis).normalized()*bend
+    var a: float = point(mid).distance_to(point(first))
+    var b: float = point(tip).distance_to(point(mid))
+    if a < 0.001 or b < 0.001:
+        push_error("Rig: segmento degenerado na cadeia " + first + " / " + mid + " / " + tip)
+        return
+    var ray: Vector3 = goal - at(first)
+    if ray.length_squared() < 0.000001:
+        push_error("Rig: alvo coincide com a origem da cadeia " + first)
+        return
+    var min_reach: float = absf(a-b) + 0.001
+    var max_reach: float = a+b-0.001
+    if max_reach <= min_reach:
+        push_error("Rig: alcance inválido na cadeia " + first + " / " + tip)
+        return
+    var dist: float = clampf(ray.length(), min_reach, max_reach)
+    var axis: Vector3 = ray.normalized()
+    var along: float = (a*a-b*b+dist*dist)/(2.*dist)
+    var bend: float = sqrt(maxf(0.,a*a-along*along))
+    var bend_axis: Vector3 = pole.slide(axis)
+    if bend_axis.length_squared() < 0.0001:
+        var fallback: Vector3 = Vector3.RIGHT if absf(axis.dot(Vector3.RIGHT)) < 0.9 else Vector3.UP
+        bend_axis = fallback.slide(axis)
+    bend_axis = bend_axis.normalized()
+    var next: Vector3 = axis*along + bend_axis*bend
     aim(first,mid,next)
     aim(mid,tip,axis*dist-next)
 func palm(side: String, line: Vector3, thumb: Vector3, curl: float) -> void:
