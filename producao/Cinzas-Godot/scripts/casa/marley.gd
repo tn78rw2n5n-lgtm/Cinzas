@@ -114,6 +114,9 @@ func _physics_process(dt):
     var analog = Vector2(Input.get_joy_axis(0,JOY_AXIS_LEFT_X),Input.get_joy_axis(0,JOY_AXIS_LEFT_Y))
     if analog.length()>.18: input += analog
     var run = Input.is_physical_key_pressed(KEY_SHIFT) or Input.is_joy_button_pressed(0,JOY_BUTTON_LEFT_SHOULDER) or stick.length()>1.04
+    # Poses retidas (por exemplo, sentado) cedem quando o jogador volta a andar.
+    if mixamo != null and mixamo.is_playing() and not mixamo.is_action_active() and input.length() > 0.08:
+        mixamo.stop_clip(0.24)
     var action_locked := mixamo != null and mixamo.is_action_active()
     if action_locked:
         input = Vector2.ZERO
