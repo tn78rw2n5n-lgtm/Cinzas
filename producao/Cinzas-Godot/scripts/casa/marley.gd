@@ -27,6 +27,7 @@ var footstep_streams: Dictionary = {}
 var step_distance = 0.
 var step_index = 0
 var initialized := false
+var initialization_failed := false
 
 func _ready():
     set_physics_process(false)
@@ -37,11 +38,19 @@ func _ready():
     await get_tree().process_frame
     await get_tree().process_frame
     await get_tree().process_frame
+    var movement_path := "res://assets/casa/movimento.res"
+    var movement_request := ResourceLoader.load_threaded_request(movement_path, "AnimationLibrary", true)
+    if movement_request != OK and movement_request != ERR_BUSY:
+        push_error("Marley: não foi possível solicitar a biblioteca de locomoção.")
+        initialization_failed = true
+        initialized = true
+        return
     rig = Rig.new("Marley")
     add_child(rig.actor)
     if not rig.valid:
         push_error("Marley: rig inválido; personagem desativado para evitar pose corrompida.")
         hide()
+        initialization_failed = true
         initialized = true
         set_physics_process(false)
         return
@@ -54,7 +63,24 @@ func _ready():
     var player = AnimationPlayer.new()
     player.name = "Locomocao"
     rig.actor.add_child(player)
-    player.add_animation_library("",preload("res://assets/casa/movimento.res"))
+    var movement_status := ResourceLoader.load_threaded_get_status(movement_path)
+    while movement_status == ResourceLoader.THREAD_LOAD_IN_PROGRESS:
+        await get_tree().process_frame
+        movement_status = ResourceLoader.load_threaded_get_status(movement_path)
+    if movement_status != ResourceLoader.THREAD_LOAD_LOADED:
+        push_error("Marley: biblioteca de locomoção não foi carregada.")
+        initialization_failed = true
+        initialized = true
+        hide()
+        return
+    var movement_library := ResourceLoader.load_threaded_get(movement_path) as AnimationLibrary
+    if movement_library == null:
+        push_error("Marley: biblioteca de locomoção inválida.")
+        initialization_failed = true
+        initialized = true
+        hide()
+        return
+    player.add_animation_library("",movement_library)
     var space = AnimationNodeBlendSpace1D.new()
     space.min_space = 0.
     space.max_space = CORRIDA
