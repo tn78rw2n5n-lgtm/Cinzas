@@ -30,6 +30,11 @@ var step_index = 0
 func _ready():
     rig = Rig.new("Marley")
     add_child(rig.actor)
+    if not rig.valid:
+        push_error("Marley: rig inválido; personagem desativado para evitar pose corrompida.")
+        hide()
+        set_physics_process(false)
+        return
     rest_basis = rig.actor.basis
     rest_height = rig.actor.position.y
     mixamo = Mixamo.new()
