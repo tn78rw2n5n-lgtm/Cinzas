@@ -37,7 +37,15 @@ func _ready():
     await get_tree().process_frame
     await get_tree().process_frame
     await get_tree().process_frame
-    await get_tree().process_frame
+    var cast_wait_frames := 0
+    while get_parent().get_node_or_null("Elenco") == null and cast_wait_frames < 900:
+        await get_tree().process_frame
+        cast_wait_frames += 1
+    if get_parent().get_node_or_null("Elenco") == null:
+        push_error("Marley: elenco não foi carregado.")
+        initialization_failed = true
+        initialized = true
+        return
     var movement_path := "res://assets/casa/movimento.res"
     var movement_request := ResourceLoader.load_threaded_request(movement_path, "AnimationLibrary", true)
     if movement_request != OK and movement_request != ERR_BUSY:
