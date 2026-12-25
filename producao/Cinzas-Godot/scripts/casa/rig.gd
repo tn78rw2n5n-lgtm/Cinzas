@@ -14,10 +14,30 @@ func _init(who):
     sk = actor.get_node("Skeleton3D")
     suffix = sk.get_bone_name(0).trim_prefix("Root")
     sk.reset_bone_poses()
-    var up = (bind("Hips").origin-bind("Root").origin).normalized()
-    var right = (bind("RightArm").origin-bind("LeftArm").origin).normalized()
-    actor.basis = Basis(right,up,right.cross(up)).orthonormalized().inverse()*actor.basis
-    actor.position -= bind("Root").origin
+    # Normaliza a orientacao usando os eixos do esqueleto em espaco do ator.
+    # A posicao do Root precisa ser compensada no mesmo espaco local; misturar
+    # coordenadas globais e locais desloca a malha em relacao ao corpo/cabeca.
+    var root_id := bone("Root")
+    var hips_id := bone("Hips")
+    var left_arm_id := bone("LeftArm")
+    var right_arm_id := bone("RightArm")
+    if root_id < 0 or hips_id < 0 or left_arm_id < 0 or right_arm_id < 0:
+        push_error("Rig " + str(who) + ": ossos estruturais ausentes (Root/Hips/arms).")
+        return
+    var root_rest: Transform3D = sk.get_bone_global_rest(root_id)
+    var hips_rest: Transform3D = sk.get_bone_global_rest(hips_id)
+    var left_rest: Transform3D = sk.get_bone_global_rest(left_arm_id)
+    var right_rest: Transform3D = sk.get_bone_global_rest(right_arm_id)
+    var actor_basis := actor.basis
+    var up := (actor_basis * sk.transform.basis * (hips_rest.origin-root_rest.origin)).normalized()
+    var right := (actor_basis * sk.transform.basis * (right_rest.origin-left_rest.origin)).normalized()
+    if up.length_squared() < 0.99 or right.length_squared() < 0.99 or absf(right.dot(up)) > 0.35:
+        push_error("Rig " + str(who) + ": eixos anatomicos invalidos no esqueleto.")
+        return
+    var source_basis := Basis(right,up,right.cross(up)).orthonormalized()
+    actor.basis = source_basis.inverse() * actor_basis
+    var root_in_actor: Vector3 = (sk.transform * root_rest).origin
+    actor.position = -(actor.basis * root_in_actor)
     for i in sk.get_bone_count():
         original[sk.get_bone_name(i).trim_suffix(suffix)] = actor.transform * sk.transform * sk.get_bone_global_rest(i)
     for node in actor.find_children("*","MeshInstance3D",true,false):
