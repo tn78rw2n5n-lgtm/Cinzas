@@ -21,6 +21,7 @@ const FURNITURE_LAYOUT = [
 var cinematic = false
 var env: Environment
 var layout_ready = false
+var initialized := false
 var clutter_removed = 0
 var door_pivot: Node3D
 var door_open = false
@@ -37,14 +38,23 @@ static func rug_height(pos: Vector3) -> float:
     return .021*smoothstep(-.08,.08,edge)
 
 func _ready():
+    set_process(false)
+    # Deixa a primeira imagem da tela de carregamento ser apresentada antes
+    # da construção procedural de malhas, colisões e iluminação.
+    await get_tree().process_frame
+    await get_tree().process_frame
     expand_layout()
+    await get_tree().process_frame
     if not cinematic: collisions()
+    await get_tree().process_frame
     lighting()
     build_door()
     setup_room_acoustics()
     build_dust()
     build_natural_light()
+    await get_tree().process_frame
     setup_mobile_lod()
+    initialized = true
     set_process(true)
 
 func _process(delta):
