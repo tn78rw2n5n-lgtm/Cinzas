@@ -5,6 +5,7 @@ var sk: Skeleton3D
 var head: MeshInstance3D
 var suffix: String
 var original: Dictionary = {}
+var bone_indices: Dictionary = {}
 var valid := false
 var normalized_basis: Basis = Basis.IDENTITY
 var eyes = -1
@@ -33,6 +34,13 @@ func _init(who: String):
         push_error("Rig " + who + ": Skeleton3D ausente ou vazio.")
         return
     suffix = sk.get_bone_name(0).trim_prefix("Root")
+    # Resolve os nomes uma única vez. O solver consulta os mesmos ossos
+    # repetidamente em cada atualização de pose; find_bone em toda chamada
+    # adicionava trabalho evitável no caminho quente de animação/IK.
+    bone_indices.clear()
+    for bone_index in sk.get_bone_count():
+        var normalized_name := sk.get_bone_name(bone_index).trim_suffix(suffix)
+        bone_indices[normalized_name] = bone_index
     sk.reset_bone_poses()
     # Normaliza a orientacao usando os eixos do esqueleto em espaco do ator.
     # A posicao do Root precisa ser compensada no mesmo espaco local; misturar
@@ -164,7 +172,7 @@ func _descends_from(child: String, ancestor: String) -> bool:
 func bone(key: String) -> int:
     if sk == null:
         return -1
-    return sk.find_bone(key+suffix)
+    return int(bone_indices.get(key, -1))
 func bind(key: String) -> Transform3D:
     var id: int = bone(key)
     if id < 0:
