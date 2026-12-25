@@ -46,8 +46,10 @@ func _init(who: String):
         ["RightUpLeg", "Hips"], ["RightLeg", "RightUpLeg"], ["RightFoot", "RightLeg"]
     ]
     for chain in required_chains:
-        if not _descends_from(chain[0], chain[1]):
-            push_error("Rig " + str(who) + ": hierarquia invalida entre " + chain[0] + " e " + chain[1] + ".")
+        var child: String = chain[0]
+        var ancestor: String = chain[1]
+        if not _descends_from(child, ancestor):
+            push_error("Rig " + str(who) + ": hierarquia invalida entre " + child + " e " + ancestor + ".")
             return
     var root_rest: Transform3D = sk.get_bone_global_rest(root_id)
     var hips_rest: Transform3D = sk.get_bone_global_rest(hips_id)
