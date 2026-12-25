@@ -33,3 +33,6 @@ jobs:
 
       - name: Validate Mixamo library and playback
         run: godot --headless --path producao/Cinzas-Godot --script res://docs/testar_mixamo.gd
+
+      - name: Validate house layout, collisions and traversal
+        run: godot --headless --path producao/Cinzas-Godot --script res://docs/testar_casa.gd
