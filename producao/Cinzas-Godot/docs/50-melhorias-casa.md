@@ -41,23 +41,23 @@ Esta revisão prioriza circulação, leitura visual e coerência entre a geometr
 35. **Teste de redução visual atualizado:** o QA verifica que pelo menos um elemento redundante foi retirado.
 36. **CI ampliado:** o workflow passa a executar também o teste de percurso da casa em modo headless.
 
-## Próximas melhorias — próximas etapas
+## Implementadas nesta continuação
 
-37. **Porta funcional:** adicionar folha, dobradiças e abertura com animação suave.
-38. **Maçaneta interativa:** permitir uma interação física com o puxador.
-39. **Passos por superfície:** variar o som de passos entre madeira, cerâmica e tapete.
-40. **Reverberação por cômodo:** diferenciar acusticamente copa, corredor e sala.
-41. **Transição sonora:** suavizar a mudança do ambiente sonoro ao atravessar o corredor.
-42. **Poeira volumétrica:** partículas discretas visíveis apenas nos feixes de luz.
-43. **Luz natural controlada:** reforçar a entrada de luz pelas janelas sem estourar a exposição.
-44. **Sombras móveis otimizadas:** reduzir custo de sombras em objetos pequenos no iPhone.
-45. **LOD de mobiliário:** reduzir detalhes de objetos distantes sem alterar a silhueta.
-46. **Oclusão por cômodo:** evitar renderizar detalhes fora do campo de visão quando o jogador muda de ambiente.
-47. **Configuração de mobiliário:** centralizar posições e dimensões dos móveis em dados editáveis.
-48. **Validador de folgas:** detectar móveis que invadam a faixa mínima de circulação.
-49. **Colisão inteligente da câmera:** impedir que a câmera atravesse paredes e móveis.
-50. **Perfil de desempenho móvel:** medir tempo de quadro, memória e custo de renderização em dispositivo real.
+37. **Porta funcional:** folha de madeira com pivô, colisão própria e animação suave de abertura e fechamento.
+38. **Maçaneta interativa:** puxador metálico visível; a interação de proximidade alterna a porta aberta/fechada.
+39. **Passos por superfície:** sons procedurais distintos para cerâmica, madeira e tapete, disparados pela distância real percorrida e com alternância de passo.
+40. **Reverberação por cômodo:** barramento dedicado com efeito de reverb configurado para a acústica interna.
+41. **Transição sonora:** tamanho de sala e nível de reverberação mudam suavemente entre copa, corredor e sala.
+42. **Poeira na luz:** partículas discretas de baixa densidade, ativadas apenas durante a exploração na sala.
+43. **Luz natural controlada:** luz direcional fria e fraca simula entrada de luz de janela, sem dominar a iluminação quente.
+44. **Sombras móveis otimizadas:** sombras dinâmicas de luzes locais e luz natural são desativadas no perfil mobile; permanecem disponíveis no desktop.
+45. **LOD de mobiliário:** os meshes da sala recebem distância de visibilidade e fade próprios, com alcance menor no mobile.
+46. **Oclusão por cômodo:** durante a exploração, grupos da sala são ocultados ao afastar-se para a copa e reexibidos ao entrar no corredor; as cenas dirigidas preservam o cenário.
+47. **Configuração de mobiliário:** posições e dimensões principais das colisões foram centralizadas em uma tabela de layout, em vez de ficarem dispersas em chamadas individuais.
+48. **Validador de folgas:** uma rotina mede a largura livre do corredor, a largura da porta e a sobreposição de volumes de móveis com a faixa de circulação.
+49. **Colisão inteligente da câmera:** o SpringArm mantém colisão esférica com margem ampliada para reduzir atravessamentos e cortes em paredes.
+50. **Perfil de desempenho móvel:** novo script mede 360 quadros, média, p95, pico, memória e contagem de objetos; exporta amostras CSV em `user://perfil_casa.csv`.
 
-## Critério de aceite
+## Executar o perfil de desempenho\n\nNo Godot 4.3, execute `res://docs/perfilar_casa.gd` em um dispositivo ou build mobile. O script grava `user://perfil_casa.csv` e imprime o resumo de FPS, tempos de quadro, memória e objetos. Resultados headless servem apenas para verificar a rotina, não para aprovar desempenho real de iPhone.\n\n## Critério de aceite
 
 A casa só deve ser considerada visualmente aprovada depois de abrir `res://scenes/casa.tscn` no Godot e conferir a passagem, a sala, o sofá, a TV e os enquadramentos em uma tela de iPhone. O CI verifica estrutura, scripts, colisões e percurso; ele não comprova sozinho a qualidade visual final.
