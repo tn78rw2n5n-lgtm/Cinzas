@@ -10,9 +10,6 @@ func check(ok: bool, label: String) -> void:
         printerr("FALHA ", label)
         failures += 1
 
-func near_length(a: String, b: String) -> float:
-    return Rig.new("Marley").point(a).distance_to(Rig.new("Marley").point(b))
-
 func run() -> void:
     var rig = Rig.new("Marley")
     root.add_child(rig.actor)
@@ -64,15 +61,19 @@ func run() -> void:
             var weights: PackedFloat32Array = arrays[Mesh.ARRAY_WEIGHTS]
             check(indices.size() == weights.size() and indices.size() % 4 == 0,
                 mesh_node.name+" possui pesos e indices de skin alinhados")
+            var valid_influences := true
+            var normalized_weights := true
             for i in range(0, weights.size(), 4):
                 var sum := 0.0
                 for j in 4:
                     if weights[i+j] > 0.0:
-                        check(indices[i+j] >= 0 and indices[i+j] < mesh_node.skin.get_bind_count(),
-                            mesh_node.name+" influencia aponta para bind valido")
+                        if indices[i+j] < 0 or indices[i+j] >= mesh_node.skin.get_bind_count():
+                            valid_influences = false
                         sum += weights[i+j]
-                if sum > 0.0:
-                    check(absf(sum-1.0) < 0.025, mesh_node.name+" pesos normalizados")
+                if sum > 0.0 and absf(sum-1.0) >= 0.025:
+                    normalized_weights = false
+            check(valid_influences, mesh_node.name+" influencias apontam para binds validos")
+            check(normalized_weights, mesh_node.name+" pesos de skin normalizados")
 
     check(skinned_meshes >= 3, "malhas corporais com skin carregadas")
     check(total_surfaces >= skinned_meshes, "superficies de malha carregadas")
