@@ -85,6 +85,8 @@ void fragment(){
     stage.free()
     var c = load("res://scenes/casa.tscn").instantiate()
     root.add_child(c)
+    while not c.startup_complete:
+        await process_frame
     c.set_process(false)
     c.cinema(c.SOFA)
     c.audio.stop()
