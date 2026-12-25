@@ -181,14 +181,13 @@ func run() -> void:
 
     check(not animation_layer.play_clip("este_clipe_nao_existe", 0.05),
         "nome inexistente e recusado")
+    check(animation_layer.play_clip("beber_cafe_mixamo", 0.12),
+        "iniciar clipe antes de reconfigurar o esqueleto")
+    animation_layer.advance(0.05)
     var elapsed_before_invalid_delta := animation_layer.elapsed
     animation_layer.advance(INF)
     check(is_equal_approx(animation_layer.elapsed, elapsed_before_invalid_delta),
         "delta infinito e ignorado sem corromper o relogio")
-
-    check(animation_layer.play_clip("beber_cafe_mixamo", 0.12),
-        "iniciar clipe antes de reconfigurar o esqueleto")
-    animation_layer.advance(0.05)
     animation_layer.setup(rig.sk)
     check(not animation_layer.is_playing() and animation_layer.active_clip.is_empty(),
         "setup reinicia clipe ativo ao trocar ou reconfigurar o rig")
