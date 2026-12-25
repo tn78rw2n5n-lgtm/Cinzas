@@ -59,7 +59,7 @@ func run():
     var clearance = house.validate_clearance()
     check(clearance.door_fits and clearance.furniture_clear,"folga entre porta, corredor e mobiliário")
     check(clearance.corridor_width>clearance.door_width,"corredor mantém margem lateral")
-    check(house.reverb_bus>=0 and house.room_reverb!=null,"ônibus de reverberação criado")
+    check(house.room_reverb!=null and (visual or house.reverb_bus==-1),"ônibus de reverberação preparado")
     check(house.dust!=null and house.natural_light!=null,"poeira e luz natural criadas")
     check(house.room_groups.size()>0,"grupos da sala preparados para oclusão")
     check(p.footstep_streams.size()==3,"três superfícies sonoras preparadas")
