@@ -35,6 +35,9 @@ jobs:
       - name: Validate Marley anatomical rig and skin weights
         run: godot --headless --path producao/Cinzas-Godot --script res://docs/testar_rig_marley.gd
 
+      - name: Validate Marley skin contact and locomotion
+        run: godot --headless --path producao/Cinzas-Godot --script res://docs/testar_contato.gd
+
       - name: Validate Mixamo library and playback
         run: godot --headless --path producao/Cinzas-Godot --script res://docs/testar_mixamo.gd
 
