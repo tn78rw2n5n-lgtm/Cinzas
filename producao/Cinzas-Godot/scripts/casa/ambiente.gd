@@ -32,6 +32,13 @@ var dust: CPUParticles3D
 var natural_light: DirectionalLight3D
 var furniture_nodes: Array[Dictionary] = []
 var room_groups: Array[Node3D] = []
+var _last_room_visible: Variant = null
+var _last_dust_active: Variant = null
+var _reverb_zone := -1
+var _reverb_update_clock := 0.0
+var _reverb_target_wet := 0.12
+var _reverb_target_size := 0.38
+static var _footstep_cache: Dictionary = {}
 
 static func rug_height(pos: Vector3) -> float:
     var edge = minf(1.705-absf(pos.x),.795-absf(pos.z-7.51))
@@ -43,7 +50,7 @@ func _ready():
     # da construção procedural de malhas, colisões e iluminação.
     await get_tree().process_frame
     await get_tree().process_frame
-    expand_layout()
+    await expand_layout()
     await get_tree().process_frame
     if not cinematic: collisions()
     await get_tree().process_frame
@@ -53,7 +60,7 @@ func _ready():
     build_dust()
     build_natural_light()
     await get_tree().process_frame
-    setup_mobile_lod()
+    await setup_mobile_lod()
     initialized = true
     set_process(true)
 
@@ -149,20 +156,26 @@ func setup_room_acoustics():
 
 func update_room_acoustics(point: Vector3,delta: float):
     if room_reverb == null or DisplayServer.get_name()=="headless": return
-    var target_wet = .18
-    var target_size = .4
-    if point.z < 2.3:
-        target_wet = .11
-        target_size = .32
-    elif point.z < 4.65:
-        target_wet = .2
-        target_size = .53
-    else:
-        target_wet = .16
-        target_size = .43
-    var blend = 1.-exp(-2.8*delta)
-    room_reverb.wet = lerpf(room_reverb.wet,target_wet,blend)
-    room_reverb.room_size = lerpf(room_reverb.room_size,target_size,blend)
+    var zone := 0 if point.z < 2.3 else (1 if point.z < 4.65 else 2)
+    if zone != _reverb_zone:
+        _reverb_zone = zone
+        if zone == 0:
+            _reverb_target_wet = .11
+            _reverb_target_size = .32
+        elif zone == 1:
+            _reverb_target_wet = .2
+            _reverb_target_size = .53
+        else:
+            _reverb_target_wet = .16
+            _reverb_target_size = .43
+    _reverb_update_clock += delta
+    if _reverb_update_clock < .08:
+        return
+    var step := _reverb_update_clock
+    _reverb_update_clock = 0.0
+    var blend = 1.-exp(-2.8*step)
+    room_reverb.wet = lerpf(room_reverb.wet,_reverb_target_wet,blend)
+    room_reverb.room_size = lerpf(room_reverb.room_size,_reverb_target_size,blend)
 
 func build_dust():
     dust = CPUParticles3D.new()
@@ -220,15 +233,19 @@ func setup_mobile_lod():
             mesh.visibility_range_end_margin = 2.
             mesh.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
             mesh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON if not mobile else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+        await get_tree().process_frame
 
 func update_room_visibility(point: Vector3,player_active: bool):
     var living_room = point.z > 4.25
     var show_sala = not player_active or point.z > -.85
-    for group in room_groups:
-        if is_instance_valid(group) and group.visible != show_sala:
-            group.visible = show_sala
-    if dust != null and dust.emitting != living_room:
+    if _last_room_visible == null or _last_room_visible != show_sala:
+        for group in room_groups:
+            if is_instance_valid(group) and group.visible != show_sala:
+                group.visible = show_sala
+        _last_room_visible = show_sala
+    if dust != null and (_last_dust_active == null or _last_dust_active != living_room):
         dust.emitting = living_room
+        _last_dust_active = living_room
 
 func validate_clearance() -> Dictionary:
     var minimum_gap = 1.15
@@ -244,6 +261,8 @@ func validate_clearance() -> Dictionary:
     return {"corridor_width":minimum_gap,"door_width":door_clear,"furniture_clear":furniture_clear,"door_fits":door_clear < minimum_gap}
 
 static func make_footstep_stream(surface: String) -> AudioStreamWAV:
+    if _footstep_cache.has(surface):
+        return _footstep_cache[surface] as AudioStreamWAV
     var stream = AudioStreamWAV.new()
     stream.format = AudioStreamWAV.FORMAT_16_BITS
     stream.mix_rate = 22050
@@ -263,6 +282,7 @@ static func make_footstep_stream(surface: String) -> AudioStreamWAV:
         var sample = clampf((noise*tone+thump*.38)*envelope,-1.,1.)
         data.encode_s16(i*2,int(sample*6200.))
     stream.data = data
+    _footstep_cache[surface] = stream
     return stream
 
 func expand_layout():
@@ -279,6 +299,7 @@ func expand_layout():
             group.position.z += SALA_SHIFT
             room_groups.append(group)
             reduce_clutter(group)
+            await get_tree().process_frame
     build_expanded_architecture()
     layout_ready = true
 
@@ -292,24 +313,24 @@ func reduce_clutter(group: Node):
         var material = source.surface_get_material(surface)
         var material_name = material.resource_name.to_lower() if material != null else ""
         var arrays = source.surface_get_arrays(surface)
-        var vertices: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
-        var bounds = AABB(vertices[0],Vector3.ZERO)
-        for vertex in vertices:
-            bounds = bounds.expand(vertex)
-        var center = bounds.get_center()
         var remove_surface = false
 
-        # Os três enfeites pequenos do móvel da TV usam materiais exclusivos.
+        # A maioria das superfícies não participa da limpeza. Evita percorrer
+        # todos os vértices delas apenas para calcular um AABB descartável.
         if group.name == "Sala • estante e televisão" and material_name in ["areia","barro","linho"]:
             remove_surface = true
-
-        # Retira folhagens decorativas redundantes, preservando TV, farol e móveis.
-        if group.name == "Sala • estante e televisão":
-            if center.x > .48 and center.x < 1.12 and center.y > .72 and center.z > 3.1 and center.z < 4.2 and bounds.size.y > .35:
-                remove_surface = true
-        elif group.name == "Sala • janela e abajur":
-            if center.x > 1.25 and center.x < 2.2 and center.y > .72 and center.z > 7.4 and center.z < 8.8 and bounds.size.y > .35:
-                remove_surface = true
+        elif group.name in ["Sala • estante e televisão","Sala • janela e abajur"]:
+            var vertices: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
+            if not vertices.is_empty():
+                var bounds = AABB(vertices[0],Vector3.ZERO)
+                for vertex in vertices:
+                    bounds = bounds.expand(vertex)
+                var center = bounds.get_center()
+                if group.name == "Sala • estante e televisão":
+                    if center.x > .48 and center.x < 1.12 and center.y > .72 and center.z > 3.1 and center.z < 4.2 and bounds.size.y > .35:
+                        remove_surface = true
+                elif center.x > 1.25 and center.x < 2.2 and center.y > .72 and center.z > 7.4 and center.z < 8.8 and bounds.size.y > .35:
+                    remove_surface = true
 
         if remove_surface:
             clutter_removed += 1
