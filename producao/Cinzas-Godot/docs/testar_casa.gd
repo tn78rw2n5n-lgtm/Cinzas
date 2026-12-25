@@ -84,6 +84,7 @@ func run():
     house.update_room_visibility(Vector3(0,0,5.2),true)
     check(house.room_groups[0].visible,"sala reaparece na passagem")
     check(load("res://docs/perfilar_casa.gd")!=null,"perfilador de desempenho pode ser carregado")
+    check(p._foot_rest_inverse.size()==2,"bases inversas dos pés pré-calculadas para a passada")
     check(p.footstep_streams.size()==3,"três superfícies sonoras preparadas")
     check(p.footstep_streams["madeira"].data.size()>0 and p.footstep_streams["ceramica"].data.size()>0 and p.footstep_streams["tapete"].data.size()>0,"amostras de passos geradas")
     check(p.arm.shape is SphereShape3D and p.arm.margin>=.1,"câmera com colisão e margem segura")
