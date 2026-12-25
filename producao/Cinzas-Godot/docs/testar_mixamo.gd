@@ -23,7 +23,6 @@ func _check_pose(layer: Node, skeleton: Skeleton3D, clip_name: String) -> void:
         var rotation: Quaternion = skeleton.get_bone_pose_rotation(index)
         check(is_finite(rotation.x) and is_finite(rotation.y) and is_finite(rotation.z) and is_finite(rotation.w),
             "rotacao finita em " + clip_name + " / " + bone_key)
-        return
 
 func run() -> void:
     var rig = Rig.new("Marley")
