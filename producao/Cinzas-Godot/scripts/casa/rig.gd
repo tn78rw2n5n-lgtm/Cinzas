@@ -38,6 +38,17 @@ func _init(who: String):
     if root_id < 0 or hips_id < 0 or left_arm_id < 0 or right_arm_id < 0:
         push_error("Rig " + str(who) + ": ossos estruturais ausentes (Root/Hips/arms).")
         return
+    var required_chains := [
+        ["Hips", "Root"], ["Spine", "Hips"], ["Neck", "Spine"], ["Head", "Neck"],
+        ["LeftArm", "Spine"], ["LeftForeArm", "LeftArm"], ["LeftHand", "LeftForeArm"],
+        ["RightArm", "Spine"], ["RightForeArm", "RightArm"], ["RightHand", "RightForeArm"],
+        ["LeftUpLeg", "Hips"], ["LeftLeg", "LeftUpLeg"], ["LeftFoot", "LeftLeg"],
+        ["RightUpLeg", "Hips"], ["RightLeg", "RightUpLeg"], ["RightFoot", "RightLeg"]
+    ]
+    for chain in required_chains:
+        if not _descends_from(chain[0], chain[1]):
+            push_error("Rig " + str(who) + ": hierarquia invalida entre " + chain[0] + " e " + chain[1] + ".")
+            return
     var root_rest: Transform3D = sk.get_bone_global_rest(root_id)
     var hips_rest: Transform3D = sk.get_bone_global_rest(hips_id)
     var left_rest: Transform3D = sk.get_bone_global_rest(left_arm_id)
@@ -71,7 +82,18 @@ func _init(who: String):
     # Só libera o personagem depois de concluir toda a configuração estrutural.
     valid = true
 
+func _descends_from(child: String, ancestor: String) -> bool:
+    var current: int = bone(child)
+    var target: int = bone(ancestor)
+    while current >= 0:
+        if current == target:
+            return true
+        current = sk.get_bone_parent(current)
+    return false
+
 func bone(key: String) -> int:
+    if sk == null:
+        return -1
     return sk.find_bone(key+suffix)
 func bind(key: String) -> Transform3D:
     var id: int = bone(key)
