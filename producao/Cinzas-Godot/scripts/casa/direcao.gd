@@ -6,6 +6,13 @@ const MESA = 334./12.
 const FIM = 1187./12.
 const SALA_SHIFT = 1.76
 const CLIP = "Uma noite qualquer"
+const RESOURCE_PATHS := [
+    "res://assets/casa/interior.scn",
+    "res://assets/casa/elenco.scn",
+    "res://assets/casa/plantao.ogv",
+    "res://assets/casa/casa.ogg",
+    "res://assets/casa/noite.ogg"
+]
 var film: AnimationPlayer
 @onready var player = $Marley
 @onready var cam = $Diretor
@@ -17,6 +24,9 @@ var phase = NOTICIAS
 var clock = 0.
 var loop = 0.
 var video: VideoStreamPlayer
+var video_stream: VideoStream
+var audio_casa: AudioStream
+var audio_noite: AudioStream
 var ui
 var paused = false
 var dragging = -1
@@ -61,7 +71,6 @@ func _ready():
     ui.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
     video = VideoStreamPlayer.new()
     video.expand = true
-    video.stream = preload("res://assets/casa/plantao.ogv")
     video.mouse_filter = Control.MOUSE_FILTER_IGNORE
     $Interface.add_child(video)
     $Interface.move_child(video,0)
@@ -73,8 +82,14 @@ func _ready():
     # background e anexados em etapas, com o véu já desenhado.
     ui.set_loading(true)
     await get_tree().process_frame
+    # Solicita todos os recursos grandes juntos. A leitura e o parse rodam
+    # em background enquanto a cena distribui sua preparação pelos frames.
+    for resource_path in RESOURCE_PATHS:
+        if not _request_resource_async(resource_path):
+            _show_loading_error("Não foi possível solicitar um recurso: " + resource_path)
+            return
 
-    var interior_packed: PackedScene = await _load_packed_scene_async("res://assets/casa/interior.scn")
+    var interior_packed: PackedScene = await _wait_resource_async(RESOURCE_PATHS[0]) as PackedScene
     if interior_packed == null:
         _show_loading_error("Não foi possível carregar o interior da casa.")
         return
@@ -83,7 +98,7 @@ func _ready():
     add_child(interior)
     await get_tree().process_frame
 
-    var cast_packed: PackedScene = await _load_packed_scene_async("res://assets/casa/elenco.scn")
+    var cast_packed: PackedScene = await _wait_resource_async(RESOURCE_PATHS[1]) as PackedScene
     if cast_packed == null:
         _show_loading_error("Não foi possível carregar o elenco da cutscene.")
         return
@@ -91,6 +106,14 @@ func _ready():
     cast.name = "Elenco"
     add_child(cast)
     await get_tree().process_frame
+
+    video_stream = await _wait_resource_async(RESOURCE_PATHS[2]) as VideoStream
+    audio_casa = await _wait_resource_async(RESOURCE_PATHS[3]) as AudioStream
+    audio_noite = await _wait_resource_async(RESOURCE_PATHS[4]) as AudioStream
+    if video_stream == null or audio_casa == null or audio_noite == null:
+        _show_loading_error("Um dos recursos de vídeo ou áudio não pôde ser carregado.")
+        return
+    video.stream = video_stream
 
     film = cast.get_node_or_null("AnimationPlayer") as AnimationPlayer
     if film == null:
@@ -133,11 +156,14 @@ func _ready():
     else: opening()
     startup_complete = true
 
-func _load_packed_scene_async(path: String) -> PackedScene:
-    var request_error := ResourceLoader.load_threaded_request(path, "PackedScene", true)
+func _request_resource_async(path: String) -> bool:
+    var request_error := ResourceLoader.load_threaded_request(path, "", true)
     if request_error != OK and request_error != ERR_BUSY:
         push_error("Falha ao solicitar recurso em background: " + path)
-        return null
+        return false
+    return true
+
+func _wait_resource_async(path: String) -> Resource:
     var status := ResourceLoader.load_threaded_get_status(path)
     while status == ResourceLoader.THREAD_LOAD_IN_PROGRESS:
         await get_tree().process_frame
@@ -145,7 +171,7 @@ func _load_packed_scene_async(path: String) -> PackedScene:
     if status != ResourceLoader.THREAD_LOAD_LOADED:
         push_error("Recurso não foi carregado em background: " + path)
         return null
-    return ResourceLoader.load_threaded_get(path) as PackedScene
+    return ResourceLoader.load_threaded_get(path)
 
 func _show_loading_error(message: String) -> void:
     push_error(message)
@@ -198,7 +224,7 @@ func cinema(which):
     marley_at_table(which==JANTAR)
     sala.visible = which==SOFA
     direct(clock)
-    audio.stream = preload("res://assets/casa/casa.ogg")
+    audio.stream = audio_casa
     audio.volume_db = 0.
     if DisplayServer.get_name()!="headless": audio.play(clock-INICIO)
     ui.fade(.31)
@@ -262,7 +288,7 @@ func explore(after):
     clock = 0.
     loop = 57. if after else 13.
     pose(loop+INICIO)
-    audio.stream = preload("res://assets/casa/noite.ogg")
+    audio.stream = audio_noite
     audio.stream.loop = true
     audio.volume_db = -17.
     if DisplayServer.get_name()!="headless": audio.play(8.)
@@ -312,7 +338,7 @@ func leave():
     ui.clear()
     ui.fade(.38)
     clock = 0.
-    if (not audio.playing or audio.stream != preload("res://assets/casa/noite.ogg")) and DisplayServer.get_name()!="headless":
+    if (not audio.playing or audio.stream != audio_noite) and DisplayServer.get_name()!="headless":
         audio.stream = preload("res://assets/casa/noite.ogg")
         audio.stream.loop = true
         audio.volume_db = -17.
