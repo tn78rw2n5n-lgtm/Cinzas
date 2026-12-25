@@ -171,9 +171,10 @@ func update_footsteps(actual_speed: float,dt: float):
         surface = "tapete"
     elif position.z < 2.45:
         surface = "ceramica"
-    footstep_player.stream = footstep_streams[surface]
-    footstep_player.pitch_scale = .94 if step_index%2==0 else 1.035
-    footstep_player.play()
+    if DisplayServer.get_name()!="headless":
+        footstep_player.stream = footstep_streams[surface]
+        footstep_player.pitch_scale = .94 if step_index%2==0 else 1.035
+        footstep_player.play()
     step_index += 1
 
 func animate(measured,dt):
@@ -184,7 +185,8 @@ func animate(measured,dt):
     if mixamo != null:
         mixamo.advance(dt)
     var blink = fposmod(time+1.,3.72)
-    rig.face(max(0.,1.-abs(blink-.073)*14.),0.)
+    if DisplayServer.get_name()!="headless":
+        rig.face(max(0.,1.-abs(blink-.073)*14.),0.)
 
 func pose_at(rate,delta):
     tree.set("parameters/blend_position",rate)
