@@ -56,6 +56,8 @@ func _init(who):
                 eyes = node.find_blend_shape_by_name("Pálpebras")
                 mouth = node.find_blend_shape_by_name("Conversa")
                 joy = node.find_blend_shape_by_name("Sorriso")
+    # Só libera o personagem depois de concluir toda a configuração estrutural.
+    valid = true
 
 func bone(key: String) -> int:
     return sk.find_bone(key+suffix)
