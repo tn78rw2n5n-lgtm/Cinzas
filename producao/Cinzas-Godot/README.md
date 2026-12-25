@@ -38,6 +38,10 @@ A [casa](scenes/casa.tscn) usa o mesmo interior na exploração e nas cenas diri
 
 O primeiro teste aplica os pesos dos ossos aos vértices. Mede os tênis em sete velocidades, com 65 amostras por velocidade, e testa seis poses com o celular. O segundo percorre a casa, confere os estados de câmera e controle e grava imagens em `Prologo/Previa/Godot`. Os testes cobrem esses casos específicos. O roteiro de teste avança o relógio nos diálogos.
 
+## Verificação contínua
+
+O workflow `.github/workflows/cinzas-godot-qa.yml` instala Godot 4.3 em runner Linux, importa os recursos em modo headless e executa o teste de reprodução dos clipes. O resultado fica na aba **Actions** do GitHub para cada push ou pull request que altere o projeto.
+
 ## Biblioteca Mixamo
 
 A biblioteca de execução fica em `assets/casa/animacoes_mixamo.json`. O carregador valida duração, quadros, vetores e ordem temporal antes de disponibilizar um clipe; entradas incompletas são ignoradas sem impedir o restante da biblioteca. A interação **Examinar o farol** chama `pegar_objeto_mixamo`, bloqueando o deslocamento enquanto a ação está ativa.
