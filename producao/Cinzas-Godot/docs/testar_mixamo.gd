@@ -105,7 +105,8 @@ func run() -> void:
             Vector3(raw_b[2][0], raw_b[2][1], raw_b[2][2]), raw_amount)
         check(absf(expected_rotation.dot(actual_rotation)) > 0.99999,
             "quaternion precompilado preserva a pose em fase " + str(phase))
-        check((compiled_sample[1] as Vector3).distance_to(expected_root) < 0.00001,
+        var actual_root: Vector3 = compiled_sample[1]
+        check(actual_root.distance_to(expected_root) < 0.00001,
             "raiz pré-compilada preserva a interpolação em fase " + str(phase))
 
     var bad_phase: Dictionary = reference_clip.duplicate(true)
