@@ -67,13 +67,20 @@ func run() -> void:
 
         var loops := bool(clip.get("loop", false))
         var holds := bool(clip.get("segura", false))
-        if loops or holds:
-            check(animation_layer.is_playing(), "loop/pose final mantida: " + clip_name)
+        if loops:
+            check(animation_layer.is_playing(), "loop continua visivel: " + clip_name)
+            check(animation_layer.is_action_active(), "loop continua bloqueando movimento: " + clip_name)
+            animation_layer.stop_clip(0.08)
+            animation_layer.advance(0.1)
+        elif holds:
+            check(animation_layer.is_playing(), "pose final continua visivel: " + clip_name)
+            check(not animation_layer.is_action_active(), "pose retida libera movimento: " + clip_name)
             animation_layer.stop_clip(0.08)
             animation_layer.advance(0.1)
         else:
+            check(not animation_layer.is_action_active(), "acao unica libera movimento: " + clip_name)
             animation_layer.advance(0.1)
-            check(not animation_layer.is_playing(), "acao unica termina: " + clip_name)
+            check(not animation_layer.is_playing(), "crossfade da acao termina: " + clip_name)
         rig.sk.reset_bone_poses()
 
     check(not animation_layer.play_clip("este_clipe_nao_existe", 0.05),
