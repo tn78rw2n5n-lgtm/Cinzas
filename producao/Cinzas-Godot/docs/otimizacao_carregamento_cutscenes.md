@@ -11,6 +11,8 @@ Alvo mantido: Godot 4.3, renderer Mobile, iPhone 13, orientação horizontal e v
 - A entrada do jogador fica bloqueada enquanto o véu está ativo.
 - A limpeza de decoração só examina as duas malhas que realmente podem conter os adornos removidos. A malha substituta só é reconstruída quando alguma superfície precisa sair.
 - A validação de pesos de skin no runtime examina até 256 vértices distribuídos por superfície. A validação headless continua exaustiva, percorrendo todos os vértices e influências.
+- O `Rig` resolve os índices dos ossos uma única vez na inicialização e reutiliza o mapa no solver IK, nas consultas de pose e nas animações. Isso elimina chamadas repetidas a `Skeleton3D.find_bone()` no caminho quente de cada frame.
+- A amostragem temporal dos clipes Mixamo usa busca binária para localizar os dois quadros vizinhos, em vez de percorrer os quadros desde o início em cada atualização.
 - Os streams procedurais dos passos são gerados uma vez e reutilizados entre instâncias.
 
 Observação: a leitura/parse dos PackedScenes ocorre em background; a chamada final de `instantiate()` e a inserção na árvore continuam na thread principal. O perfilador separa o tempo de carregamento do recurso, instanciação da cena raiz e preparação escalonada para revelar o custo que ainda restar.
