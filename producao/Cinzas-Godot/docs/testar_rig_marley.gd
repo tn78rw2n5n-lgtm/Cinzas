@@ -193,6 +193,20 @@ func run() -> void:
         var mesh_node := node as MeshInstance3D
         if mesh_node.mesh == null or mesh_node.skin == null:
             continue
+        # Matrizes de skin são invariantes durante esta auditoria de pose
+        # neutra. Calculá-las por bind, fora do loop de vértices, evita
+        # reconstruir a mesma transformação milhares de vezes.
+        var skin_matrices: Array[Transform3D] = []
+        for bind_index in mesh_node.skin.get_bind_count():
+            var bone_index: int = mesh_node.skin.get_bind_bone(bind_index)
+            if bone_index < 0 or bone_index >= rig.sk.get_bone_count():
+                skin_matrices.append(Transform3D.IDENTITY)
+            else:
+                skin_matrices.append(
+                    rig.sk.global_transform
+                    * rig.sk.get_bone_global_pose(bone_index)
+                    * mesh_node.skin.get_bind_pose(bind_index)
+                )
         for surface in mesh_node.mesh.get_surface_count():
             var arrays: Array = mesh_node.mesh.surface_get_arrays(surface)
             var vertices: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
@@ -213,10 +227,7 @@ func run() -> void:
                     var bind_index: int = bone_indices[offset]
                     if bind_index < 0 or bind_index >= mesh_node.skin.get_bind_count():
                         continue
-                    var bone_index: int = mesh_node.skin.get_bind_bone(bind_index)
-                    if bone_index < 0 or bone_index >= rig.sk.get_bone_count():
-                        continue
-                    var bone_matrix: Transform3D = rig.sk.global_transform * rig.sk.get_bone_global_pose(bone_index) * mesh_node.skin.get_bind_pose(bind_index)
+                    var bone_matrix: Transform3D = skin_matrices[bind_index]
                     skinned += (bone_matrix * vertices[vertex_index]) * weight
                     total_weight += weight
                 if total_weight <= 0.0:
