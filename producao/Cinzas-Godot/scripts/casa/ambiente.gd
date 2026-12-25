@@ -38,6 +38,7 @@ var _reverb_zone := -1
 var _reverb_update_clock := 0.0
 var _reverb_target_wet := 0.12
 var _reverb_target_size := 0.38
+var _player: Node
 static var _footstep_cache: Dictionary = {}
 
 static func rug_height(pos: Vector3) -> float:
@@ -50,6 +51,14 @@ func _ready():
     # da construção procedural de malhas, colisões e iluminação.
     await get_tree().process_frame
     await get_tree().process_frame
+    var wait_frames := 0
+    while get_parent().get_node_or_null("Interior") == null and wait_frames < 900:
+        await get_tree().process_frame
+        wait_frames += 1
+    if get_parent().get_node_or_null("Interior") == null:
+        push_error("Layout: o interior não foi anexado pelo carregador.")
+        initialized = true
+        return
     await expand_layout()
     await get_tree().process_frame
     if not cinematic: collisions()
@@ -61,14 +70,14 @@ func _ready():
     build_natural_light()
     await get_tree().process_frame
     await setup_mobile_lod()
+    _player = get_parent().get_node_or_null("Marley")
     initialized = true
     set_process(true)
 
 func _process(delta):
-    var player = get_parent().get_node_or_null("Marley")
-    if player != null:
-        update_room_acoustics(player.global_position,delta)
-        update_room_visibility(player.global_position,player.enabled)
+    if _player != null:
+        update_room_acoustics(_player.global_position,delta)
+        update_room_visibility(_player.global_position,_player.enabled)
 
 func door_is_near(point: Vector3, radius: float = 1.55) -> bool:
     return point.distance_to(CORREDOR_PORTA) <= radius
