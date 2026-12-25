@@ -253,10 +253,14 @@ func advance(delta: float) -> void:
         if not has_incoming and not has_outgoing:
             continue
         var target: Quaternion = current
-        if has_outgoing:
-            target = outgoing_pose[key]
-        if has_incoming:
-            target = target.slerp(incoming_pose[key], transition) if has_outgoing else incoming_pose[key]
+        if has_outgoing and has_incoming:
+            target = outgoing_pose[key].slerp(incoming_pose[key], transition)
+        elif has_outgoing:
+            # Canais exclusivos do clipe anterior retornam a pose-base.
+            target = current.slerp(outgoing_pose[key], 1.0 - transition)
+        elif has_incoming:
+            # Canais exclusivos do novo clipe entram a partir da pose-base.
+            target = current.slerp(incoming_pose[key], transition)
         skeleton.set_bone_pose_rotation(index, current.slerp(target, weight).normalized())
 
     var root_offset := outgoing_root.lerp(incoming_root, transition) if not outgoing_pose.is_empty() else incoming_root
