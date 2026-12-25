@@ -112,7 +112,9 @@ func build_door():
     grip.position = Vector3(-1.02,1.02,-.105)
     grip.material_override = brass
     body.add_child(grip)
-    door_pivot.set_meta("state","fechada")
+    door_open = true
+    door_pivot.rotation.y = deg_to_rad(-94.)
+    door_pivot.set_meta("state","aberta")
 
 func setup_room_acoustics():
     reverb_bus = AudioServer.get_bus_index("CasaAmbiencia")
@@ -235,6 +237,7 @@ static func make_footstep_stream(surface: String) -> AudioStreamWAV:
         var sample = clampf((noise*tone+thump*.38)*envelope,-1.,1.)
         data.encode_s16(i*2,int(sample*6200.))
     stream.data = data
+    return stream
 
 func expand_layout():
     var interior = get_parent().get_node_or_null("Interior")
