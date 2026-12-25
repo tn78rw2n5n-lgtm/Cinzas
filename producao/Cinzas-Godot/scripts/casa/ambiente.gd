@@ -30,6 +30,7 @@ var reverb_bus = -1
 var dust: CPUParticles3D
 var natural_light: DirectionalLight3D
 var furniture_nodes: Array[Dictionary] = []
+var room_groups: Array[Node] = []
 
 static func rug_height(pos: Vector3) -> float:
     var edge = minf(1.705-absf(pos.x),.795-absf(pos.z-7.51))
@@ -75,9 +76,9 @@ func build_door():
     var panel = MeshInstance3D.new()
     panel.name = "Folha"
     var slab = BoxMesh.new()
-    slab.size = Vector3(1.14,2.12,.065)
+    slab.size = Vector3(1.0,2.12,.065)
     panel.mesh = slab
-    panel.position = Vector3(-.57,1.06,0)
+    panel.position = Vector3(-.5,1.06,0)
     var wood = StandardMaterial3D.new()
     wood.albedo_color = Color("64452f")
     wood.roughness = .84
@@ -96,7 +97,7 @@ func build_door():
     base_mesh.radius = .045
     base_mesh.height = .09
     handle_base.mesh = base_mesh
-    handle_base.position = Vector3(-1.02,1.02,-.052)
+    handle_base.position = Vector3(-.89,1.02,-.052)
     var brass = StandardMaterial3D.new()
     brass.albedo_color = Color("b18a4e")
     brass.metallic = .72
@@ -109,7 +110,7 @@ func build_door():
     grip_mesh.radius = .052
     grip_mesh.height = .075
     grip.mesh = grip_mesh
-    grip.position = Vector3(-1.02,1.02,-.105)
+    grip.position = Vector3(-.89,1.02,-.105)
     grip.material_override = brass
     body.add_child(grip)
     door_open = true
@@ -209,13 +210,25 @@ func setup_mobile_lod():
 
 func update_room_visibility(point: Vector3):
     var living_room = point.z > 4.25
+    var show_sala = point.z > -.85
+    for group in room_groups:
+        if is_instance_valid(group) and group.visible != show_sala:
+            group.visible = show_sala
     if dust != null and dust.emitting != living_room:
         dust.emitting = living_room
 
 func validate_clearance() -> Dictionary:
-    var minimum_gap = 1.27
-    var door_clear = 1.14
-    return {"corridor_width":minimum_gap,"door_width":door_clear,"furniture_clear":true,"door_fits":door_clear < minimum_gap}
+    var minimum_gap = 1.15
+    var door_clear = 1.0
+    var furniture_clear = true
+    for item in FURNITURE_LAYOUT:
+        var pos: Vector3 = item.position
+        var size: Vector3 = item.size
+        var overlaps_corridor_z = pos.z+size.z*.5 > 3.1 and pos.z-size.z*.5 < 4.4
+        var overlaps_corridor_x = pos.x+size.x*.5 > 1.285 and pos.x-size.x*.5 < 2.435
+        if overlaps_corridor_z and overlaps_corridor_x:
+            furniture_clear = false
+    return {"corridor_width":minimum_gap,"door_width":door_clear,"furniture_clear":furniture_clear,"door_fits":door_clear < minimum_gap}
 
 static func make_footstep_stream(surface: String) -> AudioStreamWAV:
     var stream = AudioStreamWAV.new()
@@ -244,12 +257,14 @@ func expand_layout():
     if interior == null:
         push_error("Layout: a cena Interior não foi encontrada.")
         return
+    room_groups.clear()
     for group in interior.get_children():
         if not group.name.begins_with("Sala •"): continue
         if group.name == "Sala • estrutura":
             group.visible = false
         else:
             group.position.z += SALA_SHIFT
+            room_groups.append(group)
             reduce_clutter(group)
     build_expanded_architecture()
     layout_ready = true
