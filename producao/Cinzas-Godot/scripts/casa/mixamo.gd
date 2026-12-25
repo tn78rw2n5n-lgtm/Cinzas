@@ -145,6 +145,11 @@ func _valid_clip(clip: Variant) -> bool:
         return false
     return true
 
+func _safe_blend(value: float) -> float:
+    if is_nan(value) or is_inf(value):
+        return 0.18
+    return maxf(0.01, value)
+
 func play_clip(clip_name: String, blend: float = 0.18) -> bool:
     if skeleton == null or skeleton.get_bone_count() == 0:
         push_warning("Mixamo: nao ha esqueleto valido para reproduzir clipes.")
@@ -156,20 +161,20 @@ func play_clip(clip_name: String, blend: float = 0.18) -> bool:
         previous_clip = active_clip
         previous_elapsed = elapsed
         transition_elapsed = 0.0
-        transition_duration = maxf(0.01, blend)
+        transition_duration = _safe_blend(blend)
     else:
         previous_clip.clear()
         transition_elapsed = transition_duration
     active_clip = clips[clip_name]
     active_name = clip_name
     elapsed = 0.0
-    blend_seconds = maxf(0.01, blend)
+    blend_seconds = _safe_blend(blend)
     hold_last = bool(active_clip.get("segura", false))
     target_weight = 1.0
     return true
 
 func stop_clip(blend: float = 0.2) -> void:
-    blend_seconds = maxf(0.01, blend)
+    blend_seconds = _safe_blend(blend)
     target_weight = 0.0
 
 func is_playing() -> bool:
@@ -201,7 +206,7 @@ func advance(delta: float) -> void:
         return
     if is_nan(delta) or is_inf(delta) or delta <= 0.0:
         return
-    var step := delta
+    var step := minf(delta, 0.25)
     weight = move_toward(weight, target_weight, step / blend_seconds)
     var duration := maxf(0.001, float(active_clip["dur"]))
     elapsed += step
