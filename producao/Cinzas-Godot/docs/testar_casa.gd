@@ -44,6 +44,11 @@ func run():
     p = c.player
     await process_frame
     check(c.phase==c.NOTICIAS and c.video.is_playing(),"plantão")
+    check(c.get_node("Ambiente").layout_ready,"layout ampliado inicializado")
+    check(not c.get_node("Interior/Sala • estrutura").visible,"estrutura antiga da sala substituída")
+    check(absf(c.get_node("Interior/Sala • sofá e tapete").position.z-1.76)<.01,"mobiliário da sala deslocado 1,76 m")
+    check(c.get_node_or_null("Ambiente/ArquiteturaAmpliada")!=null,"corredor e paredes novas presentes")
+    check(c.get_node("Ambiente").clutter_removed>=1,"decoração redundante removida")
     if visual:
         await create_timer(2.).timeout
         await snap("plantao")
@@ -61,7 +66,7 @@ func run():
     c.pause_game()
     await create_timer(.66).timeout
     await snap("casa")
-    await walk(1.81,5.35)
+    await walk(1.81,7.11)
     await walk(1.82,1.62,true)
     await walk(-1.45,1.58)
     await walk(-1.5,.88)
@@ -81,8 +86,8 @@ func run():
     check(c.phase==c.VOLTAR,"saída do jantar")
     await walk(-1.45,1.64)
     await walk(1.74,1.65)
-    await walk(1.84,4.44)
-    await walk(.26,5.62)
+    await walk(1.84,6.2)
+    await walk(.26,7.38)
     check(c.nearby()=="Pegar o celular no sofá","ação no sofá")
     if errors: quit(3);return
     c.act()
