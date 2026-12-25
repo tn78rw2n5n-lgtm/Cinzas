@@ -48,7 +48,7 @@ func run() -> void:
         "osso Root coincide com a origem compensada do ator")
     var head_actor_local: Vector3 = rig.at("Head")
     var actor_transform: Transform3D = rig.actor.transform
-    rig.actor.transform = Transform3D(Basis(Vector3.UP, 0.73), Vector3(2.4, 1.1, -3.2))
+    rig.actor.transform = Transform3D(Basis(Vector3.UP, 0.73) * rig.normalized_basis, Vector3(2.4, 1.1, -3.2))
     check(rig.at("Head").distance_to(head_actor_local) < 0.0001,
         "pose do osso permanece no espaço local após girar/transladar o ator")
     check(rig.point("Head").distance_to(head_actor_local) < 0.0001,
