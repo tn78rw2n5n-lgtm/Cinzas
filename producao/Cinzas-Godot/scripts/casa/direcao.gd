@@ -112,7 +112,7 @@ func _ready():
     while ((house != null and not house.initialized) or not player.initialized or not sala.initialized) and readiness_frames < 900:
         await get_tree().process_frame
         readiness_frames += 1
-    if readiness_frames >= 900:
+    if house == null or not house.initialized or not player.initialized or not sala.initialized:
         _show_loading_error("A preparação da casa excedeu o tempo limite.")
         return
     if house == null or not house.layout_ready:
