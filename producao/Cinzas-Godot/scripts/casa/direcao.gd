@@ -31,6 +31,7 @@ var _dialogue_cursor := -1
 var _last_direct_time := -INF
 var _pose_seek_count := 0
 var _camera_update_count := 0
+var _sofa_focus_locked := false
 
 func _ready():
     add_child(preload("res://scripts/casa/almofada.gd").new())
@@ -124,6 +125,7 @@ func cinema(which):
     _last_camera_sample = -1
     _dialogue_cursor = -1
     _last_direct_time = -INF
+    _sofa_focus_locked = false
     marley_at_table(which==JANTAR)
     sala.visible = which==SOFA
     direct(clock)
@@ -150,16 +152,21 @@ func direct(t):
         pose(INICIO+i/12.)
     if i != _last_camera_sample:
         var shot = takes[i]
-        cam.position = Vector3(shot[0],shot[1],shot[2] + (SALA_SHIFT if i < 142 else 0.))
-        cam.look_at(cam.position+Vector3(shot[3],shot[4],shot[5]))
+        # Na cena do sofá, sala.intro dirige a câmera continuamente.
+        # Aplicar também o take importado sobrescrevia a mesma câmera duas vezes.
+        if phase != SOFA:
+            cam.position = Vector3(shot[0],shot[1],shot[2] + (SALA_SHIFT if i < 142 else 0.))
+            cam.look_at(cam.position+Vector3(shot[3],shot[4],shot[5]))
+            cam.fov = rad_to_deg(2.*atan(10.125/shot[6]))
+            _camera_update_count += 1
         lens.visible = not OS.has_feature("mobile")
         lens.material_override.set_shader_parameter("foco",shot[7])
-        cam.fov = rad_to_deg(2.*atan(10.125/shot[6]))
-        _camera_update_count += 1
         _last_camera_sample = i
     if phase==SOFA:
         sala.intro(t,cam)
-        if t>=20.2: lens.material_override.set_shader_parameter("foco",2.)
+        if t>=20.2 and not _sofa_focus_locked:
+            lens.material_override.set_shader_parameter("foco",2.)
+            _sofa_focus_locked = true
 
     if t < _last_direct_time:
         _dialogue_cursor = -1
