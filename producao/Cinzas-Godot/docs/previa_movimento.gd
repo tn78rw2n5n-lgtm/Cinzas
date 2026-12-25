@@ -85,8 +85,14 @@ void fragment(){
     stage.free()
     var c = load("res://scenes/casa.tscn").instantiate()
     root.add_child(c)
-    while not c.startup_complete:
+    var startup_frames := 0
+    while not c.startup_complete and startup_frames < 900:
         await process_frame
+        startup_frames += 1
+    if not c.startup_complete:
+        printerr("A casa não terminou de carregar para a prévia.")
+        quit(2)
+        return
     c.set_process(false)
     c.cinema(c.SOFA)
     c.audio.stop()
