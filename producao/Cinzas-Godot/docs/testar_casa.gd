@@ -49,6 +49,22 @@ func run():
     check(absf(c.get_node("Interior/Sala • sofá e tapete").position.z-1.76)<.01,"mobiliário da sala deslocado 1,76 m")
     check(c.get_node_or_null("Ambiente/ArquiteturaAmpliada")!=null,"corredor e paredes novas presentes")
     check(c.get_node("Ambiente").clutter_removed>=1,"decoração redundante removida")
+    var house = c.get_node("Ambiente")
+    check(house.get_node_or_null("PortaCorredor/FolhaComColisao/Maçaneta")!=null,"maçaneta física presente")
+    check(house.door_open,"porta começa aberta para circulação")
+    house.toggle_door()
+    check(not house.door_open,"interação fecha a porta")
+    house.toggle_door()
+    check(house.door_open,"interação reabre a porta")
+    var clearance = house.validate_clearance()
+    check(clearance.door_fits and clearance.furniture_clear,"folga entre porta, corredor e mobiliário")
+    check(clearance.corridor_width>clearance.door_width,"corredor mantém margem lateral")
+    check(house.reverb_bus>=0 and house.room_reverb!=null,"ônibus de reverberação criado")
+    check(house.dust!=null and house.natural_light!=null,"poeira e luz natural criadas")
+    check(house.room_groups.size()>0,"grupos da sala preparados para oclusão")
+    check(p.footstep_streams.size()==3,"três superfícies sonoras preparadas")
+    check(p.arm.shape is SphereShape3D and p.arm.margin>=.1,"câmera com colisão e margem segura")
+
     if visual:
         await create_timer(2.).timeout
         await snap("plantao")
