@@ -46,6 +46,7 @@ func run():
     while (not c.get_node("Ambiente").initialized or not p.initialized or not c.sala.initialized) and startup_frames < 900:
         await process_frame
         startup_frames += 1
+    await process_frame
     check(startup_frames > 0, "inicialização pesada distribuída após os primeiros frames")
     check(c.ui != null and not c.ui.loading, "véu de carregamento removido apenas após a preparação")
     check(c.phase==c.NOTICIAS and c.video.is_playing(),"plantão")
