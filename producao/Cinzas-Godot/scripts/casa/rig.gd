@@ -40,7 +40,7 @@ func _init(who):
     var root_in_actor: Vector3 = (sk.transform * root_rest).origin
     actor.position = -(actor.basis * root_in_actor)
     for i in sk.get_bone_count():
-        original[sk.get_bone_name(i).trim_suffix(suffix)] = actor.transform * sk.transform * sk.get_bone_global_rest(i)
+        original[sk.get_bone_name(i).trim_suffix(suffix)] = sk.transform * sk.get_bone_global_rest(i)
     for node in actor.find_children("*","MeshInstance3D",true,false):
         if node.name.begins_with("Celular"): node.hide()
         if node.skin!=null:
@@ -60,7 +60,7 @@ func bind(key: String) -> Transform3D:
     if id < 0:
         push_error("Rig: osso inexistente ao consultar bind: " + key)
         return Transform3D.IDENTITY
-    return actor.transform * sk.transform * sk.get_bone_global_rest(id)
+    return sk.transform * sk.get_bone_global_rest(id)
 func point(key: String) -> Vector3:
     if not original.has(key):
         push_error("Rig: ponto anatômico inexistente: " + key)
@@ -72,7 +72,7 @@ func world(key: String) -> Transform3D:
     if id < 0:
         push_error("Rig: osso inexistente ao consultar pose: " + key)
         return Transform3D.IDENTITY
-    return actor.transform * sk.transform * sk.get_bone_global_pose(id)
+    return sk.transform * sk.get_bone_global_pose(id)
 func at(key: String) -> Vector3:
     return world(key).origin
 func parent(key: String) -> Transform3D:
@@ -84,7 +84,7 @@ func parent(key: String) -> Transform3D:
     if parent_id < 0:
         push_error("Rig: o osso " + key + " não possui pai.")
         return Transform3D.IDENTITY
-    return actor.transform * sk.transform * sk.get_bone_global_pose(parent_id)
+    return sk.transform * sk.get_bone_global_pose(parent_id)
 func turn(key: String, orientation: Basis) -> void:
     var id: int = bone(key)
     if id < 0:
