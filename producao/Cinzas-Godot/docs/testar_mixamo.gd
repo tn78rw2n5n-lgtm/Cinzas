@@ -15,7 +15,16 @@ func check(condition: bool, label: String) -> void:
         printerr("FALHA ", label)
         errors += 1
 
-func _check_pose(layer: Node, skeleton: Skeleton3D, clip_name: String) -> void:
+func _capture_pose(layer: Node, skeleton: Skeleton3D) -> Dictionary:
+    var pose := {}
+    for bone_key in layer._bone_indices:
+        var index: int = int(layer._bone_indices[bone_key])
+        if index >= 0:
+            pose[bone_key] = skeleton.get_bone_pose_rotation(index)
+    return pose
+
+func _check_pose(layer: Node, skeleton: Skeleton3D, clip_name: String, first_pose: Dictionary) -> void:
+    var moved := false
     for bone_key in layer._bone_indices:
         var index: int = int(layer._bone_indices[bone_key])
         if index < 0:
@@ -23,6 +32,9 @@ func _check_pose(layer: Node, skeleton: Skeleton3D, clip_name: String) -> void:
         var rotation: Quaternion = skeleton.get_bone_pose_rotation(index)
         check(is_finite(rotation.x) and is_finite(rotation.y) and is_finite(rotation.z) and is_finite(rotation.w),
             "rotacao finita em " + clip_name + " / " + bone_key)
+        if first_pose.has(bone_key) and absf(first_pose[bone_key].dot(rotation)) < 0.99995:
+            moved = true
+    check(moved, "pose muda durante a animacao: " + clip_name)
 
 func run() -> void:
     var rig = Rig.new("Marley")
@@ -42,11 +54,16 @@ func run() -> void:
         var clip: Dictionary = animation_layer.clips[clip_name]
         var duration := float(clip["dur"])
         var elapsed := 0.0
+        var first_pose := {}
+        var captured := false
         while elapsed < duration:
             var step := minf(1.0 / 30.0, duration - elapsed)
             animation_layer.advance(step)
             elapsed += step
-        _check_pose(animation_layer, rig.sk, clip_name)
+            if not captured and elapsed >= duration * 0.25:
+                first_pose = _capture_pose(animation_layer, rig.sk)
+                captured = true
+        _check_pose(animation_layer, rig.sk, clip_name, first_pose)
 
         var loops := bool(clip.get("loop", false))
         var holds := bool(clip.get("segura", false))
