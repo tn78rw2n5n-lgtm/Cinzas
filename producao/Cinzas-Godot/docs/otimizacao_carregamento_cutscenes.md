@@ -15,6 +15,7 @@ Alvo mantido: Godot 4.3, renderer Mobile, iPhone 13, orientação horizontal e v
 - A amostragem temporal dos clipes Mixamo usa busca binária para localizar os dois quadros vizinhos, em vez de percorrer os quadros desde o início em cada atualização.
 - Os quadros dos clipes Mixamo são compilados uma vez para quaternions e vetores de raiz. O loop de animação deixa de converter Euler para Quaternion a cada frame; a validação e compilação são distribuídas em lotes de dois clipes por frame. Após a compilação, o catálogo mantém apenas duração e flags, liberando as amostras Euler originais em vez de conservar duas representações completas em memória. O perfilador registra o tempo total dessa preparação.
 - Durante essa compilação, cada entrada bruta do JSON é removida assim que o clipe correspondente é validado e convertido. Isso evita manter a biblioteca original inteira retida enquanto a preparação cede frames entre lotes; o teste verifica que todas as fontes foram liberadas.
+- A validação estrutural e a conversão Euler→Quaternion agora acontecem na mesma passagem pelos quadros. Antes, cada clipe válido era percorrido uma vez para validar e novamente para compilar; a preparação evita esse segundo percurso completo.
 - Os streams procedurais dos passos são gerados uma vez e reutilizados entre instâncias.
 - O cálculo de passada do Marley reutiliza as inversas das bases de repouso dos dois pés, pré-calculadas na inicialização, e uma lista estática de ossos. Evita duas inversões de matriz e a criação repetida do array de nomes em cada tick físico.
 
