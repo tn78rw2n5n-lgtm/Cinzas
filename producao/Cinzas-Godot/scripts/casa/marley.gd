@@ -165,15 +165,15 @@ func pose_at(rate,delta):
 ## API para o diretor: ex. play_mixamo("beber_cafe_mixamo").
 ## A camada Mixamo entra depois da locomocao e sai em crossfade.
 func play_mixamo(clip_name: String, blend: float = 0.18) -> bool:
-	if mixamo == null:
-		return false
-	return mixamo.play_clip(clip_name, blend)
+    if mixamo == null:
+        return false
+    return mixamo.play_clip(clip_name, blend)
 
 func stop_mixamo(blend: float = 0.2) -> void:
-	if mixamo != null:
-		mixamo.stop_clip(blend)
+    if mixamo != null:
+        mixamo.stop_clip(blend)
 
 func mixamo_disponiveis() -> PackedStringArray:
-	if mixamo == null:
-		return PackedStringArray()
-	return mixamo.available_clips()
+    if mixamo == null:
+        return PackedStringArray()
+    return mixamo.available_clips()
