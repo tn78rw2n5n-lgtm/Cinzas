@@ -69,3 +69,6 @@ Os testes headless não comprovam aparência. Antes de considerar o personagem c
 - estabilidade térmica e de FPS em uma sessão contínua.
 
 Um CI verde é evidência de consistência estrutural e matemática, não substituto para essa inspeção visual.
+
+
+**Custo de validação:** o runtime verifica até 256 vértices por superfície; `docs/testar_rig_marley.gd` mantém a inspeção exaustiva de todos os pesos e vértices.
