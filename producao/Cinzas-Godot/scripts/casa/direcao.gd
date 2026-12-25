@@ -32,6 +32,7 @@ var _last_direct_time := -INF
 var _pose_seek_count := 0
 var _camera_update_count := 0
 var _sofa_focus_locked := false
+var startup_complete := false
 
 func _ready():
     add_child(preload("res://scripts/casa/almofada.gd").new())
@@ -116,6 +117,7 @@ func _ready():
     elif "--sofa" in args: leave()
     elif "--jantar" in args: cinema(JANTAR)
     else: opening()
+    startup_complete = true
 
 func _load_packed_scene_async(path: String) -> PackedScene:
     var request_error := ResourceLoader.load_threaded_request(path, "PackedScene", true)
