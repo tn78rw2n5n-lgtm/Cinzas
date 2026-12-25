@@ -86,12 +86,27 @@ func parent(key: String) -> Transform3D:
         return Transform3D.IDENTITY
     return actor.transform * sk.transform * sk.get_bone_global_pose(parent_id)
 func turn(key: String, orientation: Basis) -> void:
-    var local = parent(key).basis.orthonormalized().inverse()*orientation
-    sk.set_bone_pose_rotation(bone(key),local.orthonormalized().get_rotation_quaternion())
+    var id: int = bone(key)
+    if id < 0:
+        push_error("Rig: não é possível girar o osso inexistente " + key)
+        return
+    # A pose é aplicada depois do transform de repouso do próprio osso.
+    # Converter apenas pelo pai ignora a orientação local do rest e inclina
+    # braços/pernas em eixos diferentes dos usados pelo modelo importado.
+    var rest_frame: Transform3D = parent(key) * sk.get_bone_rest(id)
+    var local: Basis = rest_frame.basis.orthonormalized().inverse() * orientation.orthonormalized()
+    sk.set_bone_pose_rotation(id, local.orthonormalized().get_rotation_quaternion())
 func offset(key: String, angles: Vector3) -> void:
     turn(key,Basis.from_euler(angles)*original[key].basis.orthonormalized())
 func hips(target: Vector3) -> void:
-    sk.set_bone_pose_position(bone("Hips"),parent("Hips").affine_inverse()*target)
+    var id: int = bone("Hips")
+    if id < 0:
+        push_error("Rig: osso Hips ausente; deslocamento de quadril cancelado.")
+        return
+    # Pose position é um deslocamento relativo ao rest local, não uma posição
+    # absoluta no espaço do pai. Convertemos o alvo pelo frame pai*rest.
+    var rest_frame: Transform3D = parent("Hips") * sk.get_bone_rest(id)
+    sk.set_bone_pose_position(id, rest_frame.affine_inverse() * target)
 func aim(key: String, child: String, direction: Vector3) -> void:
     var base = world(key).basis.orthonormalized()
     var change = Quaternion((at(child)-at(key)).normalized(),direction.normalized())
@@ -125,8 +140,9 @@ func palm(side: String, line: Vector3, thumb: Vector3, curl: float) -> void:
             if k<0: continue
             var axis = (original[id].basis.inverse()*local_axis).normalized()
             var angle_digit = [.0,.66,.95,.56][j]*sign_side*curl
-            var initial = sk.get_bone_rest(k).basis.get_rotation_quaternion()
-            sk.set_bone_pose_rotation(k,(initial*Quaternion(axis,angle_digit)).normalized())
+            # A rotação de pose é relativa ao rest; multiplicar novamente a
+            # rotação de repouso duplicava a orientação dos dedos importados.
+            sk.set_bone_pose_rotation(k,Quaternion(axis,angle_digit).normalized())
 func face(blink: float, talk: float, smile: float = 0.) -> void:
     if head:
         head.set_blend_shape_value(eyes,clampf(blink,0.,1.))
