@@ -70,7 +70,7 @@ func build_door():
     door_pivot.name = "PortaCorredor"
     door_pivot.position = CORREDOR_PORTA
     add_child(door_pivot)
-    var body = StaticBody3D.new()
+    var body = AnimatableBody3D.new()
     body.name = "FolhaComColisao"
     door_pivot.add_child(body)
     var panel = MeshInstance3D.new()
