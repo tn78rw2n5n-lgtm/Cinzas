@@ -1,0 +1,136 @@
+## Reprodutor de clipes Mixamo convertidos para o rig humano da casa.
+## A biblioteca e carregada uma vez; a camada e aplicada depois da locomocao.
+extends Node
+
+const LIBRARY := "res://assets/casa/animacoes_mixamo.json"
+const BONE_MAP := {
+	"bacia": "Hips", "tronco": "Spine2", "cabeca": "Head",
+	"ombro_e": "LeftArm", "cotovelo_e": "LeftForeArm", "pulso_e": "LeftHand",
+	"ombro_d": "RightArm", "cotovelo_d": "RightForeArm", "pulso_d": "RightHand",
+	"quadril_e": "LeftUpLeg", "joelho_e": "LeftLeg", "tornozelo_e": "LeftFoot",
+	"quadril_d": "RightUpLeg", "joelho_d": "RightLeg", "tornozelo_d": "RightFoot",
+	"polegar_e": "LeftHandThumb1", "polegar_e_meio": "LeftHandThumb2",
+	"indicador_e": "LeftHandIndex1", "indicador_e_meio": "LeftHandIndex2",
+	"medio_e": "LeftHandMiddle1", "medio_e_meio": "LeftHandMiddle2",
+	"anelar_e": "LeftHandRing1", "anelar_e_meio": "LeftHandRing2",
+	"mindinho_e": "LeftHandPinky1", "mindinho_e_meio": "LeftHandPinky2",
+	"polegar_d": "RightHandThumb1", "polegar_d_meio": "RightHandThumb2",
+	"indicador_d": "RightHandIndex1", "indicador_d_meio": "RightHandIndex2",
+	"medio_d": "RightHandMiddle1", "medio_d_meio": "RightHandMiddle2",
+	"anelar_d": "RightHandRing1", "anelar_d_meio": "RightHandRing2",
+	"mindinho_d": "RightHandPinky1", "mindinho_d_meio": "RightHandPinky2"
+}
+
+var skeleton: Skeleton3D
+var clips: Dictionary = {}
+var active_clip: Dictionary = {}
+var active_name := ""
+var elapsed := 0.0
+var weight := 0.0
+var target_weight := 0.0
+var blend_seconds := 0.18
+var hold_last := false
+var _bone_indices: Dictionary = {}
+
+func setup(target: Skeleton3D) -> void:
+	skeleton = target
+	_bone_indices.clear()
+	for key in BONE_MAP:
+		_bone_indices[key] = skeleton.find_bone(BONE_MAP[key])
+	_load_library()
+
+func _load_library() -> void:
+	if not clips.is_empty():
+		return
+	if not FileAccess.file_exists(LIBRARY):
+		push_warning("Biblioteca Mixamo nao encontrada: " + LIBRARY)
+		return
+	var file := FileAccess.open(LIBRARY, FileAccess.READ)
+	if file == null:
+		push_warning("Nao foi possivel abrir a biblioteca Mixamo.")
+		return
+	var parsed = JSON.parse_string(file.get_as_text())
+	if typeof(parsed) != TYPE_DICTIONARY or not parsed.has("clipes"):
+		push_warning("Formato invalido em animacoes_mixamo.json.")
+		return
+	clips = parsed["clipes"]
+
+func play_clip(clip_name: String, blend: float = 0.18) -> bool:
+	if not clips.has(clip_name):
+		push_warning("Clipe Mixamo inexistente: " + clip_name)
+		return false
+	active_clip = clips[clip_name]
+	active_name = clip_name
+	elapsed = 0.0
+	blend_seconds = maxf(0.01, blend)
+	hold_last = bool(active_clip.get("segura", false))
+	target_weight = 1.0
+	return true
+
+func stop_clip(blend: float = 0.2) -> void:
+	blend_seconds = maxf(0.01, blend)
+	target_weight = 0.0
+
+func available_clips() -> PackedStringArray:
+	var result := PackedStringArray()
+	for key in clips:
+		result.append(key)
+	result.sort()
+	return result
+
+func _process(delta: float) -> void:
+	if skeleton == null or active_clip.is_empty():
+		return
+	weight = move_toward(weight, target_weight, delta / blend_seconds)
+	var duration := maxf(0.001, float(active_clip.get("dur", 1.0)))
+	elapsed += delta
+	if bool(active_clip.get("loop", false)):
+		elapsed = fposmod(elapsed, duration)
+	elif elapsed >= duration:
+		elapsed = duration
+		if not hold_last:
+			target_weight = 0.0
+	if weight <= 0.0001 and target_weight == 0.0:
+		active_clip.clear()
+		active_name = ""
+		return
+	var frames: Array = active_clip.get("quadros", [])
+	if frames.size() < 2:
+		return
+	var phase := clampf(elapsed / duration, 0.0, 1.0)
+	var pair := _find_frames(frames, phase)
+	var a: Array = pair[0]
+	var b: Array = pair[1]
+	var t: float = pair[2]
+	var pose_a: Dictionary = a[1]
+	var pose_b: Dictionary = b[1]
+	for key in pose_a:
+		if not BONE_MAP.has(key):
+			continue
+		var index: int = int(_bone_indices.get(key, -1))
+		if index < 0:
+			continue
+		var av: Array = pose_a[key]
+		var bv: Array = pose_b.get(key, av)
+		var qa := Quaternion.from_euler(Vector3(av[0], av[1], av[2]))
+		var qb := Quaternion.from_euler(Vector3(bv[0], bv[1], bv[2]))
+		var current := skeleton.get_bone_pose_rotation(index)
+		skeleton.set_bone_pose_rotation(index, current.slerp(qa.slerp(qb, t), weight))
+	var root_a: Array = a[2]
+	var root_b: Array = b[2]
+	var root_offset := Vector3(root_a[0], root_a[1], root_a[2]).lerp(
+		Vector3(root_b[0], root_b[1], root_b[2]), t) * weight
+	var hips: int = int(_bone_indices.get("bacia", -1))
+	if hips >= 0:
+		var base_position := skeleton.get_bone_pose_position(hips)
+		skeleton.set_bone_pose_position(hips, base_position + root_offset)
+
+func _find_frames(frames: Array, phase: float) -> Array:
+	var right := 1
+	while right < frames.size() - 1 and float(frames[right][0]) < phase:
+		right += 1
+	var left := right - 1
+	var start := float(frames[left][0])
+	var finish := float(frames[right][0])
+	var amount := 0.0 if is_equal_approx(start, finish) else clampf((phase - start) / (finish - start), 0.0, 1.0)
+	return [frames[left], frames[right], amount]
