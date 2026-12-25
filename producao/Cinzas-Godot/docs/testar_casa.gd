@@ -54,6 +54,8 @@ func run():
     check(c.phase==c.NOTICIAS and c.video.is_playing(),"plantão")
     check(c.video.stream != null and c.audio_casa != null and c.audio_noite != null,
         "vídeo e trilhas foram carregados em background")
+    check(c.film != null and not c.takes.is_empty() and not c.lines.is_empty(),
+        "animação, câmeras e falas do elenco foram preparados")
     check(c.get_node("Ambiente").layout_ready,"layout ampliado inicializado")
     check(not c.get_node("Interior/Sala • estrutura").visible,"estrutura antiga da sala substituída")
     check(absf(c.get_node("Interior/Sala • sofá e tapete").position.z-1.76)<.01,"mobiliário da sala deslocado 1,76 m")
