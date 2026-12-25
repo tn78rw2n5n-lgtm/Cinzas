@@ -47,7 +47,9 @@ func run() -> void:
     var clips := animation_layer.available_clips()
     check(clips.size() == 22, "22 clipes validos carregados")
     check(not clips.has("sentado_conversando_sofa_mixamo"), "clipe sem duracao/quadros foi isolado")
-    check(animation_layer.mapped_bone_count() >= 15, "mapa encontrou os ossos principais do rig")
+    check(animation_layer.mapped_bone_count() == 35, "todos os 35 canais do mapa existem no rig")
+    var preview_scene: PackedScene = load("res://scenes/preview_mixamo.tscn")
+    check(preview_scene != null, "cena de auditoria visual pode ser carregada")
 
     for clip_name in clips:
         check(animation_layer.play_clip(clip_name, 0.08), "iniciar " + clip_name)
