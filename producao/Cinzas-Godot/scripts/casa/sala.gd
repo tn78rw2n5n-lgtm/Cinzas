@@ -4,8 +4,8 @@ extends Node3D
 const Rig = preload("res://scripts/casa/rig.gd")
 const Gait = preload("res://scripts/casa/passada.gd")
 const House = preload("res://scripts/casa/ambiente.gd")
-const SIT = Vector3(0.,0.,6.633)
-const REST = Vector3(-.44,0.,6.718)
+const SIT = Vector3(0.,0.,8.393)
+const REST = Vector3(-.44,0.,8.478)
 var m
 var q
 var base: Node3D
@@ -114,13 +114,13 @@ func intro(t,cam):
     sit(t,false,look,voice(t) if t>=23.5 and t<24.5 else 0.,.075)
     if t>=20.2:
         var reverse = t>=24.6
-        cam.position = Vector3(.985,1.365,5.08) if reverse else Vector3(-1.12+.04*(t-20.),1.383,5.01)
-        cam.look_at(Vector3(0.,1.106,6.552))
+        cam.position = Vector3(.985,1.365,6.84) if reverse else Vector3(-1.12+.04*(t-20.),1.383,6.77)
+        cam.look_at(Vector3(0.,1.106,8.312))
         cam.fov = 29.2 if reverse else 31.4
 
 func approach(t):
-    var src = Vector3(1.827,0,3.644)
-    var end = Vector3(1.22,0,5.602)
+    var src = Vector3(1.827,0,5.404)
+    var end = Vector3(1.22,0,7.362)
     var stride = smoothstep(0.,2.6,t)
     mother.position = src.lerp(end,stride)
     mother.position.y = House.rug_height(mother.position)
@@ -162,19 +162,19 @@ func scene(t,cam,ui):
         q.offset("Head",Vector3(-.124+.016*sin(t*2.4),.235*turn,.042*sin(.95*t)))
         q.face(blink(t+.75),voice(t) if ui.who=="MARQUISE" else 0.,.13)
     if t<calls:
-        cam.position = Vector3(1.11-.47*(t/calls),1.515,4.692)
-        cam.look_at(Vector3(-.195,1.01,6.67))
+        cam.position = Vector3(1.11-.47*(t/calls),1.515,6.452)
+        cam.look_at(Vector3(-.195,1.01,8.43))
         cam.fov = 33.6
     elif t<calls+2.59 or (active>=0 and page[active][4]):
-        cam.position = Vector3(-1.88,1.74,7.94)
-        cam.look_at(Vector3(.53,1.016,5.62))
+        cam.position = Vector3(-1.88,1.74,9.70)
+        cam.look_at(Vector3(.53,1.016,7.38))
         cam.fov = 38.
     elif who=="MARQUISE":
-        cam.position = Vector3(-.18,1.32,6.55)
+        cam.position = Vector3(-.18,1.32,8.31)
         cam.look_at(mother.position+Vector3(0,1.28,0))
         cam.fov = 28.
     else:
-        cam.position = Vector3(.42,1.333,5.49)
-        cam.look_at(Vector3(-.65,1.188,6.693))
+        cam.position = Vector3(.42,1.333,7.25)
+        cam.look_at(Vector3(-.65,1.188,8.453))
         cam.fov = 29.
 
