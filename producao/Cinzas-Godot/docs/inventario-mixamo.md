@@ -1,32 +1,32 @@
 # Inventário da biblioteca Mixamo
 
-A biblioteca JSON contém 23 entradas. O carregador de runtime valida metadados, quadros e vetores antes de liberar cada clipe. A auditoria estática encontrou 22 clipes com duração e amostras válidas; a entrada `sentado_conversando_sofa_mixamo` está incompleta e é ignorada pelo carregador.
+A biblioteca JSON contém 23 entradas. O carregador de runtime valida metadados, quadros e vetores antes de liberar cada clipe. A auditoria estática encontrou 22 clipes com duração e amostras válidas. Os 35 canais de osso presentes na biblioteca têm correspondência no mapa do rig; cada clipe válido anima entre 16 e 35 ossos. A entrada `sentado_conversando_sofa_mixamo` está incompleta e é ignorada pelo carregador.
 
-| Clipe | Duração | Comportamento |
-|---|---:|---|
-| Sentar e rir à mesa (`sentar_rindo_mesa_mixamo`) | 8.33 s | Loop |
-| Sentar e rir no sofá (`sentar_rindo_sofa_mixamo`) | 8.33 s | Loop |
-| Correr (`correr_mixamo`) | 0.70 s | Loop |
-| Começar a andar (`comecar_andar_mixamo`) | 2.93 s | Ação única |
-| Andar carregando objeto longo (`andar_rifle_mixamo`) | 3.37 s | Loop |
-| Pegar objeto (`pegar_objeto_mixamo`) | 3.42 s | Ação única |
-| Pegar objeto no chão (`pegar_chao_mixamo`) | 4.78 s | Ação única |
-| Beber café (`beber_cafe_mixamo`) | 8.87 s | Loop |
-| Levantar peso (`levantar_peso_mixamo`) | 7.20 s | Ação única |
-| Abrir porta (`abrir_porta_mixamo`) | 5.23 s | Ação única |
-| Levantar do assento (`levantar_assento_mixamo`) | 2.77 s | Ação única |
-| Sentar no assento (`sentar_assento_mixamo`) | 2.77 s | Mantém pose final |
-| Virar 180 graus (`virar_180_mixamo`) | 1.00 s | Ação única |
-| Virar à esquerda andando (`virar_esquerda_andando_mixamo`) | 1.18 s | Ação única |
-| Sentar na cadeira (`sentar_cadeira_mixamo`) | 2.23 s | Mantém pose final |
-| Levantar da cadeira (`levantar_cadeira_mixamo`) | 2.23 s | Ação única |
-| Sentado segurando objeto (`sentado_arma_mixamo`) | 4.80 s | Loop |
-| Parar de andar (`parar_andar_mixamo`) | 3.00 s | Ação única |
-| Juntar objetos (`juntar_objetos_mixamo`) | 5.97 s | Ação única |
-| Conversar sentado à mesa (`sentado_conversando_mesa_mixamo`) | 44.05 s | Loop |
-| `sentado_conversando_sofa_mixamo` | — | Incompleto; ignorado |
-| Falar ao celular (`falando_celular_mixamo`) | 38.83 s | Loop |
-| Levantar objeto (`levantar_objeto_mixamo`) | 11.50 s | Ação única |
+| Clipe | Duração | Ossos animados | Comportamento |
+|---|---:|---:|---|
+| Sentar e rir à mesa (`sentar_rindo_mesa_mixamo`) | 8.33 s | 35 | Loop |
+| Sentar e rir no sofá (`sentar_rindo_sofa_mixamo`) | 8.33 s | 35 | Loop |
+| Correr (`correr_mixamo`) | 0.70 s | 35 | Loop |
+| Começar a andar (`comecar_andar_mixamo`) | 2.93 s | 35 | Ação única |
+| Andar carregando objeto longo (`andar_rifle_mixamo`) | 3.37 s | 35 | Loop |
+| Pegar objeto (`pegar_objeto_mixamo`) | 3.42 s | 35 | Ação única |
+| Pegar objeto no chão (`pegar_chao_mixamo`) | 4.78 s | 35 | Ação única |
+| Beber café (`beber_cafe_mixamo`) | 8.87 s | 35 | Loop |
+| Levantar peso (`levantar_peso_mixamo`) | 7.20 s | 35 | Ação única |
+| Abrir porta (`abrir_porta_mixamo`) | 5.23 s | 35 | Ação única |
+| Levantar do assento (`levantar_assento_mixamo`) | 2.77 s | 35 | Ação única |
+| Sentar no assento (`sentar_assento_mixamo`) | 2.77 s | 35 | Mantém pose final |
+| Virar 180 graus (`virar_180_mixamo`) | 1.00 s | 35 | Ação única |
+| Virar à esquerda andando (`virar_esquerda_andando_mixamo`) | 1.18 s | 29 | Ação única |
+| Sentar na cadeira (`sentar_cadeira_mixamo`) | 2.23 s | 35 | Mantém pose final |
+| Levantar da cadeira (`levantar_cadeira_mixamo`) | 2.23 s | 35 | Ação única |
+| Sentado segurando objeto (`sentado_arma_mixamo`) | 4.80 s | 35 | Loop |
+| Parar de andar (`parar_andar_mixamo`) | 3.00 s | 35 | Ação única |
+| Juntar objetos (`juntar_objetos_mixamo`) | 5.97 s | 16 | Ação única |
+| Conversar sentado à mesa (`sentado_conversando_mesa_mixamo`) | 44.05 s | 35 | Loop |
+| `sentado_conversando_sofa_mixamo` | — | — | Incompleto; ignorado |
+| Falar ao celular (`falando_celular_mixamo`) | 38.83 s | 35 | Loop |
+| Levantar objeto (`levantar_objeto_mixamo`) | 11.50 s | 35 | Ação única |
 
 ## Notas de integração
 
