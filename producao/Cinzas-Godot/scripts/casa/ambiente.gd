@@ -51,7 +51,7 @@ func _process(delta):
     var player = get_parent().get_node_or_null("Marley")
     if player != null:
         update_room_acoustics(player.global_position,delta)
-        update_room_visibility(player.global_position)
+        update_room_visibility(player.global_position,player.enabled)
 
 func door_is_near(point: Vector3, radius: float = 1.55) -> bool:
     return point.distance_to(CORREDOR_PORTA) <= radius
@@ -208,9 +208,9 @@ func setup_mobile_lod():
             mesh.visibility_range_fade_mode = GeometryInstance3D.VISIBILITY_RANGE_FADE_SELF
             mesh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON if not mobile else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 
-func update_room_visibility(point: Vector3):
+func update_room_visibility(point: Vector3,player_active: bool):
     var living_room = point.z > 4.25
-    var show_sala = point.z > -.85
+    var show_sala = not player_active or point.z > -.85
     for group in room_groups:
         if is_instance_valid(group) and group.visible != show_sala:
             group.visible = show_sala
