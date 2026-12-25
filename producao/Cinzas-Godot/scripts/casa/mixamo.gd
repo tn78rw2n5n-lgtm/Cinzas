@@ -66,7 +66,8 @@ func _load_library() -> void:
             push_warning("Clipe Mixamo ignorado por metadados/quadros invalidos: " + str(key))
 
 func _finite_number(value: Variant) -> bool:
-    if typeof(value) not in [TYPE_FLOAT, TYPE_INT]:
+    var value_type := typeof(value)
+    if value_type != TYPE_FLOAT and value_type != TYPE_INT:
         return false
     return not is_nan(float(value)) and not is_inf(float(value))
 
