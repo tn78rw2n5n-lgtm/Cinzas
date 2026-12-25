@@ -10,6 +10,15 @@ func check(ok: bool, label: String) -> void:
         printerr("FALHA ", label)
         failures += 1
 
+func descends_from(rig, child: String, ancestor: String) -> bool:
+    var current: int = rig.bone(child)
+    var target: int = rig.bone(ancestor)
+    while current >= 0:
+        if current == target:
+            return true
+        current = rig.sk.get_bone_parent(current)
+    return false
+
 func run() -> void:
     var rig = Rig.new("Marley")
     check(rig.valid, "rig conclui inicialização e fica válido")
@@ -30,6 +39,34 @@ func run() -> void:
     if failures > 0:
         quit(failures)
         return
+
+    # Presença de nomes não basta: cada cadeia precisa pertencer à hierarquia
+    # correta para que rotação e skinning se propaguem pelo corpo.
+    for pair in [
+        ["Hips", "Root"], ["Spine", "Hips"], ["Neck", "Spine"], ["Head", "Neck"],
+        ["LeftArm", "Spine"], ["LeftForeArm", "LeftArm"], ["LeftHand", "LeftForeArm"],
+        ["RightArm", "Spine"], ["RightForeArm", "RightArm"], ["RightHand", "RightForeArm"],
+        ["LeftUpLeg", "Hips"], ["LeftLeg", "LeftUpLeg"], ["LeftFoot", "LeftLeg"],
+        ["RightUpLeg", "Hips"], ["RightLeg", "RightUpLeg"], ["RightFoot", "RightLeg"]
+    ]:
+        check(descends_from(rig, pair[0], pair[1]),
+            pair[0] + " pertence a cadeia de " + pair[1])
+
+    # Blend shapes faciais: confirma canais e que os valores são limitados.
+    check(rig.head != null and rig.eyes >= 0, "canal de piscada facial presente")
+    check(rig.mouth >= 0, "canal de fala facial presente")
+    check(rig.joy >= 0, "canal de sorriso facial presente")
+    if rig.head != null and rig.eyes >= 0:
+        rig.face(2.0, -1.0, 3.0)
+        check(is_equal_approx(rig.head.get_blend_shape_value(rig.eyes), 1.0),
+            "piscada facial limita valor ao intervalo")
+        if rig.mouth >= 0:
+            check(is_equal_approx(rig.head.get_blend_shape_value(rig.mouth), 0.0),
+                "fala facial limita valor ao intervalo")
+        if rig.joy >= 0:
+            check(is_equal_approx(rig.head.get_blend_shape_value(rig.joy), 1.0),
+                "sorriso facial limita valor ao intervalo")
+        rig.face(0.0, 0.0, 0.0)
 
     # Uma rotação global igual à orientação de repouso deve produzir pose
     # identidade. Se o rest local for ignorado, estes testes detectam o desvio.
