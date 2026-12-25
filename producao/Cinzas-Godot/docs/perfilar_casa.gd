@@ -74,7 +74,14 @@ func run():
 
     house.explore(false)
     await process_frame
+    var exploration_seek_start: int = house._pose_seek_count
     await _report_phase(house,"exploracao",csv)
+    print("PERFIL_AMOSTRAGEM ",JSON.stringify({
+        "phase":"exploracao",
+        "rendered_frames":SAMPLE_COUNT,
+        "background_animation_seeks":house._pose_seek_count-exploration_seek_start,
+        "target_pose_rate_hz":30
+    }))
 
     house.cinema(house.SOFA)
     await process_frame
