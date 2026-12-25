@@ -141,8 +141,8 @@ func _ready():
     if house == null or not house.layout_ready:
         _show_loading_error("O layout da casa não foi preparado.")
         return
-    if player.rig == null or not player.rig.valid:
-        _show_loading_error("O rig do Marley não passou pela validação.")
+    if player.initialization_failed or player.rig == null or not player.rig.valid:
+        _show_loading_error("O rig ou a biblioteca de locomoção do Marley não passou pela validação.")
         return
     if sala.m == null or sala.q == null or not sala.m.valid or not sala.q.valid:
         _show_loading_error("Um dos rigs da cutscene não passou pela validação.")
