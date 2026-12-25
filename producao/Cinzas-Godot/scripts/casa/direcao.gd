@@ -189,9 +189,10 @@ func offset_sofa_animation():
                 var value: Vector3 = animation.track_get_key_value(track,key)
                 value.z += SALA_SHIFT
                 animation.track_set_key_value(track,key,value)
-        # A animação importada pode ter muitas faixas; cede entre elas
-        # para que a tela de carregamento continue sendo apresentada.
-        await get_tree().process_frame
+        # Processa pequenos lotes: mantém a tela responsiva sem criar
+        # uma troca de frame para cada faixa da animação importada.
+        if track % 8 == 7:
+            await get_tree().process_frame
 
 func opening():
     lens.hide()
