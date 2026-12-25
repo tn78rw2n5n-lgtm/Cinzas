@@ -40,6 +40,7 @@ func _ready():
     if not rig.valid:
         push_error("Marley: rig inválido; personagem desativado para evitar pose corrompida.")
         hide()
+        initialized = true
         set_physics_process(false)
         return
     rest_basis = rig.actor.basis
