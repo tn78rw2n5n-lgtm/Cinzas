@@ -81,8 +81,57 @@ func _init(who: String):
                 eyes = node.find_blend_shape_by_name("Pálpebras")
                 mouth = node.find_blend_shape_by_name("Conversa")
                 joy = node.find_blend_shape_by_name("Sorriso")
+    if head == null or eyes < 0 or mouth < 0 or joy < 0:
+        push_error("Rig " + str(who) + ": blend shapes essenciais do rosto ausentes.")
+        return
+    if not _validate_skinning(who):
+        return
     # Só libera o personagem depois de concluir toda a configuração estrutural.
     valid = true
+
+func _validate_skinning(who: String) -> bool:
+    var skinned_meshes := 0
+    for node in actor.find_children("*", "MeshInstance3D", true, false):
+        var mesh_node := node as MeshInstance3D
+        if mesh_node.skin == null:
+            continue
+        if mesh_node.mesh == null:
+            push_error("Rig " + who + ": " + mesh_node.name + " tem Skin sem Mesh.")
+            return false
+        skinned_meshes += 1
+        for bind_index in mesh_node.skin.get_bind_count():
+            var bone_index: int = mesh_node.skin.get_bind_bone(bind_index)
+            if bone_index < 0 or bone_index >= sk.get_bone_count():
+                push_error("Rig " + who + ": bind invalido em " + mesh_node.name + ".")
+                return false
+        for surface in mesh_node.mesh.get_surface_count():
+            var arrays: Array = mesh_node.mesh.surface_get_arrays(surface)
+            var indices: PackedInt32Array = arrays[Mesh.ARRAY_BONES]
+            var weights: PackedFloat32Array = arrays[Mesh.ARRAY_WEIGHTS]
+            if indices.size() != weights.size() or indices.size() % 4 != 0 or weights.is_empty():
+                push_error("Rig " + who + ": pesos de skin inconsistentes em " + mesh_node.name + ".")
+                return false
+            for vertex in range(0, weights.size(), 4):
+                var total := 0.0
+                for influence in 4:
+                    var offset := vertex + influence
+                    var weight: float = weights[offset]
+                    if is_nan(weight) or is_inf(weight) or weight < 0.0:
+                        push_error("Rig " + who + ": peso nao finito/negativo em " + mesh_node.name + ".")
+                        return false
+                    if weight > 0.0:
+                        var bind_index: int = indices[offset]
+                        if bind_index < 0 or bind_index >= mesh_node.skin.get_bind_count():
+                            push_error("Rig " + who + ": influencia aponta para bind inexistente em " + mesh_node.name + ".")
+                            return false
+                        total += weight
+                if total > 0.0 and absf(total - 1.0) > 0.025:
+                    push_error("Rig " + who + ": pesos nao normalizados em " + mesh_node.name + ".")
+                    return false
+    if skinned_meshes < 3:
+        push_error("Rig " + who + ": menos de tres malhas com skin foram encontradas.")
+        return false
+    return true
 
 func _descends_from(child: String, ancestor: String) -> bool:
     var current: int = bone(child)
