@@ -40,6 +40,7 @@ func reduce_clutter(group: Node):
     if mesh_instance == null or mesh_instance.mesh == null: return
     var source: Mesh = mesh_instance.mesh
     var cleaned = ArrayMesh.new()
+    var removed_here = 0
     for surface in source.get_surface_count():
         var material = source.surface_get_material(surface)
         var material_name = material.resource_name.to_lower() if material != null else ""
@@ -65,12 +66,13 @@ func reduce_clutter(group: Node):
 
         if remove_surface:
             clutter_removed += 1
+            removed_here += 1
             continue
         cleaned.add_surface_from_arrays(source.surface_get_primitive_type(surface),arrays)
         var target = cleaned.get_surface_count()-1
         if material != null: cleaned.surface_set_material(target,material)
         cleaned.surface_set_name(target,source.surface_get_name(surface))
-    if clutter_removed > 0:
+    if removed_here > 0:
         mesh_instance.mesh = cleaned
 
 func build_expanded_architecture():
