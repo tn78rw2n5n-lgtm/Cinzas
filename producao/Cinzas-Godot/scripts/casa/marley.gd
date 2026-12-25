@@ -70,13 +70,14 @@ func _ready():
     camera.far = 45.
     camera.fov = 57.
     arm.add_child(camera)
-    footstep_player = AudioStreamPlayer3D.new()
-    footstep_player.name = "Passos"
-    footstep_player.max_distance = 12.
-    footstep_player.unit_size = 1.2
-    footstep_player.volume_db = -17.
-    footstep_player.bus = "CasaAmbiencia"
-    add_child(footstep_player)
+    if DisplayServer.get_name()!="headless":
+        footstep_player = AudioStreamPlayer3D.new()
+        footstep_player.name = "Passos"
+        footstep_player.max_distance = 12.
+        footstep_player.unit_size = 1.2
+        footstep_player.volume_db = -17.
+        footstep_player.bus = "CasaAmbiencia"
+        add_child(footstep_player)
     for surface in ["madeira","ceramica","tapete"]:
         footstep_streams[surface] = House.make_footstep_stream(surface)
     set_physics_process(false)
