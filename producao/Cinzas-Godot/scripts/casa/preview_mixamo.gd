@@ -22,6 +22,17 @@ func _ready() -> void:
     animation_layer.setup(rig.sk)
     clips = animation_layer.available_clips()
 
+    var floor := MeshInstance3D.new()
+    var floor_mesh := PlaneMesh.new()
+    floor_mesh.size = Vector2(6.0, 6.0)
+    floor.mesh = floor_mesh
+    floor.position.y = -0.018
+    var floor_material := StandardMaterial3D.new()
+    floor_material.albedo_color = Color(0.075, 0.085, 0.10)
+    floor_material.roughness = 0.92
+    floor.material_override = floor_material
+    add_child(floor)
+
     var light := DirectionalLight3D.new()
     light.rotation = Vector3(deg_to_rad(-38.0), deg_to_rad(-28.0), 0.0)
     light.light_energy = 1.25
