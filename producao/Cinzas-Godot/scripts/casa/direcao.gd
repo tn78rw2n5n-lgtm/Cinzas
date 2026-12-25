@@ -23,6 +23,12 @@ var dragging = -1
 var pad = -1
 var origin = Vector2.ZERO
 var lens = MeshInstance3D.new()
+## Os planos de câmera e a animação do elenco são amostrados a 12 Hz.
+## Não é necessário reavaliar AnimationPlayer 60 vezes por segundo.
+var _last_pose_sample := -1
+var _last_camera_sample := -1
+var _dialogue_cursor := -1
+var _last_direct_time := -INF
 
 func _ready():
     add_child(preload("res://scripts/casa/almofada.gd").new())
@@ -100,6 +106,10 @@ func cinema(which):
     ui.clear()
     Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
     clock = INICIO if which == SOFA else MESA
+    _last_pose_sample = -1
+    _last_camera_sample = -1
+    _dialogue_cursor = -1
+    _last_direct_time = -INF
     marley_at_table(which==JANTAR)
     sala.visible = which==SOFA
     direct(clock)
@@ -114,27 +124,40 @@ func marley_at_table(value):
 
 func pose(t):
     film.seek(clampf(t-INICIO,0.,FIM-INICIO),true)
+    _last_pose_sample = floori((t-INICIO)*12.+.0001)
 
 func direct(t):
-    # O corte de câmera e a troca entre as poses são no mesmo fotograma.
+    # A fonte de câmera tem 12 amostras/s. Reavaliar o AnimationPlayer e
+    # reatribuir a mesma câmera em cada frame repetia trabalho sem alterar
+    # a pose; só fazemos o seek e o corte quando a amostra muda.
     var i = clampi(floori((t-INICIO)*12.+.0001),0,takes.size()-1)
-    var shot = takes[i]
-    pose(INICIO+i/12.)
-    cam.position = Vector3(shot[0],shot[1],shot[2] + (SALA_SHIFT if i < 142 else 0.))
-    cam.look_at(cam.position+Vector3(shot[3],shot[4],shot[5]))
-    lens.visible = not OS.has_feature("mobile")
-    lens.material_override.set_shader_parameter("foco",shot[7])
-    cam.fov = rad_to_deg(2.*atan(10.125/shot[6]))
+    if i != _last_pose_sample:
+        pose(INICIO+i/12.)
+    if i != _last_camera_sample:
+        var shot = takes[i]
+        cam.position = Vector3(shot[0],shot[1],shot[2] + (SALA_SHIFT if i < 142 else 0.))
+        cam.look_at(cam.position+Vector3(shot[3],shot[4],shot[5]))
+        lens.visible = not OS.has_feature("mobile")
+        lens.material_override.set_shader_parameter("foco",shot[7])
+        cam.fov = rad_to_deg(2.*atan(10.125/shot[6]))
+        _last_camera_sample = i
     if phase==SOFA:
         sala.intro(t,cam)
         if t>=20.2: lens.material_override.set_shader_parameter("foco",2.)
-    ui.who = ""
-    ui.caption = ""
-    for row in lines:
-        if row[0] <= t and t<row[1]:
-            ui.who = row[2].to_upper()
-            ui.caption = row[3]
-            break
+
+    if t < _last_direct_time:
+        _dialogue_cursor = -1
+    while _dialogue_cursor + 1 < lines.size() and lines[_dialogue_cursor + 1][0] <= t:
+        _dialogue_cursor += 1
+    var who := ""
+    var caption := ""
+    if _dialogue_cursor >= 0:
+        var row: Array = lines[_dialogue_cursor]
+        if t < row[1]:
+            who = str(row[2]).to_upper()
+            caption = str(row[3])
+    ui.set_dialogue(who, caption)
+    _last_direct_time = t
 
 func explore(after):
     lens.hide()
@@ -152,7 +175,7 @@ func explore(after):
     audio.volume_db = -17.
     if DisplayServer.get_name()!="headless": audio.play(8.)
     ui.clear()
-    ui.goal = "Volte ao sofá" if after else "Junte-se à família na copa"
+    ui.set_goal("Volte ao sofá" if after else "Junte-se à família na copa")
     if after: player.start(Vector3(-1.53,.01,1.21),-2.03)
     else: player.start(Vector3(.04,.01,7.69),-.38)
     Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
@@ -182,7 +205,7 @@ func act():
     elif nearby()=="Sentar para jantar": cinema(JANTAR)
     elif nearby()=="Pegar o celular no sofá": leave()
     elif nearby()=="Examinar o farol":
-        ui.detail = 4.
+        ui.set_detail(4.)
         # O farol e uma miniatura: Marley se abaixa para examiná-lo.
         player.play_mixamo("pegar_objeto_mixamo", 0.22)
 
@@ -208,7 +231,7 @@ func leave():
 func free_play():
     explore(false)
     phase = LIVRE
-    ui.goal = "Explore a casa"
+    ui.set_goal("Explore a casa")
 
 func _process(dt):
     if paused: return
