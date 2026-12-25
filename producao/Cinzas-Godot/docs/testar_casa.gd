@@ -49,6 +49,7 @@ func run():
     await process_frame
     check(startup_frames > 0, "inicialização pesada distribuída após os primeiros frames")
     check(c.ui != null and not c.ui.loading, "véu de carregamento removido apenas após a preparação")
+    check(not p.initialization_failed, "rig e biblioteca de locomoção do Marley preparados")
     check(c.phase==c.NOTICIAS and c.video.is_playing(),"plantão")
     check(c.video.stream != null and c.audio_casa != null and c.audio_noite != null,
         "vídeo e trilhas foram carregados em background")
