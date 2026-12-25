@@ -43,9 +43,15 @@ var _has_root_application := false
 func setup(target: Skeleton3D) -> void:
     skeleton = target
     _bone_indices.clear()
+    active_clip.clear()
+    active_name = ""
+    elapsed = 0.0
+    weight = 0.0
+    target_weight = 0.0
     previous_clip.clear()
     previous_elapsed = 0.0
     transition_elapsed = 0.0
+    transition_duration = 0.18
     _last_root_offset = Vector3.ZERO
     _last_root_base = Vector3.ZERO
     _has_root_application = false
@@ -103,9 +109,16 @@ func _valid_clip(clip: Variant) -> bool:
     var first_sample: Variant = frames[0]
     if typeof(first_sample) != TYPE_ARRAY or first_sample.size() != 3:
         return false
-    if typeof(first_sample[1]) != TYPE_DICTIONARY:
+    if typeof(first_sample[1]) != TYPE_DICTIONARY or first_sample[1].is_empty():
         return false
     var expected_bones: Dictionary = first_sample[1].duplicate()
+    var has_mapped_channel := false
+    for key in expected_bones:
+        if BONE_MAP.has(key):
+            has_mapped_channel = true
+            break
+    if not has_mapped_channel:
+        return false
     var previous_phase := -1.0
     for sample in frames:
         if typeof(sample) != TYPE_ARRAY or sample.size() != 3:
@@ -133,6 +146,9 @@ func _valid_clip(clip: Variant) -> bool:
     return true
 
 func play_clip(clip_name: String, blend: float = 0.18) -> bool:
+    if skeleton == null or skeleton.get_bone_count() == 0:
+        push_warning("Mixamo: nao ha esqueleto valido para reproduzir clipes.")
+        return false
     if not clips.has(clip_name):
         push_warning("Clipe Mixamo inexistente ou invalido: " + clip_name)
         return false
@@ -183,7 +199,9 @@ func mapped_bone_count() -> int:
 func advance(delta: float) -> void:
     if skeleton == null or active_clip.is_empty():
         return
-    var step := maxf(0.0, delta)
+    if is_nan(delta) or is_inf(delta) or delta <= 0.0:
+        return
+    var step := delta
     weight = move_toward(weight, target_weight, step / blend_seconds)
     var duration := maxf(0.001, float(active_clip["dur"]))
     elapsed += step
@@ -196,6 +214,7 @@ func advance(delta: float) -> void:
     if weight <= 0.0001 and target_weight == 0.0:
         _apply_root_offset(Vector3.ZERO)
         active_clip.clear()
+        previous_clip.clear()
         active_name = ""
         elapsed = 0.0
         weight = 0.0
