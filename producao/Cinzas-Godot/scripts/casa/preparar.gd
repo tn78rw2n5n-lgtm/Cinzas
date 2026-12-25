@@ -100,7 +100,7 @@ func build():
     var player = obj.get_node("AnimationPlayer")
     var anim = player.get_animation(player.get_animation_list()[0])
     # Acompanhamos a nova posição do sofá, sem mudar as poses dos ossos.
-    var offset = Vector3(-8,0,5.64)
+    var offset = Vector3(-8,0,7.4)
     obj.get_node("Marley").position += offset
     for tr in anim.get_track_count():
         if str(anim.track_get_path(tr))!="Marley" or anim.track_get_type(tr)!=Animation.TYPE_POSITION_3D: continue
