@@ -35,6 +35,8 @@ func _ready():
     await get_tree().process_frame
     await get_tree().process_frame
     await get_tree().process_frame
+    await get_tree().process_frame
+    await get_tree().process_frame
     rig = Rig.new("Marley")
     add_child(rig.actor)
     if not rig.valid:
