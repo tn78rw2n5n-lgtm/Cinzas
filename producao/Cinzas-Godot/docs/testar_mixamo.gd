@@ -15,6 +15,16 @@ func check(condition: bool, label: String) -> void:
         printerr("FALHA ", label)
         errors += 1
 
+func _check_pose(layer: Node, skeleton: Skeleton3D, clip_name: String) -> void:
+    for bone_key in layer._bone_indices:
+        var index: int = int(layer._bone_indices[bone_key])
+        if index < 0:
+            continue
+        var rotation: Quaternion = skeleton.get_bone_pose_rotation(index)
+        check(is_finite(rotation.x) and is_finite(rotation.y) and is_finite(rotation.z) and is_finite(rotation.w),
+            "rotacao finita em " + clip_name + " / " + bone_key)
+        return
+
 func run() -> void:
     var rig = Rig.new("Marley")
     root.add_child(rig.actor)
@@ -24,22 +34,34 @@ func run() -> void:
     animation_layer.setup(rig.sk)
 
     var clips := animation_layer.available_clips()
-    check(clips.size() >= 20, "biblioteca carregou pelo menos 20 clipes validos")
+    check(clips.size() == 22, "22 clipes validos carregados")
     check(not clips.has("sentado_conversando_sofa_mixamo"), "clipe sem duracao/quadros foi isolado")
     check(animation_layer.mapped_bone_count() >= 15, "mapa encontrou os ossos principais do rig")
 
     for clip_name in clips:
-        var started := animation_layer.play_clip(clip_name, 0.05)
-        check(started, "iniciar " + clip_name)
-        animation_layer.advance(0.06)
-        check(animation_layer.is_playing(), "peso de animacao ativo: " + clip_name)
-        animation_layer.stop_clip(0.01)
-        animation_layer.advance(0.02)
-        check(not animation_layer.is_playing(), "crossfade de saida: " + clip_name)
+        check(animation_layer.play_clip(clip_name, 0.08), "iniciar " + clip_name)
+        var clip: Dictionary = animation_layer.clips[clip_name]
+        var duration := float(clip["dur"])
+        var elapsed := 0.0
+        while elapsed < duration:
+            var step := minf(1.0 / 30.0, duration - elapsed)
+            animation_layer.advance(step)
+            elapsed += step
+        _check_pose(animation_layer, rig.sk, clip_name)
+
+        var loops := bool(clip.get("loop", false))
+        var holds := bool(clip.get("segura", false))
+        if loops or holds:
+            check(animation_layer.is_playing(), "loop/pose final mantida: " + clip_name)
+            animation_layer.stop_clip(0.08)
+            animation_layer.advance(0.1)
+        else:
+            animation_layer.advance(0.1)
+            check(not animation_layer.is_playing(), "acao unica termina: " + clip_name)
         rig.sk.reset_bone_poses()
 
-    animation_layer.play_clip("este_clipe_nao_existe", 0.05)
-    check(not animation_layer.is_playing(), "nome inexistente nao inicia animacao")
+    check(not animation_layer.play_clip("este_clipe_nao_existe", 0.05),
+        "nome inexistente e recusado")
 
     print("QA Mixamo concluido. Clipes validos: ", clips.size(), " | falhas: ", errors)
     rig.actor.free()
