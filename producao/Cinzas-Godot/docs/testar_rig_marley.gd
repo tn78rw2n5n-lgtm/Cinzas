@@ -42,6 +42,17 @@ func run() -> void:
             joint + " preserva a orientação original quando recebe o próprio rest")
         rig.sk.reset_bone_poses()
 
+    # A lógica de IK trabalha no espaço local do ator. Girar ou mover o
+    # Node3D não pode mudar as coordenadas anatômicas usadas pelo solver.
+    var head_actor_local: Vector3 = rig.at("Head")
+    var actor_transform: Transform3D = rig.actor.transform
+    rig.actor.transform = Transform3D(Basis(Vector3.UP, 0.73), Vector3(2.4, 1.1, -3.2))
+    check(rig.at("Head").distance_to(head_actor_local) < 0.0001,
+        "pose do osso permanece no espaço local após girar/transladar o ator")
+    check(rig.point("Head").distance_to(head_actor_local) < 0.0001,
+        "referência de repouso e pose atual usam o mesmo espaço local")
+    rig.actor.transform = actor_transform
+
     var hip_rest_position: Vector3 = rig.at("Hips")
     rig.hips(hip_rest_position)
     check(rig.at("Hips").distance_to(hip_rest_position) < 0.001,
