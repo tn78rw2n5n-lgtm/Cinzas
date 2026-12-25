@@ -160,8 +160,9 @@ func explore(after):
 
 func nearby():
     var p = player.position
-    if $Ambiente.door_is_near(p):
-        return "Fechar a porta" if $Ambiente.door_open else "Abrir a porta"
+    var house_environment = get_node_or_null("Ambiente")
+    if house_environment != null and house_environment.door_is_near(p):
+        return "Fechar a porta" if house_environment.door_open else "Abrir a porta"
     if phase in [EXPLORAR,LIVRE] and p.z<1.75 and p.z> -1.53 and p.x<.36:
         return "Sentar para jantar"
     if phase in [VOLTAR,LIVRE] and p.z>6.79 and abs(p.x)<1.66:
@@ -176,7 +177,8 @@ func act():
     elif phase==JANTAR: explore(true)
     elif phase==CELULAR: free_play()
     elif nearby() in ["Abrir a porta","Fechar a porta"]:
-        $Ambiente.toggle_door()
+        var house_environment = get_node_or_null("Ambiente")
+        if house_environment != null: house_environment.toggle_door()
     elif nearby()=="Sentar para jantar": cinema(JANTAR)
     elif nearby()=="Pegar o celular no sofá": leave()
     elif nearby()=="Examinar o farol":
