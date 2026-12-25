@@ -82,7 +82,13 @@ func _load_library() -> void:
     for key in parsed["clipes"]:
         var clip = parsed["clipes"][key]
         if _valid_clip(clip):
-            clips[key] = clip
+            # Mantém apenas metadados leves no catálogo. Os quadros Euler
+            # originais deixam de ocupar memória depois da compilação.
+            clips[key] = {
+                "dur": float(clip["dur"]),
+                "loop": bool(clip.get("loop", false)),
+                "segura": bool(clip.get("segura", false))
+            }
             compiled_clips[key] = _compile_clip(clip)
         else:
             push_warning("Clipe Mixamo ignorado por metadados/quadros invalidos: " + str(key))
