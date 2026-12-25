@@ -10,6 +10,7 @@ var detail = 0.
 var elapsed = 0.
 var veil = 0.
 var life = 1.
+var _redraw_accumulator := 0.0
 var touch = OS.has_feature("mobile")
 const AMBER = Color("f2c78b")
 const WHITE = Color("fff6e4")
@@ -31,12 +32,46 @@ func clear():
 func fade(seconds):
     life = seconds
     veil = life
+    _redraw_accumulator = 0.0
+    queue_redraw()
+
+func set_dialogue(new_who: String, new_caption: String, new_messages: Array = []) -> void:
+    if who == new_who and caption == new_caption and messages == new_messages:
+        return
+    who = new_who
+    caption = new_caption
+    messages = new_messages
+    queue_redraw()
+
+func set_goal(value: String) -> void:
+    if goal == value:
+        return
+    goal = value
+    queue_redraw()
+
+func set_loading(value: bool) -> void:
+    if loading == value:
+        return
+    loading = value
+    queue_redraw()
+
+func set_detail(seconds: float) -> void:
+    detail = maxf(0.0, seconds)
+    queue_redraw()
 
 func tick(dt):
+    var previous_elapsed := elapsed
+    var animated := veil > 0.0 or detail > 0.0
     elapsed += dt
-    detail = max(0.,detail-dt)
-    veil = max(0.,veil-dt)
-    queue_redraw()
+    detail = maxf(0.0, detail - dt)
+    veil = maxf(0.0, veil - dt)
+    if animated:
+        _redraw_accumulator += dt
+        if _redraw_accumulator >= 1.0 / 30.0:
+            _redraw_accumulator = fposmod(_redraw_accumulator, 1.0 / 30.0)
+            queue_redraw()
+    elif goal != "" and previous_elapsed < 10.0 and elapsed >= 10.0:
+        queue_redraw()
 
 func write(s,x,y,pt,tint,center=false,bold=false):
     var f = ThemeDB.fallback_font
