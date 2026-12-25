@@ -145,6 +145,35 @@ func run() -> void:
         animation_layer.advance(1.0 / 60.0)
     rig.sk.reset_bone_poses()
 
+    # Ações podem ter conjuntos diferentes de canais. Canais que existem
+    # apenas na ação de saída precisam retornar gradualmente à pose-base.
+    check(animation_layer.play_clip("sentar_rindo_mesa_mixamo", 0.12),
+        "iniciar clipe completo antes de transição parcial")
+    for frame in 24:
+        rig.sk.reset_bone_poses()
+        animation_layer.advance(1.0 / 60.0)
+    var left_arm_index: int = int(animation_layer._bone_indices["ombro_e"])
+    var outgoing_left_angle: float = rig.sk.get_bone_pose_rotation(left_arm_index).angle()
+    check(outgoing_left_angle > 0.05, "clipe de origem anima o ombro esquerdo")
+    check(animation_layer.play_clip("juntar_objetos_mixamo", 0.18),
+        "iniciar clipe com conjunto parcial de canais")
+    for frame in 6:
+        rig.sk.reset_bone_poses()
+        animation_layer.advance(1.0 / 60.0)
+    var middle_left_angle: float = rig.sk.get_bone_pose_rotation(left_arm_index).angle()
+    check(middle_left_angle < outgoing_left_angle and middle_left_angle > 0.01,
+        "canal exclusivo da ação anterior diminui durante a transição")
+    for frame in 12:
+        rig.sk.reset_bone_poses()
+        animation_layer.advance(1.0 / 60.0)
+    check(rig.sk.get_bone_pose_rotation(left_arm_index).angle() < 0.01,
+        "canal exclusivo da ação anterior retorna à pose-base")
+    animation_layer.stop_clip(0.08)
+    for frame in 24:
+        rig.sk.reset_bone_poses()
+        animation_layer.advance(1.0 / 60.0)
+    rig.sk.reset_bone_poses()
+
     for clip_name in clips:
         check(animation_layer.play_clip(clip_name, 0.08), "iniciar " + clip_name)
         var clip: Dictionary = animation_layer.clips[clip_name]
