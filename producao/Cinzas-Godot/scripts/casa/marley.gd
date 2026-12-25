@@ -22,6 +22,10 @@ var rest_basis: Basis
 var rest_height: float
 var mixamo: Node
 var giro = 0.
+var footstep_player: AudioStreamPlayer3D
+var footstep_streams: Dictionary = {}
+var step_distance = 0.
+var step_index = 0
 
 func _ready():
     rig = Rig.new("Marley")
@@ -55,10 +59,10 @@ func _ready():
     pivot.name = "Eixo"
     add_child(pivot)
     arm = SpringArm3D.new()
-    arm.margin = .082
+    arm.margin = .12
     arm.spring_length = distance
     arm.shape = SphereShape3D.new()
-    arm.shape.radius = .133
+    arm.shape.radius = .16
     arm.add_excluded_object(get_rid())
     pivot.add_child(arm)
     camera = Camera3D.new()
@@ -66,6 +70,15 @@ func _ready():
     camera.far = 45.
     camera.fov = 57.
     arm.add_child(camera)
+    footstep_player = AudioStreamPlayer3D.new()
+    footstep_player.name = "Passos"
+    footstep_player.max_distance = 12.
+    footstep_player.unit_size = 1.2
+    footstep_player.volume_db = -17.
+    footstep_player.bus = "CasaAmbiencia"
+    add_child(footstep_player)
+    for surface in ["madeira","ceramica","tapete"]:
+        footstep_streams[surface] = House.make_footstep_stream(surface)
     set_physics_process(false)
 
 func start(pos,ang):
@@ -76,6 +89,8 @@ func start(pos,ang):
     set_yaw(ang)
     speed = 0.
     time = 0.
+    step_distance = 0.
+    step_index = 0
     if mixamo != null:
         mixamo.stop_clip(0.12)
     enabled = true
@@ -135,10 +150,31 @@ func _physics_process(dt):
     # Tapete da sala. A cápsula continua sobre o piso para não prender na borda.
     rig.actor.position.y = rest_height + House.rug_height(position)
     var actual = get_real_velocity()
-    animate(Vector2(actual.x,actual.z).length(),dt)
+    var actual_speed = Vector2(actual.x,actual.z).length()
+    update_footsteps(actual_speed,dt)
+    animate(actual_speed,dt)
     # Ao encostar a câmera numa parede, evita mostrar o interior da cabeça.
     rig.actor.visible = arm.get_hit_length()>.51
     camera.fov = lerpf(camera.fov,57.+3.*max(0.,speed-PASSO),1.-exp(-5.*dt))
+
+
+func update_footsteps(actual_speed: float,dt: float):
+    if actual_speed < .42:
+        step_distance = 0.
+        return
+    step_distance += actual_speed*dt
+    var threshold = 1.08 if actual_speed > 2.15 else .79
+    if step_distance < threshold: return
+    step_distance = fposmod(step_distance,threshold)
+    var surface = "madeira"
+    if position.z > 7.05:
+        surface = "tapete"
+    elif position.z < 2.45:
+        surface = "ceramica"
+    footstep_player.stream = footstep_streams[surface]
+    footstep_player.pitch_scale = .94 if step_index%2==0 else 1.035
+    footstep_player.play()
+    step_index += 1
 
 func animate(measured,dt):
     speed = move_toward(speed,clampf(measured,0.,CORRIDA),dt*9.4)
