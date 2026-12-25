@@ -4,7 +4,7 @@ Alvo mantido: Godot 4.3, renderer Mobile, iPhone 13, orientação horizontal e v
 
 ## Carregamento
 
-- A cena principal agora contém apenas o controlador, o ambiente, Marley, câmera, áudio e interface. As cenas pesadas `interior.scn` e `elenco.scn` deixaram de ser instanciadas automaticamente junto com a cena raiz. O vídeo do plantão e as trilhas de áudio também são solicitados em background junto com os dois PackedScenes.
+- A cena principal agora contém apenas o controlador, o ambiente, Marley, câmera, áudio e interface. As cenas pesadas `interior.scn` e `elenco.scn` deixaram de ser instanciadas automaticamente junto com a cena raiz. O vídeo do plantão, as trilhas de áudio e a biblioteca de locomoção também são solicitados em background junto com os dois PackedScenes.
 - O controlador apresenta o véu `Carregando…` antes de solicitar `interior.scn` e `elenco.scn` por `ResourceLoader.load_threaded_request`. Os recursos são anexados em etapas e o jogo só libera o menu de abertura quando casa, personagem, elenco e mídia terminam a preparação.
 - A preparação procedural do ambiente, a validação/instanciação do Marley e os rigs da cutscene são escalonados por frames.
 - O carregador valida os recursos, metadados de câmera/diálogo e rigs. Falhas exibem uma mensagem em vez de deixar a tela de carregamento presa indefinidamente.
