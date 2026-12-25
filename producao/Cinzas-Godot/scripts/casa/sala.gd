@@ -96,7 +96,7 @@ func sit(t,after,look,talk,smile):
             h += look*Vector3(.021*s,-.078,-.028)
             m.solve(id+"Arm",id+"ForeArm",id+"Hand",h,Vector3(.64*s,-1.,.48))
             m.palm(id,Vector3(-s*.78,.26,-.47),Vector3(.43*s,1.,-.03),.29)
-            var grip = m.at(id+"HandMiddle1")
+            var grip = m.at_parent(id+"HandMiddle1")
             phone.basis = Basis.from_euler(Vector3(-.38+.06*look,-s*.16,-s*.11))
             # Margem entre a polpa dos dedos e as duas faces do telefone.
             phone.position = grip+phone.basis*Vector3(-.01732*s,.027 if after else .02825,.0458)
