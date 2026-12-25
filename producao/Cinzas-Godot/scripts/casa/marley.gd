@@ -136,6 +136,8 @@ func animate(measured,dt):
     time += dt
     var step = lerp(Gait.WALK,Gait.RUN,clampf((speed-PASSO)/(CORRIDA-PASSO),0.,1.))
     pose_at(speed,dt*max(.28,speed/step))
+	if mixamo != null:
+		mixamo.advance(dt)
     var blink = fposmod(time+1.,3.72)
     rig.face(max(0.,1.-abs(blink-.073)*14.),0.)
 
