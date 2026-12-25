@@ -49,7 +49,8 @@ func run():
     var startup_frames := 0
     while (not house.get_node("Ambiente").initialized
             or not house.player.initialized
-            or not house.sala.initialized) and startup_frames < 900:
+            or not house.sala.initialized
+            or not house.startup_complete) and startup_frames < 900:
         await process_frame
         startup_frames += 1
     await process_frame
@@ -59,7 +60,7 @@ func run():
         "scene_instantiate_ms": snappedf(instantiate_ms,.1),
         "staged_setup_ms": snappedf(staged_ready_ms,.1),
         "staged_frames": startup_frames,
-        "ready": house.get_node("Ambiente").initialized and house.player.initialized and house.sala.initialized
+        "ready": house.get_node("Ambiente").initialized and house.player.initialized and house.sala.initialized and house.startup_complete
     }
     print("PERFIL_CARREGAMENTO ",JSON.stringify(load_report))
     if not load_report.ready:
