@@ -62,7 +62,7 @@ func setup(target: Skeleton3D) -> void:
     suffix = skeleton.get_bone_name(0).trim_prefix("Root")
     for key in BONE_MAP:
         _bone_indices[key] = skeleton.find_bone(BONE_MAP[key] + suffix)
-    _load_library()
+    await _load_library()
 
 func _load_library() -> void:
     if not clips.is_empty():
@@ -78,6 +78,7 @@ func _load_library() -> void:
     if typeof(parsed) != TYPE_DICTIONARY or not parsed.has("clipes") or typeof(parsed["clipes"]) != TYPE_DICTIONARY:
         push_warning("Formato invalido em animacoes_mixamo.json.")
         return
+    var processed_clips := 0
     for key in parsed["clipes"]:
         var clip = parsed["clipes"][key]
         if _valid_clip(clip):
@@ -85,6 +86,11 @@ func _load_library() -> void:
             compiled_clips[key] = _compile_clip(clip)
         else:
             push_warning("Clipe Mixamo ignorado por metadados/quadros invalidos: " + str(key))
+        processed_clips += 1
+        # Validação e conversão de cada clipe podem percorrer centenas de
+        # amostras. Ceder entre clipes mantém a tela de carregamento responsiva.
+        if processed_clips % 2 == 0:
+            await get_tree().process_frame
 
 func _finite_number(value: Variant) -> bool:
     var value_type := typeof(value)
