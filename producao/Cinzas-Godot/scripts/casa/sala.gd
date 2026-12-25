@@ -34,6 +34,10 @@ func _ready():
     await get_tree().process_frame
     await get_tree().process_frame
     await get_tree().process_frame
+    await get_tree().process_frame
+    await get_tree().process_frame
+    await get_tree().process_frame
+    await get_tree().process_frame
     m = Rig.new("Marley")
     base.add_child(m.actor)
     await get_tree().process_frame
