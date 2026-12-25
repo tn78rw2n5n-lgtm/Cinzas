@@ -181,6 +181,21 @@ func run() -> void:
 
     check(not animation_layer.play_clip("este_clipe_nao_existe", 0.05),
         "nome inexistente e recusado")
+    var elapsed_before_invalid_delta := animation_layer.elapsed
+    animation_layer.advance(INF)
+    check(is_equal_approx(animation_layer.elapsed, elapsed_before_invalid_delta),
+        "delta infinito e ignorado sem corromper o relogio")
+
+    check(animation_layer.play_clip("beber_cafe_mixamo", 0.12),
+        "iniciar clipe antes de reconfigurar o esqueleto")
+    animation_layer.advance(0.05)
+    animation_layer.setup(rig.sk)
+    check(not animation_layer.is_playing() and animation_layer.active_clip.is_empty(),
+        "setup reinicia clipe ativo ao trocar ou reconfigurar o rig")
+    check(animation_layer.weight == 0.0 and animation_layer.target_weight == 0.0,
+        "setup reinicia pesos de mistura")
+    check(animation_layer.previous_clip.is_empty() and not animation_layer._has_root_application,
+        "setup limpa transicao anterior e estado do deslocamento da raiz")
 
     print("QA Mixamo concluido. Clipes validos: ", clips.size(), " | falhas: ", errors)
     quit(0 if errors == 0 else 1)
