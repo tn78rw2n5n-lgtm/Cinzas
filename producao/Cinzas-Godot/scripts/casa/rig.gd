@@ -11,9 +11,21 @@ var eyes = -1
 var mouth = -1
 var joy = -1
 
-func _init(who):
-    actor = load("res://assets/casa/"+who+".scn").instantiate()
-    sk = actor.get_node("Skeleton3D")
+func _init(who: String):
+    var packed: PackedScene = load("res://assets/casa/"+who+".scn") as PackedScene
+    if packed == null:
+        push_error("Rig " + who + ": cena do personagem nao pode ser carregada.")
+        actor = Node3D.new()
+        return
+    actor = packed.instantiate() as Node3D
+    if actor == null:
+        push_error("Rig " + who + ": a cena nao possui um ator Node3D valido.")
+        actor = Node3D.new()
+        return
+    sk = actor.get_node_or_null("Skeleton3D") as Skeleton3D
+    if sk == null or sk.get_bone_count() == 0:
+        push_error("Rig " + who + ": Skeleton3D ausente ou vazio.")
+        return
     suffix = sk.get_bone_name(0).trim_prefix("Root")
     sk.reset_bone_poses()
     # Normaliza a orientacao usando os eixos do esqueleto em espaco do ator.
