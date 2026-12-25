@@ -43,7 +43,7 @@ func run():
     current_scene = c
     p = c.player
     var startup_frames := 0
-    while (not c.get_node("Ambiente").initialized or not p.initialized or not c.sala.initialized) and startup_frames < 900:
+    while (not c.get_node("Ambiente").initialized or not p.initialized or not c.sala.initialized or not c.startup_complete) and startup_frames < 900:
         await process_frame
         startup_frames += 1
     await process_frame
