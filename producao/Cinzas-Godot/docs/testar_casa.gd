@@ -50,6 +50,8 @@ func run():
     check(startup_frames > 0, "inicialização pesada distribuída após os primeiros frames")
     check(c.ui != null and not c.ui.loading, "véu de carregamento removido apenas após a preparação")
     check(c.phase==c.NOTICIAS and c.video.is_playing(),"plantão")
+    check(c.video.stream != null and c.audio_casa != null and c.audio_noite != null,
+        "vídeo e trilhas foram carregados em background")
     check(c.get_node("Ambiente").layout_ready,"layout ampliado inicializado")
     check(not c.get_node("Interior/Sala • estrutura").visible,"estrutura antiga da sala substituída")
     check(absf(c.get_node("Interior/Sala • sofá e tapete").position.z-1.76)<.01,"mobiliário da sala deslocado 1,76 m")
