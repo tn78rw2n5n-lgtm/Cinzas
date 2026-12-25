@@ -179,7 +179,7 @@ func build_dust():
     mat.albedo_color = Color(1.,.86,.7,.28)
     mat.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
     particle.material = mat
-    dust.draw_pass_1 = particle
+    dust.mesh = particle
     dust.visibility_aabb = AABB(Vector3(-1.3,-1.2,-1.3),Vector3(2.6,2.4,2.6))
     add_child(dust)
 
