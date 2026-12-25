@@ -28,7 +28,7 @@ func _ready():
     add_child(preload("res://scripts/casa/almofada.gd").new())
     add_child(sala)
     sala.hide()
-    audio.bus = "CasaAmbiencia"
+    if AudioServer.get_bus_index("CasaAmbiencia")>=0: audio.bus = "CasaAmbiencia"
     film.callback_mode_process = AnimationMixer.ANIMATION_CALLBACK_MODE_PROCESS_MANUAL
     film.play(CLIP)
     film.seek(0.,true)
