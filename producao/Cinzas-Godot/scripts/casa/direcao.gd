@@ -37,8 +37,6 @@ func _ready():
     if AudioServer.get_bus_index("CasaAmbiencia")>=0: audio.bus = "CasaAmbiencia"
     film.callback_mode_process = AnimationMixer.ANIMATION_CALLBACK_MODE_PROCESS_MANUAL
     film.play(CLIP)
-    film.seek(0.,true)
-    offset_sofa_animation()
     player.stop()
     lens.mesh = QuadMesh.new()
     lens.mesh.size = Vector2(2.,2.)
@@ -71,6 +69,8 @@ func _ready():
     # em etapas. Mantém um véu real até casa, jogador e elenco estarem prontos.
     ui.set_loading(true)
     await get_tree().process_frame
+    await offset_sofa_animation()
+    film.seek(0.,true)
     var house = get_node_or_null("Ambiente")
     while (house != null and not house.initialized) or not player.initialized or not sala.initialized:
         await get_tree().process_frame
@@ -85,13 +85,15 @@ func _ready():
 func offset_sofa_animation():
     var animation = film.get_animation(CLIP)
     for track in animation.get_track_count():
-        if animation.track_get_type(track) != Animation.TYPE_POSITION_3D: continue
-        if not str(animation.track_get_path(track)).contains("Marley"): continue
-        for key in animation.track_get_key_count(track):
-            if animation.track_get_key_time(track,key) > 11.83: continue
-            var value: Vector3 = animation.track_get_key_value(track,key)
-            value.z += SALA_SHIFT
-            animation.track_set_key_value(track,key,value)
+        if animation.track_get_type(track) == Animation.TYPE_POSITION_3D and str(animation.track_get_path(track)).contains("Marley"):
+            for key in animation.track_get_key_count(track):
+                if animation.track_get_key_time(track,key) > 11.83: continue
+                var value: Vector3 = animation.track_get_key_value(track,key)
+                value.z += SALA_SHIFT
+                animation.track_set_key_value(track,key,value)
+        # A animação importada pode ter muitas faixas; cede entre elas
+        # para que a tela de carregamento continue sendo apresentada.
+        await get_tree().process_frame
 
 func opening():
     lens.hide()
