@@ -98,8 +98,8 @@ func _ready():
         return
     takes = cast.get_meta("cameras", [])
     lines = cast.get_meta("falas", [])
-    if takes.is_empty():
-        _show_loading_error("A sequência de câmeras da cutscene está vazia.")
+    if takes.is_empty() or lines.is_empty() or film.get_animation(CLIP) == null:
+        _show_loading_error("Os dados de animação, câmera ou diálogo da cutscene estão incompletos.")
         return
 
     film.callback_mode_process = AnimationMixer.ANIMATION_CALLBACK_MODE_PROCESS_MANUAL
@@ -108,8 +108,22 @@ func _ready():
     film.seek(0.,true)
 
     var house = get_node_or_null("Ambiente")
-    while (house != null and not house.initialized) or not player.initialized or not sala.initialized:
+    var readiness_frames := 0
+    while ((house != null and not house.initialized) or not player.initialized or not sala.initialized) and readiness_frames < 900:
         await get_tree().process_frame
+        readiness_frames += 1
+    if readiness_frames >= 900:
+        _show_loading_error("A preparação da casa excedeu o tempo limite.")
+        return
+    if house == null or not house.layout_ready:
+        _show_loading_error("O layout da casa não foi preparado.")
+        return
+    if player.rig == null or not player.rig.valid:
+        _show_loading_error("O rig do Marley não passou pela validação.")
+        return
+    if sala.m == null or sala.q == null or not sala.m.valid or not sala.q.valid:
+        _show_loading_error("Um dos rigs da cutscene não passou pela validação.")
+        return
     ui.set_loading(false)
 
     var args = OS.get_cmdline_user_args()
