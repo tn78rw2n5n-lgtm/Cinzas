@@ -71,10 +71,31 @@ func run() -> void:
     bad_root["quadros"][1][2][1] = 9.0
     check(not animation_layer._valid_clip(bad_root), "deslocamento de raiz fora do envelope e recusado")
 
-    # A raiz e uma camada aditiva substituivel, nao um deslocamento acumulado
-    # a cada frame. Reproduz e interrompe um clipe longo para detectar deriva.
+    # A composicao precisa substituir o offset anterior e respeitar uma
+    # nova base caso a locomocao procedural escreva outra pose entre os ticks.
     var hips_index: int = int(animation_layer._bone_indices["bacia"])
     var hips_baseline: Vector3 = rig.sk.get_bone_pose_position(hips_index)
+    var composer_base := hips_baseline + Vector3(0.11, 0.03, -0.04)
+    rig.sk.set_bone_pose_position(hips_index, composer_base)
+    animation_layer._apply_root_offset(Vector3(0.2, 0.0, 0.0))
+    check(rig.sk.get_bone_pose_position(hips_index).distance_to(composer_base + Vector3(0.2, 0.0, 0.0)) < 0.0001,
+        "camada aplica primeiro deslocamento sobre a base")
+    animation_layer._apply_root_offset(Vector3(0.3, 0.0, 0.0))
+    check(rig.sk.get_bone_pose_position(hips_index).distance_to(composer_base + Vector3(0.3, 0.0, 0.0)) < 0.0001,
+        "novo deslocamento substitui o anterior sem acumular")
+    var procedural_base := composer_base + Vector3(-0.02, 0.08, 0.01)
+    rig.sk.set_bone_pose_position(hips_index, procedural_base)
+    animation_layer._apply_root_offset(Vector3(0.4, 0.0, 0.0))
+    check(rig.sk.get_bone_pose_position(hips_index).distance_to(procedural_base + Vector3(0.4, 0.0, 0.0)) < 0.0001,
+        "camada reconhece nova base da locomocao")
+    animation_layer._apply_root_offset(Vector3.ZERO)
+    check(rig.sk.get_bone_pose_position(hips_index).distance_to(procedural_base) < 0.0001,
+        "remocao do offset preserva a base procedural")
+    rig.sk.reset_bone_poses()
+    hips_baseline = rig.sk.get_bone_pose_position(hips_index)
+
+    # A raiz e uma camada aditiva substituivel, nao um deslocamento acumulado
+    # a cada frame. Reproduz e interrompe um clipe longo para detectar deriva.
     check(animation_layer.play_clip("sentar_assento_mixamo", 0.08), "iniciar teste de deslocamento de raiz")
     var maximum_root_delta := 0.0
     for frame in 180:
