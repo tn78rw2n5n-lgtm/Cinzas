@@ -75,9 +75,12 @@ func _ready():
     set_process(true)
 
 func _process(delta):
-    if _player != null:
-        update_room_acoustics(_player.global_position,delta)
-        update_room_visibility(_player.global_position,_player.enabled)
+    # Acústica e visibilidade espacial só são necessárias durante exploração.
+    # Vídeo, cutscenes e diálogo não devem pagar esse custo a cada frame.
+    if _player == null or not _player.enabled:
+        return
+    update_room_acoustics(_player.global_position,delta)
+    update_room_visibility(_player.global_position,true)
 
 func door_is_near(point: Vector3, radius: float = 1.55) -> bool:
     return point.distance_to(CORREDOR_PORTA) <= radius
