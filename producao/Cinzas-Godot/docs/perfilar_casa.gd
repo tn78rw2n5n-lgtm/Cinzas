@@ -52,6 +52,7 @@ func run():
             or not house.sala.initialized) and startup_frames < 900:
         await process_frame
         startup_frames += 1
+    await process_frame
     var staged_ready_ms := float(Time.get_ticks_usec()-startup_started)/1000.0
     var load_report := {
         "resource_load_ms": snappedf(resource_load_ms,.1),
