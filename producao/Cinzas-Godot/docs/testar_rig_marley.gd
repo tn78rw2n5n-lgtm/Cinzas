@@ -36,6 +36,8 @@ func run() -> void:
     ]
     for name in required:
         check(rig.bone(name) >= 0, "osso estrutural " + name)
+        check(rig.bone(name) == rig.sk.find_bone(name + rig.suffix),
+            "índice em cache corresponde ao esqueleto: " + name)
     if failures > 0:
         quit(failures)
         return
