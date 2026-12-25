@@ -26,8 +26,8 @@ func run() -> void:
         quit(failures)
         return
 
-    var shoulders: float = (rig.point("RightArm")).distance_to(rig.point("LeftArm"))
-    var pelvis: float = (rig.point("RightUpLeg")).distance_to(rig.point("LeftUpLeg"))
+    var shoulders: float = Vector3(rig.point("RightArm")).distance_to(Vector3(rig.point("LeftArm")))
+    var pelvis: float = Vector3(rig.point("RightUpLeg")).distance_to(Vector3(rig.point("LeftUpLeg")))
     var head_pos: Vector3 = Vector3(rig.point("Head"))
     var hips_pos: Vector3 = Vector3(rig.point("Hips"))
     var head_height: float = head_pos.y-hips_pos.y
@@ -37,8 +37,8 @@ func run() -> void:
     check(head_height > 0.35 and head_height < 1.15, "cabeca posicionada acima do quadril")
 
     for side in ["Left","Right"]:
-        var arm_length: float = (rig.point(side+"Arm")).distance_to(rig.point(side+"Hand"))
-        var leg_length: float = (rig.point(side+"UpLeg")).distance_to(rig.point(side+"Foot"))
+        var arm_length: float = Vector3(rig.point(side+"Arm")).distance_to(Vector3(rig.point(side+"Hand")))
+        var leg_length: float = Vector3(rig.point(side+"UpLeg")).distance_to(Vector3(rig.point(side+"Foot")))
         print(side, " | braco %.3f m | perna %.3f m" % [arm_length,leg_length])
         check(arm_length > 0.35 and arm_length < 1.05, side+" braco com comprimento plausivel")
         check(leg_length > 0.55 and leg_length < 1.35, side+" perna com comprimento plausivel")
@@ -76,6 +76,66 @@ func run() -> void:
                     normalized_weights = false
             check(valid_influences, mesh_node.name+" influencias apontam para binds validos")
             check(normalized_weights, mesh_node.name+" pesos de skin normalizados")
+
+
+    # Reconstroi a malha deformada em pose neutra usando os bind poses reais.
+    # Isso encontra vertices que estejam longe do corpo mesmo quando o rig existe.
+    var body_min := Vector3(INF, INF, INF)
+    var body_max := Vector3(-INF, -INF, -INF)
+    var body_vertices := 0
+    for node in rig.actor.find_children("*", "MeshInstance3D", true, false):
+        var mesh_node := node as MeshInstance3D
+        if mesh_node.mesh == null or mesh_node.skin == null:
+            continue
+        for surface in mesh_node.mesh.get_surface_count():
+            var arrays: Array = mesh_node.mesh.surface_get_arrays(surface)
+            var vertices: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
+            var bone_indices: PackedInt32Array = arrays[Mesh.ARRAY_BONES]
+            var weights: PackedFloat32Array = arrays[Mesh.ARRAY_WEIGHTS]
+            if vertices.is_empty() or bone_indices.size() != vertices.size() * 4 or weights.size() != vertices.size() * 4:
+                continue
+            var surface_min := Vector3(INF, INF, INF)
+            var surface_max := Vector3(-INF, -INF, -INF)
+            for vertex_index in vertices.size():
+                var skinned := Vector3.ZERO
+                var total_weight := 0.0
+                for influence in 4:
+                    var offset := vertex_index * 4 + influence
+                    var weight: float = weights[offset]
+                    if weight <= 0.0:
+                        continue
+                    var bind_index: int = bone_indices[offset]
+                    if bind_index < 0 or bind_index >= mesh_node.skin.get_bind_count():
+                        continue
+                    var bone_index: int = mesh_node.skin.get_bind_bone(bind_index)
+                    if bone_index < 0 or bone_index >= rig.sk.get_bone_count():
+                        continue
+                    var bone_matrix: Transform3D = rig.sk.global_transform * rig.sk.get_bone_global_pose(bone_index) * mesh_node.skin.get_bind_pose(bind_index)
+                    skinned += (bone_matrix * vertices[vertex_index]) * weight
+                    total_weight += weight
+                if total_weight <= 0.0:
+                    continue
+                skinned /= total_weight
+                if not skinned.is_finite():
+                    check(false, mesh_node.name + " possui vertice deformado nao finito")
+                    continue
+                surface_min = surface_min.min(skinned)
+                surface_max = surface_max.max(skinned)
+                body_min = body_min.min(skinned)
+                body_max = body_max.max(skinned)
+                body_vertices += 1
+            if surface_min.x != INF:
+                var extent := surface_max - surface_min
+                print("Malha ", mesh_node.name, " | caixa deformada ", extent)
+                check(extent.x < 1.55 and extent.y < 2.25 and extent.z < 1.55,
+                    mesh_node.name + " permanece em escala corporal, sem vertices explodidos")
+    var body_extent := body_max - body_min
+    print("Corpo deformado em repouso | vertices ", body_vertices, " | caixa ", body_extent,
+        " | minimo ", body_min, " | maximo ", body_max)
+    check(body_vertices > 100, "vertices de todas as malhas com skin foram avaliados")
+    check(body_extent.y > 1.35 and body_extent.y < 2.25, "altura total da malha corporal coerente")
+    check(body_extent.x > 0.25 and body_extent.x < 1.55, "largura total da malha corporal coerente")
+    check(body_extent.z > 0.12 and body_extent.z < 1.55, "profundidade total da malha corporal coerente")
 
     check(skinned_meshes >= 3, "malhas corporais com skin carregadas")
     check(total_surfaces >= skinned_meshes, "superficies de malha carregadas")
