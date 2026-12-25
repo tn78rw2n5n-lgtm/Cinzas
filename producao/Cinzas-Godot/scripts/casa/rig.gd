@@ -17,10 +17,10 @@ func _init(who):
     # Normaliza a orientacao usando os eixos do esqueleto em espaco do ator.
     # A posicao do Root precisa ser compensada no mesmo espaco local; misturar
     # coordenadas globais e locais desloca a malha em relacao ao corpo/cabeca.
-    var root_id := bone("Root")
-    var hips_id := bone("Hips")
-    var left_arm_id := bone("LeftArm")
-    var right_arm_id := bone("RightArm")
+    var root_id: int = bone("Root")
+    var hips_id: int = bone("Hips")
+    var left_arm_id: int = bone("LeftArm")
+    var right_arm_id: int = bone("RightArm")
     if root_id < 0 or hips_id < 0 or left_arm_id < 0 or right_arm_id < 0:
         push_error("Rig " + str(who) + ": ossos estruturais ausentes (Root/Hips/arms).")
         return
@@ -52,7 +52,7 @@ func _init(who):
                 mouth = node.find_blend_shape_by_name("Conversa")
                 joy = node.find_blend_shape_by_name("Sorriso")
 
-func bone(key):
+func bone(key: String) -> int:
     return sk.find_bone(key+suffix)
 func bind(key):
     return actor.transform * sk.transform * sk.get_bone_global_rest(bone(key))
