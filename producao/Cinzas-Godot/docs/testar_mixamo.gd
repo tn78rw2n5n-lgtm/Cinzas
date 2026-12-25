@@ -112,6 +112,39 @@ func run() -> void:
         "quadril retorna a base depois de interromper a camada")
     rig.sk.reset_bone_poses()
 
+    # Trocar diretamente entre duas ações ativas deve interpolar a pose
+    # anterior para a nova sem um salto de articulação ou de quadril.
+    check(animation_layer.play_clip("sentar_rindo_mesa_mixamo", 0.12),
+        "iniciar ação de origem para teste de transição")
+    for frame in 24:
+        animation_layer.advance(1.0 / 60.0)
+    var transition_pose := _capture_pose(animation_layer, rig.sk)
+    var transition_hips: Vector3 = rig.sk.get_bone_pose_position(hips_index)
+    check(animation_layer.play_clip("beber_cafe_mixamo", 0.18),
+        "solicitar segunda ação durante a primeira")
+    animation_layer.advance(1.0 / 240.0)
+    var largest_transition_angle := 0.0
+    for bone_key in transition_pose:
+        var index: int = int(animation_layer._bone_indices[bone_key])
+        var current: Quaternion = rig.sk.get_bone_pose_rotation(index)
+        largest_transition_angle = maxf(largest_transition_angle,
+            transition_pose[bone_key].angle_to(current))
+    var transition_root_delta := rig.sk.get_bone_pose_position(hips_index).distance_to(transition_hips)
+    print("Transição Mixamo | maior salto angular ", largest_transition_angle,
+        " | deslocamento da raiz ", transition_root_delta)
+    check(largest_transition_angle < 0.12,
+        "troca de clipe preserva continuidade angular no primeiro tick")
+    check(transition_root_delta < 0.05,
+        "troca de clipe preserva continuidade do quadril")
+    for frame in 48:
+        animation_layer.advance(1.0 / 60.0)
+    check(animation_layer.previous_clip.is_empty(),
+        "clipe anterior e liberado ao concluir o crossfade")
+    animation_layer.stop_clip(0.08)
+    for frame in 24:
+        animation_layer.advance(1.0 / 60.0)
+    rig.sk.reset_bone_poses()
+
     for clip_name in clips:
         check(animation_layer.play_clip(clip_name, 0.08), "iniciar " + clip_name)
         var clip: Dictionary = animation_layer.clips[clip_name]
