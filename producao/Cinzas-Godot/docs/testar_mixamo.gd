@@ -42,7 +42,7 @@ func run() -> void:
     var animation_layer = Mixamo.new()
     animation_layer.name = "TesteMixamo"
     rig.actor.add_child(animation_layer)
-    animation_layer.setup(rig.sk)
+    await animation_layer.setup(rig.sk)
 
     var clips := animation_layer.available_clips()
     check(clips.size() == 22, "22 clipes validos carregados")
