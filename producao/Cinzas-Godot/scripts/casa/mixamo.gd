@@ -33,6 +33,8 @@ var blend_seconds := 0.18
 var hold_last := false
 var _bone_indices: Dictionary = {}
 var _last_root_offset := Vector3.ZERO
+var _last_root_base := Vector3.ZERO
+var _has_root_application := false
 
 func setup(target: Skeleton3D) -> void:
     skeleton = target
@@ -88,9 +90,12 @@ func _valid_clip(clip: Variant) -> bool:
     var frames = clip.get("quadros", null)
     if typeof(frames) != TYPE_ARRAY or frames.size() < 2:
         return false
-    if absf(float(frames[0][0])) > 0.0001 or absf(float(frames[-1][0]) - 1.0) > 0.0001:
+    var first_sample: Variant = frames[0]
+    if typeof(first_sample) != TYPE_ARRAY or first_sample.size() != 3:
         return false
-    var expected_bones: Dictionary = frames[0][1].duplicate()
+    if typeof(first_sample[1]) != TYPE_DICTIONARY:
+        return false
+    var expected_bones: Dictionary = first_sample[1].duplicate()
     var previous_phase := -1.0
     for sample in frames:
         if typeof(sample) != TYPE_ARRAY or sample.size() != 3:
@@ -113,6 +118,8 @@ func _valid_clip(clip: Variant) -> bool:
         for bone_key in sample[1]:
             if not _finite_vector(sample[1][bone_key]):
                 return false
+    if absf(float(frames[0][0])) > 0.0001 or absf(float(frames[-1][0]) - 1.0) > 0.0001:
+        return false
     return true
 
 func play_clip(clip_name: String, blend: float = 0.18) -> bool:
@@ -211,9 +218,13 @@ func _apply_root_offset(root_offset: Vector3) -> void:
         _last_root_offset = Vector3.ZERO
         return
     var current_position := skeleton.get_bone_pose_position(hips)
-    var base_position := current_position - _last_root_offset
+    var base_position := current_position
+    if _has_root_application and current_position.distance_to(_last_root_base + _last_root_offset) < 0.0001:
+        base_position = current_position - _last_root_offset
     skeleton.set_bone_pose_position(hips, base_position + root_offset)
+    _last_root_base = base_position
     _last_root_offset = root_offset
+    _has_root_application = true
 
 func _find_frames(frames: Array, phase: float) -> Array:
     var right := 1
