@@ -20,7 +20,7 @@ O projeto usa o diretório local `.godot-local/novo`. Os roteiros em `docs` pres
 
 ## Cena e personagens
 
-A [casa](scenes/casa.tscn) usa o mesmo interior na exploração e nas cenas dirigidas. O plantão inicial é um vídeo de 16 segundos. O restante roda em 3D, com legendas e som ambiente. O jantar usa a animação da nova cena de Blender. Veja as [fontes do elenco, cenário e áudio](../Prologo/LEIA-ME.md#fontes-e-autoria).
+A [casa](scenes/casa.tscn) usa o mesmo interior na exploração e nas cenas dirigidas. Nesta revisão, a sala foi afastada 1,76 m da copa e conectada por uma passagem de 1,30 m, com vãos alinhados, colisões próprias e extensão do piso e do teto. A decoração redundante do móvel da TV foi reduzida sem remover o farol, a televisão, o sofá ou a iluminação de cena. O inventário das 50 melhorias e seus estados está em [50 melhorias da casa](docs/50-melhorias-casa.md). O plantão inicial é um vídeo de 16 segundos. O restante roda em 3D, com legendas e som ambiente. O jantar usa a animação da nova cena de Blender. Veja as [fontes do elenco, cenário e áudio](../Prologo/LEIA-ME.md#fontes-e-autoria).
 
 - [rig.gd](scripts/casa/rig.gd) mede o esqueleto de cada modelo e resolve cotovelos, joelhos e mãos.
 - [passada.gd](scripts/casa/passada.gd) define os ciclos. [gravar.gd](scripts/casa/gravar.gd) grava a biblioteca de animação do Marley.
@@ -36,11 +36,11 @@ A [casa](scenes/casa.tscn) usa o mesmo interior na exploração e nas cenas diri
 ./jogar.sh --windowed --fixed-fps 60 --resolution 1280x720 -s res://docs/testar_casa.gd
 ```
 
-O primeiro teste aplica os pesos dos ossos aos vértices. Mede os tênis em sete velocidades, com 65 amostras por velocidade, e testa seis poses com o celular. O segundo percorre a casa, confere os estados de câmera e controle e grava imagens em `Prologo/Previa/Godot`. Os testes cobrem esses casos específicos. O roteiro de teste avança o relógio nos diálogos.
+O primeiro teste aplica os pesos dos ossos aos vértices. Mede os tênis em sete velocidades, com 65 amostras por velocidade, e testa seis poses com o celular. O segundo percorre a casa, confere os estados de câmera e controle, valida o deslocamento da sala, a passagem, a redução de decoração e grava imagens em `Prologo/Previa/Godot`. Os testes cobrem esses casos específicos. O roteiro de teste avança o relógio nos diálogos.
 
 ## Verificação contínua
 
-O workflow `.github/workflows/cinzas-godot-qa.yml` instala Godot 4.3 em runner Linux, importa os recursos em modo headless e executa o teste de reprodução dos clipes. O resultado fica na aba **Actions** do GitHub para cada push ou pull request que altere o projeto.
+O workflow `.github/workflows/cinzas-godot-qa.yml` instala Godot 4.3 em runner Linux, importa os recursos em modo headless e executa o teste de reprodução dos clipes. O workflow importa os recursos, valida a biblioteca Mixamo e percorre a casa em modo headless para conferir layout, colisões e transições. O resultado fica na aba **Actions** do GitHub para cada push ou pull request que altere o projeto.
 
 ## Biblioteca Mixamo
 
