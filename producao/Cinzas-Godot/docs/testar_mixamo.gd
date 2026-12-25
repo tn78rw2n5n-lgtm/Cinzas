@@ -60,6 +60,16 @@ func run() -> void:
     # O validador deve rejeitar dados incompletos sem indexar arrays inválidos.
     check(not animation_layer._valid_clip({"dur": 1.0, "quadros": [[0.0], [1.0, {}, [0.0, 0.0, 0.0]]]}),
         "quadro malformado e recusado sem excecao")
+    var reference_frames: Array = animation_layer.clips[clips[0]]["quadros"]
+    for phase in [0.0, 0.01, 0.1, 0.25, 0.5, 0.75, 0.99, 1.0]:
+        var sampled_pair: Array = animation_layer._find_frames(reference_frames, phase)
+        var expected_right := 1
+        while expected_right < reference_frames.size() - 1 and float(reference_frames[expected_right][0]) < phase:
+            expected_right += 1
+        var expected_left := expected_right - 1
+        check(is_equal_approx(float(sampled_pair[0][0]), float(reference_frames[expected_left][0]))
+            and is_equal_approx(float(sampled_pair[1][0]), float(reference_frames[expected_right][0])),
+            "busca binária preserva o par temporal em fase " + str(phase))
     var reference_clip: Dictionary = animation_layer.clips[clips[0]].duplicate(true)
     var bad_phase: Dictionary = reference_clip.duplicate(true)
     bad_phase["quadros"][0][0] = 0.1
