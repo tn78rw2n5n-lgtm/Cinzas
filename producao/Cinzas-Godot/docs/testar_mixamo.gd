@@ -224,6 +224,15 @@ func run() -> void:
         "setup reinicia pesos de mistura")
     check(animation_layer.previous_clip.is_empty() and not animation_layer._has_root_application,
         "setup limpa transicao anterior e estado do deslocamento da raiz")
+    check(animation_layer.play_clip("beber_cafe_mixamo", INF),
+        "clipe aceita fallback seguro para duracao de mistura invalida")
+    check(is_equal_approx(animation_layer.blend_seconds, 0.18),
+        "duracao de mistura infinita usa valor padrao finito")
+    animation_layer.advance(10.0)
+    check(is_equal_approx(animation_layer.elapsed, 0.25),
+        "salto de frame e limitado para proteger a amostragem")
+    animation_layer.stop_clip(0.08)
+    animation_layer.advance(0.1)
 
     print("QA Mixamo concluido. Clipes validos: ", clips.size(), " | falhas: ", errors)
     quit(0 if errors == 0 else 1)
