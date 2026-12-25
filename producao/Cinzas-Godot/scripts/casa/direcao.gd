@@ -218,7 +218,7 @@ func nearby():
     return ""
 
 func act():
-    if paused: return
+    if paused or ui == null or ui.loading or not player.initialized: return
     if phase in [NOTICIAS,SOFA]: explore(false)
     elif phase==JANTAR: explore(true)
     elif phase==CELULAR: free_play()
@@ -284,6 +284,8 @@ func pause_game():
     ui.queue_redraw()
 
 func _unhandled_input(e):
+    if ui == null or ui.loading or not player.initialized:
+        return
     if (e is InputEventKey or e is InputEventJoypadButton) and e.is_pressed() and not e.is_echo():
         var key = e.keycode if e is InputEventKey else KEY_NONE
         var button = e.button_index if e is InputEventJoypadButton else -1
