@@ -11,6 +11,11 @@ var eyes = -1
 var mouth = -1
 var joy = -1
 
+## As malhas/skins importadas são imutáveis durante a execução. A validação
+## completa dos pesos custa O(vertices × influências) e pode ser reutilizada
+## entre instâncias do mesmo personagem (Marley aparece em gameplay e cutscene).
+static var _skin_validation_cache: Dictionary = {}
+
 func _init(who: String):
     var packed: PackedScene = load("res://assets/casa/"+who+".scn") as PackedScene
     if packed == null:
@@ -90,6 +95,8 @@ func _init(who: String):
     valid = true
 
 func _validate_skinning(who: String) -> bool:
+    if bool(_skin_validation_cache.get(who, false)):
+        return true
     var skinned_meshes := 0
     for node in actor.find_children("*", "MeshInstance3D", true, false):
         var mesh_node := node as MeshInstance3D
@@ -131,6 +138,7 @@ func _validate_skinning(who: String) -> bool:
     if skinned_meshes < 3:
         push_error("Rig " + who + ": menos de tres malhas com skin foram encontradas.")
         return false
+    _skin_validation_cache[who] = true
     return true
 
 func _descends_from(child: String, ancestor: String) -> bool:
