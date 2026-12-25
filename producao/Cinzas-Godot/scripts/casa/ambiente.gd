@@ -36,8 +36,9 @@ func expand_layout():
     layout_ready = true
 
 func reduce_clutter(group: Node):
-    if not group is MeshInstance3D or group.mesh == null: return
-    var source: Mesh = group.mesh
+    var mesh_instance = group as MeshInstance3D
+    if mesh_instance == null or mesh_instance.mesh == null: return
+    var source: Mesh = mesh_instance.mesh
     var cleaned = ArrayMesh.new()
     for surface in source.get_surface_count():
         var material = source.surface_get_material(surface)
@@ -70,7 +71,7 @@ func reduce_clutter(group: Node):
         if material != null: cleaned.surface_set_material(target,material)
         cleaned.surface_set_name(target,source.surface_get_name(surface))
     if clutter_removed > 0:
-        group.mesh = cleaned
+        mesh_instance.mesh = cleaned
 
 func build_expanded_architecture():
     var architecture = Node3D.new()
