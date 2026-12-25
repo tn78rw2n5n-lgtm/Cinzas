@@ -123,7 +123,7 @@ func _validate_skinning(who: String) -> bool:
             # exaustiva de todos os vértices continua em docs/testar_rig_marley.gd;
             # aqui amostramos pontos distribuídos pela superfície para não
             # percorrer centenas de milhares de influências na tela de loading.
-            var vertex_count := weights.size() / 4
+            var vertex_count := weights.size() >> 2
             var sample_count := mini(vertex_count, MAX_RUNTIME_SKIN_SAMPLES)
             for sample_index in sample_count:
                 var vertex_offset := int(round(
