@@ -62,7 +62,13 @@ func run():
     check(house.room_reverb!=null and (visual or house.reverb_bus==-1),"ônibus de reverberação preparado")
     check(house.dust!=null and house.natural_light!=null,"poeira e luz natural criadas")
     check(house.room_groups.size()>0,"grupos da sala preparados para oclusão")
+    house.update_room_visibility(Vector3(0,0,-1.2),true)
+    check(not house.room_groups[0].visible,"sala oculta quando o jogador está na copa")
+    house.update_room_visibility(Vector3(0,0,5.2),true)
+    check(house.room_groups[0].visible,"sala reaparece na passagem")
+    check(load("res://docs/perfilar_casa.gd")!=null,"perfilador de desempenho pode ser carregado")
     check(p.footstep_streams.size()==3,"três superfícies sonoras preparadas")
+    check(p.footstep_streams["madeira"].data.size()>0 and p.footstep_streams["ceramica"].data.size()>0 and p.footstep_streams["tapete"].data.size()>0,"amostras de passos geradas")
     check(p.arm.shape is SphereShape3D and p.arm.margin>=.1,"câmera com colisão e margem segura")
 
     if visual:
