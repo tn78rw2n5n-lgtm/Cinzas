@@ -54,6 +54,8 @@ func run() -> void:
     print("Canais mapeados: ", animation_layer.mapped_bone_count(), "/", animation_layer._bone_indices.size())
     print("Canais ausentes no rig: ", missing_bones)
     check(animation_layer.mapped_bone_count() >= 20, "mapa encontrou os ossos essenciais do rig")
+    check(not animation_layer.clips[clips[0]].has("quadros"),
+        "catálogo mantém metadados leves sem duplicar amostras brutas")
     var preview_scene: PackedScene = load("res://scenes/preview_mixamo.tscn")
     check(preview_scene != null, "cena de auditoria visual pode ser carregada")
 
