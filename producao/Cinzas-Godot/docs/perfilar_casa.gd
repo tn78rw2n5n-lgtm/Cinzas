@@ -60,6 +60,7 @@ func run():
         "scene_instantiate_ms": snappedf(instantiate_ms,.1),
         "staged_setup_ms": snappedf(staged_ready_ms,.1),
         "staged_frames": startup_frames,
+        "mixamo_setup_ms": snappedf(house.player.mixamo_setup_ms,.1),
         "ready": house.get_node("Ambiente").initialized and house.player.initialized and house.sala.initialized and house.startup_complete
     }
     print("PERFIL_CARREGAMENTO ",JSON.stringify(load_report))
