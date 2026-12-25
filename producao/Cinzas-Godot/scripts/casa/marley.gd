@@ -6,7 +6,7 @@ const House = preload("res://scripts/casa/ambiente.gd")
 const Mixamo = preload("res://scripts/casa/mixamo.gd")
 const PASSO = 1.45
 const CORRIDA = 3.35
-const FOOT_BONES = [&"LeftFoot", &"RightFoot"]
+const FOOT_BONES = ["LeftFoot", "RightFoot"]
 var rig
 var tree: AnimationTree
 var pivot: Node3D
