@@ -67,7 +67,7 @@ func _ready():
     mixamo = Mixamo.new()
     mixamo.name = "AnimacoesMixamo"
     rig.actor.add_child(mixamo)
-    mixamo.setup(rig.sk)
+    await mixamo.setup(rig.sk)
     var player = AnimationPlayer.new()
     player.name = "Locomocao"
     rig.actor.add_child(player)
