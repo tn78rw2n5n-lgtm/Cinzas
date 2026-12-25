@@ -57,6 +57,40 @@ func run() -> void:
     var preview_scene: PackedScene = load("res://scenes/preview_mixamo.tscn")
     check(preview_scene != null, "cena de auditoria visual pode ser carregada")
 
+    # O validador deve rejeitar dados incompletos sem indexar arrays inválidos.
+    check(not animation_layer._valid_clip({"dur": 1.0, "quadros": [[0.0], [1.0, {}, [0.0, 0.0, 0.0]]]}),
+        "quadro malformado e recusado sem excecao")
+    var reference_clip: Dictionary = animation_layer.clips[clips[0]].duplicate(true)
+    var bad_phase: Dictionary = reference_clip.duplicate(true)
+    bad_phase["quadros"][0][0] = 0.1
+    check(not animation_layer._valid_clip(bad_phase), "clipe sem amostra inicial em zero e recusado")
+    var bad_channels: Dictionary = reference_clip.duplicate(true)
+    bad_channels["quadros"][1][1].erase(bad_channels["quadros"][1][1].keys()[0])
+    check(not animation_layer._valid_clip(bad_channels), "clipe com canais inconsistentes e recusado")
+    var bad_root: Dictionary = reference_clip.duplicate(true)
+    bad_root["quadros"][1][2][1] = 9.0
+    check(not animation_layer._valid_clip(bad_root), "deslocamento de raiz fora do envelope e recusado")
+
+    # A raiz e uma camada aditiva substituivel, nao um deslocamento acumulado
+    # a cada frame. Reproduz e interrompe um clipe longo para detectar deriva.
+    var hips_index: int = int(animation_layer._bone_indices["bacia"])
+    var hips_baseline: Vector3 = rig.sk.get_bone_pose_position(hips_index)
+    check(animation_layer.play_clip("sentar_assento_mixamo", 0.08), "iniciar teste de deslocamento de raiz")
+    var maximum_root_delta := 0.0
+    for frame in 180:
+        animation_layer.advance(1.0 / 60.0)
+        var current_delta: float = rig.sk.get_bone_pose_position(hips_index).distance_to(hips_baseline)
+        maximum_root_delta = maxf(maximum_root_delta, current_delta)
+    print("Raiz Mixamo | maior deslocamento observado ", maximum_root_delta)
+    check(maximum_root_delta < 1.0, "deslocamento de raiz nao acumula centenas de vezes")
+    animation_layer.stop_clip(0.08)
+    for frame in 24:
+        animation_layer.advance(1.0 / 60.0)
+    check(not animation_layer.is_playing(), "camada Mixamo termina o crossfade")
+    check(rig.sk.get_bone_pose_position(hips_index).distance_to(hips_baseline) < 0.002,
+        "quadril retorna a base depois de interromper a camada")
+    rig.sk.reset_bone_poses()
+
     for clip_name in clips:
         check(animation_layer.play_clip(clip_name, 0.08), "iniciar " + clip_name)
         var clip: Dictionary = animation_layer.clips[clip_name]
