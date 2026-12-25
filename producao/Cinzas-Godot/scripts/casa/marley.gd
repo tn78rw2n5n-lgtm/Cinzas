@@ -117,7 +117,7 @@ func _physics_process(dt):
     # Poses retidas (por exemplo, sentado) cedem quando o jogador volta a andar.
     if mixamo != null and mixamo.is_playing() and not mixamo.is_action_active() and input.length() > 0.08:
         mixamo.stop_clip(0.24)
-    var action_locked := mixamo != null and mixamo.is_action_active()
+    var action_locked: bool = mixamo != null and mixamo.is_action_active()
     if action_locked:
         input = Vector2.ZERO
         run = false
