@@ -46,6 +46,9 @@ func _ready():
         initialization_failed = true
         initialized = true
         return
+    # O rig principal do Marley é preparado primeiro pelo gameplay.
+    await get_tree().process_frame
+    await get_tree().process_frame
     m = Rig.new("Marley")
     base.add_child(m.actor)
     await get_tree().process_frame
