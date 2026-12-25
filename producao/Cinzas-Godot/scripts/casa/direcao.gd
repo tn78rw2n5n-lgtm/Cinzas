@@ -66,6 +66,16 @@ func _ready():
     video.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
     video.finished.connect(func():
         if phase == NOTICIAS: cinema(SOFA))
+
+    # A cena já foi instanciada, mas o trabalho procedural pesado acontece
+    # em etapas. Mantém um véu real até casa, jogador e elenco estarem prontos.
+    ui.set_loading(true)
+    await get_tree().process_frame
+    var house = get_node_or_null("Ambiente")
+    while (house != null and not house.initialized) or not player.initialized or not sala.initialized:
+        await get_tree().process_frame
+    ui.set_loading(false)
+
     var args = OS.get_cmdline_user_args()
     if "--casa" in args: explore(false)
     elif "--sofa" in args: leave()
