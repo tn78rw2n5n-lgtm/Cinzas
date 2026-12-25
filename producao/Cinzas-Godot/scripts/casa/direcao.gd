@@ -340,7 +340,7 @@ func _process(dt):
         loop += dt
         if loop > 82.7: loop = 13.
         pose(INICIO+loop)
-        ui.action = nearby()
+        ui.set_action(nearby())
 
 func pause_game():
     paused = not paused
