@@ -28,10 +28,10 @@ func _ready():
     add_child(rig.actor)
     rest_basis = rig.actor.basis
     rest_height = rig.actor.position.y
-	mixamo = Mixamo.new()
-	mixamo.name = "AnimacoesMixamo"
-	rig.actor.add_child(mixamo)
-	mixamo.setup(rig.sk)
+    mixamo = Mixamo.new()
+    mixamo.name = "AnimacoesMixamo"
+    rig.actor.add_child(mixamo)
+    mixamo.setup(rig.sk)
     var player = AnimationPlayer.new()
     player.name = "Locomocao"
     rig.actor.add_child(player)
@@ -76,6 +76,8 @@ func start(pos,ang):
     set_yaw(ang)
     speed = 0.
     time = 0.
+    if mixamo != null:
+        mixamo.stop_clip(0.12)
     enabled = true
     view()
     show()
@@ -112,6 +114,10 @@ func _physics_process(dt):
     var analog = Vector2(Input.get_joy_axis(0,JOY_AXIS_LEFT_X),Input.get_joy_axis(0,JOY_AXIS_LEFT_Y))
     if analog.length()>.18: input += analog
     var run = Input.is_physical_key_pressed(KEY_SHIFT) or Input.is_joy_button_pressed(0,JOY_BUTTON_LEFT_SHOULDER) or stick.length()>1.04
+    var action_locked := mixamo != null and mixamo.is_playing()
+    if action_locked:
+        input = Vector2.ZERO
+        run = false
     var v = Basis(Vector3.UP,yaw)*Vector3(input.x,0,input.y).limit_length()
     var aim = v*(CORRIDA if run else PASSO)
 
@@ -136,8 +142,8 @@ func animate(measured,dt):
     time += dt
     var step = lerp(Gait.WALK,Gait.RUN,clampf((speed-PASSO)/(CORRIDA-PASSO),0.,1.))
     pose_at(speed,dt*max(.28,speed/step))
-	if mixamo != null:
-		mixamo.advance(dt)
+    if mixamo != null:
+        mixamo.advance(dt)
     var blink = fposmod(time+1.,3.72)
     rig.face(max(0.,1.-abs(blink-.073)*14.),0.)
 
