@@ -42,7 +42,12 @@ func run():
     root.add_child(c)
     current_scene = c
     p = c.player
-    await process_frame
+    var startup_frames := 0
+    while (not c.get_node("Ambiente").initialized or not p.initialized or not c.sala.initialized) and startup_frames < 900:
+        await process_frame
+        startup_frames += 1
+    check(startup_frames > 0, "inicialização pesada distribuída após os primeiros frames")
+    check(c.ui != null and not c.ui.loading, "véu de carregamento removido apenas após a preparação")
     check(c.phase==c.NOTICIAS and c.video.is_playing(),"plantão")
     check(c.get_node("Ambiente").layout_ready,"layout ampliado inicializado")
     check(not c.get_node("Interior/Sala • estrutura").visible,"estrutura antiga da sala substituída")
@@ -77,6 +82,13 @@ func run():
         await snap("plantao")
     c.cinema(c.SOFA)
     check(c.phase==c.SOFA and c.cam.current,"sofá")
+    var seeks_before_cached_frame: int = c._pose_seek_count
+    var camera_before_cached_frame: int = c._camera_update_count
+    c.direct(c.INICIO + .02)
+    check(c._pose_seek_count == seeks_before_cached_frame,
+        "AnimationPlayer não repete seek dentro da mesma amostra de 12 Hz")
+    check(c._camera_update_count == camera_before_cached_frame,
+        "diretor não reatribui a mesma câmera dentro da amostra")
     c.clock = 21.2
     await create_timer(.55).timeout
     await snap("sentado")
