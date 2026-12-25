@@ -26,6 +26,7 @@ Observação: a leitura/parse dos PackedScenes ocorre em background; a chamada f
 - A encenação do celular usa cursores para a fala ativa e as mensagens. As mensagens só são reconstruídas quando a contagem muda.
 - A interface redesenha por mudança real de diálogo/estado; animações de véu e detalhe são limitadas a 30 atualizações por segundo, sem perder a atualização do texto quando uma fala muda.
 - A sala só atualiza a visibilidade dos grupos quando o jogador cruza o limite entre cômodos; a reverberação é suavizada em passos de 80 ms, em vez de escrever parâmetros de áudio a cada frame.
+- O processamento de acústica e visibilidade da casa é suspenso enquanto Marley está inativo, como no plantão, nas cutscenes e na conversa do celular. A porta e seus tweens continuam funcionando; só o trabalho espacial que não afeta essas fases deixa de rodar.
 
 ## Medição
 
