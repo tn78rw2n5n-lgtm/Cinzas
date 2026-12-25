@@ -12,6 +12,11 @@ func check(ok: bool, label: String) -> void:
 
 func run() -> void:
     var rig = Rig.new("Marley")
+    check(rig.valid, "rig conclui inicialização e fica válido")
+    if not rig.valid:
+        rig.actor.free()
+        quit(1)
+        return
     root.add_child(rig.actor)
     var required := [
         "Root", "Hips", "Spine", "Neck", "Head",
