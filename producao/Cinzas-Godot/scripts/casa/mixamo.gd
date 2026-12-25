@@ -312,9 +312,17 @@ func _apply_root_offset(root_offset: Vector3) -> void:
     _has_root_application = true
 
 func _find_frames(frames: Array, phase: float) -> Array:
-    var right := 1
-    while right < frames.size() - 1 and float(frames[right][0]) < phase:
-        right += 1
+    # Os quadros são validados em ordem crescente. Busca binária reduz a
+    # procura do par temporal de O(n) para O(log n), inclusive em clipes longos.
+    var low := 1
+    var high := frames.size() - 1
+    while low < high:
+        var middle := (low + high) >> 1
+        if float(frames[middle][0]) < phase:
+            low = middle + 1
+        else:
+            high = middle
+    var right := low
     var left := right - 1
     var start := float(frames[left][0])
     var finish := float(frames[right][0])
