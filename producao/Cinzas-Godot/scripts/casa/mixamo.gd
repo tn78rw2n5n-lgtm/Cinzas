@@ -24,6 +24,7 @@ const BONE_MAP := {
 var skeleton: Skeleton3D
 var suffix := ""
 var clips: Dictionary = {}
+var compiled_clips: Dictionary = {}
 var active_clip: Dictionary = {}
 var active_name := ""
 var elapsed := 0.0
@@ -81,6 +82,7 @@ func _load_library() -> void:
         var clip = parsed["clipes"][key]
         if _valid_clip(clip):
             clips[key] = clip
+            compiled_clips[key] = _compile_clip(clip)
         else:
             push_warning("Clipe Mixamo ignorado por metadados/quadros invalidos: " + str(key))
 
@@ -165,7 +167,7 @@ func play_clip(clip_name: String, blend: float = 0.18) -> bool:
     else:
         previous_clip.clear()
         transition_elapsed = transition_duration
-    active_clip = clips[clip_name]
+    active_clip = compiled_clips[clip_name]
     active_name = clip_name
     elapsed = 0.0
     blend_seconds = _safe_blend(blend)
@@ -271,6 +273,32 @@ func advance(delta: float) -> void:
     var root_offset := outgoing_root.lerp(incoming_root, transition) if not outgoing_pose.is_empty() else incoming_root
     _apply_root_offset(root_offset * weight)
 
+func _compile_clip(source: Dictionary) -> Dictionary:
+    # Converte Euler em Quaternion apenas uma vez, durante a carga da biblioteca.
+    # O caminho quente de animação passa a interpolar quaternions já prontos,
+    # sem reconstruir vetores e rotações para cada osso em cada frame.
+    var compiled_frames: Array = []
+    for sample in source["quadros"]:
+        var compiled_pose: Dictionary = {}
+        for key in sample[1]:
+            if not BONE_MAP.has(key):
+                continue
+            var angles: Array = sample[1][key]
+            compiled_pose[key] = Quaternion.from_euler(
+                Vector3(angles[0], angles[1], angles[2])).normalized()
+        var root: Array = sample[2]
+        compiled_frames.append([
+            float(sample[0]),
+            compiled_pose,
+            Vector3(root[0], root[1], root[2])
+        ])
+    return {
+        "dur": float(source["dur"]),
+        "loop": bool(source.get("loop", false)),
+        "segura": bool(source.get("segura", false)),
+        "quadros": compiled_frames
+    }
+
 func _sample_clip(clip: Dictionary, clip_time: float) -> Array:
     var duration := maxf(0.001, float(clip["dur"]))
     var phase := clampf(clip_time / duration, 0.0, 1.0)
@@ -282,17 +310,10 @@ func _sample_clip(clip: Dictionary, clip_time: float) -> Array:
     var pose_b: Dictionary = b[1]
     var sampled_pose := {}
     for key in pose_a:
-        if not BONE_MAP.has(key):
-            continue
-        var av: Array = pose_a[key]
-        var bv: Array = pose_b.get(key, av)
-        var qa := Quaternion.from_euler(Vector3(av[0], av[1], av[2])).normalized()
-        var qb := Quaternion.from_euler(Vector3(bv[0], bv[1], bv[2])).normalized()
+        var qa: Quaternion = pose_a[key]
+        var qb: Quaternion = pose_b.get(key, qa)
         sampled_pose[key] = qa.slerp(qb, amount).normalized()
-    var root_a: Array = a[2]
-    var root_b: Array = b[2]
-    var sampled_root := Vector3(root_a[0], root_a[1], root_a[2]).lerp(
-        Vector3(root_b[0], root_b[1], root_b[2]), amount)
+    var sampled_root: Vector3 = (a[2] as Vector3).lerp(b[2] as Vector3, amount)
     return [sampled_pose, sampled_root]
 
 ## Substitui o deslocamento aplicado no tick anterior em vez de acumulá-lo.
