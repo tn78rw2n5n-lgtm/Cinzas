@@ -4,7 +4,8 @@ var actor: Node3D
 var sk: Skeleton3D
 var head: MeshInstance3D
 var suffix: String
-var original = {}
+var original: Dictionary = {}
+var valid := false
 var eyes = -1
 var mouth = -1
 var joy = -1
@@ -54,28 +55,48 @@ func _init(who):
 
 func bone(key: String) -> int:
     return sk.find_bone(key+suffix)
-func bind(key):
-    return actor.transform * sk.transform * sk.get_bone_global_rest(bone(key))
-func point(key):
-    return original[key].origin
-func world(key):
-    return actor.transform * sk.transform * sk.get_bone_global_pose(bone(key))
-func at(key):
+func bind(key: String) -> Transform3D:
+    var id: int = bone(key)
+    if id < 0:
+        push_error("Rig: osso inexistente ao consultar bind: " + key)
+        return Transform3D.IDENTITY
+    return actor.transform * sk.transform * sk.get_bone_global_rest(id)
+func point(key: String) -> Vector3:
+    if not original.has(key):
+        push_error("Rig: ponto anatômico inexistente: " + key)
+        return Vector3.ZERO
+    var rest: Transform3D = original[key]
+    return rest.origin
+func world(key: String) -> Transform3D:
+    var id: int = bone(key)
+    if id < 0:
+        push_error("Rig: osso inexistente ao consultar pose: " + key)
+        return Transform3D.IDENTITY
+    return actor.transform * sk.transform * sk.get_bone_global_pose(id)
+func at(key: String) -> Vector3:
     return world(key).origin
-func parent(key):
-    return actor.transform * sk.transform * sk.get_bone_global_pose(sk.get_bone_parent(bone(key)))
-func turn(key, orientation):
+func parent(key: String) -> Transform3D:
+    var id: int = bone(key)
+    if id < 0:
+        push_error("Rig: osso inexistente ao consultar pai: " + key)
+        return Transform3D.IDENTITY
+    var parent_id: int = sk.get_bone_parent(id)
+    if parent_id < 0:
+        push_error("Rig: o osso " + key + " não possui pai.")
+        return Transform3D.IDENTITY
+    return actor.transform * sk.transform * sk.get_bone_global_pose(parent_id)
+func turn(key: String, orientation: Basis) -> void:
     var local = parent(key).basis.orthonormalized().inverse()*orientation
     sk.set_bone_pose_rotation(bone(key),local.orthonormalized().get_rotation_quaternion())
-func offset(key, angles):
+func offset(key: String, angles: Vector3) -> void:
     turn(key,Basis.from_euler(angles)*original[key].basis.orthonormalized())
-func hips(target):
+func hips(target: Vector3) -> void:
     sk.set_bone_pose_position(bone("Hips"),parent("Hips").affine_inverse()*target)
-func aim(key, child, direction):
+func aim(key: String, child: String, direction: Vector3) -> void:
     var base = world(key).basis.orthonormalized()
     var change = Quaternion((at(child)-at(key)).normalized(),direction.normalized())
     turn(key,Basis(change)*base)
-func solve(first, mid, tip, goal, pole):
+func solve(first: String, mid: String, tip: String, goal: Vector3, pole: Vector3) -> void:
     # Triângulo de comprimentos fixos. O polo mantém o joelho ou cotovelo
     # no mesmo plano de flexão, inclusive junto ao limite de extensão.
     var a = point(mid).distance_to(point(first))
@@ -88,7 +109,7 @@ func solve(first, mid, tip, goal, pole):
     var next = axis*along + pole.slide(axis).normalized()*bend
     aim(first,mid,next)
     aim(mid,tip,axis*dist-next)
-func palm(side, line, thumb, curl):
+func palm(side: String, line: Vector3, thumb: Vector3, curl: float) -> void:
     var key = side+"Hand"
     var dir = line.normalized()
     aim(key,key+"Middle1",dir)
@@ -106,7 +127,7 @@ func palm(side, line, thumb, curl):
             var angle_digit = [.0,.66,.95,.56][j]*sign_side*curl
             var initial = sk.get_bone_rest(k).basis.get_rotation_quaternion()
             sk.set_bone_pose_rotation(k,(initial*Quaternion(axis,angle_digit)).normalized())
-func face(blink, talk, smile=0.):
+func face(blink: float, talk: float, smile: float = 0.) -> void:
     if head:
         head.set_blend_shape_value(eyes,clampf(blink,0.,1.))
         if mouth>=0: head.set_blend_shape_value(mouth,clampf(talk,0.,1.))
