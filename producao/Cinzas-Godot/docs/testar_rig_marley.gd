@@ -26,6 +26,28 @@ func run() -> void:
         quit(failures)
         return
 
+    # Uma rotação global igual à orientação de repouso deve produzir pose
+    # identidade. Se o rest local for ignorado, estes testes detectam o desvio.
+    var rest_joints := [
+        "Hips", "Spine", "Neck", "Head",
+        "LeftArm", "LeftForeArm", "RightArm", "RightForeArm",
+        "LeftUpLeg", "LeftLeg", "RightUpLeg", "RightLeg"
+    ]
+    for joint in rest_joints:
+        var joint_id: int = rig.bone(joint)
+        var rest_orientation: Basis = rig.world(joint).basis.orthonormalized()
+        rig.turn(joint, rest_orientation)
+        var pose_rotation: Quaternion = rig.sk.get_bone_pose_rotation(joint_id)
+        check(pose_rotation.angle_to(Quaternion.IDENTITY) < 0.002,
+            joint + " preserva a orientação original quando recebe o próprio rest")
+        rig.sk.reset_bone_poses()
+
+    var hip_rest_position: Vector3 = rig.at("Hips")
+    rig.hips(hip_rest_position)
+    check(rig.at("Hips").distance_to(hip_rest_position) < 0.001,
+        "IK do quadril preserva a posição neutra sem deslocamento")
+    rig.sk.reset_bone_poses()
+
     var shoulders: float = Vector3(rig.point("RightArm")).distance_to(Vector3(rig.point("LeftArm")))
     var pelvis: float = Vector3(rig.point("RightUpLeg")).distance_to(Vector3(rig.point("LeftUpLeg")))
     var head_pos: Vector3 = Vector3(rig.point("Head"))
