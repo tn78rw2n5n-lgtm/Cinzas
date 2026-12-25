@@ -31,20 +31,46 @@ func expand_layout():
             group.visible = false
         else:
             group.position.z += SALA_SHIFT
-            reduce_clutter(group, group.name == "Sala • estante e televisão")
+            reduce_clutter(group)
     build_expanded_architecture()
     layout_ready = true
 
-func reduce_clutter(node: Node, console_group: bool):
-    for child in node.get_children():
-        if child is MeshInstance3D:
-            var item = child.name.to_lower()
-            var redundant_plant = item.contains("potted_plant")
-            var console_trinket = console_group and item in ["areia", "barro", "linho"]
-            if redundant_plant or console_trinket:
-                child.visible = false
-                clutter_removed += 1
-        reduce_clutter(child, console_group)
+func reduce_clutter(group: Node):
+    if not group is MeshInstance3D or group.mesh == null: return
+    var source: Mesh = group.mesh
+    var cleaned = ArrayMesh.new()
+    for surface in source.get_surface_count():
+        var material = source.surface_get_material(surface)
+        var material_name = material.resource_name.to_lower() if material != null else ""
+        var arrays = source.surface_get_arrays(surface)
+        var vertices: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
+        var bounds = AABB(vertices[0],Vector3.ZERO)
+        for vertex in vertices:
+            bounds = bounds.expand(vertex)
+        var center = bounds.get_center()
+        var remove_surface = false
+
+        # Os três enfeites pequenos do móvel da TV usam materiais exclusivos.
+        if group.name == "Sala • estante e televisão" and material_name in ["areia","barro","linho"]:
+            remove_surface = true
+
+        # Retira folhagens decorativas redundantes, preservando TV, farol e móveis.
+        if group.name == "Sala • estante e televisão":
+            if center.x > .48 and center.x < 1.12 and center.y > .72 and center.z > 3.1 and center.z < 4.2 and bounds.size.y > .35:
+                remove_surface = true
+        elif group.name == "Sala • janela e abajur":
+            if center.x > 1.25 and center.x < 2.2 and center.y > .72 and center.z > 7.4 and center.z < 8.8 and bounds.size.y > .35:
+                remove_surface = true
+
+        if remove_surface:
+            clutter_removed += 1
+            continue
+        cleaned.add_surface_from_arrays(source.surface_get_primitive_type(surface),arrays)
+        var target = cleaned.get_surface_count()-1
+        if material != null: cleaned.surface_set_material(target,material)
+        cleaned.surface_set_name(target,source.surface_get_name(surface))
+    if clutter_removed > 0:
+        group.mesh = cleaned
 
 func build_expanded_architecture():
     var architecture = Node3D.new()
