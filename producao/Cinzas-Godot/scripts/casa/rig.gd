@@ -103,10 +103,9 @@ func hips(target: Vector3) -> void:
     if id < 0:
         push_error("Rig: osso Hips ausente; deslocamento de quadril cancelado.")
         return
-    # Pose position é um deslocamento relativo ao rest local, não uma posição
-    # absoluta no espaço do pai. Convertemos o alvo pelo frame pai*rest.
-    var rest_frame: Transform3D = parent("Hips") * sk.get_bone_rest(id)
-    sk.set_bone_pose_position(id, rest_frame.affine_inverse() * target)
+    # Godot espera a posição de pose no espaço do pai do osso. O frame já
+    # está em coordenadas locais do ator; não aplicar o rest duas vezes.
+    sk.set_bone_pose_position(id, parent("Hips").affine_inverse() * target)
 func aim(key: String, child: String, direction: Vector3) -> void:
     var base = world(key).basis.orthonormalized()
     var change = Quaternion((at(child)-at(key)).normalized(),direction.normalized())
