@@ -46,6 +46,14 @@ O workflow `.github/workflows/cinzas-godot-qa.yml` instala Godot 4.3 em runner L
 
 A biblioteca de execução fica em `assets/casa/animacoes_mixamo.json`. O carregador valida duração, quadros, vetores e ordem temporal antes de disponibilizar um clipe; entradas incompletas são ignoradas sem impedir o restante da biblioteca. A interação **Examinar o farol** chama `pegar_objeto_mixamo`, bloqueando o deslocamento enquanto a ação está ativa.
 
+Para revisar visualmente todos os clipes sem entrar na campanha, abra `scenes/preview_mixamo.tscn` no editor ou execute:
+
+```bash
+godot --path producao/Cinzas-Godot res://scenes/preview_mixamo.tscn
+```
+
+A cena mostra Marley sob iluminação simples e avança automaticamente pela biblioteca; toque na tela ou use as setas para navegar manualmente. O inventário e a cobertura de ossos estão em `docs/inventario-mixamo.md`.
+
 Para conferir a integração no Godot 4.3:
 
 ```bash
