@@ -6,6 +6,7 @@ const House = preload("res://scripts/casa/ambiente.gd")
 const Mixamo = preload("res://scripts/casa/mixamo.gd")
 const PASSO = 1.45
 const CORRIDA = 3.35
+const FOOT_BONES = [&"LeftFoot", &"RightFoot"]
 var rig
 var tree: AnimationTree
 var pivot: Node3D
@@ -29,6 +30,7 @@ var step_index = 0
 var initialized := false
 var initialization_failed := false
 var mixamo_setup_ms := 0.0
+var _foot_rest_inverse: Dictionary = {}
 
 func _ready():
     set_physics_process(false)
@@ -65,6 +67,9 @@ func _ready():
         return
     rest_basis = rig.actor.basis
     rest_height = rig.actor.position.y
+    for foot_bone in FOOT_BONES:
+        if rig.original.has(foot_bone):
+            _foot_rest_inverse[foot_bone] = rig.original[foot_bone].basis.inverse()
     mixamo = Mixamo.new()
     mixamo.name = "AnimacoesMixamo"
     rig.actor.add_child(mixamo)
@@ -249,9 +254,9 @@ func pose_at(rate,delta):
     # Projeta a sola após o blend e desloca o quadril sem esticar os ossos.
     var lift = 0.
     var ground = rig.actor.position.y-rest_height
-    for key in ["LeftFoot","RightFoot"]:
+    for key in FOOT_BONES:
         var foot = rig.world(key)
-        var rotation_delta = foot.basis * rig.original[key].basis.inverse()
+        var rotation_delta = foot.basis * _foot_rest_inverse[key]
         var depth = Gait.sole_projection(rotation_delta.y.y,-rotation_delta.z.y)
         lift = maxf(lift,ground + depth - foot.origin.y)
     if lift>0.: rig.hips(rig.at("Hips")+Vector3.UP*lift)
