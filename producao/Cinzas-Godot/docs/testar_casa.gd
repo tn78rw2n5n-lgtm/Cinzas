@@ -61,6 +61,10 @@ func run():
     check(absf(c.get_node("Interior/Sala • sofá e tapete").position.z-1.76)<.01,"mobiliário da sala deslocado 1,76 m")
     check(c.get_node_or_null("Ambiente/ArquiteturaAmpliada")!=null,"corredor e paredes novas presentes")
     check(c.get_node("Ambiente").clutter_removed>=1,"decoração redundante removida")
+    var inactive_reverb_zone: int = c.get_node("Ambiente")._reverb_zone
+    c.get_node("Ambiente")._process(0.2)
+    check(c.get_node("Ambiente")._reverb_zone == inactive_reverb_zone,
+        "ambiente não recalcula acústica enquanto o jogador está inativo")
     var house = c.get_node("Ambiente")
     check(house.get_node_or_null("PortaCorredor/FolhaComColisao/Maçaneta")!=null,"maçaneta física presente")
     check(house.door_open,"porta começa aberta para circulação")
