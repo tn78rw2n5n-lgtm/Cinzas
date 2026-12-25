@@ -14,17 +14,47 @@ var phone = Node3D.new()
 var page = []
 var duration = 0.
 var calls = 0.
+var initialized := false
+var initialization_failed := false
+var _page_index := -1
+var _chat_index := -1
+var _last_scene_time := -INF
+var _chat_indices: Array[int] = []
+var _last_message_count := -1
+var _walk_pose: Array[Transform3D] = []
 
 func _ready():
     base = Node3D.new()
     mother = Node3D.new()
     add_child(base)
     add_child(mother)
-    m = Rig.new("Marley")
-    q = Rig.new("Marquise")
-    base.add_child(m.actor)
-    mother.add_child(q.actor)
     base.add_child(phone)
+    # A cutscene começa depois do plantão. Distribui a instanciação dos
+    # dois rigs por frames para não bloquear a primeira imagem da casa.
+    await get_tree().process_frame
+    await get_tree().process_frame
+    await get_tree().process_frame
+    await get_tree().process_frame
+    await get_tree().process_frame
+    await get_tree().process_frame
+    var cast_wait_frames := 0
+    while get_parent().get_node_or_null("Elenco") == null and cast_wait_frames < 900:
+        await get_tree().process_frame
+        cast_wait_frames += 1
+    if get_parent().get_node_or_null("Elenco") == null:
+        push_error("Cutscene: elenco não foi carregado.")
+        initialization_failed = true
+        initialized = true
+        return
+    # O rig principal do Marley é preparado primeiro pelo gameplay.
+    await get_tree().process_frame
+    await get_tree().process_frame
+    m = Rig.new("Marley")
+    base.add_child(m.actor)
+    await get_tree().process_frame
+    q = Rig.new("Marquise")
+    mother.add_child(q.actor)
+    await get_tree().process_frame
     block(Vector3(.079,.154,.011),0.,"131b23",false)
     block(Vector3(.069,.135,.001),.006,"19343c",true)
     for i in 6:
@@ -45,8 +75,11 @@ func _ready():
         var msg = parts[1].trim_suffix('"')
         var length = clampf(.7+msg.length()*.056,1.36,3.45) if chat else clampf(1.09+msg.length()*.061,1.54,4.85)
         page.append([duration,duration+length,parts[0],msg,chat])
+        if chat:
+            _chat_indices.append(page.size()-1)
         duration += length+(.23 if chat else .37)
     duration += 1.35
+    initialized = true
 
 func block(size,z,tint,lit):
     var node = MeshInstance3D.new()
@@ -96,7 +129,7 @@ func sit(t,after,look,talk,smile):
             h += look*Vector3(.021*s,-.078,-.028)
             m.solve(id+"Arm",id+"ForeArm",id+"Hand",h,Vector3(.64*s,-1.,.48))
             m.palm(id,Vector3(-s*.78,.26,-.47),Vector3(.43*s,1.,-.03),.29)
-            var grip = m.at(id+"HandMiddle1")
+            var grip = m.at_parent(id+"HandMiddle1")
             phone.basis = Basis.from_euler(Vector3(-.38+.06*look,-s*.16,-s*.11))
             # Margem entre a polpa dos dedos e as duas faces do telefone.
             phone.position = grip+phone.basis*Vector3(-.01732*s,.027 if after else .02825,.0458)
@@ -130,37 +163,57 @@ func approach(t):
         var step = Gait.WALK*q.point("Hips").y/.989207
         Gait.build(q,"Andar",stride*src.distance_to(end)/step)
     if settle<=0.: return
-    var walk = []
+    _walk_pose.clear()
     if settle<1.:
         for k in q.sk.get_bone_count():
-            walk.append(q.sk.get_bone_pose(k))
+            _walk_pose.append(q.sk.get_bone_pose(k))
     Gait.build(q,"Repouso",t*.237)
-    for k in walk.size():
-        q.sk.set_bone_pose(k,walk[k].interpolate_with(q.sk.get_bone_pose(k),settle))
+    for k in _walk_pose.size():
+        q.sk.set_bone_pose(k,_walk_pose[k].interpolate_with(q.sk.get_bone_pose(k),settle))
 
 func scene(t,cam,ui):
+    # O relógio da cutscene é crescente. Mantemos cursores para não percorrer
+    # toda a transcrição e reconstruir as mensagens em cada frame.
+    if t < _last_scene_time:
+        _page_index = -1
+        _chat_index = -1
+        _last_message_count = -1
+    _last_scene_time = t
+    while _page_index + 1 < page.size() and page[_page_index + 1][0] <= t:
+        _page_index += 1
+    var active := _page_index
+    var who := page[active][2] if active >= 0 else ""
+    var caption := ""
+    if active >= 0:
+        var line: Array = page[active]
+        if not line[4] and t < line[1]:
+            who = line[2]
+            caption = line[3]
+
+    if t < calls + .23:
+        while _chat_index + 1 < _chat_indices.size() and page[_chat_indices[_chat_index + 1]][0] <= t:
+            _chat_index += 1
+    else:
+        _chat_index = _chat_indices.size() - 1
+    var message_count := _chat_index + 1 if t < calls + .23 else 0
+    if message_count != _last_message_count:
+        var messages: Array = []
+        for message_index in message_count:
+            var message: Array = page[_chat_indices[message_index]]
+            messages.append([message[2], message[3]])
+        ui.set_dialogue(who, caption, messages)
+        _last_message_count = message_count
+    else:
+        ui.set_dialogue(who, caption, ui.messages)
+
     var turn = smoothstep(calls+.55,calls+1.62,t)
-    var active = -1
-    ui.caption = ""
-    ui.who = ""
-    ui.messages = []
-    for i in page.size():
-        var line = page[i]
-        if line[0]>t: break
-        active = i
-        if line[4] and t<calls+.23:
-            ui.messages.append([line[2],line[3]])
-        elif t<line[1] and not line[4]:
-            ui.who = line[2]
-            ui.caption = line[3]
-    var who = page[active][2] if active>=0 else ""
     var smile = smoothstep(calls-1.2,calls,t)*(1.-smoothstep(calls+1.64,calls+3.3,t))
-    sit(t,true,turn,voice(t) if ui.who=="MARLEY" else 0.,.6*smile)
+    sit(t,true,turn,voice(t) if who=="MARLEY" else 0.,.6*smile)
     mother.visible = t>=calls
     if mother.visible:
         approach(t-calls)
         q.offset("Head",Vector3(-.124+.016*sin(t*2.4),.235*turn,.042*sin(.95*t)))
-        q.face(blink(t+.75),voice(t) if ui.who=="MARQUISE" else 0.,.13)
+        q.face(blink(t+.75),voice(t) if who=="MARQUISE" else 0.,.13)
     if t<calls:
         cam.position = Vector3(1.11-.47*(t/calls),1.515,6.452)
         cam.look_at(Vector3(-.195,1.01,8.43))
@@ -177,4 +230,3 @@ func scene(t,cam,ui):
         cam.position = Vector3(.42,1.333,7.25)
         cam.look_at(Vector3(-.65,1.188,8.453))
         cam.fov = 29.
-

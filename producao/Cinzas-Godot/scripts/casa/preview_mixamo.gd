@@ -15,6 +15,10 @@ var segment_length := 4.5
 func _ready() -> void:
     rig = Rig.new("Marley")
     add_child(rig.actor)
+    if not rig.valid:
+        push_error("Preview Mixamo: rig do Marley invalido; auditoria visual cancelada.")
+        set_process(false)
+        return
 
     animation_layer = Mixamo.new()
     animation_layer.name = "AnimacoesMixamo"

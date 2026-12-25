@@ -6,6 +6,7 @@ const House = preload("res://scripts/casa/ambiente.gd")
 const Mixamo = preload("res://scripts/casa/mixamo.gd")
 const PASSO = 1.45
 const CORRIDA = 3.35
+const FOOT_BONES = ["LeftFoot", "RightFoot"]
 var rig
 var tree: AnimationTree
 var pivot: Node3D
@@ -26,20 +27,76 @@ var footstep_player: AudioStreamPlayer3D
 var footstep_streams: Dictionary = {}
 var step_distance = 0.
 var step_index = 0
+var initialized := false
+var initialization_failed := false
+var mixamo_setup_ms := 0.0
+var _foot_rest_inverse: Dictionary = {}
 
 func _ready():
+    set_physics_process(false)
+    # A instância do rig e a auditoria de skin são adiadas até a tela
+    # de carregamento estar visível.
+    await get_tree().process_frame
+    await get_tree().process_frame
+    await get_tree().process_frame
+    await get_tree().process_frame
+    var cast_wait_frames := 0
+    while get_parent().get_node_or_null("Elenco") == null and cast_wait_frames < 900:
+        await get_tree().process_frame
+        cast_wait_frames += 1
+    if get_parent().get_node_or_null("Elenco") == null:
+        push_error("Marley: elenco não foi carregado.")
+        initialization_failed = true
+        initialized = true
+        return
+    var movement_path := "res://assets/casa/movimento.res"
+    var movement_request := ResourceLoader.load_threaded_request(movement_path, "AnimationLibrary", true)
+    if movement_request != OK and movement_request != ERR_BUSY:
+        push_error("Marley: não foi possível solicitar a biblioteca de locomoção.")
+        initialization_failed = true
+        initialized = true
+        return
     rig = Rig.new("Marley")
     add_child(rig.actor)
+    if not rig.valid:
+        push_error("Marley: rig inválido; personagem desativado para evitar pose corrompida.")
+        hide()
+        initialization_failed = true
+        initialized = true
+        set_physics_process(false)
+        return
     rest_basis = rig.actor.basis
     rest_height = rig.actor.position.y
+    for foot_bone in FOOT_BONES:
+        if rig.original.has(foot_bone):
+            _foot_rest_inverse[foot_bone] = rig.original[foot_bone].basis.inverse()
     mixamo = Mixamo.new()
     mixamo.name = "AnimacoesMixamo"
     rig.actor.add_child(mixamo)
-    mixamo.setup(rig.sk)
+    var mixamo_started := Time.get_ticks_usec()
+    await mixamo.setup(rig.sk)
+    mixamo_setup_ms = float(Time.get_ticks_usec()-mixamo_started)/1000.0
     var player = AnimationPlayer.new()
     player.name = "Locomocao"
     rig.actor.add_child(player)
-    player.add_animation_library("",preload("res://assets/casa/movimento.res"))
+    var movement_status := ResourceLoader.load_threaded_get_status(movement_path)
+    while movement_status == ResourceLoader.THREAD_LOAD_IN_PROGRESS:
+        await get_tree().process_frame
+        movement_status = ResourceLoader.load_threaded_get_status(movement_path)
+    if movement_status != ResourceLoader.THREAD_LOAD_LOADED:
+        push_error("Marley: biblioteca de locomoção não foi carregada.")
+        initialization_failed = true
+        initialized = true
+        hide()
+        return
+    var movement_library := ResourceLoader.load_threaded_get(movement_path) as AnimationLibrary
+    if movement_library == null:
+        push_error("Marley: biblioteca de locomoção inválida.")
+        initialization_failed = true
+        initialized = true
+        hide()
+        return
+    player.add_animation_library("",movement_library)
     var space = AnimationNodeBlendSpace1D.new()
     space.min_space = 0.
     space.max_space = CORRIDA
@@ -80,6 +137,7 @@ func _ready():
         add_child(footstep_player)
     for surface in ["madeira","ceramica","tapete"]:
         footstep_streams[surface] = House.make_footstep_stream(surface)
+    initialized = true
     set_physics_process(false)
 
 func start(pos,ang):
@@ -196,9 +254,9 @@ func pose_at(rate,delta):
     # Projeta a sola após o blend e desloca o quadril sem esticar os ossos.
     var lift = 0.
     var ground = rig.actor.position.y-rest_height
-    for key in ["LeftFoot","RightFoot"]:
+    for key in FOOT_BONES:
         var foot = rig.world(key)
-        var rotation_delta = foot.basis * rig.original[key].basis.inverse()
+        var rotation_delta = foot.basis * _foot_rest_inverse[key]
         var depth = Gait.sole_projection(rotation_delta.y.y,-rotation_delta.z.y)
         lift = maxf(lift,ground + depth - foot.origin.y)
     if lift>0.: rig.hips(rig.at("Hips")+Vector3.UP*lift)
