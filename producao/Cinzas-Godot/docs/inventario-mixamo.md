@@ -1,6 +1,6 @@
 # Inventário da biblioteca Mixamo
 
-A biblioteca JSON contém 23 entradas. O carregador de runtime valida metadados, quadros e vetores antes de liberar cada clipe. A auditoria estática encontrou 22 clipes com duração e amostras válidas. Os 35 canais de osso presentes na biblioteca têm correspondência no mapa do rig; cada clipe válido anima entre 16 e 35 ossos. A entrada `sentado_conversando_sofa_mixamo` está incompleta e é ignorada pelo carregador.
+A biblioteca JSON contém 23 entradas. O carregador de runtime valida metadados, quadros e vetores antes de liberar cada clipe. A auditoria estática encontrou 22 clipes com duração e amostras válidas. Os 35 canais de osso presentes na biblioteca têm entrada no mapa de retarget; cada clipe válido contém entre 16 e 35 canais. A cobertura real do esqueleto é medida separadamente pelo teste headless. A entrada `sentado_conversando_sofa_mixamo` está incompleta e é ignorada pelo carregador.
 
 | Clipe | Duração | Ossos animados | Comportamento |
 |---|---:|---:|---|
