@@ -86,15 +86,16 @@ func _load_library() -> void:
     _released_source_clip_count = 0
     for key in clip_keys:
         var clip: Variant = parsed["clipes"][key]
-        if _valid_clip(clip):
-            # Mantém apenas metadados leves no catálogo. Os quadros Euler
-            # originais deixam de ocupar memória depois da compilação.
+        var compiled: Dictionary = _validate_and_compile_clip(clip)
+        if not compiled.is_empty():
+            # Validação e conversão acontecem no mesmo percurso pelos quadros.
+            # O catálogo público guarda apenas metadados leves.
             clips[key] = {
-                "dur": float(clip["dur"]),
-                "loop": bool(clip.get("loop", false)),
-                "segura": bool(clip.get("segura", false))
+                "dur": compiled["dur"],
+                "loop": compiled["loop"],
+                "segura": compiled["segura"]
             }
-            compiled_clips[key] = _compile_clip(clip)
+            compiled_clips[key] = compiled
         else:
             push_warning("Clipe Mixamo ignorado por metadados/quadros invalidos: " + str(key))
         # O JSON completo pode conter dezenas de milhares de amostras.
@@ -123,19 +124,21 @@ func _finite_vector(value: Variant, dimensions: int = 3) -> bool:
             return false
     return true
 
-func _valid_clip(clip: Variant) -> bool:
+func _validate_and_compile_clip(clip: Variant) -> Dictionary:
+    # Faz uma única passagem pelos dados: valida estrutura, fases, canais e
+    # vetores enquanto converte as rotações Euler para Quaternion.
     if typeof(clip) != TYPE_DICTIONARY:
-        return false
+        return {}
     if not _finite_number(clip.get("dur", null)) or float(clip["dur"]) <= 0.0:
-        return false
+        return {}
     var frames = clip.get("quadros", null)
     if typeof(frames) != TYPE_ARRAY or frames.size() < 2:
-        return false
+        return {}
     var first_sample: Variant = frames[0]
     if typeof(first_sample) != TYPE_ARRAY or first_sample.size() != 3:
-        return false
+        return {}
     if typeof(first_sample[1]) != TYPE_DICTIONARY or first_sample[1].is_empty():
-        return false
+        return {}
     var expected_bones: Dictionary = first_sample[1].duplicate()
     var has_mapped_channel := false
     for key in expected_bones:
@@ -143,32 +146,57 @@ func _valid_clip(clip: Variant) -> bool:
             has_mapped_channel = true
             break
     if not has_mapped_channel:
-        return false
+        return {}
+
     var previous_phase := -1.0
+    var compiled_frames: Array = []
     for sample in frames:
         if typeof(sample) != TYPE_ARRAY or sample.size() != 3:
-            return false
+            return {}
         if not _finite_number(sample[0]):
-            return false
+            return {}
         var phase := float(sample[0])
         if phase < 0.0 or phase > 1.0 or phase < previous_phase:
-            return false
+            return {}
         previous_phase = phase
         if typeof(sample[1]) != TYPE_DICTIONARY or not _finite_vector(sample[2]):
-            return false
+            return {}
         if sample[1].size() != expected_bones.size():
-            return false
+            return {}
         for expected_key in expected_bones:
             if not sample[1].has(expected_key):
-                return false
-        if Vector3(sample[2][0], sample[2][1], sample[2][2]).length() > 2.0:
-            return false
+                return {}
+        var root: Array = sample[2]
+        var root_vector := Vector3(root[0], root[1], root[2])
+        if root_vector.length() > 2.0:
+            return {}
+
+        var compiled_pose: Dictionary = {}
         for bone_key in sample[1]:
-            if not _finite_vector(sample[1][bone_key]):
-                return false
+            var angles_value: Variant = sample[1][bone_key]
+            if not _finite_vector(angles_value):
+                return {}
+            if BONE_MAP.has(bone_key):
+                var angles: Array = angles_value
+                compiled_pose[bone_key] = Quaternion.from_euler(
+                    Vector3(angles[0], angles[1], angles[2])).normalized()
+        compiled_frames.append([phase, compiled_pose, root_vector])
+
     if absf(float(frames[0][0])) > 0.0001 or absf(float(frames[-1][0]) - 1.0) > 0.0001:
-        return false
-    return true
+        return {}
+    return {
+        "dur": float(clip["dur"]),
+        "loop": bool(clip.get("loop", false)),
+        "segura": bool(clip.get("segura", false)),
+        "quadros": compiled_frames
+    }
+
+func _valid_clip(clip: Variant) -> bool:
+    return not _validate_and_compile_clip(clip).is_empty()
+
+func _compile_clip(source: Dictionary) -> Dictionary:
+    # Mantém a API usada pelos testes e pela ferramenta de prévia.
+    return _validate_and_compile_clip(source)
 
 func _safe_blend(value: float) -> float:
     if is_nan(value) or is_inf(value):
@@ -295,32 +323,6 @@ func advance(delta: float) -> void:
 
     var root_offset := outgoing_root.lerp(incoming_root, transition) if not outgoing_pose.is_empty() else incoming_root
     _apply_root_offset(root_offset * weight)
-
-func _compile_clip(source: Dictionary) -> Dictionary:
-    # Converte Euler em Quaternion apenas uma vez, durante a carga da biblioteca.
-    # O caminho quente de animação passa a interpolar quaternions já prontos,
-    # sem reconstruir vetores e rotações para cada osso em cada frame.
-    var compiled_frames: Array = []
-    for sample in source["quadros"]:
-        var compiled_pose: Dictionary = {}
-        for key in sample[1]:
-            if not BONE_MAP.has(key):
-                continue
-            var angles: Array = sample[1][key]
-            compiled_pose[key] = Quaternion.from_euler(
-                Vector3(angles[0], angles[1], angles[2])).normalized()
-        var root: Array = sample[2]
-        compiled_frames.append([
-            float(sample[0]),
-            compiled_pose,
-            Vector3(root[0], root[1], root[2])
-        ])
-    return {
-        "dur": float(source["dur"]),
-        "loop": bool(source.get("loop", false)),
-        "segura": bool(source.get("segura", false)),
-        "quadros": compiled_frames
-    }
 
 func _sample_clip(clip: Dictionary, clip_time: float) -> Array:
     var duration := maxf(0.001, float(clip["dur"]))
