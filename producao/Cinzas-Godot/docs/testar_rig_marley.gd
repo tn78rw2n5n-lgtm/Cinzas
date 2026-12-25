@@ -26,17 +26,17 @@ func run() -> void:
         quit(failures)
         return
 
-    var shoulders := rig.point("RightArm").distance_to(rig.point("LeftArm"))
-    var pelvis := rig.point("RightUpLeg").distance_to(rig.point("LeftUpLeg"))
-    var head_height := rig.point("Head").y-rig.point("Hips").y
+    var shoulders: float = rig.point("RightArm").distance_to(rig.point("LeftArm"))
+    var pelvis: float = rig.point("RightUpLeg").distance_to(rig.point("LeftUpLeg"))
+    var head_height: float = rig.point("Head").y-rig.point("Hips").y
     print("Anatomia Marley | ombros %.3f m | quadril %.3f m | cabeca acima do quadril %.3f m" % [shoulders,pelvis,head_height])
     check(shoulders > pelvis and shoulders < 0.9, "largura dos ombros coerente com o quadril")
     check(pelvis > 0.10 and pelvis < 0.65, "largura do quadril dentro da escala humana")
     check(head_height > 0.35 and head_height < 1.15, "cabeca posicionada acima do quadril")
 
     for side in ["Left","Right"]:
-        var arm_length := rig.point(side+"Arm").distance_to(rig.point(side+"Hand"))
-        var leg_length := rig.point(side+"UpLeg").distance_to(rig.point(side+"Foot"))
+        var arm_length: float = rig.point(side+"Arm").distance_to(rig.point(side+"Hand"))
+        var leg_length: float = rig.point(side+"UpLeg").distance_to(rig.point(side+"Foot"))
         print(side, " | braco %.3f m | perna %.3f m" % [arm_length,leg_length])
         check(arm_length > 0.35 and arm_length < 1.05, side+" braco com comprimento plausivel")
         check(leg_length > 0.55 and leg_length < 1.35, side+" perna com comprimento plausivel")
